@@ -11,6 +11,8 @@ package budget
 import (
 	"sync"
 	"testing"
+
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 )
 
 // fullRedisBudget is a Redis budget ledger whose writes fail (a noeviction
@@ -36,6 +38,10 @@ func (f *fullRedisBudget) GetSpend(org, level, key, period string) (float64, map
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.spend[org+"|"+level+"|"+key], map[string]float64{}, true
+}
+
+func (f *fullRedisBudget) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(f.GetSpend, org, levels)
 }
 
 func (f *fullRedisBudget) Available() bool { return true }

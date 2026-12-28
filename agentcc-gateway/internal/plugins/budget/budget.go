@@ -33,6 +33,7 @@ import (
 type RedisBudgetBackend interface {
 	RecordSpend(org, level, key, period, model string, cost float64) (float64, bool)
 	GetSpend(org, level, key, period string) (float64, map[string]float64, bool)
+	GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading
 	Available() bool
 }
 
@@ -275,7 +276,7 @@ type orgBudgetCounter struct {
 // orgHierarchyCounters holds per-level counters for a single org.
 type orgHierarchyCounters struct {
 	mu         sync.Mutex // protects map creation only
-	reserveMu  sync.Mutex // serializes check-and-reserve across levels of this org
+	reserveMu  sync.Mutex // serializes check-and-reserve across levels of this org; a new call makes no Redis call under it, a move to a dearer attempt does (HoldAttempt)
 	throttleMu sync.Mutex // guards every counter's throttle window
 	org        *orgBudgetCounter
 	teams      map[string]*orgBudgetCounter
@@ -477,6 +478,7 @@ type orgLevelCheck struct {
 	// is left.
 	admit    bool
 	estimate CallEstimate // set when a level blocks
+	ledger   budgetpkg.SpendReading
 }
 
 func (c orgLevelCheck) blocks() bool { return c.action == tenant.BudgetActionBlock }
@@ -574,6 +576,47 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant
 		}
 	}
 
+	// Also before the lock: a Redis round trip under it would cap the org's
+	// whole throughput. Spend recorded after this read is not missed, as
+	// ReserveHold compares the limit with the ledger's spend at that moment.
+	p.readLedger(orgID, checks)
+
+	res, lowestRemaining, err := p.reserveLocally(ctx, hc, rc, checks, estimate, budgets.AdmissionEstimate, now)
+	if err != nil {
+		return err
+	}
+	if res != nil {
+		if err := p.shareOrgHolds(rc, res, now); err != nil {
+			return err
+		}
+	}
+
+	if lowestRemaining >= 0 {
+		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", lowestRemaining)
+	}
+
+	return nil
+}
+
+// readLedger reads what the shared ledger has for each of checks. Without a
+// ledger, or while it is down, the readings stay unanswered.
+func (p *Plugin) readLedger(orgID string, checks []orgLevelCheck) {
+	if len(checks) == 0 || p.redisBudget == nil || !p.redisBudget.Available() {
+		return
+	}
+	levels := make([]budgetpkg.SpendLevel, len(checks))
+	for i, c := range checks {
+		levels[i] = budgetpkg.SpendLevel{Level: c.counter(), Key: redisKeyPart(c.key), Period: c.period}
+	}
+	for i, reading := range p.redisBudget.GetSpends(orgID, levels) {
+		checks[i].ledger = reading
+	}
+}
+
+// reserveLocally checks every level and holds the call's cost at the blocking
+// ones in this replica, as one step: a burst of concurrent calls cannot pass a
+// hard budget together. The reservation is nil when no level blocks.
+func (p *Plugin) reserveLocally(ctx context.Context, hc *orgHierarchyCounters, rc *models.RequestContext, checks []orgLevelCheck, estimate CallEstimate, admit bool, now time.Time) (*orgBudgetReservation, float64, *models.APIError) {
 	lowestRemaining := -1.0
 	var throttled []levelThrottle
 	var holds []*orgHold
@@ -584,30 +627,20 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant
 	for _, c := range checks {
 		c.estimate = estimate
 		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, c); err != nil {
-			return err
+			return nil, 0, err
 		}
 	}
 
 	// Every level admitted the request: take the throttle slots it needs.
 	if len(throttled) > 0 {
 		if err := p.takeThrottleSlots(hc, rc, throttled, now); err != nil {
-			return err
+			return nil, 0, err
 		}
 	}
-
-	// Atomically place in-flight holds on all blocking levels before releasing
-	// reserveMu so concurrent bursts cannot overshoot a hard budget.
-	if len(holds) > 0 {
-		if err := p.placeOrgHolds(ctx, rc, holds, estimate, budgets.AdmissionEstimate, now); err != nil {
-			return err
-		}
+	if len(holds) == 0 {
+		return nil, lowestRemaining, nil
 	}
-
-	if lowestRemaining >= 0 {
-		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", lowestRemaining)
-	}
-
-	return nil
+	return p.placeOrgHolds(ctx, rc, holds, estimate, admit), lowestRemaining, nil
 }
 
 // bookedModel is the model a level with the limits perModel books rc's spend
@@ -631,11 +664,13 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 	bc := hc.getOrCreateCounter(c.counter(), c.key)
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.counter(), c.key, c.period, now)
+	// Held before spent: a call that settles between the two is then in both,
+	// never in neither.
+	held, modelHeld := bc.currentHeld(c.period, now)
+	spend, modelSpend, ledgerOK := p.mergeLedger(bc, c.ledger, c.period, now)
 	if c.admit && !ledgerOK && c.blocks() {
 		return ledgerUnreadableRefusal(c.level, c.key)
 	}
-	held, modelHeld := bc.currentHeld(c.period, now)
 
 	strict := false
 	var holdAmt int64
@@ -1129,26 +1164,29 @@ func (p *Plugin) getCounterSpendWithRedis(bc *orgBudgetCounter, orgID, level, ke
 // the spend is the local counter alone. True without Redis, which is
 // local-only by design.
 func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64, bool) {
-	local, localModels := p.getCounterSpend(bc, period, now)
+	var reading budgetpkg.SpendReading
 	if p.redisBudget != nil && p.redisBudget.Available() {
-		total, modelSpend, ok := p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
-		if ok {
-			if local > total {
-				total = local
-			}
-			merged := make(map[string]float64, len(modelSpend)+len(localModels))
-			for m, s := range modelSpend {
-				merged[m] = s
-			}
-			for m, s := range localModels {
-				if s > merged[m] {
-					merged[m] = s
-				}
-			}
-			return total, merged, true
+		reading.Total, reading.PerModel, reading.OK = p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
+	}
+	return p.mergeLedger(bc, reading, period, now)
+}
+
+// mergeLedger is getCounterSpendLedger for a ledger reading taken before.
+func (p *Plugin) mergeLedger(bc *orgBudgetCounter, reading budgetpkg.SpendReading, period string, now time.Time) (float64, map[string]float64, bool) {
+	local, localModels := p.getCounterSpend(bc, period, now)
+	if !reading.OK {
+		return local, localModels, p.redisBudget == nil
+	}
+	merged := make(map[string]float64, len(reading.PerModel)+len(localModels))
+	for m, s := range reading.PerModel {
+		merged[m] = s
+	}
+	for m, s := range localModels {
+		if s > merged[m] {
+			merged[m] = s
 		}
 	}
-	return local, localModels, p.redisBudget == nil
+	return max(local, reading.Total), merged, true
 }
 
 // InvalidateOrg is called on every change to an org's config (main.go's

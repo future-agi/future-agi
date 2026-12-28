@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -244,6 +245,10 @@ func newFakeSharedHoldBackend() *fakeSharedHoldBackend {
 
 func (f *fakeSharedHoldBackend) bucket(org, level, key, period string) string {
 	return org + "|" + level + "|" + key + "|" + period
+}
+
+func (f *fakeSharedHoldBackend) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(f.GetSpend, org, levels)
 }
 
 func (f *fakeSharedHoldBackend) Available() bool { return true }

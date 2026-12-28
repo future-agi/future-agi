@@ -343,24 +343,61 @@ func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[str
 	if err != nil {
 		return 0, nil, false
 	}
+	total, perModel := parseSpend(fields)
+	return total, perModel, true
+}
 
-	if len(fields) == 0 {
-		return 0, nil, true // key doesn't exist yet
+// GetSpends is GetSpend for several levels of org, in one round trip. The
+// readings are in the order of levels.
+func (s *BudgetStore) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	readings := make([]budgetpkg.SpendReading, len(levels))
+	if len(levels) == 0 || !s.Available() {
+		return readings
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
 
-	var totalSpend float64
-	modelSpend := make(map[string]float64)
+	cmds := make([]*redis.MapStringStringCmd, len(levels))
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		_, err := rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+			for i, l := range levels {
+				cmds[i] = pipe.HGetAll(ctx, s.budgetKey(org, l.Level, l.Key, l.Period))
+			}
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		slog.Debug("redis budget batch read failed", "org", org, "error", err)
+	}
+	for i, cmd := range cmds {
+		if cmd == nil {
+			continue // the breaker opened: nothing was asked
+		}
+		if fields, err := cmd.Result(); err == nil {
+			readings[i].Total, readings[i].PerModel = parseSpend(fields)
+			readings[i].OK = true
+		}
+	}
+	return readings
+}
 
+// parseSpend reads a counter hash. One that does not exist yet has no fields
+// and no spend.
+func parseSpend(fields map[string]string) (total float64, perModel map[string]float64) {
+	if len(fields) == 0 {
+		return 0, nil
+	}
+	perModel = make(map[string]float64)
 	for field, value := range fields {
 		micros, _ := strconv.ParseInt(value, 10, 64)
 		if field == "total" {
-			totalSpend = microsToUSD(micros)
+			total = microsToUSD(micros)
 		} else if strings.HasPrefix(field, "model:") {
-			modelSpend[field[6:]] = microsToUSD(micros)
+			perModel[field[6:]] = microsToUSD(micros)
 		}
 	}
-
-	return totalSpend, modelSpend, true
+	return total, perModel
 }
 
 // SeedSpendAt pins the Redis key to the window checked by the caller, even

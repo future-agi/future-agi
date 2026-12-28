@@ -25,6 +25,17 @@ type GlobalBudgetHoldBackend interface {
 	ReleaseHold(org, level, key, period, model, holdID string) bool
 }
 
+// SpendLevel names one budget counter of an organization in the shared ledger.
+type SpendLevel struct{ Level, Key, Period string }
+
+// SpendReading is what the shared ledger answered for one SpendLevel. OK is
+// false when it did not answer, and the spend is then unknown, not zero.
+type SpendReading struct {
+	Total    float64
+	PerModel map[string]float64
+	OK       bool
+}
+
 // SetGlobalBudgetBackend is startup-only, before requests or workers start.
 func (t *Tracker) SetGlobalBudgetBackend(r GlobalBudgetBackend) { t.durable = r }
 

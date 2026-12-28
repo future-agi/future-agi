@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -44,6 +45,10 @@ func newModelSpendRedisStub() *modelSpendRedisStub {
 
 func (s *modelSpendRedisStub) bucket(org, level, key, period string) string {
 	return org + "|" + level + "|" + key + "|" + period
+}
+
+func (s *modelSpendRedisStub) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(s.GetSpend, org, levels)
 }
 
 func (s *modelSpendRedisStub) Available() bool { return true }

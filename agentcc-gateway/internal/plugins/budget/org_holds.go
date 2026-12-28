@@ -338,13 +338,9 @@ func holdsFullRefusal(rc *models.RequestContext, level, key, period string, limi
 }
 
 // placeOrgHolds holds what rc, estimated at e, costs at the blocking levels checked in
-// checkOrgHierarchicalBudgets, in this replica and in the shared ledger. When
-// another replica's holds leave no room it returns the refusal and holds
-// nothing. Caller must hold hc.reserveMu.
-func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, holds []*orgHold, e CallEstimate, admit bool, now time.Time) *models.APIError {
-	if len(holds) == 0 {
-		return nil
-	}
+// checkOrgHierarchicalBudgets, in this replica alone (shareOrgHolds does the
+// rest). Caller must hold hc.reserveMu.
+func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, holds []*orgHold, e CallEstimate, admit bool) *orgBudgetReservation {
 	uniform, unpriced := p.holdAmount(e), unpricedOnOwnKey(rc, e)
 	res := &orgBudgetReservation{admit: admit, expires: time.Now().Add(p.orgHoldTTL(ctx)),
 		holds: holds, amount: uniform, provider: rc.Provider, model: e.Model, estimate: e}
@@ -360,10 +356,27 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 		if amount <= 0 || (h.limit <= 0 && h.modelLimit() <= 0) {
 			continue
 		}
-		// A call with no price must fit as a strict one: let through alone and
-		// then booked at the limit, it would close the budget for every other.
-		allowed, ledgerOK := p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), unpriced || e.strict(admit), h.legacyAliases)
-		if !ledgerOK && admit {
+		h.place(amount, h.model)
+	}
+	return res
+}
+
+// shareOrgHolds places the holds of res, held in this replica already, in the
+// shared ledger, which checks them against every replica's spend and holds. When
+// they leave no room it returns the refusal and rc holds nothing. It waits for
+// Redis, so the caller must not hold hc.reserveMu.
+func (p *Plugin) shareOrgHolds(rc *models.RequestContext, res *orgBudgetReservation, now time.Time) *models.APIError {
+	unpriced := unpricedOnOwnKey(rc, res.estimate)
+	// A call with no price must fit as a strict one: let through alone and
+	// then booked at the limit, it would close the budget for every other.
+	strict := unpriced || res.estimate.strict(res.admit)
+	for _, h := range res.holds {
+		amount := h.amount
+		if amount <= 0 {
+			continue
+		}
+		allowed, ledgerOK := p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), strict, h.legacyAliases)
+		if !ledgerOK && res.admit {
 			res.Release()
 			return ledgerUnreadableRefusal(h.level, h.key)
 		}
@@ -380,7 +393,6 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 			// the retry is then told so.
 			return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
 		}
-		h.place(amount, h.model)
 	}
 	p.orgHolds.Store(rc, res)
 	rc.AddFinalizer(func() {

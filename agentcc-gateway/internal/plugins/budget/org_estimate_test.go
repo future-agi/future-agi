@@ -188,15 +188,20 @@ func TestNodeBudgetRefusalLogsTheEstimate(t *testing.T) {
 	}
 }
 
+// failingHoldLedger answers the first okCalls holds and none after them.
 type failingHoldLedger struct {
 	outageLedger
 	reserveCalls int
+	okCalls      int
 }
 
 func (l *failingHoldLedger) ReserveHold(string, string, string, string, string, string, float64, float64, float64, time.Duration, bool, ...string) (float64, bool, bool) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.reserveCalls++
-	l.mu.Unlock()
+	if l.reserveCalls <= l.okCalls {
+		return 0, true, true
+	}
 	return -1, false, false
 }
 
