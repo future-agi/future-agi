@@ -52,7 +52,7 @@ import {
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   boundObserveListRow,
   compactObserveListResponse,
@@ -83,6 +83,7 @@ import {
   loadPageTopics,
   topicColumnDef,
 } from "src/sections/topics/explore/observe/topicColumnDef";
+import { useTopicLookupStore } from "src/sections/topics/explore/observe/observeTopicColumn";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -452,6 +453,18 @@ const SessionGrid = React.forwardRef(
       () => (topicFilterLens ? { lens: topicFilterLens } : undefined),
       [topicFilterLens],
     );
+    // A session removed from that topic, or put back, stands in the list, and
+    // in its total, as it was read. The open session is walked through that
+    // list, so it is read again once it is closed, and on the first page: from
+    // another one it would leave the reader's place.
+    const moves = useTopicLookupStore((state) => state.moves[projectId] ?? 0);
+    const movesRead = useRef(moves);
+    useEffect(() => {
+      if (movesRead.current === moves) return;
+      if (openedFromTopic && (open || page > 1)) return;
+      movesRead.current = moves;
+      if (openedFromTopic) refreshGrid();
+    }, [moves, open, page, openedFromTopic, refreshGrid]);
 
     const [dateInterval] = useUrlState("dateInterval", "day");
 
@@ -475,11 +488,13 @@ const SessionGrid = React.forwardRef(
       // Case 1: If no columns fetched yet → Return initial default columnDefs
       if (!columns || columns.length === 0) {
         return {
-          columnDefs: Object.keys(updateObj).map((title) => ({
+          // The rows come with the columns and are drawn in these first: the
+          // known ones as in their own columns, the others not at all.
+          columnDefs: Object.keys(updateObj).map((id) => ({
+            ...(id in initialVisibility
+              ? getSessionListColumnDef({ id, name: id, isVisible: true })
+              : { field: id, minWidth: 200, cellRenderer: () => null }),
             headerComponent: LoadingHeader,
-            field: title,
-            minWidth: 200,
-            flex: 1,
           })),
           bottomRow: [],
         };

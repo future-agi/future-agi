@@ -461,6 +461,14 @@ export function useChangesSummary(projectId) {
       fetchChangesSummary(projectId, readRange(range), signal, seen),
     enabled,
     staleTime: CHANGE_COUNT_STALE_MS,
+    // Opening the changes asks again under a new key (`seen`): the count
+    // stays until the answer comes, for the same project.
+    placeholderData: (data, asked) => {
+      const own = whyKeys.changesSummary(projectId);
+      return own.every((part, i) => asked?.queryKey[i] === part)
+        ? data
+        : undefined;
+    },
     refetchOnWindowFocus: false,
     retry: false,
     // A hint: a failed read hides it, with no toast.

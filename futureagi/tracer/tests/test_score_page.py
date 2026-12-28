@@ -123,7 +123,7 @@ def no_titles(monkeypatch):
     """Titles, and when the first trace began, come from ClickHouse; the tests
     that want them set their own."""
     monkeypatch.setattr(score_details, "add_titles", lambda *_: None)
-    monkeypatch.setattr(score_details, "first_item_at", lambda *_: None)
+    monkeypatch.setattr(score_details, "lists_begin_at", lambda *_: None)
 
 
 # ── the overview ────────────────────────────────────────────────────────────
@@ -2204,6 +2204,7 @@ class TestTitles:
 
 class TestFirstItem:
     BEGAN = datetime(2026, 9, 1, tzinfo=UTC)
+    PROJECT_BEGAN = datetime(2026, 8, 20, 7, tzinfo=UTC)
 
     @pytest.fixture
     def asked(self, monkeypatch):
@@ -2219,6 +2220,10 @@ class TestFirstItem:
             def earliest_start(self, **kwargs):
                 calls.append(kwargs)
                 return TestFirstItem.BEGAN
+
+            def first_hour(self, **kwargs):
+                calls.append(kwargs)
+                return TestFirstItem.PROJECT_BEGAN
 
         monkeypatch.undo()
         monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
@@ -2261,6 +2266,18 @@ class TestFirstItem:
         assert score_details.first_item_at(project, []) is None
         assert asked == []
 
+    def test_of_too_many_the_lists_begin_with_the_project(
+        self, auth_client, project, thumbs_label, asked, monkeypatch
+    ):
+        monkeypatch.setattr(score_details, "MAX_ITEMS_TO_DATE", 0)
+        _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
+        details = _one(auth_client, project, thumbs_label)["details"]
+        assert datetime.fromisoformat(details["items_from"]) == self.PROJECT_BEGAN
+        [call] = asked
+        assert call["project_id"] == str(project.id)
+        assert call["deadline"].total_ms == 1_000
+        assert score_details.lists_begin_at(project, []) is None
+
     def test_the_page_stands_when_the_read_fails(self, project, asked, monkeypatch):
         class Away:
             def __enter__(self):
@@ -2270,6 +2287,6 @@ class TestFirstItem:
                 return False
 
         monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Away)
-        assert (
-            score_details.first_item_at(project, [self._answer(trace_id="t")]) is None
-        )
+        answers = [self._answer(trace_id="t")]
+        assert score_details.first_item_at(project, answers) is None
+        assert score_details.lists_begin_at(project, answers) is None

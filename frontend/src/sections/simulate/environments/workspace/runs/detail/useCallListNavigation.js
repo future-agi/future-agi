@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
@@ -58,7 +58,17 @@ export default function useCallListNavigation({
   onStep,
 }) {
   const queryClient = useQueryClient();
-  const [crossing, setCrossing] = useState(false);
+  // The open call a page fetch started from, while it runs.
+  const [crossingFrom, setCrossingFrom] = useState(null);
+  const crossing = !!openCall && crossingFrom === openCall;
+  // The call open now, or null once the drawer closes or the page goes away.
+  const openCallRef = useRef(null);
+  useEffect(() => {
+    openCallRef.current = openCall;
+    return () => {
+      openCallRef.current = null;
+    };
+  }, [openCall]);
 
   const enabled = openCall?.source === "table" && !!tableQuery;
   const { tasks, groups, totalPages } = useRunCalls(executionId, {
@@ -105,7 +115,10 @@ export default function useCallListNavigation({
 
   const cross = async (direction) => {
     const target = page + direction;
-    setCrossing(true);
+    const from = openCall;
+    // Closed, or on another call, by the time the page answers.
+    const left = () => openCallRef.current !== from;
+    setCrossingFrom(from);
     try {
       const data = await queryClient.fetchQuery({
         ...pageOptions(target),
@@ -114,7 +127,7 @@ export default function useCallListNavigation({
       });
       const rows = onScreenRows(data);
       const row = direction > 0 ? rows[0] : rows[rows.length - 1];
-      if (!row) return;
+      if (!row || left()) return;
       onStep({
         task: mapCallRow(row, data.evaluation_columns ?? [], {
           liveViewEnabled,
@@ -123,6 +136,7 @@ export default function useCallListNavigation({
         page: target,
       });
     } catch {
+      if (left()) return;
       enqueueSnackbar(
         direction > 0
           ? "Couldn't load the next calls"
@@ -130,7 +144,7 @@ export default function useCallListNavigation({
         { variant: "error" },
       );
     } finally {
-      setCrossing(false);
+      setCrossingFrom((current) => (current === from ? null : current));
     }
   };
 

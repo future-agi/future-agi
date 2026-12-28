@@ -1281,6 +1281,7 @@ type OrgConfig struct {
 }
 
 type CreateKeyRequest struct {
+	KeyType             *string           `json:"key_type,omitempty"`
 	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 	Name                string            `json:"name"`
 	Owner               *string           `json:"owner,omitempty"`

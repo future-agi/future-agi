@@ -164,19 +164,19 @@ describe("the hub's answers table", () => {
     serve();
     renderRun(runOf());
     await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
-    expect(
-      within(table()).queryByRole("button", { name: /50 of 60 shown/ }),
-    ).toBeNull();
-
     fireEvent.click(
-      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+      within(table()).getByRole("button", {
+        name: `Show ${MORE_ROWS} more · 10 of 60 shown`,
+      }),
     );
     expect(shownRows()).toBe(FIRST_ROWS + MORE_ROWS);
     // 35 of the 50 already read: no new page.
     expect(pagesRead()).toBe(0);
 
     fireEvent.click(
-      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+      within(table()).getByRole("button", {
+        name: `Show ${MORE_ROWS} more · 35 of 60 shown`,
+      }),
     );
     await waitFor(() => expect(shownRows()).toBe(60));
     expect(pagesRead()).toBe(1);
@@ -195,11 +195,15 @@ describe("the hub's answers table", () => {
     renderRun(runOf());
     await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
     fireEvent.click(
-      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+      within(table()).getByRole("button", {
+        name: `Show ${MORE_ROWS} more · 10 of 40 shown`,
+      }),
     );
     expect(shownRows()).toBe(FIRST_ROWS + MORE_ROWS);
     fireEvent.click(
-      within(table()).getByRole("button", { name: "Show 5 more" }),
+      within(table()).getByRole("button", {
+        name: "Show 5 more · 35 of 40 shown",
+      }),
     );
     expect(shownRows()).toBe(40);
   });
@@ -234,7 +238,7 @@ describe("the hub's answers table", () => {
     renderRun(runOf({ total: 120, answered: 120 }));
     await waitFor(() => expect(shownRows()).toBe(10));
     const more = () =>
-      within(table()).getByRole("button", { name: "Show 25 more" });
+      within(table()).getByRole("button", { name: /^Show 25 more/ });
     fireEvent.click(more());
     expect(shownRows()).toBe(35);
     expect(cursors).toEqual([]);
@@ -275,7 +279,7 @@ describe("the hub's answers table", () => {
     renderRun(runOf());
     await waitFor(() => expect(shownRows()).toBe(10));
     fireEvent.click(
-      within(table()).getByRole("button", { name: "Show 25 more" }),
+      within(table()).getByRole("button", { name: /^Show 25 more/ }),
     );
     expect(shownRows()).toBe(35);
     fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));

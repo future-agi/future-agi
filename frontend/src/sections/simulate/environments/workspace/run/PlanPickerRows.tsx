@@ -27,10 +27,10 @@ type Split = (typeof SPLITS)[number];
 type PreflightStatus = keyof typeof AGENT_VERSIONS_COPY.preflight;
 type AgentVersion = {
   id: string;
-  label?: string;
-  name?: string;
+  label?: string | null;
+  name?: string | null;
   isDefault?: boolean;
-  preflightStatus?: PreflightStatus;
+  preflightStatus?: string | null;
 };
 
 // Why an agent version isn't offered: its check failed or still runs, else it can't be run yet.

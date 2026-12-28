@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act as act_, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -256,6 +256,28 @@ describe("one column", () => {
     expect(rail).toHaveTextContent(/1 ?broke/);
     fireEvent.click(rail.querySelector("[data-go='2']"));
     expect(calls.onGo).toHaveBeenCalledWith(1, expect.anything());
+  });
+
+  it("keeps the tooltip of a number off the turn it leads to", () => {
+    vi.useFakeTimers();
+    try {
+      mount(refund(), { wide: false });
+      const tip = () => screen.queryByRole("tooltip");
+      const rest = (ms) => act_(() => vi.advanceTimersByTime(ms));
+      fireEvent.mouseOver(line(2));
+      rest(700);
+      expect(tip()).toHaveAttribute("data-popper-placement", "top");
+      fireEvent.click(line(2), { detail: 1 });
+      rest(700);
+      expect(tip()).toBeNull();
+      // It is back for whoever comes back.
+      fireEvent.mouseLeave(line(2));
+      fireEvent.mouseOver(line(2));
+      rest(700);
+      expect(tip()).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("chooses where it broke only with a press on a number", () => {

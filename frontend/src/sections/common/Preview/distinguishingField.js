@@ -166,23 +166,36 @@ export function isProse(raw) {
   return true;
 }
 
+const ID = /^[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}$/i;
+/** A bare number or id as text: "0.00439" tells rows apart, but says nothing. */
+const isNumberOrId = (raw) => {
+  const text = String(cellValue(raw) ?? "").trim();
+  return text !== "" && (Number.isFinite(Number(text)) || ID.test(text));
+};
+
 /**
- * `chooseField` over the view's `inputs`, plus the fields it compared. A row
- * preview is read, so prose fields compete first: when some prose field
- * differs across the rows, the choice is among prose fields (a list of
- * retrieved chunks or an image link with more distinct values does not win
- * over the question); otherwise every field competes.
+ * `chooseField` over the view's `inputs`, plus the fields it compared. A field
+ * the dataset marks as its input (`inputNames`) that differs across the rows is
+ * what was asked, so it wins. Else a row preview is read, so prose fields
+ * compete first: when some prose field differs across the rows, the choice is
+ * among prose fields (a list of retrieved chunks, an image link or a cost with
+ * more distinct values does not win over the question); otherwise every field
+ * competes.
  */
-export function inputsPreviewChoice(rows) {
+export function inputsPreviewChoice(rows, inputNames = []) {
   const fields = inputFields(rows);
   const read = (row, key) => row?.inputs?.[key];
   const all = chooseField(rows, fields, { read });
   const sample = (rows ?? []).slice(0, PREVIEW_SAMPLE_ROWS);
+  const marked = fields.filter((f) => inputNames.includes(f.key));
+  const asked = chooseField(rows, marked, { read });
+  if (asked.field && (sample.length < 2 || asked.distinct[asked.field] > 1))
+    return { ...all, field: asked.field, fields };
   const prose = fields.filter((f) => {
     const vals = sample
       .map((r) => read(r, f.key))
       .filter((v) => normaliseValue(v) !== "");
-    return vals.length > 0 && vals.every(isProse);
+    return vals.length > 0 && vals.every(isProse) && !vals.every(isNumberOrId);
   });
   const differs = prose.filter((f) => (all.distinct[f.key] ?? 0) > 1);
   if (!differs.length) return { ...all, fields };
@@ -198,5 +211,12 @@ export function previewFieldText(inputs, field) {
   if (!field || !isPlainObject(inputs)) return null;
   const v = cellValue(inputs[field]);
   if (normaliseValue(v) === "") return null;
-  return typeof v === "string" ? v : JSON.stringify(v);
+  if (typeof v !== "string") return JSON.stringify(v);
+  // A JSON column stores a plain text in quotes: they are not part of it.
+  if (!/^\s*"[^]*"\s*$/.test(v)) return v;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
 }

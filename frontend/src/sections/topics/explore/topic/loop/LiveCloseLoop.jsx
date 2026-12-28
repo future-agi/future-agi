@@ -302,6 +302,8 @@ export default function LiveCloseLoop({
       id={CLOSE_LOOP_ID}
       ref={card}
       tabIndex={-1}
+      // A message of a step goes above the card, not over its tiles.
+      data-toast-clear
       spacing={1.5}
       sx={{
         p: 2,

@@ -733,6 +733,17 @@ describe("Runs and run detail over unpriced calls", () => {
     expect(costCol.valueGetter({ data: finalStep })).toBeNull();
   });
 
+  it("reads an em dash titled Cost not known yet for a call that waits for its cost", async () => {
+    const metadata = { cost_source: "unpriced", cost_pending: true };
+    mockGet.mockImplementation(runsApi([MIXED[0], { ...MIXED[1], metadata }]));
+    renderAt("/dashboard/gateway/runs/run-m");
+    const timeline = within(
+      await screen.findByRole("list", { name: "Run timeline" }),
+    );
+    expect(timeline.getByTitle("Cost not known yet")).toHaveTextContent("—");
+    expect(timeline.queryByTitle("No price found")).toBeNull();
+  });
+
   it("reads an em dash for a run whose calls all had no price", async () => {
     mockGet.mockImplementation(runsApi(ALL_UNPRICED));
     renderAt("/dashboard/gateway/runs/run-u");

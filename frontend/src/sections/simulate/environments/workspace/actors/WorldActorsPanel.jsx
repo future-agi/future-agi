@@ -70,6 +70,7 @@ export default function WorldActorsPanel({
   const [uploadMoved, setUploadMoved] = useState(false);
   const openForm = (actor) => {
     edit.reset();
+    upload.reset();
     setInUse(null);
     setUploadMoved(false);
     setEditing({ actor, revision });
@@ -116,6 +117,8 @@ export default function WorldActorsPanel({
     knowledgeSources: data.knowledge_sources,
     others: cast,
     actorModels: data.actor_models,
+    uploading: upload.isPending,
+    uploadFailure: upload.error,
     upload: locked
       ? null
       : async (file) => {
@@ -125,8 +128,14 @@ export default function WorldActorsPanel({
               kind: "knowledge",
               revision: form.revision,
             });
+            // Another actor may have been opened while it uploaded; that form keeps its actor.
             setEditing(
-              (open) => open && { actor: form.actor, revision: next.revision },
+              (open) =>
+                open && {
+                  actor:
+                    open.actor.id === form.actor.id ? form.actor : open.actor,
+                  revision: next.revision,
+                },
             );
             setUploadMoved(false);
             return next.uploaded_path;

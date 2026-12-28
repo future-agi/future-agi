@@ -5,6 +5,7 @@ import {
   nextWindow,
   windowDates,
   windowLabel,
+  windowRange,
 } from "../mapLayers";
 
 // Nov 18 to Dec 1.
@@ -30,6 +31,19 @@ describe("the map's window of days", () => {
     const midnight = "2026-11-18T00:00:00+00:00";
     expect(windowLabel(days, 7, 7, midnight)).toBe("Nov 25 – Dec 1");
     expect(windowLabel(days, 7, 20, midnight)).toBe("Nov 25 – Dec 1");
+  });
+
+  it("dates a window back from when the map ends", () => {
+    const end = "2026-12-02T12:00:00.000Z";
+    expect(windowRange(14, 7, 7, end)).toEqual({
+      start: "2026-11-25T12:00:00.000Z",
+      end,
+    });
+    expect(windowRange(14, 0, 7, end)).toEqual({
+      start: "2026-11-18T12:00:00.000Z",
+      end: "2026-11-25T12:00:00.000Z",
+    });
+    expect(windowRange(14, 7, 7, undefined)).toBeNull();
   });
 
   // The server sets a group against the others, as the list's Grew chip.

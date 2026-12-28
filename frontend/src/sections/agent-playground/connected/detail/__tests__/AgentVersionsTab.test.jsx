@@ -205,7 +205,7 @@ describe("AgentVersionsTab", () => {
     await screen.findAllByTestId("version-entry");
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/`,
-      { params: { page: 1, limit: 10 } },
+      { params: { page: 1, limit: 10 }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -246,6 +246,7 @@ describe("AgentVersionsTab", () => {
         expect.stringMatching(/\/versions\/$/),
         {
           params: { page: 2, limit: 10 },
+          signal: expect.any(AbortSignal),
         },
       ),
     );
@@ -567,7 +568,7 @@ describe("AgentVersionsTab", () => {
     });
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/runs/`,
-      { params: { limit: 20 } },
+      { params: { limit: 20 }, signal: expect.any(AbortSignal) },
     );
     fireEvent.click(compareScoresBtn);
     await waitFor(() => {
@@ -600,7 +601,10 @@ describe("AgentVersionsTab", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
         `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/diff/`,
-        { params: { base_version_id: V2.id, target_version_id: V3.id } },
+        {
+          params: { base_version_id: V2.id, target_version_id: V3.id },
+          signal: expect.any(AbortSignal),
+        },
       ),
     );
 
@@ -609,7 +613,10 @@ describe("AgentVersionsTab", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
         `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/diff/`,
-        { params: { base_version_id: V1.id, target_version_id: V2.id } },
+        {
+          params: { base_version_id: V1.id, target_version_id: V2.id },
+          signal: expect.any(AbortSignal),
+        },
       ),
     );
     const region = screen.getByRole("region", { name: "Compare" });
