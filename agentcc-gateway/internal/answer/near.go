@@ -31,8 +31,8 @@ func (n near) RoundTrip(r *http.Request) (*http.Response, error) {
 	var bounded atomic.Bool // of the last connection: net/http can send a call again
 	trace := &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) { bounded.Store(boundNear(got.Conn)) }}
 	resp, err := n.next.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
-	if resp != nil && resp.Request != nil && bounded.Load() {
-		resp.Request = resp.Request.WithContext(context.WithValue(resp.Request.Context(), boundedKey{}, true))
+	if resp != nil && resp.Request != nil {
+		resp.Request = resp.Request.WithContext(context.WithValue(resp.Request.Context(), boundedKey{}, bounded.Load()))
 	}
 	return resp, err
 }
@@ -42,7 +42,11 @@ type boundedKey struct{}
 // isBounded reports whether the receive buffer of the connection of resp cannot grow. An
 // answer that did not come through Near counts as one whose buffer can.
 func isBounded(resp *http.Response) bool {
-	return resp.Request != nil && resp.Request.Context().Value(boundedKey{}) != nil
+	if resp.Request == nil {
+		return false
+	}
+	bounded, _ := resp.Request.Context().Value(boundedKey{}).(bool)
+	return bounded
 }
 
 // CloseIdleConnections is what http.Client looks for to close them.

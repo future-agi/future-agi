@@ -102,6 +102,14 @@ func ways(size int) map[string]func(ctx context.Context) error {
 		"with a length":    read(func() *http.Response { return known(text) }),
 		"without a length": read(func() *http.Response { return onBounded(context.Background(), response(strings.NewReader(text))) }),
 		"over HTTP/2":      read(func() *http.Response { return http2(response(strings.NewReader(text))) }),
+		"of an agent": func(ctx context.Context) error {
+			var got string
+			return DecodeInTurn(ctx, onBounded(ctx, response(strings.NewReader(`"`+text[2:]+`"`))), 10*mib, &got)
+		},
+		"of an agent over HTTP/2": func(ctx context.Context) error {
+			var got string
+			return DecodeInTurn(ctx, http2(response(strings.NewReader(`"`+text[2:]+`"`))), 10*mib, &got)
+		},
 		"of a tool": func(ctx context.Context) error {
 			e, arrive := tool(ctx, false, -1)
 			defer e.Close()

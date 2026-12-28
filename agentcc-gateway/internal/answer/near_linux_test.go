@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"syscall"
 	"testing"
 	"time"
@@ -287,17 +288,21 @@ func TestACallThatIsSentAgainHasItsLastConnection(t *testing.T) {
 		defer s.Close()
 		trips := map[bool]time.Duration{true: time.Microsecond, false: nearTrip}
 		looks := 0
-		measureAs(t, func(c *net.TCPConn) (int, time.Duration) {
-			if looks++; looks == 2 { // the second call has the used connection
-				_ = c.Close()
-				return 2 * nearBuffer, trips[first]
-			}
-			return 128 << 10, trips[looks == 1 && first || looks == 3 && !first]
+		measureAs(t, func(*net.TCPConn) (int, time.Duration) {
+			looks++ // the second call has the used connection, and then a new one
+			return 128 << 10, trips[(looks <= 2) == first]
 		})
 		c := s.Client()
 		c.Transport = Near(c.Transport)
 		for i, want := range []bool{first, !first} {
-			resp, err := c.Get(s.URL)
+			// The trace of the caller runs after the one of Near.
+			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
+				if got.Reused {
+					_ = got.Conn.Close()
+				}
+			}})
+			r, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
+			resp, err := c.Do(r)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1344,7 +1344,7 @@ The gateway also limits the memory that large answers of models, and of A2A agen
 - An answer that has arrived in full keeps its place in the line until there is room, also past the time limit, and the caller still gets it. It no longer takes one of the calls that its provider may get at once (`max_concurrent`). A call to Deepgram or TwelveLabs takes one until it ends.
 - When a caller with several large answers and one with none wait, the one with none goes first.
 - Answers up to 64 KiB do not wait.
-- Most small answers do not wait for the larger ones of the same organization that came before them. One waits when the memory for small answers is full, and it can wait when a distant server sends it without its length.
+- Most small answers do not wait for the larger ones of the same organization that came before them. One waits when the memory for small answers is full, and it can wait when it comes from a distant server over HTTP/1.1.
 - In a streamed answer, each event of more than 64 KiB counts, from its arrival until it has gone to the client. One that finds no room waits, and the gateway reads no more of that stream meanwhile. That time does not count as silence of the provider, so only a limit of the whole call ends the wait. Events that arrive together with it can wait too. Smaller events do not wait for room.
 - When there is no room, the answers use part of the memory for request bodies, as long as no body waits for it. A body waits at most 10 seconds for it to come back.
 
