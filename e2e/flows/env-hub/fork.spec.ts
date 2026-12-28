@@ -229,6 +229,7 @@ test(
     const expectedForkRef = `@${publisher.handle}/${expectedForkName}`;
     const sourceRef = `@${publisher.handle}/${sourceHubName}`;
     const sourceTitle = `Org Ops World ${runSuffix}`;
+    const forkTitle = `${sourceTitle} (fork)`;
     const sourceReleaseName = `ops_world_${runSuffix.replace(/-/g, '_')}`;
 
     const sourceEnvReleaseId = randomUUID();
@@ -586,7 +587,7 @@ test(
           handle: publisher.handle,
           name: expectedForkName,
           version: VERSION_NUMBER,
-          title: sourceTitle,
+          title: forkTitle,
           visibility: 'private',
           parent_version_id: sourceVersionId,
           forked_from: {
@@ -608,6 +609,9 @@ test(
         const resultPanel = entryDrawer.getByTestId(TEST_ID.FORK_RESULT);
         await expect(resultPanel).toBeVisible({ timeout: UI_READY });
         await expect(resultPanel).toContainText('Forked copy created');
+        await expect(
+          forkSection.getByRole('button', { name: 'Forked', exact: true }),
+        ).toBeDisabled();
         await expect(resultPanel).toContainText(`${expectedForkRef} · v${VERSION_NUMBER} · private`);
         await expect(resultPanel).toContainText(`Forked from ${sourceRef}@${VERSION_NUMBER}`);
         await expect(resultPanel).toContainText(`Environment digest: ${sourceEnvDigest}`);
@@ -636,7 +640,7 @@ test(
         const forkedBanner = catalogueDrawer.getByTestId(TEST_ID.FORKED_BANNER);
         await expect(forkedBanner).toBeVisible({ timeout: UI_READY });
         await expect(forkedBanner).toContainText(
-          `Forked copy ${sourceTitle} (${expectedForkRef}) is ready in your Organization catalogue.`,
+          `Forked copy ${forkTitle} (${expectedForkRef}) is ready in your Organization catalogue.`,
         );
 
         const chipBar = catalogueDrawer.getByLabel('Active filters');
@@ -646,7 +650,7 @@ test(
         await expect(orgCard).toBeVisible({ timeout: UI_READY });
         await expect(orgCard).toContainText(sourceRef);
         await expect(forkedCard).toBeVisible({ timeout: UI_READY });
-        await expect(forkedCard).toContainText(sourceTitle);
+        await expect(forkedCard).toContainText(forkTitle);
         await expect(forkedCard).toContainText(expectedForkRef);
         await expect(forkedCard).toContainText('Ready to run');
         await expect(forkedCard).toHaveAttribute('data-highlighted', 'true', {
@@ -664,7 +668,7 @@ test(
         );
         expect(forkedCatalogueEntry).toMatchObject({
           entry_key: expectedForkEntryKey,
-          name: sourceTitle,
+          name: forkTitle,
           source_kind: 'organization',
           hub_ref: expectedForkRef,
           hub_handle: publisher.handle,

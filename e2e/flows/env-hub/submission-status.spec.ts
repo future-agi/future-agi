@@ -277,7 +277,7 @@ def prepare_fixtures():
             entry_name=os.environ["B8_CERTIFIED_NAME"],
             version=version,
             title=os.environ["B8_CERTIFIED_TITLE"],
-            summary="Private logistics dispatch environment awaiting certification.",
+            summary="Private logistics dispatch environment.",
             package_license=os.environ["B8_LICENSE_SPDX"],
             splits={"train": 24, "test": 6},
         ),
@@ -668,9 +668,14 @@ test(
           const checkRow = statusPage.locator(`[data-check-id="${checkId}"]`);
           await expect(checkRow).toBeVisible({ timeout: UI_READY });
           await expect(checkRow).toHaveAttribute('data-check-status', expectedStatus);
-          await expect(checkRow.getByTestId(`check-sample-${checkId}`)).toHaveText(
-            UNMEASURED_LABEL,
-          );
+          // A passed check without a task sample shows only its verdict.
+          if (expectedStatus === CHECK_STATUS.PASSED) {
+            await expect(checkRow.getByTestId(`check-sample-${checkId}`)).toHaveCount(0);
+          } else {
+            await expect(checkRow.getByTestId(`check-sample-${checkId}`)).toHaveText(
+              UNMEASURED_LABEL,
+            );
+          }
         }
 
         for (const checkId of CERTIFICATION_CHECK_IDS) {
@@ -712,7 +717,7 @@ test(
         // Wait for the page's real 3 s React Query polling to observe Certified without reload.
         await expect(certStatusBadge).toHaveText('Certified', { timeout: UI_READY });
         await expect(page.getByText('Checking status…')).toBeHidden({ timeout: UI_READY });
-        await expect(sampleSizeMetric).toContainText('24 of 30 tasks checked', {
+        await expect(sampleSizeMetric).toContainText('24 of 30', {
           timeout: UI_READY,
         });
 

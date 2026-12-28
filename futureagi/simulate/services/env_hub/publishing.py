@@ -1755,7 +1755,7 @@ def _clone_certified_env_package_releases(
     else:
         try:
             registered_env = harness_releases.register_environment_release(
-                env_dir, organization=organization
+                env_dir, organization=organization, certified_env_package=True
             )
         except HostedHarnessError as exc:
             raise EnvHubPublishError(
@@ -2236,11 +2236,12 @@ def fork_version(
     )
     assert fork_suite_release is not None
 
+    # A default fork title differs from its source so both read apart in one catalogue.
     resolved_title = (
-        title.strip()
+        title.strip()[:120]
         if isinstance(title, str) and title.strip()
-        else source_entry.title
-    )[:120]
+        else f"{source_entry.title[:113]} (fork)"
+    )
     existing_entry = (
         EnvHubEntry.all_objects.select_for_update(of=("self",))
         .filter(publisher=target_publisher, name=resolved_name)

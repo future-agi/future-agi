@@ -108,7 +108,7 @@ export default function ForkAction({
             size="small"
             variant="outlined"
             color="inherit"
-            disabled={!canEdit || forkMutation.isPending}
+            disabled={!canEdit || forkMutation.isPending || Boolean(forkResult)}
             aria-busy={forkMutation.isPending ? "true" : undefined}
             startIcon={
               forkMutation.isPending ? (
@@ -120,7 +120,7 @@ export default function ForkAction({
             onClick={handleFork}
             sx={{ borderColor: "divider", flexShrink: 0 }}
           >
-            {forkMutation.isPending ? "Forking…" : "Fork"}
+            {forkMutation.isPending ? "Forking…" : forkResult ? "Forked" : "Fork"}
           </Button>
         </ViewerLock>
       </Stack>

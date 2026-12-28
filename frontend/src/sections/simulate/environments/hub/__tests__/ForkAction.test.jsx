@@ -468,6 +468,8 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
     const resultPanel = await within(drawer).findByTestId("fork-action-result");
     expect(resultPanel).toHaveTextContent("@acme/support-world-fork");
     expect(resultPanel).toHaveTextContent("Acme Support World (fork)");
+    // One fork per open drawer: the button cannot fork the same entry again.
+    expect(within(drawer).getByRole("button", { name: "Forked" })).toBeDisabled();
 
     const forkCall = axiosPost.mock.calls.find(([url]) =>
       url.endsWith("/fork/"),

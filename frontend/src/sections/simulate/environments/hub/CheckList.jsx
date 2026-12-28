@@ -68,6 +68,10 @@ function CheckRow({ check }) {
     check.not_checked_count,
   );
   const isFailed = check.status === ENV_HUB_CHECK_STATUS.FAILED;
+  // A finished check without a task sample (S1–S10) shows only its verdict.
+  const showSample =
+    sampleText !== UNMEASURED_SAMPLE_LABEL ||
+    (check.status !== ENV_HUB_CHECK_STATUS.PASSED && !isFailed);
 
   return (
     <Box
@@ -137,17 +141,19 @@ function CheckRow({ check }) {
           useFlexGap
           sx={{ flexShrink: 0 }}
         >
-          <Typography
-            component="span"
-            data-testid={`check-sample-${check.id}`}
-            sx={{
-              typography: "s3",
-              color: "text.secondary",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {sampleText}
-          </Typography>
+          {showSample && (
+            <Typography
+              component="span"
+              data-testid={`check-sample-${check.id}`}
+              sx={{
+                typography: "s3",
+                color: "text.secondary",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {sampleText}
+            </Typography>
+          )}
           <StatusBadge
             status={statusMeta.badgeStatus}
             role={statusMeta.role}

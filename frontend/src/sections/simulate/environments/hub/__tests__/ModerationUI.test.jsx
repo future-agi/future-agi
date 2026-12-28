@@ -562,6 +562,10 @@ describe("PF-33 Moderation API client, maintainer UI, and report dialog", () => 
     expect(screen.getByTestId("review-recorded-note")).toHaveTextContent(
       "Missing data licence attribution URL.",
     );
+    // A rejection is confirmed in red, matching the Rejected badge, not in green.
+    expect(screen.getByTestId("review-action-success").className).toMatch(
+      /MuiAlert-\w*Error/,
+    );
   });
 
   it("shows neutral Not public badge and zero moderation actions for a pending community submission", async () => {
@@ -855,6 +859,13 @@ describe("PF-33 Moderation API client, maintainer UI, and report dialog", () => 
     expect(noticeBanner).toHaveTextContent("licence issue");
     expect(noticeBanner).not.toHaveTextContent(privateNote);
     expect(screen.queryByText(privateNote)).toBeNull();
+    // Moderation state leads the header; the certificate badge is muted.
+    expect(
+      screen.getByTestId("submission-header-moderation-status"),
+    ).toHaveTextContent("Removed");
+    expect(
+      screen.getByTestId("submission-certification-status"),
+    ).toHaveAttribute("data-status-role", "neutral");
   });
 
   it("Flow B15: quarantines a listed entry showing public category only in notice, then restores it back to listed", async () => {

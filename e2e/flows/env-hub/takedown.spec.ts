@@ -32,6 +32,23 @@ const ADMIN_LEVEL = 8;
 // Pinned from frontend/src/layouts/dashboard/config-navigation.jsx and routes/paths.js.
 const NAV_ENVIRONMENTS = 'Environments';
 const ENVIRONMENTS_PATH = '/dashboard/simulate/environments';
+
+// A certified version carries its certification report, so the status page shows real check
+// results instead of "not measured" next to the Certified badge.
+const CERTIFIED_REPORT = {
+  static_checks: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10'].map((id) => ({
+    id,
+    status: 'passed',
+    detail: `${id} passed.`,
+  })),
+  checks: ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8'].map((id) => ({
+    id,
+    status: 'passed',
+    code: '',
+    detail: `${id} passed in isolated sandbox.`,
+  })),
+  sample: { checked: 10, total: 12 },
+};
 const SUBMISSION_ROUTE_PREFIX = '/dashboard/simulate/environments/submissions/';
 
 // Pinned from futureagi/simulate/urls.py, views/env_hub.py, and views/harness_release.py.
@@ -568,6 +585,7 @@ test(
       await probe.pg(
         `UPDATE simulate_env_hub_version
             SET certification_status = 'certified',
+                certification_report = $8::jsonb,
                 certified_at = NOW(),
                 review_status = 'approved',
                 reviewed_by_id = $1,
@@ -588,6 +606,7 @@ test(
           envDigest,
           fullSuiteDigest,
           versionId,
+          JSON.stringify(CERTIFIED_REPORT),
         ],
       );
       await probe.pg(
@@ -856,6 +875,13 @@ test(
           await expect(statusPage.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveText('Removed', {
             timeout: UI_READY,
           });
+          await expect(statusPage.getByTestId('submission-header-moderation-status')).toHaveText(
+            'Removed',
+          );
+          await expect(statusPage.getByTestId('submission-certification-status')).toHaveAttribute(
+            'data-status-role',
+            'neutral',
+          );
           await expect(statusPage).not.toContainText(privateNoteCanary);
           await expect(statusPage.getByTestId(TEST_ID.RESTORE_BUTTON)).toHaveCount(0);
           await expect(statusPage.getByTestId(TEST_ID.QUARANTINE_BUTTON)).toHaveCount(0);

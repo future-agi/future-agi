@@ -1507,6 +1507,37 @@ def test_register_release_refuses_organization_none_with_env_package_proof(
     ).exists()
 
 
+def test_store_environment_empty_policy_fallback_needs_env_package_proof_flag(
+    org_and_workspace,
+    tmp_path: Path,
+) -> None:
+    organization, workspace = org_and_workspace
+    env_dir = tmp_path / "environment"
+    env_manifest = _build_env_release_dir(env_dir)
+    (env_dir / "policy.json").unlink()
+
+    # A manifest saying source=env_package alone must not waive policy.json.
+    with harness_releases.owned_by_organization(organization):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            harness_releases._store_environment(
+                organization, env_dir, env_manifest, workspace
+            )
+    assert exc_info.value.code == "release_invalid"
+    assert not HarnessEnvironmentRelease.no_workspace_objects.filter(
+        digest=env_manifest["digest"]
+    ).exists()
+
+    with harness_releases.owned_by_organization(organization):
+        stored = harness_releases._store_environment(
+            organization,
+            env_dir,
+            env_manifest,
+            workspace,
+            allow_env_package_proof=True,
+        )
+    assert stored.policy == {}
+
+
 # ---------------------------------------------------------------------------
 # 8. Caller-restricted proof engine (env_package_contrast)
 # ---------------------------------------------------------------------------

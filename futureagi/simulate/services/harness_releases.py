@@ -1016,6 +1016,7 @@ def _store_environment(
     environment_dir: Path,
     release: dict[str, Any],
     workspace=None,
+    allow_env_package_proof: bool = False,
 ) -> HarnessEnvironmentRelease:
     """Insert the environment row unless it exists; the caller holds `owned_by_organization(organization)`."""
     parent = None
@@ -1042,9 +1043,11 @@ def _store_environment(
         manifest=release,
         tools=_read(environment_dir, "tools.json"),
         # An env_package world enforces its own rules; the ALK certifier seals no policy.json.
+        # Only hub certification (allow_env_package_proof) may skip it.
         policy=(
             {}
-            if release.get("source") == ENV_PACKAGE_SOURCE
+            if allow_env_package_proof
+            and release.get("source") == ENV_PACKAGE_SOURCE
             and not (environment_dir / "policy.json").is_file()
             else _read(environment_dir, "policy.json")
         ),
@@ -1066,18 +1069,25 @@ def _shared_with(existing: _Release, workspace) -> _Release:
 
 
 def register_environment_release(
-    environment_dir: Path, *, organization=None
+    environment_dir: Path, *, organization=None, certified_env_package: bool = False
 ) -> HarnessEnvironmentRelease:
     """Store one sealed environment release without a suite.
 
     Recomputes the release digest, verifies every file against `release.json`, resolves an
     extension's parent, uploads its archive, and creates or reuses the
     `HarnessEnvironmentRelease` row scoped to `organization` (`None` for a system release).
+    `certified_env_package` is only for copying an already-certified Hub env_package release,
+    which may have no policy.json.
     """
     environment_dir = Path(environment_dir)
     release = _checked_environment(environment_dir)
     with owned_by_organization(organization), transaction.atomic():
-        return _store_environment(organization, environment_dir, release)
+        return _store_environment(
+            organization,
+            environment_dir,
+            release,
+            allow_env_package_proof=certified_env_package,
+        )
 
 
 def register_release(
@@ -1164,7 +1174,11 @@ def register_release(
 
     with owned_by_organization(organization), transaction.atomic():
         environment = _store_environment(
-            organization, environment_dir, release, workspace
+            organization,
+            environment_dir,
+            release,
+            workspace,
+            allow_env_package_proof=allow_env_package_proof,
         )
         return environment, _store_suite(
             organization, suite_dir, suite, personas, environment, workspace

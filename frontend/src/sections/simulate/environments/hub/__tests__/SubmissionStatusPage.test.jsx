@@ -344,15 +344,14 @@ describe("SubmissionStatusPage", () => {
     });
 
     expect(screen.getByTestId("submission-sample-size")).toHaveTextContent(
-      "200 of 500 tasks checked",
+      "200 of 500",
     );
 
     const s1Row = document.querySelector('[data-check-id="S1"]');
     expect(s1Row).toHaveAttribute("data-check-status", "passed");
     expect(within(s1Row).getByText("Passed")).toBeInTheDocument();
-    expect(within(s1Row).getByTestId("check-sample-S1")).toHaveTextContent(
-      "not measured",
-    );
+    // A passed check without a task sample shows only its verdict.
+    expect(within(s1Row).queryByTestId("check-sample-S1")).toBeNull();
 
     const c2Row = document.querySelector('[data-check-id="C2"]');
     expect(c2Row).toHaveAttribute("data-check-status", "passed");

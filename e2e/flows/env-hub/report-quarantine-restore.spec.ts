@@ -18,6 +18,23 @@ import type { StateProbe } from '../../lib/state-probe';
 import { exactPath } from '../../lib/url';
 
 // One browser action's first-paint budget (e2e/README.md).
+
+// A certified version carries its certification report, so the status page shows real check
+// results instead of "not measured" next to the Certified badge.
+const CERTIFIED_REPORT = {
+  static_checks: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10'].map((id) => ({
+    id,
+    status: 'passed',
+    detail: `${id} passed.`,
+  })),
+  checks: ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8'].map((id) => ({
+    id,
+    status: 'passed',
+    code: '',
+    detail: `${id} passed in isolated sandbox.`,
+  })),
+  sample: { checked: 10, total: 12 },
+};
 const UI_READY = 60_000;
 const NAV_ATTEMPT_TIMEOUT = 10_000;
 const THEME_SETTLE_TIMEOUT = 15_000;
@@ -615,7 +632,8 @@ test(
            certification_status, certified_at, review_status, reviewed_by_id, reviewed_at,
            review_note, answer_exposure, withheld_globs, preview,
            environment_release_id, suite_release_id, public_suite_release_id,
-           environment_digest, suite_digest, object_key, published_at, yanked_reason
+           environment_digest, suite_digest, object_key, published_at, yanked_reason,
+           certification_report
          ) VALUES (
            $1, NOW(), NOW(), false, $2, $3, $4,
            $5, $6, 'python_wheel', 'env_package_world',
@@ -624,7 +642,8 @@ test(
            'certified', NOW(), 'approved', $9, NOW(),
            '', 'withheld', '["tests/held/**"]'::jsonb, $10::jsonb,
            $11, $12, $13,
-           $14, $15, '', NOW(), ''
+           $14, $15, '', NOW(), '',
+           $16::jsonb
          )`,
         [
           versionId,
@@ -654,6 +673,7 @@ test(
           publicSuiteReleaseId,
           envDigest,
           fullSuiteDigest,
+          JSON.stringify(CERTIFIED_REPORT),
         ],
       );
       await probe.pg(
@@ -989,6 +1009,13 @@ test(
           await expect(statusPage.getByTestId(TEST_ID.ENTRY_STATUS_BADGE)).toHaveText(
             'Quarantined',
             { timeout: UI_READY },
+          );
+          await expect(statusPage.getByTestId('submission-header-moderation-status')).toHaveText(
+            'Quarantined',
+          );
+          await expect(statusPage.getByTestId('submission-certification-status')).toHaveAttribute(
+            'data-status-role',
+            'neutral',
           );
           await expect(statusPage).not.toContainText(reportNoteCanary);
           await expect(statusPage).not.toContainText(quarantineNoteCanary);

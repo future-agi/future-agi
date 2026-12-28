@@ -676,7 +676,7 @@ test(
             timeout: UI_READY,
           });
           await expect(page.getByTestId(TEST_ID.SAMPLE_SIZE)).toContainText(
-            '12 of 15 tasks checked',
+            '12 of 15',
             { timeout: UI_READY },
           );
 

@@ -308,7 +308,11 @@ export default function SubmissionStatusPage({
     CERTIFICATION_STATUS_META[data.certification_status] ||
     DEFAULT_CERTIFICATION_STATUS_META;
   const inFlight = isSubmissionInFlight(data);
-  const sampleText = formatSampleSize(data.sample?.checked, data.sample?.total);
+  // "N of M" fits the two-column strip at 390 px; the label says what is counted.
+  const sampleText = formatSampleSize(
+    data.sample?.checked,
+    data.sample?.total,
+  ).replace(/ tasks? checked$/, "");
   const subtitleParts = [
     data.ref,
     data.version ? `v${data.version}` : "",
@@ -332,7 +336,7 @@ export default function SubmissionStatusPage({
     {
       key: "sample",
       testId: "submission-sample-size",
-      label: "Sample size",
+      label: "Tasks checked",
       value: sampleText,
     },
     {
@@ -413,13 +417,28 @@ export default function SubmissionStatusPage({
           title={data.title || data.ref}
           description={subtitleParts.join(" · ")}
           badge={
-            <StatusBadge
-              status={certMeta.badgeStatus}
-              role={certMeta.role}
-              label={certMeta.label}
-              variant="badge"
-              data-testid="submission-certification-status"
-            />
+            <>
+              {(isRemoved || isQuarantined) && (
+                <StatusBadge
+                  status={knownEntryStatusMeta.badgeStatus}
+                  role={knownEntryStatusMeta.role}
+                  label={knownEntryStatusMeta.label}
+                  variant="badge"
+                  data-testid="submission-header-moderation-status"
+                />
+              )}
+              {/* A removed or quarantined entry is not usable, so its certificate is muted. */}
+              <StatusBadge
+                status={certMeta.badgeStatus}
+                role={isRemoved || isQuarantined ? "neutral" : certMeta.role}
+                label={certMeta.label}
+                variant="badge"
+                data-testid="submission-certification-status"
+                data-status-role={
+                  isRemoved || isQuarantined ? "neutral" : certMeta.role
+                }
+              />
+            </>
           }
           back={
             <IconButton

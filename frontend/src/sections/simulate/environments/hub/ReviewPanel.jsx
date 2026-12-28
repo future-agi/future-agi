@@ -183,7 +183,14 @@ export default function ReviewPanel({
         )}
 
         {lastResult && (
-          <Alert severity="success" data-testid="review-action-success">
+          <Alert
+            severity={
+              lastResult.decision === ENV_HUB_REVIEW_DECISION.APPROVE
+                ? "success"
+                : "error"
+            }
+            data-testid="review-action-success"
+          >
             <Typography sx={{ typography: "s3", overflowWrap: "anywhere" }}>
               {lastResult.decision === ENV_HUB_REVIEW_DECISION.APPROVE
                 ? `Approved ${lastResult.ref} v${lastResult.version} for public listing.`

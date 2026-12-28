@@ -315,10 +315,15 @@ export default function CatalogueEntryDrawer({
                 <Stack
                   direction="row"
                   alignItems="center"
+                  flexWrap="wrap"
+                  useFlexGap
                   spacing={1}
+                  rowGap={0.5}
                   minWidth={0}
                 >
-                  <Typography noWrap sx={{ ...T14, fontWeight: 600 }}>
+                  <Typography
+                    sx={{ ...T14, fontWeight: 600, overflowWrap: "anywhere" }}
+                  >
                     {entry.name}
                   </Typography>
                   <SupportTag

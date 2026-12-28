@@ -1962,6 +1962,7 @@ def test_catalogue_shows_same_org_fork_alongside_original_and_accepts_interest(
     )
     assert same_org_fork.status_code == status.HTTP_201_CREATED, same_org_fork.json()
     assert same_org_fork.json()["ref"] == "@forkorg/ops-world-fork"
+    assert same_org_fork.json()["title"] == "Org Ops World (fork)"
     assert same_org_fork.json()["digests"]["environment_digest"] == org_env.digest
     assert same_org_fork.json()["digests"]["suite_digest"] == org_suite.digest
 
