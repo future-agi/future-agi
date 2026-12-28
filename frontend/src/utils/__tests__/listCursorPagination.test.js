@@ -1520,6 +1520,37 @@ describe("list cursor pagination", () => {
       expect(pagination.retainedStateCounts().carriedPages).toBe(2);
     });
 
+    it("drops a stale carried prefix when the previous page is rebuilt without overflow", async () => {
+      const pagination = createListCursorPagination({ maxCompletedPages: 1 });
+      const fingerprint = cursorFingerprint("a");
+      await loadPage(pagination, 0, [
+        exactResponse(ids(1, 30), true, "after-30", fingerprint),
+      ]).page;
+      const pageOneTail = exactResponse(ids(31, 50), true, "after-50");
+      expect(await rowIds(loadPage(pagination, 1, [pageOneTail]).page)).toEqual(
+        range(26, 50),
+      );
+
+      // Rows changed before the rebuild: page 0 now fills exactly.
+      expect(
+        await rowIds(
+          loadPage(pagination, 0, [
+            exactResponse(ids(1, 25), true, "after-25-rotated", fingerprint),
+          ]).page,
+        ),
+      ).toEqual(range(1, 25));
+      expect(pagination.retainedStateCounts().carriedPages).toBe(0);
+      expect(pagination.requestParams(1, { page_size: 25 }).cursor).toBe(
+        "after-25-rotated",
+      );
+
+      const reload = loadPage(pagination, 1, [
+        exactResponse(ids(26, 50), true, "after-50"),
+      ]);
+      expect(await rowIds(reload.page)).toEqual(range(26, 50));
+      expect(reload.loadResponse).toHaveBeenCalledTimes(1);
+    });
+
     it("clears carried prefixes on reset and numbered fallback", async () => {
       const pagination = createListCursorPagination();
       const seed = () =>

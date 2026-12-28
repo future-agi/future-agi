@@ -853,6 +853,9 @@ export const createListCursorPagination = ({
       const carried = { rows: [...overflowRows], response, metadata };
       cacheBufferedVisiblePage(pageNumber + 1, carried);
       rememberCarriedPrefix(pageNumber + 1, carried);
+    } else {
+      // An older prefix no longer matches the next page's new checkpoint.
+      carriedPrefixByPage.delete(pageNumber + 1);
     }
   };
 
