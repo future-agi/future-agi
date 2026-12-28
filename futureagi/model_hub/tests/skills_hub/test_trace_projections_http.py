@@ -11,6 +11,7 @@ from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.workspace import Workspace
+from accounts.tests.test_rbac_regressions import _viewer_client
 from tracer.models.project import Project
 from tracer.services import trace_skills
 from tracer.tests._ch_seed import seed_ch_spans
@@ -434,6 +435,27 @@ def test_foreign_project_denied_before_read(
     )
     result = http(projection="page", trace_ids=[str(uuid4())])
     assert result.status_code == 403 and result.data["code"] == "project_not_readable"
+
+
+def test_workspace_viewer_reads_the_projection_through_real_auth(
+    http, seeded, project, organization, workspace, user
+):
+    # The JWT client runs the authentication class's workspace write check,
+    # which forced auth skips.
+    body = {"project_id": str(project.pk), "projection": "page"}
+    viewer = _viewer_client(organization, workspace)
+    response = viewer.post(URL, {**body, "trace_ids": [seeded.trace]}, format="json")
+    assert response.status_code == 200, response.content
+    row = response.json()["result"]["traces"][seeded.trace]["skills"][0]
+    assert row["version_id"] == str(seeded.version.pk)
+
+    other = Workspace.objects.create(
+        organization=organization, name="Other", created_by=user
+    )
+    outsider = _viewer_client(organization, other)
+    denied = outsider.post(URL, {**body, "trace_ids": [seeded.trace]}, format="json")
+    assert denied.status_code == 403, denied.content
+    assert denied.json()["code"] == "project_not_readable"
 
 
 def graph_body(seeded, metric="cost"):
