@@ -264,7 +264,9 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if err := h.passesOverLackedTool(rc, p, kind, providerID, prev); err != nil {
 		return nil, err
 	}
-	if err := h.uncheckedInputRefusal(ctx, rc, p); err != nil {
+	// Mutating rc.Request in place relies on hedgePlan keeping racing off.
+	h.settleMessagesThinking(rc, providerID, rc.Request)
+	if err := h.uncheckedInputRefusalForProvider(ctx, rc, p, providerID); err != nil {
 		return nil, err
 	}
 	strict := capbudget.RequestAdmission(rc) != nil
