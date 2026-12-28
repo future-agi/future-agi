@@ -89,6 +89,7 @@ const rowPage = {
           users_affected: 1,
           fix_layer: "tools",
           trends: [],
+          events_7d: 0,
           last_seen: new Date().toISOString(),
         },
       ],
@@ -359,6 +360,7 @@ describe("ErrorFeedView empty and failure states", () => {
       users_affected: 1,
       fix_layer: "tools",
       trends: [],
+      events_7d: 0,
       last_seen: new Date().toISOString(),
     }));
     axiosGet.mockImplementation(async (_url, config) => {

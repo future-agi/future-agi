@@ -948,8 +948,7 @@ export default function ErrorFeedTable({
                     <TableCell>
                       <ErrorTrendSparkline
                         data={row.trends}
-                        days={7}
-                        totalEvents={row.trace_count}
+                        total={row.events_7d}
                       />
                     </TableCell>
 

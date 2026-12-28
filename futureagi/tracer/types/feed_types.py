@@ -95,6 +95,8 @@ class FeedListRow:
     escalation: FeedEscalation | None = None
     escalation_error: str | None = None
     root_cause_preview: str | None = None
+    # Sum of the list's 7 daily `trends` points; only the list sets it.
+    events_7d: int | None = None
 
 
 @dataclass

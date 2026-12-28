@@ -377,23 +377,33 @@ def _apply_filters(
 # ---------------------------------------------------------------------------
 
 
-def _fetch_trends_batch(cluster_pks: list[str], days: int = 14) -> dict:
+def _fetch_trends_batch(
+    cluster_pks: list[str], days: int = 14, *, whole_utc_days: bool = False
+) -> dict:
     """
-    Return {cluster_pk: [TrendPoint, ...]} with daily buckets over `days`.
+    Return {cluster_pk: [TrendPoint, ...]} with daily UTC buckets over `days`.
 
-    Buckets come from ErrorClusterTraces.created_at grouped by day.
+    Default: sparse points over a rolling `days` window. With
+    ``whole_utc_days``: exactly `days` zero-filled points, one per UTC date,
+    oldest first, ending today; future-dated rows are dropped.
     """
     if not cluster_pks:
         return {}
 
-    since = timezone.now() - timedelta(days=days)
+    now = timezone.now()
+    since = now - timedelta(days=days)
+    bounds: dict[str, datetime] = {"occurrence_at__gte": since}
+    if whole_utc_days:
+        today = datetime.combine(now.astimezone(UTC).date(), datetime.min.time(), UTC)
+        since = today - timedelta(days=days - 1)
+        bounds = {
+            "occurrence_at__gte": since,
+            "occurrence_at__lt": today + timedelta(days=1),
+        }
     rows = (
         _members_with_occurrence_time()
-        .filter(
-            cluster_id__in=cluster_pks,
-            occurrence_at__gte=since,
-        )
-        .annotate(bucket=TruncDate("occurrence_at"))
+        .filter(cluster_id__in=cluster_pks, **bounds)
+        .annotate(bucket=TruncDate("occurrence_at", tzinfo=UTC))
         .values("cluster_id", "bucket")
         .annotate(value=Count("id"))
         .order_by("cluster_id", "bucket")
@@ -408,6 +418,14 @@ def _fetch_trends_batch(cluster_pks: list[str], days: int = 14) -> dict:
             if not isinstance(bucket, datetime):
                 bucket = datetime.combine(bucket, datetime.min.time(), tzinfo=UTC)
             result[pk].append(TrendPoint(timestamp=bucket, value=row["value"], users=0))
+    if whole_utc_days:
+        day_starts = [since + timedelta(days=n) for n in range(days)]
+        for pk, points in result.items():
+            by_day = {p.timestamp: p for p in points}
+            result[pk] = [
+                by_day.get(day) or TrendPoint(timestamp=day, value=0, users=0)
+                for day in day_starts
+            ]
     return result
 
 
@@ -602,6 +620,7 @@ def _row_from_cluster(
     modality: str = "text",
     voice_provider: str | None = None,
     root_cause_preview: str | None = None,
+    events_7d: int | None = None,
 ) -> FeedListRow:
     """Build a FeedListRow from a TraceErrorGroup + pre-fetched batch data."""
     assignees: list[str] = []
@@ -642,6 +661,7 @@ def _row_from_cluster(
         external_issue_url=cluster.external_issue_url,
         external_issue_id=cluster.external_issue_id,
         root_cause_preview=root_cause_preview,
+        events_7d=events_7d,
     )
 
 
@@ -763,7 +783,7 @@ def list_clusters(
         return FeedListResponse(data=[], total=total, limit=limit, offset=offset)
 
     cluster_pks = [str(c.pk) for c in clusters]
-    trends_map = _fetch_trends_batch(cluster_pks)
+    trends_map = _fetch_trends_batch(cluster_pks, days=7, whole_utc_days=True)
     users_map, sessions_map = _user_and_session_counts(cluster_pks, stages)
     if stages is not None:
         stages.move("latest")
@@ -787,6 +807,8 @@ def list_clusters(
             root_cause_preview=_root_cause_preview(
                 getattr(c, "rca_preview_head", None)
             ),
+            # The 7-day total is the sum of the same 7 points, never a 2nd count.
+            events_7d=sum(p.value for p in trends_map.get(str(c.pk), [])),
         )
         for c in clusters
     ]
