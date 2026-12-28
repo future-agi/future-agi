@@ -5,7 +5,7 @@ import json
 import math
 import re
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -71,7 +71,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-from tracer.models.why import RESCORE_CONFIG_KEY
+from tracer.models.why import NOT_A_RESCORE_COPY as _NOT_A_RESCORE_COPY
 from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
@@ -95,6 +95,8 @@ from tracer.serializers.topics_assignments import (
     TraceVoiceCallListTopicQuerySerializer,
 )
 from tracer.serializers.trace import (
+    MAX_ATTRIBUTE_KEY_BYTES,
+    MAX_ATTRIBUTE_KEYS,
     TraceAgentGraphQuerySerializer,
     TraceAgentGraphResponseSerializer,
     TraceBookmarkQuerySerializer,
@@ -134,6 +136,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_agent_graph_ch,
     fetch_annotation_graph_ch,
@@ -234,6 +237,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.score_analytics import list_cell
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
@@ -253,8 +257,11 @@ from tracer.services.simulation_visibility import (
 )
 from tracer.services.topics.observe_filter import (
     TRACE_LIST_MAX_IDS,
+    TopicTooLarge,
     apply_topic_filter,
     attach_topic_meta,
+    chart_topic_filters,
+    holds_topic,
     project_of_query,
     project_of_version,
 )
@@ -318,11 +325,6 @@ _TRAJECTORY_READ_ERRORS = (
     _trajectory_hydration.TrajectoryHydrationUnavailable,
     _trajectory_hydration.TrajectoryContentUnavailable,
 )
-
-# Leaves out a Why re-score's own pinned copies of an eval (configs holding
-# the re-score key), which the custom eval config views never show either: the
-# eval picker and the eval columns list the project's own evals only.
-_NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
 # Deterministic refusals: the same request is refused the same way every time,
 # so these messages say what to change instead of asking for a retry. Status
@@ -1494,6 +1496,24 @@ def _build_agent_graph_pg(project_id, filters, builder):
     }
 
 
+def _backfill_span_call_times(processed_log: Any, row: Mapping[str, Any]) -> None:
+    """Collector-routed calls carry no raw_log (OTLP); the root span's
+    start/end times are the call start and duration."""
+    if not processed_log.get("started_at"):
+        _st = row.get("start_time")
+        if _st:
+            processed_log["started_at"] = (
+                _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
+            )
+    if processed_log.get("duration_seconds") is None:
+        _st, _et = row.get("start_time"), row.get("end_time")
+        if isinstance(_st, datetime) and isinstance(_et, datetime):
+            # Exact whole seconds, matching the SQL intDiv on microseconds.
+            processed_log["duration_seconds"] = max(
+                0, (_et - _st) // timedelta(seconds=1)
+            )
+
+
 def _get_request_organization(request):
     organization = getattr(request, "organization", None)
     if organization is None:
@@ -1766,24 +1786,48 @@ def _trace_session_queryset_for_request(request):
 
 
 @primary_required
-def _soft_delete_trace_tree(traces):
-    from tracer.services.analysis_retention import retire_analysis_sources
+def _soft_delete_trace_tree(traces, *, session_aliases=None):
+    """Soft-delete Postgres traces and their dependent spans, evals, and scores.
+
+    Callers must enter ``cooperative_pg_response_writer()`` before acquiring any
+    row locks so score retirement can advance PG response revisions without
+    lock-order inversion.
+
+    ``session_aliases`` is ``read_session_aliases`` of the traces' sessions, a
+    ClickHouse read, for a caller that has entered that writer or holds the
+    project already; without it they are read here, before the project is
+    locked.
+    """
+    from tracer.services.analysis_retention import (
+        merged_ids,
+        read_session_aliases,
+        retire_analysis_sources,
+        retire_session_copies,
+    )
+    from tracer.services.trace_delete import (
+        retire_merged_copies_later,
+        retire_trace_scores,
+    )
 
     traces = [trace for trace in traces if trace]
     trace_ids = [trace.id for trace in traces]
     if not trace_ids:
         return []
+    if session_aliases is None:
+        session_aliases = read_session_aliases(
+            {trace.session_id for trace in traces if trace.session_id}
+        )
 
     with transaction.atomic(using="default"):
         project_ids = sorted({trace.project_id for trace in traces})
         # Match analysis materialization's project-first fence. NO KEY UPDATE
         # still permits concurrent FK checks; lock all projects in one order.
-        list(
+        org_of = dict(
             Project._base_manager.using("default")
             .select_for_update(no_key=True)
             .filter(pk__in=project_ids)
             .order_by("pk")
-            .values_list("pk", flat=True)
+            .values_list("pk", "organization_id")
         )
         for project_id in project_ids:
             selected = [trace for trace in traces if trace.project_id == project_id]
@@ -1792,19 +1836,18 @@ def _soft_delete_trace_tree(traces):
             # buffered reconcile can no longer lock a live task. The project
             # generation alone does not fence that final task-locked write.
             retire_analysis_sources(
-                project_id=project_id,
-                trace_ids=[trace.id for trace in selected],
-                session_ids=[
-                    trace.session_id for trace in selected if trace.session_id
-                ],
+                project_id=project_id, trace_ids=[trace.id for trace in selected]
             )
+            # The sessions they were in may live on: only what was read of a
+            # session as a whole goes, never what was read of its other traces.
+            session_ids, unchecked = merged_ids(
+                {trace.session_id for trace in selected if trace.session_id},
+                session_aliases,
+            )
+            retire_session_copies(project_id=project_id, session_ids=session_ids)
+            retire_merged_copies_later(project_id, unchecked)
 
         now = timezone.now()
-        project_orgs = dict(
-            Project._base_manager.using("default")
-            .filter(pk__in=project_ids)
-            .values_list("pk", "organization_id")
-        )
         # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
         from tracer.models.eval_task import EvalTask
         from tracer.services.clickhouse.v2 import span_writer
@@ -1813,7 +1856,7 @@ def _soft_delete_trace_tree(traces):
             project_trace_ids = [
                 trace.id for trace in traces if trace.project_id == project_id
             ]
-            project_org_id = project_orgs.get(project_id)
+            project_org_id = org_of.get(project_id)
             project_span_ids = list(
                 ObservationSpan.no_workspace_objects.filter(
                     trace_id__in=project_trace_ids, project_id=project_id
@@ -1823,10 +1866,22 @@ def _soft_delete_trace_tree(traces):
                 trace_id__in=project_trace_ids, project_id=project_id
             ).update(deleted=True, deleted_at=now)
             span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
+            if project_org_id is not None:
+                retire_trace_scores(
+                    project_id,
+                    project_org_id,
+                    project_trace_ids,
+                    span_ids=ObservationSpan._base_manager.filter(
+                        project_id=project_id, trace_id__in=project_trace_ids
+                    ).values("id"),
+                    match_unstamped=True,
+                )
 
+            # Deleted ones too: an Ask run that read these traces has just been
+            # ended (retire_analysis_sources), and its results go with them.
             task_ids = [
                 str(task_id)
-                for task_id in EvalTask.no_workspace_objects.filter(
+                for task_id in EvalTask._base_manager.filter(
                     project_id=project_id
                 ).values_list("id", flat=True)
             ]
@@ -1878,6 +1933,7 @@ def _soft_delete_trace_tree(traces):
 def _simulation_context_for_voice_call(
     *,
     organization_id,
+    run_scope_q: Q,
     span_attributes=None,
     eval_attributes=None,
     raw_log=None,
@@ -1909,8 +1965,11 @@ def _simulation_context_for_voice_call(
                 call = (
                     CallExecution.objects.select_related("test_execution", "scenario")
                     .filter(
+                        run_scope_q,
                         id=call_execution_id,
                         test_execution__run_test__organization_id=organization_id,
+                        test_execution__run_test__deleted=False,
+                        test_execution__deleted=False,
                     )
                     .first()
                 )
@@ -1936,7 +1995,10 @@ def _simulation_context_for_voice_call(
                     .filter(
                         Q(customer_call_id=provider_call_id)
                         | Q(service_provider_call_id=provider_call_id),
+                        run_scope_q,
                         test_execution__run_test__organization_id=organization_id,
+                        test_execution__run_test__deleted=False,
+                        test_execution__deleted=False,
                     )
                     .order_by("-created_at")
                     .first()
@@ -2210,6 +2272,65 @@ def _build_annotation_map_from_scores(
     )
 
 
+def _annotator_column_key(annotator_id):
+    """Under which key of a label's ``annotators`` a score stands: its giver, or
+    "None" for one that names nobody (an end user), as the column that
+    ``update_span_column_config_based_on_annotations`` makes for those reads it."""
+    return str(None if annotator_id == NIL_UUID else annotator_id)
+
+
+def _add_annotation(trace_entry, lid, ltype, stored, uid, user_name):
+    """Adds the answer in one stored score to its trace's entry. It is read as
+    the Annotation scores page reads it (``list_cell``); a stored value that
+    holds no answer adds nothing, as it is not counted there either."""
+    answer = list_cell(stored, ltype)
+    if answer is None:
+        return
+    person = {"user_id": uid, "user_name": user_name}
+
+    if ltype in ("numeric", "star"):
+        entry = trace_entry.setdefault(
+            lid, {"score": None, "count": 0, "_sum": 0.0, "annotators": {}}
+        )
+        # The average with its fraction, and of how many answers it is one.
+        entry["_sum"] += answer
+        entry["count"] += 1
+        entry["score"] = entry["_sum"] / entry["count"]
+        anno = entry["annotators"].setdefault(
+            uid, {**person, "_sum": 0.0, "_count": 0, "score": None}
+        )
+        anno["_sum"] += answer
+        anno["_count"] += 1
+        anno["score"] = anno["_sum"] / anno["_count"]
+
+    elif ltype == "thumbs_up_down":
+        entry = trace_entry.setdefault(
+            lid, {"thumbs_up": 0, "thumbs_down": 0, "annotators": {}}
+        )
+        entry["thumbs_up" if answer else "thumbs_down"] += 1
+        anno = entry["annotators"].setdefault(
+            uid, {**person, "_up": 0, "_down": 0, "score": None}
+        )
+        anno["_up" if answer else "_down"] += 1
+        anno["score"] = anno["_up"] / (anno["_up"] + anno["_down"]) * 100.0
+
+    elif ltype == "categorical":
+        entry = trace_entry.setdefault(lid, {"annotators": {}})
+        for choice in answer:
+            entry[choice] = entry.get(choice, 0) + 1
+        anno = entry["annotators"].setdefault(uid, {**person, "value": []})
+        anno["value"] = list({*anno["value"], *answer})
+
+    elif ltype == "text":
+        entry = trace_entry.setdefault(lid, {"score": answer, "annotators": {}})
+        # Keep latest text as the aggregate display (text doesn't average)
+        entry["score"] = answer
+        entry["annotators"][uid] = {**person, "value": answer}
+
+    else:
+        trace_entry.setdefault(lid, {"score": answer, "annotators": {}})
+
+
 def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_types):
     """ClickHouse implementation of annotation map builder."""
     import json
@@ -2256,10 +2377,8 @@ def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_
     for row in result.data:
         tid = row["trace_id"]
         lid = row["label_id"]
-        uid = row.get("annotator_id")
-        if uid == "00000000-0000-0000-0000-000000000000":
-            uid = None
-        user_name = user_name_map.get(uid, "Unknown") if uid else "Unknown"
+        uid = _annotator_column_key(row.get("annotator_id"))
+        user_name = user_name_map.get(uid, "Unknown")
         ltype = label_types.get(lid, "").lower()
         annotation_map.setdefault(tid, {})
 
@@ -2272,99 +2391,7 @@ def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_
                 val = {}
         else:
             val = raw_val if isinstance(raw_val, dict) else {}
-
-        if ltype in ("numeric", "star"):
-            value_key = "value" if ltype == "numeric" else "rating"
-            score_val = val.get(value_key) if isinstance(val, dict) else val
-            try:
-                score_val = float(score_val) if score_val is not None else None
-            except (ValueError, TypeError):
-                score_val = None
-            if score_val is None:
-                continue
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": None, "_sum": 0.0, "_count": 0, "annotators": {}}
-            )
-            entry["_sum"] += score_val
-            entry["_count"] += 1
-            entry["score"] = int(entry["_sum"] / entry["_count"])
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_sum": 0.0,
-                        "_count": 0,
-                        "score": None,
-                    },
-                )
-                anno["_sum"] += score_val
-                anno["_count"] += 1
-                anno["score"] = anno["_sum"] / anno["_count"]
-
-        elif ltype == "thumbs_up_down":
-            thumb_val = val.get("value") if isinstance(val, dict) else val
-            is_up = thumb_val in (True, "up", 1, "true")
-            entry = annotation_map[tid].setdefault(
-                lid, {"thumbs_up": 0, "thumbs_down": 0, "annotators": {}}
-            )
-            if is_up:
-                entry["thumbs_up"] += 1
-            else:
-                entry["thumbs_down"] += 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_up": 0,
-                        "_down": 0,
-                        "score": None,
-                    },
-                )
-                if is_up:
-                    anno["_up"] += 1
-                else:
-                    anno["_down"] += 1
-                total = anno["_up"] + anno["_down"]
-                anno["score"] = (anno["_up"] / total) * 100.0 if total else None
-
-        elif ltype == "categorical":
-            selected = (
-                val.get("selected", [])
-                if isinstance(val, dict)
-                else (val if isinstance(val, list) else [])
-            )
-            entry = annotation_map[tid].setdefault(lid, {"annotators": {}})
-            for choice in selected:
-                entry[choice] = entry.get(choice, 0) + 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "value": [],
-                    },
-                )
-                anno["value"] = list({*anno["value"], *selected})
-
-        elif ltype == "text":
-            text_val = val.get("text", val) if isinstance(val, dict) else val
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": text_val, "annotators": {}}
-            )
-            entry["score"] = text_val
-            if uid:
-                entry["annotators"][uid] = {
-                    "user_id": uid,
-                    "user_name": user_name,
-                    "value": text_val,
-                }
-        else:
-            annotation_map[tid].setdefault(lid, {"score": val, "annotators": {}})
+        _add_annotation(annotation_map[tid], lid, ltype, val, uid, user_name)
 
     # Strip internal accumulators before returning — same rationale as
     # the PG path.
@@ -2517,114 +2544,20 @@ def _build_annotation_map_from_scores_pg(
         if not tid or tid == "None":
             continue
         lid = str(s.label_id)
-        uid = str(s.annotator_id) if s.annotator_id else None
         user_name = (
             (s.annotator.name or s.annotator.email or "Unknown")
             if s.annotator
             else "Unknown"
         )
         ltype = label_types.get(lid, "").lower()
-        annotation_map.setdefault(tid, {})
-        val = s.value  # JSONField
-
-        if ltype in ("numeric", "star"):
-            value_key = "value" if ltype == "numeric" else "rating"
-            score_val = val.get(value_key) if isinstance(val, dict) else val
-            try:
-                score_val = float(score_val) if score_val is not None else None
-            except (ValueError, TypeError):
-                score_val = None
-            if score_val is None:
-                continue
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": None, "_sum": 0.0, "_count": 0, "annotators": {}}
-            )
-            entry["_sum"] += score_val
-            entry["_count"] += 1
-            entry["score"] = int(entry["_sum"] / entry["_count"])
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_sum": 0.0,
-                        "_count": 0,
-                        "score": None,
-                    },
-                )
-                anno["_sum"] += score_val
-                anno["_count"] += 1
-                anno["score"] = anno["_sum"] / anno["_count"]
-
-        elif ltype == "thumbs_up_down":
-            thumb_val = val.get("value") if isinstance(val, dict) else val
-            is_up = thumb_val in (True, "up", 1, "true")
-            entry = annotation_map[tid].setdefault(
-                lid,
-                {
-                    "thumbs_up": 0,
-                    "thumbs_down": 0,
-                    "annotators": {},
-                },
-            )
-            if is_up:
-                entry["thumbs_up"] += 1
-            else:
-                entry["thumbs_down"] += 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_up": 0,
-                        "_down": 0,
-                        "score": None,
-                    },
-                )
-                if is_up:
-                    anno["_up"] += 1
-                else:
-                    anno["_down"] += 1
-                total = anno["_up"] + anno["_down"]
-                anno["score"] = (anno["_up"] / total) * 100.0 if total else None
-
-        elif ltype == "categorical":
-            selected = (
-                val.get("selected", [])
-                if isinstance(val, dict)
-                else (val if isinstance(val, list) else [])
-            )
-            entry = annotation_map[tid].setdefault(lid, {"annotators": {}})
-            for choice in selected:
-                entry[choice] = entry.get(choice, 0) + 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "value": [],
-                    },
-                )
-                anno["value"] = list({*anno["value"], *selected})
-
-        elif ltype == "text":
-            text_val = val.get("text", val) if isinstance(val, dict) else val
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": text_val, "annotators": {}}
-            )
-            # Keep latest text as the aggregate display (text doesn't average)
-            entry["score"] = text_val
-            if uid:
-                entry["annotators"][uid] = {
-                    "user_id": uid,
-                    "user_name": user_name,
-                    "value": text_val,
-                }
-        else:
-            annotation_map[tid].setdefault(lid, {"score": val, "annotators": {}})
+        _add_annotation(
+            annotation_map.setdefault(tid, {}),
+            lid,
+            ltype,
+            s.value,  # JSONField
+            _annotator_column_key(s.annotator_id),
+            user_name,
+        )
 
     # Strip internal aggregation accumulators so the JSON payload stays
     # clean. The frontend only needs `score`, per-annotator scores, and
@@ -2851,7 +2784,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         return query_Set
 
     def perform_destroy(self, instance):
-        _soft_delete_trace_tree([instance])
+        from tracer.services.analysis_retention import read_session_aliases
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
+        # A ClickHouse read, so before the writer: every other one waits for it.
+        session_aliases = read_session_aliases(
+            [instance.session_id] if instance.session_id else []
+        )
+        with cooperative_pg_response_writer():
+            _soft_delete_trace_tree([instance], session_aliases=session_aliases)
 
     def get_renderers(self):
         renderers = super().get_renderers()
@@ -3854,6 +3797,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
+            # A list opened from a topic holds the topic's traces: so does the
+            # chart over it. Only ``topic`` names one, never a filter.
+            if holds_topic(filters):
+                return finish(self._gm.bad_request("Filter column is not valid"))
+            if body.get("topic"):
+                with graph_action_postgres_budget(deadline):
+                    filters += chart_topic_filters(request, project_id, body["topic"])
             observe_type = body.get("observe_type", "trace")
             evidence_filters = filters
             if observe_type == "voice":
@@ -3910,6 +3860,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     return finish(
                         self._gm.bad_request(
                             "Evaluation config is not available for this project"
+                        )
+                    )
+            elif metric_type == "ANNOTATION":
+                try:
+                    UUID(str(metric_id or ""))
+                except (ValueError, TypeError, AttributeError):
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
+                with graph_action_postgres_budget(deadline):
+                    annotation_label_available = (
+                        get_annotation_labels_for_project(project_id)
+                        .filter(id=metric_id)
+                        .exists()
+                    )
+                if not annotation_label_available:
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
                         )
                     )
 
@@ -4049,6 +4020,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Graph data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
+            )
+        except TopicTooLarge as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, exc.message, code=exc.code
+            )
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
             )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
@@ -5298,15 +5277,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         processed_log = ObservabilityService.process_raw_logs(
             raw_log, provider, span_attributes=span_attrs
         )
-        # Collector-routed pulls carry no raw_log (OTLP); span start_time is the call start.
-        if not raw_log and not processed_log.get("started_at"):
-            _st = row.get("start_time")
-            if _st:
-                processed_log["started_at"] = (
-                    _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
-                )
+        # Collector-routed pulls carry no raw_log (OTLP); span start/end times
+        # are the call start/duration.
+        if not raw_log:
+            _backfill_span_call_times(processed_log, row)
+        from simulate.views.scoping import run_test_workspace_filter
+
+        organization_id = getattr(_get_request_organization(request), "id", None)
         simulation_context = _simulation_context_for_voice_call(
-            organization_id=getattr(_get_request_organization(request), "id", None),
+            organization_id=organization_id,
+            run_scope_q=run_test_workspace_filter(request, "test_execution__run_test"),
             span_attributes=span_attrs,
             eval_attributes=eval_attrs,
             raw_log=raw_log,
@@ -6008,13 +5988,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if not names_attachment(key)
         )
         if (
-            len(requested_attribute_keys) > 100
-            or sum(len(key.encode("utf-8")) for key in requested_attribute_keys) > 2_048
+            len(requested_attribute_keys) > MAX_ATTRIBUTE_KEYS
+            or sum(len(key.encode("utf-8")) for key in requested_attribute_keys)
+            > MAX_ATTRIBUTE_KEY_BYTES
         ):
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST,
-                "Too many custom attribute keys were requested.",
-                code="invalid",
+                get_error_message("ATTRIBUTE_KEYS_OVER_BUDGET"),
+                code=ApiErrorCode.ATTRIBUTE_KEYS_OVER_BUDGET,
             )
         page_number = validated_data["page_number"]
         page_size = validated_data["page_size"]
@@ -6339,10 +6320,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             query, params = builder.build_usage_sorted_query(
                 list_sort, include_total=True
             )
+            remaining = read_deadline.remaining_ms()
             result = analytics.execute_ch_query(
                 query,
                 params,
-                timeout_ms=read_deadline.remaining_ms(),
+                timeout_ms=remaining,
+                server_execution_cap_ms=remaining,
                 settings=page_read_settings,
             )
             if result.data and "_total_rows" in result.data[0]:
@@ -6355,10 +6338,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_query, count_params = builder.build_usage_sorted_query(
                     list_sort, count_only=True
                 )
+                remaining = read_deadline.remaining_ms()
                 count_result = analytics.execute_ch_query(
                     count_query,
                     count_params,
-                    timeout_ms=read_deadline.remaining_ms(),
+                    timeout_ms=remaining,
+                    server_execution_cap_ms=remaining,
                     settings=page_read_settings,
                 )
                 total_count = count_result.data[0]["total"]
@@ -6385,6 +6370,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 page_number=page_number,
                 page_size=page_size,
                 deadline_ms=candidate_deadline_ms,
+                hydration_deadline_ms=read_deadline.remaining_ms(),
                 cursor_start_time=(
                     cursor_state.order[0] if cursor_state is not None else None
                 ),
@@ -7248,7 +7234,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config,
+            annotation_labels,
+            project_id=None if org_scope else project_id,
+            project_ids=org_project_ids if org_scope else None,
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
@@ -7330,6 +7319,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     (str(row.get("project_id") or project_id or ""), trace_id)
                 ),
             }
+            if not bounded_export:
+                # The session's id, as the root span stores it: what Topics
+                # keeps a session under. The customer's own name for it is the
+                # ``session.id`` attribute below. The CSV keeps its columns.
+                session = str(row.get("trace_session_id") or "")
+                entry["trace_session_id"] = (
+                    session if session and session != NIL_UUID else None
+                )
 
             # Add eval metrics
             trace_evals = eval_map.get(trace_id, {})
@@ -8410,7 +8407,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # Assemble results
@@ -8452,18 +8449,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # Collector-routed pulls carry no raw_log (OTLP); span start/end times
             # are the call start/duration.
             if not raw_log:
-                if not processed_log.get("started_at"):
-                    _st = row.get("start_time")
-                    if _st:
-                        processed_log["started_at"] = (
-                            _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
-                        )
-                if processed_log.get("duration_seconds") is None:
-                    _st, _et = row.get("start_time"), row.get("end_time")
-                    if _st and _et and hasattr(_st, "timestamp"):
-                        processed_log["duration_seconds"] = max(
-                            0, int(_et.timestamp() - _st.timestamp())
-                        )
+                _backfill_span_call_times(processed_log, row)
                 # The list's date column binds created_at.
                 if not processed_log.get("created_at"):
                     processed_log["created_at"] = processed_log.get("started_at")
@@ -9418,7 +9404,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             column_config, eval_configs
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
@@ -9614,6 +9600,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 request,
                 list(query.get("filters") or []),
             )
+            # The graph over a list opened from a topic is of its traces, as
+            # the chart in its place is.
+            if holds_topic(filters):
+                return self._gm.bad_request("Filter column is not valid")
+            filters = [
+                *filters,
+                *chart_topic_filters(request, project_id, query.get("topic")),
+            ]
             refresh = bool(query.get("refresh", False))
             tenant_scope = {}
             if getattr(project, "organization_id", None):
@@ -9629,6 +9623,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             return self._gm.success_response(result)
 
+        except TopicTooLarge as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, exc.message, code=exc.code
+            )
         except (UnsupportedFilterShapeError, FilterPrincipalContextError):
             return self._gm.bad_request("Agent graph filter configuration is invalid")
         except Exception as exc:

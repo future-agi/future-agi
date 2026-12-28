@@ -52,7 +52,7 @@ checked POST /v1/vector_stores/{vector_store_id}/files
 checked POST /v1/vector_stores/{vector_store_id}/search
 checked POST /v1/videos
 checked POST /v1beta/models/{model_action}
-checked POST /v1beta/models/{provider}/{model_action}
+checked POST /v1beta/models/{provider}/{model_action...}
 
 # Only removes an object that the provider keeps, or stops a run (removingOperations).
 # The org's rules let it pass. The key's own limits hold.

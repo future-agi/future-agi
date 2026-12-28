@@ -46,6 +46,7 @@ import {
   autoMapEvalKeys,
   evalDisplayName,
   mappedValueOnRow,
+  normalizeName,
 } from "../variableMapping";
 import { tableRequestFor } from "../../DataTab/Versions/versionedSource";
 import { toneSx } from "../toneSx";
@@ -68,6 +69,7 @@ import {
 } from "../../DataTab/Versions/evalCoverage";
 import {
   REFERENCE_ROLE,
+  expectedColumnIdOf,
   mappingWithNames,
   remapReference,
 } from "../readsOnSampleModel";
@@ -77,13 +79,18 @@ const OUTPUT = "output";
 const OUTPUT_ROLE =
   /^(?:output|response|actual(?:_output)?|completion|generated)$/i;
 // REFERENCE_ROLE: readsOnSampleModel (one rule for both steps).
-const SKIPPED_NO_REFERENCE = "Skipped · no reference column";
+const NO_COLUMN_CHOSEN = "No column chosen";
 // IT-R2 G5 P1: drawer forms whose re-test defaults were applied (once per
 // form + selection; a new New experiment drawer is a new form).
 const RETEST_APPLIED = new WeakMap();
 const VIRTUAL = {
   output: "Run output",
   prompt_chain: "Prompt chain",
+};
+// The same two on the sample row, which can hold neither: no run is there yet.
+const FROM_THE_RUN = {
+  output: "Produced by each run",
+  prompt_chain: "The prompt each run sends",
 };
 // L7c g7 (wiz:card-mapping-preview): a mapping that names no dataset
 // column is not sent as written: the one scorer reads it as unmapped. A
@@ -618,12 +625,12 @@ const EvalCard = ({
           }}
         >
           {Object.entries(mapping).map(([key, v]) => {
-            const isColumn =
-              v === OUTPUT ||
-              Boolean(VIRTUAL[v]) ||
-              (columns ?? []).some((c) => c.id === String(v).split("::")[0]);
+            const perRun = FROM_THE_RUN[v];
+            const isColumn = (columns ?? []).some(
+              (c) => c.id === String(v).split("::")[0],
+            );
             const value =
-              v === OUTPUT || !isColumn ? null : mappedValueOnRow(sampleRow, v);
+              perRun || !isColumn ? null : mappedValueOnRow(sampleRow, v);
             return (
               <React.Fragment key={key}>
                 <Typography
@@ -644,30 +651,22 @@ const EvalCard = ({
                     typography="s2"
                     color="text.secondary"
                     noWrap
-                    data-testid="eval-skipped-no-reference"
+                    data-testid="eval-no-column-chosen"
                   >
-                    {SKIPPED_NO_REFERENCE}
+                    {NO_COLUMN_CHOSEN}
                   </Typography>
-                ) : isColumn &&
-                  v !== OUTPUT &&
-                  value &&
-                  checksOf(value).length ? (
+                ) : value && checksOf(value).length ? (
                   <ChecksValue value={value} />
                 ) : (
                   <Typography
                     typography="s2"
-                    color={
-                      v === OUTPUT || !value
-                        ? "text.disabled"
-                        : "text.secondary"
-                    }
+                    color={value ? "text.secondary" : "text.disabled"}
                     noWrap
                   >
-                    {v === OUTPUT
-                      ? "Produced by each run"
-                      : !isColumn
-                        ? literalMappingNoteOf(key)
-                        : value || `empty on ${sampleRowLabel || "this row"}`}
+                    {perRun ??
+                      (isColumn
+                        ? value || `empty on ${sampleRowLabel || "this row"}`
+                        : literalMappingNoteOf(key))}
                   </Typography>
                 )}
               </React.Fragment>
@@ -901,13 +900,15 @@ const EvaluationStepExperimentCreation = ({
   });
   const evalValues = useWatch({ control, name: "userEvalMetrics" });
   const judgeMedia = useJudgeMediaWarnings(evalValues, columns); // W6 C3
-  const referenceColumnId = useWatch({ control, name: "columnId" });
+  const chosenColumnId = useWatch({ control, name: "columnId" });
+  // A Run prompt column is only the baseline: no expected input follows it.
+  const referenceColumnId = expectedColumnIdOf(chosenColumnId, columns);
   const splitIdsInScope = useWatch({ control, name: "splitIds" }) ?? [];
 
   // L5 G1: Expected answers on the Data step decides each reference-role
   // key: changing it remaps every key that pointed at the previous column
-  // (None = null, "Skipped · no reference column"); the create body then
-  // carries the chosen column in each eval's mapping.
+  // (None = null, "No column chosen"); the create body then carries the
+  // chosen column in each eval's mapping.
   const referenceColumn = useMemo(() => {
     if (!referenceColumnId) return null;
     const c = sourceColumns.find((x) => x.field === referenceColumnId);
@@ -915,19 +916,19 @@ const EvaluationStepExperimentCreation = ({
     // sourceColumns is rebuilt each render; the reference id decides.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [referenceColumnId, allColumns, columns]);
-  const prevReference = useRef(referenceColumnId);
+  const prevReference = useRef(chosenColumnId);
   useEffect(() => {
     const prev = prevReference.current;
-    prevReference.current = referenceColumnId;
-    if ((prev ?? null) === (referenceColumnId ?? null)) return;
+    prevReference.current = chosenColumnId;
+    if ((prev ?? null) === (chosenColumnId ?? null)) return;
     const evals = evalValues ?? [];
-    const next = remapReference(evals, prev, referenceColumnId);
+    const next = remapReference(evals, prev, chosenColumnId, columns);
     next.forEach((f, i) => {
       if (f !== evals[i]) update(i, f);
     });
     // Only Expected answers drives this; evalValues are read at that time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [referenceColumnId]);
+  }, [chosenColumnId]);
 
   const handleAddEvaluation = (evalConfig) => {
     // The picker maps variables to column names; the API takes column ids.
@@ -955,21 +956,21 @@ const EvaluationStepExperimentCreation = ({
     });
     // L7c g7 (wiz:add-evaluation): a code check whose definition names the
     // column it compares with (Tool call accuracy: expected_tool_calls)
-    // reads that column, unless Expected answers is None (a judge's
-    // reference keys follow Expected answers).
+    // reads that column (a judge's reference keys follow Expected answers).
     const isCodeCheck =
       (evalConfig.evalType ??
         evalConfig.eval_type ??
         evalConfig.evalTemplate?.eval_type) === "code";
     const namedReference =
-      !editingEval && isCodeCheck && referenceColumnId !== null
+      !editingEval && isCodeCheck
         ? namedReferenceColumnOf(
             evalConfig.description ?? evalConfig.evalTemplate?.description,
             columns ?? [],
           )
         : null;
     // L5 G1: a created eval's output-role key reads the run's output unless
-    // the form mapped it; reference-role keys follow Expected answers.
+    // the form mapped it; reference-role keys with no column follow Expected
+    // answers.
     [
       ...(evalConfig.requiredKeys ??
         evalConfig.evalTemplate?.requiredKeys ??
@@ -978,14 +979,29 @@ const EvaluationStepExperimentCreation = ({
     ].forEach((k) => {
       if (OUTPUT_ROLE.test(k) && !translated[k]) translated[k] = OUTPUT;
       if (!REFERENCE_ROLE.test(k)) return;
-      if (namedReference && !evalConfig.mapping?.[k]) {
+      // A column with the input's own name wins over one the description names.
+      const sameName = (columns ?? []).some(
+        (c) =>
+          c?.id === translated[k] &&
+          normalizeName(c?.name) === normalizeName(k),
+      );
+      // "expected" and "reference" are also plain words in a description: a
+      // column with only that name never replaces one found or chosen.
+      const plainWord = /^(?:expected|reference)$/i.test(
+        namedReference?.name ?? "",
+      );
+      if (
+        namedReference &&
+        !evalConfig.mapping?.[k] &&
+        !sameName &&
+        !(plainWord && (translated[k] || referenceColumnId))
+      ) {
         translated[k] = namedReference.id;
         return;
       }
-      // Expected answers = None (null): the eval is skipped on every row.
-      if (referenceColumnId === null) translated[k] = null;
-      else if (!translated[k] && referenceColumnId)
-        translated[k] = referenceColumnId;
+      // The column the person, or the same-name match, chose always stays.
+      // With none the key stays on the card and the step asks for a column.
+      if (!translated[k]) translated[k] = referenceColumnId || null;
     });
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
@@ -1260,8 +1276,8 @@ const EvaluationStepExperimentCreation = ({
     referenceColumnId,
     selected,
   });
-  // L5 G1: with Expected answers = None a reference eval is skipped, so it
-  // does not need the column filled in either.
+  // L5 G1: an eval whose expected input has no column asks for one first;
+  // it says nothing about empty cells yet.
   const skipsReference = (i) =>
     Object.entries(
       evalValues?.[i]?.config?.mapping ?? evalValues?.[i]?.mapping ?? {},

@@ -211,6 +211,31 @@ ConnectedDrawerMoreMenu.propTypes = {
   onClose: PropTypes.func,
 };
 
+/**
+ * A review status this build doesn't know shows no badge, so the drawer takes any word.
+ * @typedef {Omit<import("./step/scenariosStep.types").ScenarioRow, "qualityReview"> & {
+ *   qualityReview?: (Omit<import("src/api/simulate-environments/scenarioQualityReview").ScenarioQualityReview, "status"> & { status: string }) | null,
+ * }} ShownScenarioRow
+ */
+
+/**
+ * @typedef {object} ScenarioDrawerProps
+ * @property {string} [envId]
+ * @property {object | null} [worldSurface]
+ * @property {boolean} [isBenchmark]
+ * @property {ShownScenarioRow | null} [row]
+ * @property {() => void} onClose
+ * @property {(row: import("./step/scenariosStep.types").ScenarioRow) => void} [onEdit]
+ * @property {(id: string) => void} [onRemove]
+ * @property {(row: import("./step/scenariosStep.types").ScenarioRow) => void} [onToggleMustPass]
+ * @property {boolean} [mustPassDisabled]
+ * @property {boolean} [locked]
+ * @property {boolean} [versioned]
+ * @property {boolean} [testConditions]
+ * @property {(lifecycle: import("./step/scenariosStep.types").ScenarioLifecycle | null) => void} [onLifecycleChange]
+ */
+
+/** @param {ScenarioDrawerProps} props */
 export default function ScenarioDrawer({
   envId,
   worldSurface = null,
@@ -679,7 +704,9 @@ function ScenarioSheet({
 
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
-      {showSummary && <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />}
+      {showSummary && (
+        <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />
+      )}
       {envId && row.scenarioKey && (
         <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
       )}
@@ -720,9 +747,7 @@ function ScenarioSheet({
             </SheetCard>
           )}
           {markedRows.length > 0 && (
-            <SheetCard title="Hidden · how it's marked">
-              {markedRows}
-            </SheetCard>
+            <SheetCard title="Hidden · how it's marked">{markedRows}</SheetCard>
           )}
         </Stack>
       )}
@@ -763,7 +788,10 @@ function ScenarioSheet({
                     ))}
                   </Stack>
                 ) : (
-                  <Typography className="sd-val" sx={{ color: "text.secondary" }}>
+                  <Typography
+                    className="sd-val"
+                    sx={{ color: "text.secondary" }}
+                  >
                     {row.suite || "Not in a suite"}
                   </Typography>
                 )}

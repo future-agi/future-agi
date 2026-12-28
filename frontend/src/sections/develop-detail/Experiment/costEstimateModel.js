@@ -26,6 +26,7 @@ import { catalogEntry } from "src/sections/common/RunSources/catalog";
 import {
   billsJudgeCall,
   judgeCallUsd,
+  isUnpricedJudge,
   judgeModelOf,
   ENGINE_PRICED_MEDIA,
   engineEtaMinutes,
@@ -225,19 +226,32 @@ export function targetsOf(promptConfig, opts = {}) {
 
 /**
  * LLM-judge evals of the form (Checks are free), each priced at its judge
- * model (options-truth L3 G3; the default judge when none is named).
+ * model (options-truth L3 G3; the default judge when none is named). One at a
+ * model without a price (`unpriced`) adds nothing: another model's price says
+ * nothing of it.
  */
-export function judgesOf(evals) {
+export function judgesOf(evals, { customPrices = null } = {}) {
   return (evals ?? []).filter(billsJudgeCall).flatMap((e) =>
     // integration S13: a typed eval makes its own judge calls a row, each at its
     // judge (a jury's seats, a decision tree's questions; a remote none).
-    (estimateJudgeModelsOf(e) ?? [null]).map((m) => ({
-      type: "judge",
-      // L5 G3: the eval's own judge, else the default judge (gpt-4o-mini).
-      judge_model: m ?? judgeModelOf(e) ?? DEFAULT_JUDGE,
-      cost_per_call: judgeCallUsd(m ?? judgeModelOf(e)),
-    })),
+    (estimateJudgeModelsOf(e) ?? [null]).map((m) => {
+      const own = m ?? judgeModelOf(e);
+      const unpriced = isUnpricedJudge(own, { customPrices });
+      return {
+        type: "judge",
+        // L5 G3: the eval's own judge, else the default judge (gpt-4o-mini).
+        judge_model: own ?? DEFAULT_JUDGE,
+        cost_per_call: unpriced ? 0 : judgeCallUsd(own, { customPrices }),
+        ...(unpriced ? { unpriced } : {}),
+      };
+    }),
   );
+}
+
+/** What the judges without a price say of themselves, or null without any. */
+function unpricedJudgesText(calls, models) {
+  if (!calls) return null;
+  return `${n(calls)} judge ${calls === 1 ? "call" : "calls"} at ${models.join(", ")}: price unknown, not in the sum`;
 }
 
 // The slow end of a duration range: a try's p90 is about 1.5× its p50 for
@@ -315,7 +329,7 @@ export function costLine({
     rows: r,
     trials: t,
     targets,
-    evals: judgesOf(evals),
+    evals: judgesOf(evals, { customPrices }),
     history: priced,
   });
   // One story for every surface (IT-R2 G1 P6, options-truth L3 G3).
@@ -378,10 +392,13 @@ export function costLine({
   if (http) parts.push(`Cost depends on ${ENDPOINT_WORD[endpointType]}`);
   else if (!platform.length && !provider.length)
     parts.push("≈ $0 in Future AGI");
-  if (est.judge_calls)
+  const unknown = est.unpriced_judge_calls ?? 0;
+  if (est.judge_calls > unknown)
     parts.push(
-      `judges ${n(est.judge_calls)} calls · ≈ ${formatUsd(story?.judgeUsd ?? est.judge_cost_usd)}`,
+      `judges ${n(est.judge_calls - unknown)} calls · ≈ ${formatUsd(story?.judgeUsd ?? est.judge_cost_usd)}`,
     );
+  if (unknown)
+    parts.push(unpricedJudgesText(unknown, est.unpriced_judge_models));
   const timeText = story?.minutes
     ? minutesText(story.minutes)
     : aboutTime(est.seconds);
@@ -1207,8 +1224,16 @@ export function runEstimateLines({
   }
   expected += judgeUsd;
   worst += judgeUsd;
-  const judges = judgeUsd
-    ? `${judgesWho(judgeModels)} ≈ ${estCost(judgeUsd)}${judgeCalls ? ` (${n(judgeCalls)} judge calls${judgeModels.length ? ` at ${judgeModels.join(", ")}` : ""})` : ""}${
+  // The judges at a model without a price, whose share of the calls it is.
+  const unpricedCalls = estimate?.judge_calls
+    ? Math.round(
+        (judgeCalls * (estimate.unpriced_judge_calls ?? 0)) /
+          estimate.judge_calls,
+      )
+    : 0;
+  const pricedCalls = judgeCalls - unpricedCalls;
+  const pricedJudges = judgeUsd
+    ? `${judgesWho(judgeModels)} ≈ ${estCost(judgeUsd)}${pricedCalls ? ` (${n(pricedCalls)} judge calls${judgeModels.length ? ` at ${judgeModels.join(", ")}` : ""})` : ""}${
         judgeModels.some(isDecisionModel)
           ? ` · ${judgeModels.filter(isDecisionModel).join(", ")} ${
               judgeModels.filter(isDecisionModel).length > 1
@@ -1218,6 +1243,13 @@ export function runEstimateLines({
           : ""
       }`
     : null;
+  const judges =
+    [
+      pricedJudges,
+      unpricedJudgesText(unpricedCalls, estimate?.unpriced_judge_models),
+    ]
+      .filter(Boolean)
+      .join(" · ") || null;
   // One line when two harness runs differ a lot (≥ 1.5×), with the why.
   const gaps = [];
   const byCost = [...harnessCosts].sort((a, b) => b.perTry - a.perTry);
@@ -1255,8 +1287,9 @@ export function runEstimateLines({
   const without = unpricedMedia
     ? ` (without ${unpricedMedia} ${unpricedMedia === 1 ? "run" : "runs"} not priced before ${unpricedMedia === 1 ? "it runs" : "they run"})`
     : "";
+  const withoutJudges = unpricedCalls ? " without judges, price unknown" : "";
   const head = [
-    `Expected ≈ ${money(expected)}${roughWord}${breakdown}${without}`,
+    `Expected ≈ ${money(expected)}${roughWord}${breakdown}${without}${withoutJudges}`,
     capKnown ? `worst case ${money(worst)} (caps)` : null,
     longest ? minutesText(longest) : null,
   ].filter(Boolean);
@@ -1276,7 +1309,7 @@ export function runEstimateLines({
     .join(" · ");
   // The footer's one line (never clipped at 1280 px): same numbers.
   const short = [
-    `≈ ${money(expected)}${roughWord}`,
+    `≈ ${money(expected)}${roughWord}${withoutJudges}`,
     // S5: 2 significant figures, never $0 (a $0.05 cap is `worst $0.050`).
     capKnown ? `worst ${money(worst >= 10 ? Math.round(worst) : worst)}` : null,
     longest

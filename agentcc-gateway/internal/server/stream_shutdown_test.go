@@ -206,3 +206,62 @@ func TestServerShutdownHelpers(t *testing.T) {
 		t.Fatalf("markClientCancelled marked call_end=%q on server shutdown, want empty", got)
 	}
 }
+
+func TestAnthropicCanonicalShutdownBillsPartialNotHold(t *testing.T) {
+	sdCtx, sdCancel := context.WithCancelCause(context.Background())
+	sdCancel(errServerShutdown)
+
+	clientCtx, clientCancel := context.WithCancel(context.Background())
+	clientCancel()
+
+	deadlineCtx, deadlineCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer deadlineCancel()
+
+	if streamCutShouldBillHold(sdCtx, false, false) {
+		t.Fatal("streamCutShouldBillHold(server shutdown) = true, want false")
+	}
+	if streamCutShouldBillHold(clientCtx, false, false) {
+		t.Fatal("streamCutShouldBillHold(client cancel) = true, want false")
+	}
+	if !streamCutShouldBillHold(deadlineCtx, false, false) {
+		t.Fatal("streamCutShouldBillHold(deadline) = false, want true")
+	}
+	if !streamCutShouldBillHold(context.Background(), false, false) {
+		t.Fatal("streamCutShouldBillHold(upstream cut) = false, want true")
+	}
+
+	runCase := func(ctx context.Context) (dispatchedWithoutUsage bool, estimated bool) {
+		rc := models.AcquireRequestContext()
+		defer rc.Release()
+		rc.SetMetadata("billing_mode", billingManaged)
+		rc.Request = &models.ChatCompletionRequest{
+			Model:    "claude-sonnet-4-20250514",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+		}
+		usageCh := make(chan streamUsage, 1)
+		usageCh <- streamUsage{
+			model:    "claude-sonnet-4-20250514",
+			streamed: streamedOutput{chars: 40},
+		}
+		applyCanonicalStreamUsageOf(rc, usageCh, "", streamCutShouldBillHold(ctx, false, false))
+		return rc.Metadata[usageUnreadableMetadataKey] != "", rc.Response != nil && rc.Response.Usage != nil && rc.Response.Usage.Estimated
+	}
+
+	sdHold, sdEst := runCase(sdCtx)
+	if sdHold {
+		t.Fatal("server shutdown on /v1/messages marked DispatchedWithoutUsage (full hold), want partial estimate")
+	}
+	if !sdEst {
+		t.Fatal("server shutdown on /v1/messages did not record estimated partial usage")
+	}
+
+	clientHold, clientEst := runCase(clientCtx)
+	if clientHold || !clientEst {
+		t.Fatalf("client cancel on /v1/messages: hold=%v est=%v, want false/true", clientHold, clientEst)
+	}
+
+	deadlineHold, _ := runCase(deadlineCtx)
+	if !deadlineHold {
+		t.Fatal("deadline cut on /v1/messages did not mark DispatchedWithoutUsage")
+	}
+}

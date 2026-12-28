@@ -212,7 +212,7 @@ def test_fetch_logs_skips_scheduled_poll_in_backoff_but_allows_manual_run(monkey
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -272,7 +272,7 @@ def test_fetch_logs_records_sync_errors_for_vapi_auth_config_and_missing_key(
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -509,7 +509,7 @@ def test_fetch_logs_does_not_record_success_on_none_outcome_and_clears_on_manual
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -607,7 +607,7 @@ def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -654,7 +654,7 @@ def test_manual_sync_records_key_validation_error_instead_of_ok(monkeypatch) -> 
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -783,7 +783,7 @@ def test_retell_window_restart_vs_stuck_branches_sync_health(
             provider_utils,
             "ObservabilityProvider",
             SimpleNamespace(
-                objects=SimpleNamespace(get=lambda id: provider),
+                objects=SimpleNamespace(get=lambda id, project__deleted: provider),
                 DoesNotExist=provider_utils.ObservabilityProvider.DoesNotExist,
             ),
         )
@@ -929,3 +929,186 @@ def test_active_version_switch_clears_sync_backoff_on_next_poll(monkeypatch) -> 
     assert len(cleared_updates) == 1
     assert cleared_updates[0]["next_retry_at"] is None
     assert cleared_updates[0]["consecutive_failures"] == 0
+
+
+def test_twilio_key_without_colon_records_configuration_error(monkeypatch):
+    from tracer.services import observability_providers as ops
+
+    agent = SimpleNamespace(provider="twilio", api_key="ACxxxxnocolon", assistant_id="")
+    provider = SimpleNamespace(
+        id=uuid.uuid4(),
+        provider=ProviderChoices.TWILIO,
+        agent_definition=agent,
+    )
+    monkeypatch.setattr(
+        ops.requests,
+        "get",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("HTTP unexpected")),
+    )
+
+    assert ObservabilityService._fetch_twilio_logs(provider) == []
+    assert provider._last_key_validation_error == "configuration_error"
+
+
+def test_scheduled_poll_with_key_error_records_error_and_keeps_watermark(monkeypatch):
+    now = datetime(2026, 6, 15, 12, 0, 0, tzinfo=UTC)
+    provider_id = uuid.uuid4()
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.BLAND,
+        last_fetched_at=now - timedelta(days=2),
+        poll_state={},
+    )
+    recorded_errors: list[str] = []
+    recorded_successes: list[uuid.UUID] = []
+    watermark_calls: list[tuple] = []
+    store_calls: list[tuple] = []
+
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
+            DoesNotExist=ObservabilityProvider.DoesNotExist,
+        ),
+    )
+    monkeypatch.setattr(provider_utils.timezone, "now", lambda: now)
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_error",
+        lambda p, code, **kw: recorded_errors.append(code),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_success",
+        lambda p, **kw: recorded_successes.append(p.id),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "_advance_watermark",
+        lambda pid, end: watermark_calls.append((pid, end)),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "process_and_store_logs",
+        lambda logs, p, **kw: (
+            store_calls.append((logs, p)) or provider_utils.StoreOutcome(0, 0, 0)
+        ),
+    )
+
+    def fake_get_call_logs(provider, **_kw):
+        provider.__dict__["_last_key_validation_error"] = "missing_api_key"
+        return []
+
+    monkeypatch.setattr(ObservabilityService, "get_call_logs", fake_get_call_logs)
+
+    result = provider_utils.fetch_logs_for_provider(
+        provider_id, scheduled=True, start_time=None, end_time=None
+    )
+
+    assert result is None
+    assert recorded_errors == ["missing_api_key"]
+    assert recorded_successes == []
+    assert watermark_calls == []
+    assert store_calls == []
+
+
+@pytest.mark.django_db
+def test_fetch_observability_logs_and_single_fetch_skip_deleted_project(
+    monkeypatch, project, organization, workspace
+):
+    from tracer.models.observability_provider import (
+        ObservabilityProvider,
+        ProviderChoices,
+    )
+    from tracer.models.project import Project
+
+    dead_project = Project.no_workspace_objects.create(
+        name="Deleted voice project",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+    live_provider = ObservabilityProvider.no_workspace_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    dead_provider = ObservabilityProvider.no_workspace_objects.create(
+        project=dead_project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    Project.no_workspace_objects.filter(pk=dead_project.pk).update(deleted=True)
+
+    polled_ids = []
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "fetch_logs_for_provider",
+        lambda pid, **_kw: (
+            polled_ids.append(pid) or provider_utils.StoreOutcome(0, 0, 0)
+        ),
+    )
+
+    provider_utils.fetch_observability_logs._original_func()
+
+    assert live_provider.id in polled_ids
+    assert dead_provider.id not in polled_ids
+
+
+@pytest.mark.django_db
+def test_fetch_logs_for_provider_ignores_deleted_project(
+    monkeypatch, organization, workspace
+):
+    from tracer.models.observability_provider import (
+        ObservabilityProvider,
+        ProviderChoices,
+    )
+    from tracer.models.project import Project
+
+    dead_project = Project.no_workspace_objects.create(
+        name="Deleted manual poll project",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+    dead_provider = ObservabilityProvider.no_workspace_objects.create(
+        project=dead_project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    Project.no_workspace_objects.filter(pk=dead_project.pk).update(deleted=True)
+
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
+        lambda: True,
+    )
+    vendor_called = []
+    monkeypatch.setattr(
+        ObservabilityService,
+        "get_call_logs",
+        lambda *_a, **_kw: vendor_called.append(True) or [],
+    )
+
+    result = provider_utils.fetch_logs_for_provider(
+        dead_provider.id, scheduled=False, start_time=None, end_time=None
+    )
+
+    assert result is None
+    assert vendor_called == []

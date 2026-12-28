@@ -7,7 +7,8 @@ import { withLocalEditor } from '../stack/frontend/rewrite-index.mjs';
 test('local editor fixture preserves the app entry and loads the exact editor before it', () => {
   const input = '<html><script src="/config.js"></script><script type="module" crossorigin src="/assets/index-ab12.js"></script><body><div id="root"></div></body></html>';
   const result = withLocalEditor(input);
-  assert.equal(result.html, input.replace('/assets/index-ab12.js', '/e2e-monaco/bootstrap.js'));
+  // Another build has another entry, so its bootstrap has another address.
+  assert.equal(result.html, input.replace('/assets/index-ab12.js', '/e2e-monaco/bootstrap.js?v=index-ab12'));
   assert.match(result.bootstrap, /script.src = '\/e2e-monaco\/vs\/loader.js'/);
   assert.match(result.bootstrap, /window.require.config\(\{ paths: \{ vs: '\/e2e-monaco\/vs' \} \}\)/);
   assert.ok(result.bootstrap.indexOf("window.require(['vs/editor/editor.main']") < result.bootstrap.indexOf('await import('));

@@ -29,6 +29,7 @@ import RlEarlierLocksDrawer from "./RlEarlierLocksDrawer";
 import RlRunView from "./RlRunView";
 import RlCompareView from "./RlCompareView";
 import {
+  RL_COMPARE_LOCK_PARAM,
   RL_COMPARE_MAX,
   RL_COMPARE_PARAM,
   RL_COPY,
@@ -40,8 +41,9 @@ import {
   RL_SETUP_PARAM,
   compareIds,
   lockSpan,
+  oldestFirst,
 } from "./rl.constants";
-import { runsPollMs } from "./rlPolling";
+import { listAccessPollMs, runsPollMs } from "./rlPolling";
 
 // The runs skeleton's height (header, ten rows, pager), so an error in its place keeps the foot still.
 const SKELETON_HEIGHT = 33 + 10 * ROW_HEIGHT.default + 44;
@@ -64,7 +66,10 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const comparing = runId ? null : compareIds(params.get(RL_COMPARE_PARAM));
   const inPlace = Boolean(runId || comparing);
 
-  const access = useRlAccess(isReady ? null : env.id);
+  const access = useRlAccess(isReady ? null : env.id, {
+    refetchInterval: ({ state }) => listAccessPollMs(state.data, { inPlace }),
+  });
+  const runsCanStart = isReady || Boolean(access.data?.locked);
   const listeningFor =
     !isReady && Boolean(access.data?.locked && access.data.trainerKey);
   // Another lock's list (after Unlock and Lock, here or by a teammate) starts on page 1 with
@@ -79,23 +84,27 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const runs = useTrainingRuns(env.id, {
     page,
     pageSize,
+    enabled: !inPlace,
     keepPage: true,
     refetchInterval: ({ state }) =>
-      runsPollMs(state.data, { listening: listeningFor, inPlace }),
+      runsPollMs(state.data, { listening: listeningFor, runsCanStart }),
   });
   const data = runs.data;
   const empty = Boolean(data) && !data.count;
 
-  const setParam = (name, value, { push = false } = {}) =>
+  const setQuery = (changes, { push = false } = {}) =>
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
-        if (value) next.set(name, value);
-        else next.delete(name);
+        Object.entries(changes).forEach(([name, value]) => {
+          if (value) next.set(name, value);
+          else next.delete(name);
+        });
         return next;
       },
       { replace: !push },
     );
+  const setParam = (name, value) => setQuery({ [name]: value });
   const openSetup = () => setParam(RL_SETUP_PARAM, "1");
 
   // A run or a comparison opens at its top; Back returns to where the list was scrolled.
@@ -120,11 +129,11 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
     return () => cancelAnimationFrame(frame);
   }, [inPlace]);
   // Pushed, so the browser's Back returns to the list as the prototype does.
-  const openInPlace = (name, value) => {
+  const openInPlace = (changes) => {
     listScroll.current = scroller()?.scrollTop ?? 0;
-    setParam(name, value, { push: true });
+    setQuery(changes, { push: true });
   };
-  const openRun = (id) => openInPlace(RL_RUN_PARAM, id);
+  const openRun = (id) => openInPlace({ [RL_RUN_PARAM]: id });
 
   const toggle = (run) =>
     setSelected((current) => {
@@ -302,6 +311,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlRunView
           env={env}
           runId={runId}
+          runsCanStart={runsCanStart}
           onBack={() => setParam(RL_RUN_PARAM, null)}
         />
       )}
@@ -309,7 +319,14 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlCompareView
           env={env}
           runIds={comparing}
-          onBack={() => setParam(RL_COMPARE_PARAM, null)}
+          lockId={params.get(RL_COMPARE_LOCK_PARAM) ?? undefined}
+          runsCanStart={runsCanStart}
+          onBack={() =>
+            setQuery({
+              [RL_COMPARE_PARAM]: null,
+              [RL_COMPARE_LOCK_PARAM]: null,
+            })
+          }
           onChangeRuns={(ids) => setParam(RL_COMPARE_PARAM, ids.join(","))}
         />
       )}
@@ -338,16 +355,12 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
               size="small"
               disabled={selected.length < 2}
               onClick={() => {
-                // Oldest first: compare/ measures the last run against the first.
-                openInPlace(
-                  RL_COMPARE_PARAM,
-                  [...selected]
-                    .sort((a, b) =>
-                      (a.startedAt ?? "").localeCompare(b.startedAt ?? ""),
-                    )
+                openInPlace({
+                  [RL_COMPARE_PARAM]: oldestFirst(selected)
                     .map((one) => one.id)
                     .join(","),
-                );
+                  [RL_COMPARE_LOCK_PARAM]: lockId,
+                });
                 setSelected([]);
               }}
             >

@@ -63,8 +63,9 @@ export const P22_SWITCHES = Object.freeze([
 
 /**
  * What a switch to another revision does to callers (deploy, redeploy,
- * rollback). Today the serving container stops before the next one starts:
- * measured at 3.2 s for a redeploy and 3.4 s for a rollback. Once a switch
+ * rollback). Today the serving container stops before the next one starts, and
+ * callers get no answer until that one is ready: measured at 17 to 38 s with a
+ * small sample, longer for an agent that loads more. Once a switch
  * keeps the serving revision up until the next one is healthy
  * (DEPLOY_NO_DOWNTIME), the sentence says that instead.
  */
@@ -76,7 +77,7 @@ export function switchoverSentence(noDowntime, revision) {
   if (noDowntime === true) {
     return `The revision serving now keeps serving until ${next} answers its health check, and stays live if it never does.`;
   }
-  return `The agent is without service for about 3 seconds while ${next} starts and answers its health check.`;
+  return `The agent gives no answers while ${next} starts and passes its health check, usually for less than a minute.`;
 }
 
 /**

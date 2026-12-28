@@ -502,7 +502,7 @@ describe("EvidenceReviewDrawer", () => {
     await screen.findByTestId("draft-list");
     expect(
       within(screen.getByTestId("draft-row-u1")).getByText(
-        "Already in this environment",
+        "Same as another one here",
       ),
     ).toBeInTheDocument();
     expect(
@@ -547,6 +547,42 @@ describe("EvidenceReviewDrawer", () => {
     expect(screen.getByTestId("draft-list-drafting")).toHaveTextContent(
       "Drafting runs 10 at a time. These join the list as they finish.",
     );
+  });
+
+  it("starts the drafting of an import that was left before it began", async () => {
+    const waiting = Array.from({ length: 30 }, (_, i) =>
+      reviewCase({ id: `w${i}`, status: "pending" }),
+    );
+    const drafting = waiting.map((one) => ({ ...one, status: "queued" }));
+    const { post } = open(
+      routesFor(review(waiting), {
+        [`POST ${importUrl("draft/")}`]: review(drafting as typeof waiting),
+      }),
+    );
+
+    const news = await screen.findByTestId("waiting-to-draft");
+    expect(news).toHaveTextContent("30 cases are not drafted yet.");
+    expect(news).toHaveTextContent(
+      "Drafts 30 more in 2 batches of 20. Each batch uses credits.",
+    );
+    fireEvent.click(within(news).getByRole("button", { name: "Draft them" }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(importUrl("draft/"), {
+        all_pending: true,
+      }),
+    );
+  });
+
+  it("says nothing of waiting cases while drafting runs or none waits", async () => {
+    const cases = [
+      ...five,
+      reviewCase({ id: "q1", status: "queued" }),
+      reviewCase({ id: "p1", status: "pending" }),
+    ];
+    open(routesFor(review(cases)));
+    await screen.findByTestId("draft-list");
+    expect(screen.queryByTestId("waiting-to-draft")).toBeNull();
   });
 
   it("says why Run Epoch is off when the plan lacks Epoch", async () => {

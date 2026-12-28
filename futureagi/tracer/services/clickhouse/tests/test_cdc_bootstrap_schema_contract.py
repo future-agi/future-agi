@@ -137,3 +137,8 @@ def test_agent_version_pass_rate_preserves_postgres_precision():
     ddl = _ddl("CDC_SIMULATE_AGENT_VERSION")
     _assert_column(ddl, "pass_rate", "Nullable(Decimal(5, 2))")
     _assert_column(ddl, "score", "Nullable(Decimal(3, 1))")
+
+
+def test_agent_version_activated_at_keeps_nullable_timestamp():
+    ddl = _ddl("CDC_SIMULATE_AGENT_VERSION")
+    _assert_column(ddl, "activated_at", "Nullable(DateTime64(6))")

@@ -828,6 +828,14 @@ class TestAutoTopup:
         with pytest.raises(mc.AutoTopupNotClaimed):
             mc.finish_auto_topup(organization, seq=9, outcome="failed")
 
+    def test_a_balance_above_the_level_is_never_charged(self, organization):
+        # Room in both daily caps, so only the balance can refuse.
+        self._enable(organization, daily_amount_cap_micros=50_000)
+        mc.fulfil_topup(organization, payment=_pi("pi_above", amount=5_000))
+        assert mc.claim_auto_topup(organization) is None
+        mc.settle_spend(spend_record(organization, "req_above", billed=4_000))
+        assert mc.claim_auto_topup(organization).seq == 1
+
     def test_count_cap(self, organization):
         self._enable(organization, daily_count_cap=1, daily_amount_cap_micros=50_000)
         claim = mc.claim_auto_topup(organization)

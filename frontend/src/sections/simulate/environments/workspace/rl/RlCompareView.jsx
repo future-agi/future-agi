@@ -1,6 +1,8 @@
 import PropTypes from "prop-types";
 import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import ErrorState from "src/components/error-state/ErrorState";
 import Iconify from "src/components/iconify";
+import { rlTrainingKeys } from "src/api/rl-training/keys";
 import { useCompare, useTrainingRuns } from "src/api/rl-training/trainingRuns";
 import RlCompareChips, {
   RlCompareChipsSkeleton,
@@ -11,6 +13,7 @@ import RlCompareTable, {
 } from "./compare/RlCompareTable";
 import { RlTabError } from "./runView/RlTabStates";
 import { RL_COMPARE_COPY, RL_COMPARE_MAX, RL_RUNS_COPY } from "./rl.constants";
+import useOpenRunsRefresh from "./useOpenRunsRefresh";
 
 const COPY = RL_COMPARE_COPY;
 
@@ -27,14 +30,33 @@ const SKELETON_HEIGHT = 8 + 30 + (16 + 1) + (16 + 84) + (16 + 331) - 16;
   runs keep the ids oldest first by that read's startedAt; runs/ is newest first, so a run
   off page 1 is older and sorts first.
 */
-export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
-  const compare = useCompare(env.id, runIds);
-  const list = useTrainingRuns(env.id, { page: 1 });
+export default function RlCompareView({
+  env,
+  runIds,
+  lockId,
+  runsCanStart = false,
+  onBack,
+  onChangeRuns,
+}) {
+  const tooMany = runIds.length > RL_COMPARE_MAX;
+  const compare = useCompare(env.id, runIds, {
+    enabled: !tooMany,
+    lockId,
+  });
+  const list = useTrainingRuns(env.id, { page: 1, lockId });
   const listed = list.data?.results ?? [];
+  useOpenRunsRefresh(
+    [
+      rlTrainingKeys.compare(env.id, runIds, lockId),
+      rlTrainingKeys.runs(env.id),
+    ],
+    listed.filter((run) => runIds.includes(run.id)),
+    { runsCanStart },
+  );
   const kind = listed.find((run) => runIds.includes(run.id))?.trains;
   const startedAt = (id) =>
     listed.find((run) => run.id === id)?.startedAt ?? "";
-  const data = compare.data;
+  const data = tooMany ? undefined : compare.data;
 
   const header = (
     <Stack direction="row" alignItems="center" spacing={1.5} minWidth={0}>
@@ -63,7 +85,8 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
         >
           {data
             ? COPY.subtitle(RL_RUNS_COPY.kinds[kind], data.scenarios.length)
-            : !compare.isError && (
+            : !tooMany &&
+              !compare.isError && (
                 <Skeleton
                   variant="text"
                   width={160}
@@ -75,7 +98,7 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
     </Stack>
   );
 
-  if (compare.isError && !data) {
+  if (tooMany || (compare.isError && !data)) {
     return (
       <Stack spacing={2} data-testid="rl-compare-view">
         {header}
@@ -87,11 +110,15 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
             justifyContent: "center",
           }}
         >
-          <RlTabError
-            title={COPY.loadError}
-            error={compare.error}
-            onRetry={() => compare.refetch()}
-          />
+          {tooMany ? (
+            <ErrorState title={COPY.tooMany} />
+          ) : (
+            <RlTabError
+              title={COPY.loadError}
+              error={compare.error}
+              onRetry={() => compare.refetch()}
+            />
+          )}
         </Box>
       </Stack>
     );
@@ -113,6 +140,7 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
         {data ? (
           <RlCompareChips
             runs={data.runs}
+            showRewardVersions={data.rewardVersionsDiffer}
             candidates={candidates}
             removable={runIds.length > 2}
             full={runIds.length >= RL_COMPARE_MAX}
@@ -139,16 +167,21 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
           borderColor: "divider",
           borderRadius: "8px",
           overflow: "hidden",
+          containerType: "inline-size",
+          containerName: "rl-compare",
         }}
       >
         {data ? (
           <RlCompareTable
             runs={data.runs}
             counts={data.counts}
+            comparable={
+              data.headline.training.verdictReason !== "reward_versions_differ"
+            }
             scenarios={data.scenarios}
           />
         ) : (
-          <RlCompareTableSkeleton />
+          <RlCompareTableSkeleton runs={runIds.length} />
         )}
       </Box>
     </Stack>
@@ -159,6 +192,8 @@ RlCompareView.propTypes = {
   env: PropTypes.shape({ id: PropTypes.string.isRequired }).isRequired,
   // Two or more run ids, from ?rlCompare=.
   runIds: PropTypes.arrayOf(PropTypes.string).isRequired,
+  lockId: PropTypes.string,
+  runsCanStart: PropTypes.bool,
   onBack: PropTypes.func.isRequired,
   // The new set of ids after Add run or a chip's remove.
   onChangeRuns: PropTypes.func.isRequired,

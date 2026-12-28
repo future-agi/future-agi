@@ -8,8 +8,15 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.routers import uses_db
-from tfc.temporal.simulate import start_create_graph_scenario_workflow_sync
+from tfc.temporal.common.client import _run_async_in_sync_context
+from tfc.temporal.eval_tasks.client import WF_ABSENT
+from tfc.temporal.insights.client import describe_insight_run_async
+from tfc.temporal.simulate import (
+    create_graph_scenario_workflow_id,
+    start_create_graph_scenario_workflow_sync,
+)
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
@@ -31,6 +38,7 @@ from tracer.utils.replay_session import (
     _extract_voice_trace_original_config,
     _is_voice_trace_query,
     create_scenario,
+    fail_replay_scenario,
     get_agent_suggestions,
     get_or_create_agent_definition,
     get_transcripts,
@@ -255,6 +263,9 @@ class ReplaySessionView(ViewSet):
             replay_session = self.get_queryset().select_related("project").get(id=pk)
 
             project = replay_session.project
+            check_ee_feature(
+                EEFeature.SYNTHETIC_DATA, org_id=str(project.organization_id)
+            )
             agent_name = validated_data["agent_name"]
             agent_description = validated_data.get("agent_description", "")
             agent_type = validated_data.get("agent_type", "text")
@@ -270,6 +281,7 @@ class ReplaySessionView(ViewSet):
                 replay_type=replay_session.replay_type,
                 ids=replay_session.ids or [],
                 select_all=replay_session.select_all,
+                limit=no_of_rows,
             )
 
             # Pass original voice config if available from the replay session's suggestions
@@ -286,6 +298,7 @@ class ReplaySessionView(ViewSet):
                         trace_query
                     )
 
+            previous_step = replay_session.current_step
             with transaction.atomic():
                 agent_def = get_or_create_agent_definition(
                     project=project,
@@ -317,10 +330,29 @@ class ReplaySessionView(ViewSet):
                 "transcripts": transcripts,
             }
 
-            workflow_id = start_create_graph_scenario_workflow_sync(
-                validated_data=workflow_data,
-                scenario_id=str(scenario.id),
-            )
+            try:
+                workflow_id = start_create_graph_scenario_workflow_sync(
+                    validated_data=workflow_data,
+                    scenario_id=str(scenario.id),
+                )
+            except Exception as exc:
+                try:
+                    presence = _run_async_in_sync_context(
+                        lambda: describe_insight_run_async(
+                            create_graph_scenario_workflow_id(str(scenario.id))
+                        ),
+                        timeout=5,
+                    )
+                    if presence == WF_ABSENT:
+                        fail_replay_scenario(scenario, exc)
+                        replay_session.current_step = previous_step
+                        replay_session.save(update_fields=["current_step"])
+                except Exception:
+                    logger.exception(
+                        "Could not mark replay scenario failed",
+                        scenario_id=str(scenario.id),
+                    )
+                raise exc
 
             logger.info(
                 "Started scenario generation for replay session",
@@ -346,6 +378,9 @@ class ReplaySessionView(ViewSet):
                 ),
                 status=exc.status_code,
             )
+
+        except FeatureUnavailable:
+            raise
 
         except Exception as e:
             logger.exception("Error generating scenario", error=str(e))

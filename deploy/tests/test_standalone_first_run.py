@@ -849,6 +849,35 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("[start]", result.stderr)
 
+    def test_the_gateway_counts_tool_limits_itself_unless_the_operator_says_no(self):
+        probe = (
+            'source "$1"; resolve_standalone_tool_limits; '
+            'printf %s "$AGENTCC_MCP_LOCAL_LIMITS"'
+        )
+        for overrides, expected in (
+            ({}, "true"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": ""}, "true"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": "false"}, "false"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": "FALSE"}, "FALSE"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": "1"}, "1"),
+        ):
+            with self.subTest(env=overrides):
+                result = self.run_start_helper(probe, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+        result = self.run_start_helper(
+            probe, env_overrides={"AGENTCC_MCP_LOCAL_LIMITS": "yes"}
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AGENTCC_MCP_LOCAL_LIMITS must be true or false", result.stderr)
+
+        conf = configparser.RawConfigParser()
+        conf.read(self.STOCK_CONF, encoding="utf-8")
+        self.assertIn(
+            'AGENTCC_MCP_LOCAL_LIMITS="%(ENV_AGENTCC_MCP_LOCAL_LIMITS)s"',
+            conf["program:gateway"]["environment"],
+        )
+
     def test_supervisord_and_compose_wire_standalone_memory_limits(self):
         conf = configparser.RawConfigParser()
         conf.read(self.STOCK_CONF, encoding="utf-8")

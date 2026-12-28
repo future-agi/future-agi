@@ -2863,6 +2863,49 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     }
   });
 
+  it("says it is retrying only while it reads again after a failed read", async () => {
+    let answer;
+    axios.get.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          answer = { resolve, reject };
+        }),
+    );
+    const { result, unmount } = renderHook(
+      () => useLiveTrialEvidence(executionId, runningCallId),
+      { wrapper: createWrapper(createQueryClient()) },
+    );
+    const succeed = () =>
+      act(async () =>
+        answer.resolve({ data: clone(LIVE_VIEW_FIXTURES.trialEvidenceLive) }),
+      );
+    const readAgain = async (reads) => {
+      act(() => {
+        result.current.refetch();
+      });
+      await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(reads));
+    };
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+    await succeed();
+    await waitFor(() => expect(result.current.evidence).not.toBeNull());
+
+    await readAgain(2);
+    expect(result.current.isRetrying).toBe(false);
+
+    await act(async () => answer.reject(new Error("503 Service Unavailable")));
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(result.current.isRetrying).toBe(false);
+
+    await readAgain(3);
+    await waitFor(() => expect(result.current.isRetrying).toBe(true));
+
+    await succeed();
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.isRetrying).toBe(false);
+    unmount();
+  });
+
   it("replaces open trial turns and clears cached listen over WS when scenario_retried restarts turn numbering at 0", async () => {
     const runningSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
     const initialEvidence = clone(LIVE_VIEW_FIXTURES.trialEvidenceLive);

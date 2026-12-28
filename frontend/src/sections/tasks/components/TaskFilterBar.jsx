@@ -23,6 +23,7 @@ import {
   NO_VALUE_OPS,
 } from "src/sections/common/EvalsTasks/common";
 import { useDashboardFilterValues } from "src/hooks/useDashboards";
+import { FILTER_VALUE_PAGE_SIZE } from "src/config/runtime_limits";
 import {
   getPickerOptionValue,
   getPickerOptionLabel,
@@ -515,6 +516,7 @@ export const taskFilterPanelSources = (rowType) => ({
 // stay on offer. One frozen array, so the panel's field list is not rebuilt
 // on every render.
 const TASK_PANEL_EXCLUDED_FIELD_IDS = Object.freeze(["skill.file"]);
+const MAX_ANNOTATOR_CONTINUATION_READS = 12;
 
 // ── Main ──
 const TaskFilterBar = ({
@@ -556,14 +558,31 @@ const TaskFilterBar = ({
   });
   // Resolve annotator user UUIDs → "Name (email)" for chip values.
   const hasAnnotatorFilter = panelFilters.some((f) => f.field === "annotator");
-  const { data: annotatorOptions = [] } = useDashboardFilterValues({
+  const selectedAnnotatorIds = useMemo(() => {
+    const ids = [];
+    const seen = new Set();
+    for (const f of panelFilters) {
+      if (f.field !== "annotator") continue;
+      const rawValues = Array.isArray(f.value) ? f.value : [f.value];
+      for (const raw of rawValues) {
+        if (raw == null || raw === "") continue;
+        const id = String(raw);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    return ids;
+  }, [panelFilters]);
+  const annotatorQuery = useDashboardFilterValues({
     metricName: "annotator",
     metricType: "annotation_metric",
     projectIds: projectId ? [projectId] : [],
     source: filterPanelSources.source,
-    pageSize: 10,
+    pageSize: FILTER_VALUE_PAGE_SIZE,
     enabled: hasAnnotatorFilter,
   });
+  const annotatorOptions = annotatorQuery?.data || [];
   const annotatorLabelById = useMemo(() => {
     const map = {};
     for (const opt of annotatorOptions) {
@@ -575,6 +594,97 @@ const TaskFilterBar = ({
     }
     return map;
   }, [annotatorOptions]);
+
+  // Follow the signed cursor chain while any selected annotator UUID is not yet
+  // present in the loaded options, bounded to avoid unbounded scans for deleted
+  // or unknown ids.
+  const annotatorContinuationRef = useRef({
+    scopeKey: "",
+    count: 0,
+    lastCursor: null,
+  });
+  const hasUnresolvedAnnotator = useMemo(
+    () => selectedAnnotatorIds.some((id) => !annotatorLabelById[id]),
+    [selectedAnnotatorIds, annotatorLabelById],
+  );
+  const annotatorScopeKey = useMemo(
+    () =>
+      JSON.stringify([
+        annotatorQuery?.queryIdentity ?? null,
+        projectId ?? null,
+        filterPanelSources.source,
+        selectedAnnotatorIds,
+      ]),
+    [
+      annotatorQuery?.queryIdentity,
+      projectId,
+      filterPanelSources.source,
+      selectedAnnotatorIds,
+    ],
+  );
+  const annotatorContinuationKey = annotatorQuery?.continuationKey ?? null;
+  const annotatorHasNextPage = Boolean(annotatorQuery?.hasNextPage);
+  const annotatorCursorStopped = Boolean(annotatorQuery?.cursorChainStopped);
+  const annotatorIsFetching = Boolean(
+    annotatorQuery?.isFetching || annotatorQuery?.isFetchingNextPage,
+  );
+  const annotatorNextPageError = Boolean(annotatorQuery?.isFetchNextPageError);
+  const annotatorPageCount = annotatorQuery?.pageCount ?? 1;
+  const startNextAnnotatorPage =
+    annotatorQuery?.tryStartNextPage || annotatorQuery?.fetchNextPage;
+
+  useEffect(() => {
+    if (annotatorContinuationRef.current.scopeKey !== annotatorScopeKey) {
+      annotatorContinuationRef.current = {
+        scopeKey: annotatorScopeKey,
+        count: 0,
+        lastCursor: null,
+      };
+    }
+    if (
+      !hasAnnotatorFilter ||
+      !hasUnresolvedAnnotator ||
+      !annotatorHasNextPage ||
+      annotatorCursorStopped ||
+      annotatorIsFetching ||
+      annotatorNextPageError ||
+      typeof startNextAnnotatorPage !== "function"
+    ) {
+      return;
+    }
+    const sharedReads = Math.max(annotatorPageCount - 1, 0);
+    if (
+      annotatorContinuationRef.current.count >=
+        MAX_ANNOTATOR_CONTINUATION_READS ||
+      sharedReads >= MAX_ANNOTATOR_CONTINUATION_READS
+    ) {
+      return;
+    }
+    if (
+      annotatorContinuationKey &&
+      annotatorContinuationRef.current.lastCursor === annotatorContinuationKey
+    ) {
+      return;
+    }
+    const request = startNextAnnotatorPage();
+    if (!request) return;
+    annotatorContinuationRef.current = {
+      scopeKey: annotatorScopeKey,
+      count: annotatorContinuationRef.current.count + 1,
+      lastCursor: annotatorContinuationKey,
+    };
+  }, [
+    annotatorScopeKey,
+    hasAnnotatorFilter,
+    hasUnresolvedAnnotator,
+    annotatorHasNextPage,
+    annotatorCursorStopped,
+    annotatorIsFetching,
+    annotatorNextPageError,
+    annotatorPageCount,
+    annotatorContinuationKey,
+    startNextAnnotatorPage,
+  ]);
 
   const enrichedFilters = useMemo(
     () =>

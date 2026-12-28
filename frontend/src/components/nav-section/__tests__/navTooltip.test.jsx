@@ -7,7 +7,7 @@ import VerticalNavList from "../vertical/nav-list";
 import MiniNavList from "../mini/nav-list";
 import HorizontalNavList from "../horizontal/nav-list";
 
-const TIP = "Ask and Reports for every project";
+const TIP = "Ask and Insights tabs for every project";
 const hubItem = {
   title: "Insights",
   path: "/dashboard/insights",

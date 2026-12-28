@@ -24,6 +24,7 @@ vi.mock("src/utils/axios", () => ({
     put: (...args) => mockPut(...args),
   },
   endpoints: {
+    auth: { ssoProviders: "/saml2_auth/idp-uploads/" },
     settings: {
       v2: {
         plansAndAddons: "/usage/v2/plans-and-addons/",
@@ -302,8 +303,13 @@ function renderWithQuery(ui) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-async function renderPage(reply) {
-  mockGet.mockResolvedValue(reply);
+async function renderPage(reply, { isSignOnInUse = false } = {}) {
+  const providers = isSignOnInUse ? [{ is_enabled: true }] : [];
+  mockGet.mockImplementation(async (url) =>
+    url === "/saml2_auth/idp-uploads/"
+      ? { data: { result: { results: providers } } }
+      : reply,
+  );
   const { default: PricingPage } = await import("../PricingPage");
   renderWithQuery(<PricingPage />);
   await screen.findByText("Choose your tier");
@@ -356,11 +362,25 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
   });
 
-  it("skips plan/preview for Security Pack and keeps confirm enabled", async () => {
+  it("asks for the Security Pack amount, not plan/preview, and confirms with it", async () => {
     mockPost.mockImplementation((url) => {
       if (url === "/usage/v2/plan/preview/") {
         return Promise.reject({
           response: { status: 400, data: { result: "Invalid plan." } },
+        });
+      }
+      if (url === "/usage/v2/addon/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              addon: "security_pack",
+              estimated_charge_today_usd: 3,
+              amount_due_cents: 300,
+              currency: "usd",
+              proration_date: 1797000000,
+              preview_source: "stripe",
+            },
+          },
         });
       }
       return Promise.resolve({
@@ -374,7 +394,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
 
-    expect(await screen.findByTestId("addon-preview-fallback")).toBeInTheDocument();
+    expect(await screen.findByTestId("exact-charge")).toBeInTheDocument();
     const confirmBtn = screen.getByRole("button", { name: "Add for $250.00/mo" });
     expect(confirmBtn).toBeEnabled();
     expect(mockPost).not.toHaveBeenCalledWith(
@@ -386,6 +406,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
         plan: "security_pack",
+        agreed_amount_cents: 300,
+        agreed_currency: "usd",
+        proration_date: 1797000000,
       });
     });
   });
@@ -417,8 +440,31 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     fireEvent.click(confirmBtn);
     await waitFor(() => {
+      // One pack, and only while there is none yet.
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
-        plan: "sandbox_burst",
+        addon: "sandbox_burst",
+        quantity: 1,
+        expected_current: 0,
+      });
+    });
+  });
+
+  it("gives back every pack of the Dedicated Warm Pool when it is removed", async () => {
+    await renderPage(v2Reply({ plan: "business", warmPools: 3 }));
+
+    fireEvent.click(
+      within(screen.getByTestId("addon-card-sandbox_burst")).getByRole("button", {
+        name: "Remove add-on",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^(Confirm )?Remove/ }),
+    );
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/remove-addon/", {
+        addon: "sandbox_burst",
+        target: 0,
       });
     });
   });
@@ -580,6 +626,77 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText(/Current:\s*Security Pack/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    [
+      "what comes back for the plan of now",
+      [138.3, 26.7, 0, 111.6],
+      "Business for the rest of this period$138.30Unused time on Team-$26.70",
+    ],
+    [
+      "the rest, so that the parts make the sum",
+      [24.14, 4.64, -0.45, 19.05],
+      "Business for the rest of this period$24.14Unused time on Team-$4.64Earlier changes, account credit, discounts and tax-$0.45",
+    ],
+    ["no parts of a first purchase", [4.8, 0, 0, 4.8], null],
+    [
+      "a credit that pays a part of a first purchase",
+      [4.8, 0, -1, 3.8],
+      "Business for the rest of this period$4.80Earlier changes, account credit, discounts and tax-$1.00",
+    ],
+  ])("shows today's amount to the cent and %s", async (_n, amounts, parts) => {
+    const [now, back, other, today] = amounts;
+    mockPost.mockResolvedValue({
+      data: {
+        result: {
+          current_plan_display_name: "Team",
+          target_plan_display_name: "Business",
+          estimated_charge_today_usd: today,
+          unused_plan_usd: back,
+          new_plan_today_usd: now,
+          other_today_usd: other,
+          recurring_usd: 150,
+          billing_interval: "monthly",
+        },
+      },
+    });
+    await renderPage(v2Reply({ plan: "team" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+
+    const preview = await screen.findByTestId("upgrade-proration-preview");
+    expect(preview).toHaveTextContent(`$${today.toFixed(2)}`);
+    const shown = screen.queryByTestId("upgrade-charge-parts");
+    expect(shown?.textContent ?? null).toBe(parts);
+  });
+
+  it("calls a lower plan a switch in the window as well", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        result: {
+          target_plan_display_name: "Team",
+          estimated_charge_today_usd: 0,
+          recurring_usd: 7,
+          billing_interval: "monthly",
+          proration_note: "No charge today.",
+        },
+      },
+    });
+    await renderPage(v2Reply({ plan: "business" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Team" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("No charge today.")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Switch to Team");
+    expect(dialog).not.toHaveTextContent(/upgrade/i);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm switch" }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {
+        plan: "team",
+        billing_interval: "monthly",
+      });
+    });
+  });
+
   it("lists every Security Pack feature that turns off when removing it, without raw keys or SCIM", async () => {
     await renderPage(v2Reply({ plan: "business", securityPack: true }));
 
@@ -596,6 +713,59 @@ describe("PricingPage with the Pricing V2 reply", () => {
       screen.queryByText(/at the end of your billing period/i),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["ends for this organization", [], true],
+    ["stays, because it was there before", ["saml_sso"], false],
+  ])(
+    "says in the window for Team that single sign-on %s",
+    async (_name, staying, isNamed) => {
+      mockPost.mockResolvedValue({
+        data: {
+          result: {
+            target_plan_display_name: "Team",
+            estimated_charge_today_usd: 0,
+            recurring_usd: 7,
+            billing_interval: "monthly",
+            removed_addons: [
+              {
+                addon: "security_pack",
+                display_name: "Security Pack",
+                effective_date: "2026-12-26",
+              },
+            ],
+            lost_features: [
+              "Included data retention: 90d -> 30d",
+              "Security Pack add-on removed (Not part of Team)",
+            ],
+          },
+        },
+      });
+      const reply = v2Reply({ plan: "business", securityPack: true });
+      reply.data.result.security_pack_rights_that_stay = staying;
+      await renderPage(reply, { isSignOnInUse: true });
+      fireEvent.click(screen.getByRole("button", { name: "Switch to Team" }));
+
+      await screen.findByTestId("upgrade-removed-addons");
+      expect(screen.getAllByText(/Security Pack.*removed/)).toHaveLength(1);
+      expect(screen.getByTestId("upgrade-lost-features")).toHaveTextContent(
+        /:• Included data retention: 90d -> 30d$/,
+      );
+      expect(screen.queryByTestId("security-pack-keeps")?.textContent).toBe(
+        isNamed ? undefined : "Your organization keeps SAML SSO.",
+      );
+      if (isNamed) {
+        expect(
+          await screen.findByTestId("single-sign-on-ends"),
+        ).toHaveTextContent("until January 8, 2027 (UTC)");
+      } else {
+        await waitFor(() => expect(mockPost).toHaveBeenCalled());
+        expect(
+          screen.queryByTestId("single-sign-on-ends"),
+        ).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("falls back to the full Security Pack list when the reply omits included_features", async () => {
     const reply = v2Reply({ plan: "business", securityPack: true });

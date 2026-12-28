@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
 import SpendLimitPanel from "../SpendLimitPanel";
-import PaymentMethods from "../PaymentMethods";
 
 const state = vi.hoisted(() => ({
   orgLevel: 15,
@@ -76,10 +75,6 @@ const BASE_SETTINGS = {
   hard_cap_usd: 87,
   alert_thresholds: [50, 80, 100],
   log_storage_mode: "off",
-  billing_email: "billing@futureagi.com",
-  company_name: "Future AGI, Inc.",
-  tax_id: "US-123456789",
-  address: "548 Market St, San Francisco, CA",
   addons: {
     security_pack: false,
     concurrency_burst_packs: 0,
@@ -93,7 +88,7 @@ function renderWithQuery(ui) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-describe("Billing spend limit, profile and the plan card", () => {
+describe("Billing spend limit and the plan card", () => {
   let currentSettings;
 
   beforeEach(() => {
@@ -199,7 +194,7 @@ describe("Billing spend limit, profile and the plan card", () => {
   });
 
   it("says No spend limit set, not a plan default, when the server sends no cap", async () => {
-    currentSettings = { billing_email: "billing@acme.test" };
+    currentSettings = { email: "billing@acme.test" };
     renderWithQuery(<SpendLimitPanel />);
     expect(await screen.findByText("No spend limit set")).toBeInTheDocument();
     expect(screen.queryByText(/\$87/)).toBeNull();
@@ -208,9 +203,10 @@ describe("Billing spend limit, profile and the plan card", () => {
 
     const dialog = await openEditLimit();
     expect(within(dialog).getByTestId("hard-cap-input")).toHaveValue("");
-    expect(
-      within(dialog).getByTestId("alert-threshold-50"),
-    ).toHaveAttribute("aria-pressed", "false");
+    expect(within(dialog).getByTestId("alert-threshold-50")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("draws this cycle's spend against the cap only when the spend is known", async () => {
@@ -240,42 +236,6 @@ describe("Billing spend limit, profile and the plan card", () => {
       ),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("edit-spend-limit-btn")).toBeDisabled();
-  });
-
-  it("edits and saves billing profile details from the payment card", async () => {
-    renderWithQuery(<PaymentMethods showBillingProfile />);
-    expect(await screen.findByText("Visa •••• 4242")).toBeInTheDocument();
-    expect(screen.getByText("Exp 09/2028")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByTestId("edit-billing-details-btn"));
-    const dialog = await screen.findByRole("dialog");
-    const emailField = within(dialog).getByLabelText("Billing email");
-    await userEvent.clear(emailField);
-    await userEvent.type(emailField, "finance@futureagi.com");
-    await userEvent.click(within(dialog).getByTestId("save-billing-details-btn"));
-
-    await waitFor(() => {
-      expect(state.post).toHaveBeenCalledWith(
-        "/usage/update-billing-details/",
-        expect.objectContaining({
-          billing_email: "finance@futureagi.com",
-        }),
-      );
-    });
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Billing details updated", {
-      variant: "success",
-    });
-  });
-
-  it("says Not set for billing details the server did not send, never a placeholder", async () => {
-    currentSettings = {};
-    renderWithQuery(<PaymentMethods showBillingProfile />);
-    const profile = await screen.findByTestId("billing-profile-summary");
-    await waitFor(() =>
-      expect(within(profile).getAllByText("Not set")).toHaveLength(4),
-    );
-    expect(screen.queryByText("billing@futureagi.com")).toBeNull();
-    expect(screen.queryByText("Future AGI, Inc.")).toBeNull();
   });
 
   function mockTeamPage(overview, plans) {

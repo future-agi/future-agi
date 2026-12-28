@@ -655,6 +655,100 @@ def reading_environments(versions: list[Any]) -> dict[str, dict[str, str | None]
     return found
 
 
+def _mark_auto_created_version_failed(
+    job: HostedHarnessJob,
+    review: dict[str, Any],
+    *,
+    code: str,
+    message: str,
+    retryable: bool,
+    now: datetime,
+) -> None:
+    """When reading fails on an environment's auto-created AgentVersion, mark
+    its runtime preflight_status FAILED and record the failure in
+    preflight_report['reading'] so check_failure surfaces it."""
+    if code in ("version_not_readable", AGENT_VERSION_UNAVAILABLE):
+        return
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import _side_row
+    from simulate.utils.websocket_notifications import schedule_agent_runtime_update
+
+    version_id = review.get("agent_version_id") or job.agent_version_id
+    if not version_id:
+        return
+    runtime = _side_row(version_id, job=job, lock=True)
+    if runtime is None:
+        return
+    payload = runtime.agent_payload or {}
+    if payload.get("definition_owner") != "environment":
+        return
+    if payload.get("created_for_environment") != str(job.id):
+        return
+    status_enum = HarnessAgentVersionRuntime.PreflightStatus
+    if runtime.preflight_status not in (status_enum.PASSED, status_enum.PENDING):
+        return
+    report = {
+        **(runtime.preflight_report or {}),
+        "error": code,
+        "reading": {
+            **((runtime.preflight_report or {}).get("reading") or {}),
+            "status": "failed",
+            "code": code,
+            "message": message[:2000],
+            "retryable": retryable,
+        },
+    }
+    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=runtime.id
+    ).update(
+        preflight_status=status_enum.FAILED,
+        preflight_report=report,
+        preflighted_at=now,
+        updated_at=now,
+    )
+    if updated:
+        schedule_agent_runtime_update(runtime, state=status_enum.FAILED)
+
+
+def _clear_auto_created_version_reading_failure(
+    job: HostedHarnessJob, review: dict[str, Any]
+) -> None:
+    """Restore an auto-created AgentVersion's preflight_status to PASSED when
+    the environment build reopens reading on retry."""
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import _side_row
+    from simulate.utils.websocket_notifications import schedule_agent_runtime_update
+
+    version_id = review.get("agent_version_id") or job.agent_version_id
+    if not version_id:
+        return
+    runtime = _side_row(version_id, job=job, lock=True)
+    if runtime is None:
+        return
+    payload = runtime.agent_payload or {}
+    if payload.get("definition_owner") != "environment":
+        return
+    if payload.get("created_for_environment") != str(job.id):
+        return
+    status_enum = HarnessAgentVersionRuntime.PreflightStatus
+    if runtime.preflight_status != status_enum.FAILED:
+        return
+    report = dict(runtime.preflight_report or {})
+    report.pop("error", None)
+    report.pop("reading", None)
+    now = timezone.now()
+    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=runtime.id
+    ).update(
+        preflight_status=status_enum.PASSED,
+        preflight_report=report or None,
+        preflighted_at=now,
+        updated_at=now,
+    )
+    if updated:
+        schedule_agent_runtime_update(runtime, state=status_enum.PASSED)
+
+
 def _close_reading(
     job: HostedHarnessJob,
     review: dict[str, Any],
@@ -688,6 +782,14 @@ def _close_reading(
             "failure",
             "updated_at",
         ]
+    )
+    _mark_auto_created_version_failed(
+        job,
+        review,
+        code=code,
+        message=message,
+        retryable=retryable,
+        now=now,
     )
     from simulate.services.hosted_harness_key_retirement import (
         schedule_job_sandbox_key_retirement,
@@ -820,6 +922,7 @@ def reopen_reading(job: HostedHarnessJob) -> None:
             "updated_at",
         ]
     )
+    _clear_auto_created_version_reading_failure(job, review)
 
 
 def _pin_read_commit(job: HostedHarnessJob, commit_sha: str) -> None:

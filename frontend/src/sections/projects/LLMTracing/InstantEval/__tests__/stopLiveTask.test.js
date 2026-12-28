@@ -9,7 +9,7 @@ vi.mock("src/utils/axios", async () => {
   return { ...actual, default: { post: http.post } };
 });
 
-import { stopLiveTask } from "../useInstantEval";
+import { resumeLiveTask, stopLiveTask } from "../useInstantEval";
 
 const TASK = "11111111-1111-4111-8111-111111111111";
 const PAUSE = `/tracer/eval-task/pause_eval_task/?eval_task_id=${TASK}`;
@@ -48,5 +48,19 @@ describe("Stop answering", () => {
     http.post.mockRejectedValue(refused("Eval task not found"));
     await expect(stopLiveTask(TASK)).rejects.toThrow();
     expect(http.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Answering again", () => {
+  const RESUME = `/tracer/eval-task/unpause_eval_task/?eval_task_id=${TASK}`;
+
+  it("goes back over the stop, unless it starts from now", async () => {
+    http.post.mockResolvedValue({ data: { status: true } });
+    await resumeLiveTask(TASK);
+    await resumeLiveTask(TASK, { fromNow: true });
+    expect(http.post.mock.calls).toEqual([
+      [RESUME, {}],
+      [RESUME, {}, { params: { from_now: true } }],
+    ]);
   });
 });

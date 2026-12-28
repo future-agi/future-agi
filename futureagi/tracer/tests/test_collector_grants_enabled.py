@@ -220,7 +220,7 @@ def test_self_hosted_default_fetch_logs_for_provider_reaches_the_provider(
         )
 
     assert result is None
-    looked_up.assert_called_once_with(id="prov-1")
+    looked_up.assert_called_once_with(id="prov-1", project__deleted=False)
 
 
 @pytest.mark.unit

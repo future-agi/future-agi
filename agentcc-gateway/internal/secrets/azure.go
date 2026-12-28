@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -107,7 +107,7 @@ func (a *AzureBackend) Resolve(uri string) (string, error) {
 	var result struct {
 		Value string `json:"value"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &result); err != nil {
 		return "", fmt.Errorf("azure: decode response: %w", err)
 	}
 
@@ -139,7 +139,7 @@ func azureGetToken(tenantID, clientID, clientSecret string) (string, error) {
 	var tokenResp struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &tokenResp); err != nil {
 		return "", err
 	}
 

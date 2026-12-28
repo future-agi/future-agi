@@ -51,10 +51,20 @@ urlpatterns = [
         connect_callback,
         name="agentcc-mcp-connect-callback",
     ),
+    re_path(
+        r"^mcp/connect/callback/(?P<part>[0-9a-f]{16})/$",
+        connect_callback,
+        name="agentcc-mcp-connect-issuer-callback",
+    ),
     path(
         "mcp/connect/client.json",
         client_metadata_document,
         name="agentcc-mcp-connect-client-metadata",
+    ),
+    re_path(
+        r"^mcp/connect/client/(?P<part>[0-9a-f]{16})\.json$",
+        client_metadata_document,
+        name="agentcc-mcp-connect-issuer-client-metadata",
     ),
     path(
         "mcp/connect/<str:server_id>/start/",

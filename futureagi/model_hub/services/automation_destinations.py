@@ -10,6 +10,7 @@ from uuid import UUID
 import structlog
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 
 from model_hub.models.annotation_queues import AutomationRuleReceipt
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -103,6 +104,42 @@ def resolve_project_scope(rule, user):
     if (rule.conditions or {}).get("rules"):
         raise AutomationScopeError("Project actions use the canonical Observe filter.")
     return project, workspace
+
+
+def source_project_q(project) -> Q:
+    """Rules whose source project is ``project``.
+
+    Queryset form of ``resolve_project_scope`` (project destinations) and of
+    the queue-rule scoping in ``_evaluate_filter_mode_rule``; keep them in step.
+    A rule the runtime refuses is listed under the project that owns it.
+    """
+    from model_hub.utils.annotation_queue_helpers import _queue_source_workspace_q
+
+    pid = project.id
+    # The runtime treats a missing, JSON null or empty scope id as absent.
+    no_scope = (
+        Q(conditions__scope__project_id__isnull=True)
+        | Q(conditions__scope__project_id=None)
+        | Q(conditions__scope__project_id="")
+    )
+    via_scope = Q(conditions__scope__project_id=str(pid)) & _queue_source_workspace_q(
+        project_workspace(project), "queue__workspace"
+    )
+    via_queue = no_scope & Q(queue__project_id=pid)
+    # A non-default queue bound to a project always runs against that project.
+    bound_queue = Q(queue__is_default=False, queue__project_id=pid)
+    open_queue = Q(queue__isnull=False) & (
+        Q(queue__is_default=True) | Q(queue__project_id__isnull=True)
+    )
+    from_queue = bound_queue | (open_queue & (via_scope | via_queue))
+    return cast(
+        Q,
+        (Q(destination="queue") & from_queue)
+        | (
+            ~Q(destination="queue")
+            & (Q(project_id=pid) | (Q(project__isnull=True) & from_queue))
+        ),
+    )
 
 
 def resolve_destination_scope(rule, user):

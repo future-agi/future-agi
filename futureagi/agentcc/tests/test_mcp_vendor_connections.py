@@ -25,6 +25,7 @@ from agentcc.models.mcp_vendor import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import (
     mcp_safe_fetch,
+    mcp_vendor_composio,
     mcp_vendor_connections,
     mcp_vendor_credentials,
     mcp_vendor_http,
@@ -353,9 +354,15 @@ def test_ssrf_safe_http_and_composio_pipedream_guards():
         _StubFetchResponse(200, {"items": [{"slug": "COMPOSIO_SEARCH_TOOLS"}]}),
         _StubFetchResponse(200, {}),
     ]
-    with patch.object(mcp_vendor_http, "fetch", side_effect=responses):
+    with patch.object(
+        mcp_vendor_composio, "fetch", side_effect=responses
+    ) as composio_fetch:
         with pytest.raises(VendorUnavailable):
             composio.create("fau_user", ["github"], {"github": ["GITHUB_GET_ISSUE"]})
+    assert composio_fetch.call_count == 3
+    last_args, last_kwargs = composio_fetch.call_args_list[-1]
+    assert last_kwargs["method"] == "DELETE"
+    assert last_args[1] == "/api/v3.1/tool_router/session/sess_123"
 
 
 def test_end_to_end_connect_jit_issue_disconnect_and_member_isolation(settings):

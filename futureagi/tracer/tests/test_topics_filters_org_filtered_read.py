@@ -63,6 +63,7 @@ class StampedOverview(FakeOverview):
         self.totals_calls: list[tuple] = []
         self.stamped_daily: list[dict] = []
         self.open_ids: list[str] = []
+        self.cards_before = None
 
     def data_stamp(self, read, version, topics):
         return STAMP
@@ -86,6 +87,10 @@ class StampedOverview(FakeOverview):
     def topic_rows(self, project, lens, *, _context=None, **kwargs):
         self.contexts[lens] = dict(_context or {})
         return super().topic_rows(project, lens, **kwargs)
+
+    def cards(self, project, lens, *, _before_of=None, **kwargs):
+        self.cards_before = _before_of
+        return super().cards(project, lens, **kwargs)
 
     def _open_topics(self, project, lens):
         ids = list(self.open_ids)
@@ -309,12 +314,18 @@ def test_the_week_before_is_read_off_its_totals(
     assert row["previous_sessions"] == 8
     assert row["measure"]["previous"] == pytest.approx(0.25)
     assert (PREVIOUS, kept, STAMP) in stamped.totals_calls
+    # So are both lists' growth, and the card's: none counts them again.
+    for lens in ("want", "short"):
+        assert stamped.contexts[lens]["before_of"]() == 8
+    assert stamped.cards_before() == 8
 
     # Without filters the week before is counted on the window index.
     stamped.totals_calls.clear()
     [row] = _result(auth_client.get(URL, query()))["projects"]
     assert row["previous_sessions"] == 0
     assert [call[0] for call in stamped.totals_calls] == [START_END]
+    assert "before_of" not in stamped.contexts["want"]
+    assert stamped.cards_before is None
 
 
 def test_the_rows_bars_come_off_the_totals_when_they_carry_them(
@@ -372,9 +383,10 @@ def test_outcomes_are_counted_when_the_totals_do_not_add_up(
 # ─── What the rows read under a filter ───────────────────────────────────────
 # What users want was read in full: its users and its daily series, which
 # neither the row nor the hero card shows (the card's series is read by
-# itself), so both lists are read lean under a filter now.
-def test_both_lists_are_read_lean_under_a_filter(
-    auth_client, observe_project, stamped, monkeypatch
+# itself), so both lists are read lean, under a filter or not.
+@pytest.mark.parametrize("filtered", [True, False])
+def test_both_lists_are_read_lean(
+    auth_client, observe_project, stamped, monkeypatch, filtered
 ):
     live(observe_project)
     _fact(observe_project, "s-0", END - timedelta(hours=1))
@@ -385,14 +397,9 @@ def test_both_lists_are_read_lean_under_a_filter(
 
     monkeypatch.setattr(scope, "matching_unit_ids", matching)
 
-    _result(auth_client.get(URL, _filtered()))
+    _result(auth_client.get(URL, _filtered() if filtered else query()))
     assert stamped.contexts["short"].get("lean") is True
     assert stamped.contexts["want"].get("lean") is True
-
-    stamped.contexts.clear()
-    _result(auth_client.get(URL, query()))
-    assert "lean" not in stamped.contexts["short"]
-    assert "lean" not in stamped.contexts["want"]
 
 
 def test_the_cards_series_is_read_beside_the_rows_and_draws_the_sparklines(
@@ -497,6 +504,57 @@ def test_canonical_ids_keep_a_set_of_canonical_uuids_as_they_are():
     assert store._canonical_ids([upper, upper.lower()]) == [upper.lower()]
 
 
+# A topic page narrows some twenty reads to one filter's 157,000 ids: each
+# checked them and joined them again.
+def test_a_filters_ids_are_joined_once_for_every_read(monkeypatch):
+    monkeypatch.setattr(store, "ID_ARRAY_MIN", 2)
+    asked = []
+    real = store._canonical_ids
+
+    def canonical(ids):
+        asked.append(len(ids))
+        return real(ids)
+
+    monkeypatch.setattr(store, "_canonical_ids", canonical)
+    ids = scope.UnitIds(str(uuid.uuid4()) for _ in range(3))
+    bound = store._bound_ids(ids)
+    assert isinstance(bound, str) and set(bound.split("\n")) == ids
+    assert store._bound_ids(ids) is bound
+    assert asked == [3]
+    # Joined again once the set has changed; a plain set, every time.
+    ids.add(str(uuid.uuid4()))
+    assert set(store._bound_ids(ids).split("\n")) == ids
+    assert asked == [3, 4]
+    plain = set(ids)
+    assert store._bound_ids(plain) and store._bound_ids(plain)
+    assert asked == [3, 4, 4, 4]
+    # A few ids, and ids a joined text can't tell apart, stay a list.
+    assert store._bound_ids({"a"}) == ["a"]
+    assert sorted(store._bound_ids({"a\nb", "c", "d"})) == ["a\nb", "c", "d"]
+
+
+def test_a_filters_facts_are_looked_up_unless_it_keeps_most_of_them(monkeypatch):
+    looked_up = []
+    monkeypatch.setattr(
+        analytics.pg_memory, "by_lookup", lambda alias: looked_up.append(alias)
+    )
+    monkeypatch.setattr(analytics, "LOOKUP_MAX_UNITS", 2)
+    qs = SimpleNamespace(db="default")
+    analytics._facts_of(qs, {"a", "b"})
+    assert looked_up == ["default"]
+    for unit_ids, joined in (
+        # No filter, or one that keeps every unit; more units than it pays
+        # for; a read of the assignments alone.
+        (None, True),
+        (scope.AllUnits({"a"}, START_END), True),
+        ({"a", "b", "c"}, True),
+        ({"a", "b"}, False),
+    ):
+        with analytics._facts_of(qs, unit_ids, joined=joined):
+            pass
+    assert looked_up == ["default"]
+
+
 def test_a_filters_ids_are_named_once_and_again_when_they_change(monkeypatch):
     ids = scope.UnitIds(str(uuid.uuid4()) for _ in range(50))
     first = analytics.ids_digest(ids)
@@ -549,7 +607,7 @@ def test_fewer_matches_than_topics_read_skip_the_count_of_every_session(
         asked.append(sql)
         if sql.startswith("SELECT count() AS n"):
             return [{"n": 3}]
-        return [{"rid": f"r-{i}"} for i in range(3)]
+        return scope_tests.bounded([f"r-{i}" for i in range(3)])
 
     monkeypatch.setattr(rows_service, "_ch", ch)
     monkeypatch.setattr(scope, "_read_more_than", lambda *a: True)

@@ -380,7 +380,10 @@ describe("SendTracesSetup", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
         "/tracer/project/project_sdk_code/",
-        { params: { project_type: "observe" } },
+        {
+          params: { project_type: "observe" },
+          signal: expect.any(AbortSignal),
+        },
       ),
     );
     const manual = screen.getByTestId("setup-in-code-instead");

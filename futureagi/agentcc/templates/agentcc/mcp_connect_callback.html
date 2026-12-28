@@ -204,7 +204,7 @@
         {% endif %}
       </svg>
       {% if app %}
-      <p class="app-name">Sign-in for {{ app }}</p>
+      <p class="app-name">Sign-in for {{ app }}{% if server_host %} at {{ server_host }}{% endif %}</p>
       {% endif %}
       <h1>{{ heading }}</h1>
       <p>{{ detail }}</p>

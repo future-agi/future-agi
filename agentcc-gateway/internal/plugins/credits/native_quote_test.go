@@ -14,10 +14,10 @@ func TestNativeC1CreditsMissingQuoteIsUnpriced(t *testing.T) {
 		limit := 0.01
 		rc.Agent.MaxCostUSD = &limit
 		p := &Plugin{}
-		if amount, priced := p.primaryEstimate(rc); priced || amount != 0 {
+		if est := p.primaryEstimate(rc); est.Priced || est.Micros != 0 {
 			t.Fatal("missing native quote treated as priced")
 		}
-		if amount, priced := p.admittedEstimate(rc, "other", "other"); priced || amount != 0 {
+		if est := p.admittedEstimate(rc, "other", "other"); est.Priced || est.Micros != 0 {
 			t.Fatal("unsealed route admitted")
 		}
 		if rc.Billing.Reserved || rc.Request != nil {
