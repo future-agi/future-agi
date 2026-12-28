@@ -74,6 +74,10 @@ type Input struct {
 	// provider object: on a managed attempt the pinned one, carrying the
 	// effective data policy; on a BYOK attempt the caller's own.
 	Aggregator bool
+	// SupportsThoughtSignatureFallback marks a native Gemini/Vertex adapter
+	// that synthesizes Google's skip_thought_signature_validator sentinel when
+	// an explicit request replays unsigned earlier assistant tool calls.
+	SupportsThoughtSignatureFallback bool
 	// Entry is the provider's catalog entry for the model, nil when none.
 	Entry *catalog.Model
 	// ZDRAttested and DataRegion are the org's attestations for its own
