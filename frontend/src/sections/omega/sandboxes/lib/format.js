@@ -140,9 +140,23 @@ export function sandboxState(sandbox) {
 
 const RESUMABLE = new Set(["hibernated", "paused", "recovery_required"]);
 
-/** Whether the page offers Resume: not for a sandbox of an agent run. */
+/**
+ * Why the reader may not work in a sandbox that they can see, in the server's
+ * words, or null. An older server does not say it.
+ */
+export const operateRefusal = (sandbox) =>
+  sandbox.actions?.operate?.available === false
+    ? sandbox.actions.operate.reason || "You can't work in this sandbox."
+    : null;
+
+/**
+ * Whether the page offers Resume: not for a sandbox of an agent run, nor where
+ * the server refuses it to the reader.
+ */
 export const mayResume = (sandbox) =>
-  !sandbox.readOnly && RESUMABLE.has(sandboxState(sandbox));
+  !sandbox.readOnly &&
+  !operateRefusal(sandbox) &&
+  RESUMABLE.has(sandboxState(sandbox));
 
 export function stateLabel(state) {
   return STATE_LABELS[state] || state || EMPTY;

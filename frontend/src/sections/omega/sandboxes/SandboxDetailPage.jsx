@@ -36,7 +36,7 @@ import {
   chatOfComputer,
   isAgentComputer,
 } from "./lib/agentComputer";
-import { mayResume, notSavedReason } from "./lib/format";
+import { mayResume, notSavedReason, operateRefusal } from "./lib/format";
 import {
   SANDBOX_TABS,
   isSandboxId,
@@ -403,6 +403,11 @@ function DetailBody({ id, tab }) {
           }
         >
           {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      )}
+      {!destroyed && operateRefusal(sandbox) && (
+        <Alert severity="info" sx={{ mb: 2 }} data-testid="sandbox-not-yours">
+          {operateRefusal(sandbox)}
         </Alert>
       )}
       {sandbox.state === "hibernated" && <NotSavedNotice sandbox={sandbox} />}
