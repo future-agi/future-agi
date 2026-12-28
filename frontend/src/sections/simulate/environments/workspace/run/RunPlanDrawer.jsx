@@ -16,6 +16,53 @@ import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
 
 // The design system's 640 drawer, never wider than the screen less room for the edge tab.
 const PANEL_WIDTH = "min(640px, calc(100vw - 40px))";
+const OVERLAY_SELECTOR =
+  '.MuiModal-root:not(.MuiModal-hidden), [role="dialog"], [role="alertdialog"]';
+
+const isHiddenByStyle = (el) => {
+  const style = window.getComputedStyle(el);
+  return (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    style.pointerEvents === "none"
+  );
+};
+
+const isClosingModal = (modal) =>
+  Array.from(modal.children).some(
+    (child) =>
+      child.getAttribute("data-testid") === "sentinelStart" &&
+      child.getAttribute("tabindex") === "-1",
+  );
+
+const toElement = (node) =>
+  node instanceof Element ? node : node?.parentElement ?? null;
+
+const isInsideOverlay = (node, isInside) => {
+  const el = toElement(node);
+  if (!el || isInside(el)) return false;
+  const overlay = el.closest(OVERLAY_SELECTOR);
+  return Boolean(overlay && !isInside(overlay));
+};
+
+const isOpenOverlay = (el, isInside) => {
+  if (isInside(el) || el.getAttribute("aria-hidden") === "true") return false;
+  const modal = el.closest(".MuiModal-root");
+  if (
+    modal &&
+    (modal.classList.contains("MuiModal-hidden") ||
+      isClosingModal(modal) ||
+      isHiddenByStyle(modal))
+  ) {
+    return false;
+  }
+  return !isHiddenByStyle(el);
+};
+
+const hasOpenOverlay = (isInside) =>
+  Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some((el) =>
+    isOpenOverlay(el, isInside),
+  );
 
 /**
  * The run plan's drawer: over the right of the page and not modal, so the builder chat stays usable beside it.
@@ -75,24 +122,62 @@ export default function RunPlanDrawer({
   // rest of the page.
   const closeRef = useRef(null);
   closeRef.current = folded || locked || leaving ? null : close;
+  const lastInsideRef = useRef(true);
+  const wasFoldedRef = useRef(folded);
   useEffect(() => {
-    let lastInside = true;
+    const wasFolded = wasFoldedRef.current;
+    wasFoldedRef.current = folded;
+    if (!wasFolded || folded || !open || leaving) return undefined;
+    lastInsideRef.current = true;
+    const focusBody = () => {
+      if (
+        lastInsideRef.current &&
+        !bodyRef.current?.contains(document.activeElement)
+      ) {
+        bodyRef.current?.focus({ preventScroll: true });
+      }
+    };
+    focusBody();
+    const frame = requestAnimationFrame(focusBody);
+    return () => cancelAnimationFrame(frame);
+  }, [folded, open, leaving]);
+  useEffect(() => {
+    let ownedEscapeEvent = null;
     const isInside = (node) => Boolean(bodyRef.current?.contains(node));
     const onReach = (event) => {
-      lastInside = isInside(event.target);
+      if (isInside(event.target)) {
+        lastInsideRef.current = true;
+      } else if (!isInsideOverlay(event.target, isInside)) {
+        lastInsideRef.current = false;
+      }
+    };
+    const onKeyDownCapture = (event) => {
+      if (event.key !== "Escape") return;
+      const overlay = toElement(event.target)?.closest(OVERLAY_SELECTOR);
+      ownedEscapeEvent =
+        (overlay && isOpenOverlay(overlay, isInside)) ||
+        hasOpenOverlay(isInside)
+          ? event
+          : null;
     };
     const onKeyDown = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (ownedEscapeEvent === event) {
+        ownedEscapeEvent = null;
+        return;
+      }
       const at = document.activeElement;
-      if (isInside(at) || (at === document.body && lastInside))
+      if (isInside(at) || (at === document.body && lastInsideRef.current))
         closeRef.current?.();
     };
     document.addEventListener("focusin", onReach);
     document.addEventListener("pointerdown", onReach);
+    document.addEventListener("keydown", onKeyDownCapture, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("focusin", onReach);
       document.removeEventListener("pointerdown", onReach);
+      document.removeEventListener("keydown", onKeyDownCapture, true);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, []);
@@ -267,6 +352,7 @@ export default function RunPlanDrawer({
         <Stack
           direction="row"
           spacing={1}
+          useFlexGap
           justifyContent="flex-end"
           data-testid="run-plan-drawer-footer"
           sx={{

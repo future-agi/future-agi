@@ -53,6 +53,7 @@ const RUN_COL_WIDTH = 168;
 // Hairline rows only, as the design draws it: no line between columns.
 const tableSx = {
   minWidth: 960,
+  tableLayout: "auto",
   // The card draws the table's bottom edge; the last row adds no second line.
   "& tbody tr:last-of-type > td": { borderBottom: 0 },
   [`&& .${tableCellClasses.root}`]: { borderLeft: 0 },
@@ -61,6 +62,9 @@ const tableSx = {
 const leadSx = { ...bodyCellSx, minWidth: 280, width: "40%" };
 // Figures read right-aligned, on one line, as the design has them.
 const FIGURE_SX = {
+  width: "auto",
+  maxWidth: "none",
+  px: 1.5,
   textAlign: "right",
   whiteSpace: "nowrap",
   "& .MuiStack-root": { justifyContent: "flex-end" },
@@ -516,7 +520,11 @@ function CompareGrid({
             </TableCell>
           ))}
           {measures.map(([key]) => (
-            <TableCell key={key} align="right" sx={headCellSx}>
+            <TableCell
+              key={key}
+              align="right"
+              sx={{ ...headCellSx, px: 1.5 }}
+            >
               {label(key)}
             </TableCell>
           ))}

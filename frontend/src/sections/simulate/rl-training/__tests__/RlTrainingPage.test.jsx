@@ -541,6 +541,17 @@ describe("RlTrainingPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("?pageSize=50");
   });
 
+  it("reserves right clearance on pagination so the floating chat button does not cover Next page", () => {
+    read.current = ok(ROWS, 30);
+    renderPage();
+    const pagination = screen.getByTestId("rl-training-pagination");
+    const nextPageButton = screen.getByRole("button", { name: /next page/i });
+    expect(pagination).toContainElement(nextPageButton);
+    expect(
+      parseInt(window.getComputedStyle(pagination).paddingRight, 10),
+    ).toBeGreaterThanOrEqual(56);
+  });
+
   it("renders ready runs, routes clicks to ?ready=, and reads title on cold load", async () => {
     const sid = "11111111-2222-3333-4444-5555555555aa";
     read.current = ok([

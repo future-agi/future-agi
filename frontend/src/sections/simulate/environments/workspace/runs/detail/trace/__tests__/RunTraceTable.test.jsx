@@ -1726,6 +1726,28 @@ describe("RunTraceTable", () => {
     expect(onLoadErrorChange).toHaveBeenLastCalledWith(null);
   });
 
+  it("renders a Try again button on calls load error and triggers refetch when clicked", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    useRunCalls.mockReturnValue({
+      tasks: [],
+      columns: [],
+      groups: [],
+      facets: {},
+      count: 0,
+      totalPages: 1,
+      isLoading: false,
+      error: new Error("Not found"),
+      refetch,
+    });
+    renderTable();
+
+    const retryButton = screen.getByRole("button", { name: "Try again" });
+    expect(retryButton).toBeInTheDocument();
+    await user.click(retryButton);
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
   it("adds no column menu without eval actions", () => {
     renderTable();
     expect(

@@ -354,15 +354,26 @@ export default function RlTrainingPage() {
       <>
         {tableOf(data.groups, paged)}
         {paged && (
-          <DataTablePagination
-            page={page - 1}
-            pageSize={pageSize}
-            pageSizeOptions={PAGE_SIZES}
-            total={data.count}
-            disabled={runs.isPlaceholderData}
-            onPageChange={(next) => setPage(next + 1)}
-            onPageSizeChange={(size) => setPage(1, size)}
-          />
+          <Box
+            data-testid="rl-training-pagination"
+            sx={{
+              flexShrink: 0,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              pr: 9,
+              "& > *": { borderTop: 0 },
+            }}
+          >
+            <DataTablePagination
+              page={page - 1}
+              pageSize={pageSize}
+              pageSizeOptions={PAGE_SIZES}
+              total={data.count}
+              disabled={runs.isPlaceholderData}
+              onPageChange={(next) => setPage(next + 1)}
+              onPageSizeChange={(size) => setPage(1, size)}
+            />
+          </Box>
         )}
       </>
     );

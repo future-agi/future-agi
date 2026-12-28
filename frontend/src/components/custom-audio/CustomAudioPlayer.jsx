@@ -16,6 +16,11 @@ import logger from "src/utils/logger";
 import { ShowComponent } from "../show";
 import { palette } from "src/theme/palette";
 
+const safePlay = (player) =>
+  Promise.resolve(player?.play?.()).catch((err) => {
+    if (err?.name !== "AbortError") throw err;
+  });
+
 const CustomAudioPlayer = ({
   audioData,
   showFileName = false,
@@ -103,7 +108,7 @@ const CustomAudioPlayer = ({
     (value, isPlaying = false) => {
       const isCurrentPlayer = isPlaying ? true : activePlayer === playerId;
       if (value) {
-        wavesurfer?.current?.play();
+        safePlay(wavesurfer?.current);
       } else {
         wavesurfer?.current?.pause();
       }
@@ -116,7 +121,7 @@ const CustomAudioPlayer = ({
   // Handle global play state changes
   useEffect(() => {
     if (isPlaying) {
-      wavesurfer?.current?.play();
+      safePlay(wavesurfer?.current);
     } else {
       wavesurfer?.current?.pause();
     }

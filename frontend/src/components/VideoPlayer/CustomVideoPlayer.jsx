@@ -31,7 +31,9 @@ const CustomVideoPlayer = ({ videoSrc, thumbnail }) => {
     else if (wrapper?.msRequestFullscreen) wrapper.msRequestFullscreen();
 
     playTimeoutRef.current = setTimeout(() => {
-      videoRef.current?.play();
+      Promise.resolve(videoRef.current?.play?.()).catch((err) => {
+        if (err?.name !== "AbortError") throw err;
+      });
     }, 200);
   };
 

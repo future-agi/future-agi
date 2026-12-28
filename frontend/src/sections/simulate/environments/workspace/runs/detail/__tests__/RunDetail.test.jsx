@@ -1000,6 +1000,33 @@ describe("RunDetail", () => {
     expect(screen.getByText("Refund Copilot")).toBeInTheDocument();
   });
 
+  it("disables Run evals and Export when the calls request fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: null,
+    });
+    stubLoadError = new Error("404");
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Export/ })).toBeDisabled();
+  });
+
+  it("disables Run evals and Export when the run detail request fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: new Error("404"),
+    });
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Export/ })).toBeDisabled();
+  });
+
   it.each([
     ["all passed", 12, 0],
     ["all failed", 0, 12],

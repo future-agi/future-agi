@@ -127,6 +127,7 @@ export default function RunTraceTable({
     isLoading,
     isFirstLoad,
     error,
+    refetch,
   } = useTraceCalls({
     executionId,
     listQuery,
@@ -310,6 +311,15 @@ export default function RunTraceTable({
           icon="solar:danger-triangle-linear"
           title="Couldn't load calls"
           body="Something went wrong loading this run's calls. Try again."
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => refetch?.()}
+            >
+              Try again
+            </Button>
+          }
         />
       );
     if (tasks.length === 0)

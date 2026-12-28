@@ -26,7 +26,7 @@ export default function RunPlanFooter({
         variant="outlined"
         onClick={onCancel}
         disabled={submitting}
-        sx={{ color: "text.primary", borderColor: "divider" }}
+        sx={{ color: "text.primary", borderColor: "divider", mr: "auto" }}
       >
         {COPY.cancel}
       </Button>

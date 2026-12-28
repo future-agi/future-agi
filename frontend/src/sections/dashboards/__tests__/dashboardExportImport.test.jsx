@@ -353,6 +353,32 @@ describe("ImportDashboardDialog", () => {
       expect(screen.getByText("Latency Overview")).toBeInTheDocument();
     });
   });
+
+  it("renders preview widget counts for 0, 1, and 2 widgets without a stray space before s", () => {
+    render(
+      <ImportDashboardDialog open onClose={vi.fn()} onImport={vi.fn()} />,
+    );
+
+    const textarea = screen.getByPlaceholderText(/schema_version/i);
+    const widget = VALID_EXPORT_PAYLOAD.dashboard.widgets[0];
+
+    [
+      [[], "Schema v1 · 0 widgets"],
+      [[widget], "Schema v1 · 1 widget"],
+      [[widget, { ...widget, name: "Error Rate" }], "Schema v1 · 2 widgets"],
+    ].forEach(([widgets, expected]) => {
+      fireEvent.change(textarea, {
+        target: {
+          value: JSON.stringify({
+            ...VALID_EXPORT_PAYLOAD,
+            dashboard: { ...VALID_EXPORT_PAYLOAD.dashboard, widgets },
+          }),
+        },
+      });
+      expect(screen.getByText(expected).textContent).toBe(expected);
+      expect(screen.queryByText(/widget\s+s/i)).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe("DashboardsListView — export & import JSON", () => {

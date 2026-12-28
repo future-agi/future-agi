@@ -27,6 +27,11 @@ import DummyWaveform from "../DummyWaveform";
 
 const ERROR_MESSAGE = "Audio failed to load. Try reloading.";
 
+const safePlay = (player) =>
+  Promise.resolve(player?.play?.()).catch((err) => {
+    if (err?.name !== "AbortError") throw err;
+  });
+
 const TestAudioPlayer = ({
   audioData,
   showFileName = false,
@@ -107,7 +112,7 @@ const TestAudioPlayer = ({
     (value, isPlaying = false) => {
       const isCurrentPlayer = isPlaying ? true : activePlayer === playerId;
       if (value) {
-        wavesurfer?.current?.play();
+        safePlay(wavesurfer?.current);
       } else {
         wavesurfer?.current?.pause();
       }
@@ -266,7 +271,7 @@ const TestAudioPlayer = ({
       // Auto-start playback after ready
       wavesurfer.current.once("ready", () => {
         setIsLoading(false);
-        wavesurfer.current.play();
+        safePlay(wavesurfer.current);
         setActivePlayer(playerId);
       });
     } catch (e) {
@@ -370,7 +375,7 @@ const TestAudioPlayer = ({
   // Handle global play state changes
   useEffect(() => {
     if (isPlaying) {
-      wavesurfer?.current?.play();
+      safePlay(wavesurfer?.current);
     } else {
       wavesurfer?.current?.pause();
     }

@@ -34,6 +34,7 @@ interface ExportRunMenuProps {
   // RLDS and SFT read step trajectories; a run without any offers only CSV.
   hasStepTrajectories: boolean;
   live: boolean;
+  disabled?: boolean;
 }
 
 export default function ExportRunMenu({
@@ -41,6 +42,7 @@ export default function ExportRunMenu({
   query,
   hasStepTrajectories,
   live,
+  disabled = false,
 }: ExportRunMenuProps) {
   const [exportMenuAnchor, setExportMenuAnchor] = useState<HTMLElement | null>(
     null,
@@ -61,7 +63,9 @@ export default function ExportRunMenu({
           aria-haspopup="menu"
           aria-expanded={exportMenuAnchor ? "true" : undefined}
           onClick={(event) => setExportMenuAnchor(event.currentTarget)}
-          disabled={!access.canEdit || live || exportRun.isPending}
+          disabled={
+            disabled || !access.canEdit || live || exportRun.isPending
+          }
           startIcon={
             <Iconify icon="solar:download-minimalistic-linear" width={14} />
           }

@@ -33,6 +33,13 @@ const MEDIA_ERR_DECODE = 3;
 // has to allow for that gap.
 const END_TOLERANCE_S = 0.25;
 
+const ignoreAbortError = (err) => {
+  if (err?.name !== "AbortError") throw err;
+};
+
+const safePlay = (player) =>
+  Promise.resolve(player?.play?.()).catch(ignoreAbortError);
+
 const MultiTrackAudioPlayer = ({
   trackUrls,
   audioUrls,
@@ -120,6 +127,10 @@ const MultiTrackAudioPlayer = ({
     const medias = playable.map(() => {
       const media = new Audio();
       media.preload = "metadata";
+      if (typeof media.play === "function") {
+        const nativePlay = media.play.bind(media);
+        media.play = () => Promise.resolve(nativePlay()).catch(ignoreAbortError);
+      }
       return media;
     });
     mediasRef.current = medias;
@@ -315,7 +326,7 @@ const MultiTrackAudioPlayer = ({
       if (end && mtRef.current.getCurrentTime() >= end - END_TOLERANCE_S) {
         mtRef.current.setTime(0);
       }
-      mtRef.current.play();
+      safePlay(mtRef.current);
       setIsPlaying(true);
     }
   }, [isPlaying, isReady]);
