@@ -1887,7 +1887,10 @@ class MinioStore:
                     if item.object_name not in seen:
                         seen.add(item.object_name)
                         affected.append(item.object_name)
-                elif item.is_latest is False:
+                # The client hands on the listing's text, "true" or "false".
+                # Anything but a clear "true" counts as an older version: one
+                # that is missed here is deleted with MinIO's tree later on.
+                elif str(item.is_latest).strip().lower() != "true":
                     older_versions += 1
                     if item.object_name not in seen:
                         seen.add(item.object_name)

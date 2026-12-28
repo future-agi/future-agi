@@ -6,6 +6,7 @@ import { renderMcp } from "../testing/renderMcp";
 import PlaygroundTab from "./PlaygroundTab";
 
 vi.mock("../hooks/useMCPConfig", () => ({
+  useMCPStatus: () => ({ data: { features: {} } }),
   useMCPTools: () => ({
     data: [
       {

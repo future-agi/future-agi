@@ -51,7 +51,7 @@ export default function RlHeldOutCell({ run }) {
       return <Muted title={COPY.stillTraining}>—</Muted>;
     if (run.state === "cancelled")
       return <Muted title={COPY.cancelled}>—</Muted>;
-    return <Muted>{COPY.notScored}</Muted>;
+    return <Muted title={COPY.noneLinked}>—</Muted>;
   }
   if (heldOut.state === "running") return <Testing />;
   if (heldOut.passRate == null) {

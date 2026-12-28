@@ -211,6 +211,24 @@ func (b *Batch) AddTraceTags(projectID, id, tagsJSON string) {
 	}
 }
 
+// DropTraces removes any curated trace rows whose (ProjectID, ID) appears in
+// deleted (keyed by projectID -> traceID -> true).
+func (b *Batch) DropTraces(deleted map[string]map[string]bool) {
+	if b == nil || len(b.traces) == 0 || len(deleted) == 0 {
+		return
+	}
+	kept := b.traces[:0]
+	clear(b.trcIdx)
+	for _, t := range b.traces {
+		if deleted[t.ProjectID][t.ID] {
+			continue
+		}
+		b.trcIdx[traceKey{projectID: t.ProjectID, id: t.ID}] = len(kept)
+		kept = append(kept, t)
+	}
+	b.traces = kept
+}
+
 func mergeTagsJSON(existing, incoming string) string {
 	if incoming == "" || incoming == "[]" {
 		return existing

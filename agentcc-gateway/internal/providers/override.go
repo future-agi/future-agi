@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -314,6 +316,30 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 	}
 }
 
+// DeprecationHost is a provider's host in the model shutdown calendar: for one in
+// OpenAI's format at OpenAI's own API or at OpenRouter, that address
+// (modeldb.OpenAIAPI, modeldb.OpenRouterAPI), otherwise its type
+// (modeldb.DeprecationHost). A well-known provider without a base URL runs at its
+// standard address.
+func DeprecationHost(providerID, apiFormat, baseURL string) string {
+	host := modeldb.DeprecationHost(apiFormat, baseURL)
+	if host != "openai" {
+		return host
+	}
+	if baseURL == "" {
+		baseURL, _, _ = defaultProviderEndpoint(providerID)
+	}
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	switch {
+	case err != nil:
+	case openai.IsOfficialHost(u.Hostname()):
+		return modeldb.OpenAIAPI
+	case strings.EqualFold(u.Hostname(), modeldb.OpenRouterAPI):
+		return modeldb.OpenRouterAPI
+	}
+	return host
+}
+
 // orgInstanceID is the ID of the instance GetOrCreateWithTenantConfig builds
 // from an org's own config for providerID. The gateway's own instances (the
 // registry's) carry the provider ID alone.
@@ -501,6 +527,9 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	if tenantCfg.APIPathPrefix != nil {
 		orgCfg.APIPathPrefix = tenantCfg.APIPathPrefix
 	}
+	if tenantCfg.PassUnknownOptions != nil {
+		orgCfg.PassUnknownOptions = *tenantCfg.PassUnknownOptions
+	}
 	if len(tenantCfg.Models) > 0 {
 		orgCfg.Models = tenantCfg.Models
 	}
@@ -618,6 +647,21 @@ var (
 		netguard.Forbidden: BaseURLForbidden,
 	}
 )
+
+// SetLookupIPForTest overrides the DNS lookup function used by base_url
+// validation during tests and returns a cleanup function restoring the prior
+// function.
+func SetLookupIPForTest(fn func(string) ([]net.IP, error)) func() {
+	prev := lookupIP
+	if fn == nil {
+		lookupIP = net.LookupIP
+	} else {
+		lookupIP = fn
+	}
+	return func() {
+		lookupIP = prev
+	}
+}
 
 // validateBaseURL checks an org-supplied base URL before the org's key is
 // sent there, to refuse it early with the reason. Every address the host

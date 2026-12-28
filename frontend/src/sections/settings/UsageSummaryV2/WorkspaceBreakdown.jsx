@@ -22,7 +22,7 @@ import { useState } from "react";
 
 import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
-import { fUsage } from "src/utils/format-number";
+import { formatUsageUnit, fUsage } from "src/utils/format-number";
 
 WorkspaceBreakdown.propTypes = {
   dimension: PropTypes.string.isRequired,
@@ -137,7 +137,7 @@ export default function WorkspaceBreakdown({
                 direction={orderBy === "usage" ? order : "desc"}
                 onClick={() => handleSort("usage")}
               >
-                Usage ({displayUnit})
+                Usage ({formatUsageUnit(displayUnit)})
               </TableSortLabel>
             </TableCell>
             <TableCell

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
 const mocks = vi.hoisted(() => ({
+  askRun: vi.fn(),
   credits: { isSuccess: true, isFetching: false, data: {} },
   snack: vi.fn(),
 }));
@@ -22,6 +23,7 @@ vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
 // Questions can be asked here; pricing is covered in InsightsView.test.jsx.
 vi.mock("../insightsApi", async (importOriginal) => ({
   ...(await importOriginal()),
+  askRun: (...args) => mocks.askRun(...args),
   useActionCredits: () => mocks.credits,
 }));
 vi.mock("../ActionCreditNote", () => ({ default: () => null }));
@@ -84,6 +86,31 @@ describe("the suggested questions", () => {
       screen.getByRole("button", { name: "Which users are hit hardest?" }),
     ).toHaveStyle({ borderRadius: "6px" });
   });
+
+  it("keep their words in a narrow composer, whose row scrolls", () => {
+    renderPanel(true);
+    const chip = screen.getByRole("button", {
+      name: "Which users are hit hardest?",
+    });
+    // jsdom lays nothing out, so this reads the rules the row is given.
+    const css = Array.from(document.querySelectorAll("style[data-emotion]"))
+      .map((style) => style.textContent)
+      .join("\n");
+    const narrow = (el, rule) => {
+      const own = [...el.classList]
+        .filter((name) => name.startsWith("css-"))
+        .map((name) => name.replace(/[^\w-]/g, "\\$&"))
+        .join("|");
+      return new RegExp(
+        `@container \\(max-width: ?639\\.95px\\)\\{\\.(${own})\\{([^}]*;)?${rule}`,
+      );
+    };
+    expect(css).toMatch(narrow(chip, "flex-shrink:0"));
+    expect(css).toMatch(narrow(chip.parentElement, "overflow-x:auto"));
+    expect(css).toMatch(/container-type:inline-size/);
+    // Side by side, each shrinking to fit, where there is room.
+    expect(chip).toHaveStyle({ flexShrink: 1 });
+  });
 });
 
 describe("the composer", () => {
@@ -124,6 +151,44 @@ describe("the composer", () => {
     expect(
       screen.getByRole("textbox", { name: "Ask about this report" }),
     ).not.toBeDisabled();
+  });
+
+  it("does not submit on Enter while an IME composition is active", () => {
+    renderPanel(false);
+    const input = screen.getByRole("textbox", {
+      name: "Ask about this report",
+    });
+    fireEvent.change(input, { target: { value: "しっぱい" } });
+    fireEvent.keyDown(input, {
+      key: "Enter",
+      isComposing: true,
+      nativeEvent: { isComposing: true },
+    });
+    expect(mocks.askRun).not.toHaveBeenCalled();
+    expect(input).toHaveValue("しっぱい");
+  });
+
+  it("does not submit on Enter when IME keyCode 229 is reported", () => {
+    renderPanel(false);
+    const input = screen.getByRole("textbox", {
+      name: "Ask about this report",
+    });
+    fireEvent.change(input, { target: { value: "しっぱい" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(mocks.askRun).not.toHaveBeenCalled();
+    expect(input).toHaveValue("しっぱい");
+  });
+
+  it("submits on Enter once composition has finished", () => {
+    mocks.askRun.mockReturnValue(new Promise(() => {}));
+    renderPanel(false);
+    const input = screen.getByRole("textbox", {
+      name: "Ask about this report",
+    });
+    fireEvent.change(input, { target: { value: "失敗の原因は？" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mocks.askRun).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue("");
   });
 });
 

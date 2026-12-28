@@ -545,7 +545,7 @@ func (l *videoLoad) reportStorage(ctx context.Context, jobs int) error {
 			return err
 		}
 		bytes += n
-		if !strings.HasPrefix(key, l.prefix+"budget:") {
+		if !strings.HasPrefix(key, l.prefix+"budget:") || strings.HasPrefix(key, l.prefix+"budget:sent:") {
 			continue
 		}
 		fields, err := l.client.Redis().HKeys(ctx, key).Result()

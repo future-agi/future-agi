@@ -725,7 +725,7 @@ describe("TopicPage inside the Topics workspace", () => {
     const nav = screen.getByRole("navigation", { name: "Insights tabs" });
     expect(nav).toHaveTextContent("Topics");
     expect(nav).toHaveTextContent("Ask");
-    expect(nav).toHaveTextContent("Reports");
+    expect(nav).toHaveTextContent("Insights");
     expect(nav).not.toHaveTextContent("Overview");
     expect(nav).not.toHaveTextContent("Map");
   });

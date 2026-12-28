@@ -1,7 +1,7 @@
 import React from "react";
 import { HelmetProvider } from "react-helmet-async";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 import GatewaySettingsSection from "../GatewaySettingsSection";
@@ -183,6 +183,41 @@ describe("Gateway settings page", () => {
       "Batch jobs",
       "Full config",
     ]);
+  });
+
+  describe("Logging section", () => {
+    const scrollIntoView = vi.fn();
+    const nextFrame = () =>
+      act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+
+    beforeEach(() => {
+      scrollIntoView.mockClear();
+      HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    });
+    afterEach(() => {
+      delete HTMLElement.prototype.scrollIntoView;
+    });
+
+    it("scrolls to Logging from the logging banner's link", async () => {
+      state.query = "section=logging";
+      renderPage();
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+      expect(scrollIntoView.mock.contexts[0]).toContainElement(
+        screen.getByTestId("gateway-logging"),
+      );
+    });
+
+    it("stays at the top on an ordinary visit, and links the log storage setting", async () => {
+      renderPage();
+      await nextFrame();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("link", { name: "Log storage settings" }),
+      ).toHaveAttribute(
+        "href",
+        "/dashboard/gateway/settings?tab=org-config&section=security&focus=log-storage",
+      );
+    });
   });
 
   it("shows a Deny rules tab", () => {

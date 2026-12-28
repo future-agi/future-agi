@@ -23,7 +23,7 @@ import {
   usePendingSave,
 } from "../hooks/usePendingSave";
 import { formatCostUpperBound } from "../utils/formatters";
-import { budgetRows, entryAction } from "./budgetLevels";
+import { budgetRows, carriedPeriod, entryAction } from "./budgetLevels";
 import {
   ALERT_PERCENT_ERROR,
   isAlertPercent,
@@ -196,10 +196,19 @@ const SetBudgetDialog = ({
     budgetRows(storedBudgets).find(
       (row) => row.group === "org" && row.inForce && row.level !== level,
     );
-  const allowance = `${formatCostUpperBound(Number(limit))} ${PERIOD_TEXT[period] || PERIOD_TEXT.monthly}`;
+  // Saved here, this budget is the one in force, and no other stored one applies.
+  const hasOtherOrgBudget =
+    level &&
+    budgetRows(storedBudgets).some(
+      (row) => row.group === "org" && row.level !== level,
+    );
+  const savedPeriod = carriedPeriod(storedBudgets, level) || period;
+  const allowance = `${formatCostUpperBound(Number(limit))} ${PERIOD_TEXT[savedPeriod] || PERIOD_TEXT.monthly}`;
   const preview =
     Number(limit) === 0
-      ? "0 means no limit for this entry. Other budgets and admission caps still apply."
+      ? hasOtherOrgBudget
+        ? "0 means that your organization has no limit. Team, user, key and tag budgets and admission caps still apply."
+        : "0 means no limit for this entry. Other budgets and admission caps still apply."
       : onExceed === "block"
         ? `With budget enforcement on, this budget rejects requests past ${allowance} with a 429 error.`
         : throttling
@@ -317,7 +326,7 @@ const SetBudgetDialog = ({
                 limitError
               ) : (
                 <>
-                  {`${limitHelperText(period)}. Use 0 for no limit.`}
+                  {`${limitHelperText(savedPeriod)}. Use 0 for no limit.`}
                   {budgetEditorHref && (
                     <>
                       {" "}
@@ -352,7 +361,7 @@ const SetBudgetDialog = ({
                 ? ALERT_PERCENT_ERROR
                 : alertPercent < 1
                   ? `Alerts at ${alertPercent}% of the limit, not ${percentFromFraction(alertPercent)}%.`
-                  : "80 means 80% of the limit, 0.8 means 0.8%; past it, each request log carries a budget warning."
+                  : "80 means 80% of the limit, 0.8 means 0.8%; crossing it triggers budget.warning alerts and webhooks once per period."
             }
             inputProps={{ min: 0, max: 100, step: "any" }}
           />

@@ -26,6 +26,12 @@ func TestChatOnlyParametersOverResponses(t *testing.T) {
 		{"presence_penalty", func(r *models.ChatCompletionRequest) { r.PresencePenalty = &penalty }},
 		{"logit_bias", func(r *models.ChatCompletionRequest) { r.LogitBias = map[string]int{"50256": -100} }},
 		{"n", func(r *models.ChatCompletionRequest) { r.N = &n }},
+		{"prediction", func(r *models.ChatCompletionRequest) {
+			r.Extra = map[string]json.RawMessage{"prediction": json.RawMessage(`{"type":"content","content":"x"}`)}
+		}},
+		{"web_search_options", func(r *models.ChatCompletionRequest) {
+			r.Extra = map[string]json.RawMessage{"web_search_options": json.RawMessage(`{}`)}
+		}},
 	}
 	p := &Provider{openAIAPI: true}
 	for _, tc := range cases {
@@ -42,7 +48,7 @@ func TestChatOnlyParametersOverResponses(t *testing.T) {
 					body, _ := json.Marshal(got)
 					var sent map[string]json.RawMessage
 					_ = json.Unmarshal(body, &sent)
-					for _, key := range []string{"stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n", "include"} {
+					for _, key := range []string{"stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n", "include", "prediction", "web_search_options"} {
 						if _, ok := sent[key]; ok {
 							t.Errorf("%s sent over Responses: %s", key, body)
 						}

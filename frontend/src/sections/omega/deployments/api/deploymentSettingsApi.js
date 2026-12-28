@@ -606,19 +606,6 @@ export function createDeploymentSettingsApi({
         headers: keyed(idempotencyKey, "ak-revoke"),
       }),
 
-    rotateTokenWithOverlap: (
-      id,
-      { overlapSeconds } = {},
-      { idempotencyKey } = {},
-    ) =>
-      omegaJson(deploymentSettingsRoutes.accessToken(id), {
-        method: "POST",
-        ...(overlapSeconds !== undefined
-          ? { json: { overlapSeconds: nonNegativeInt(overlapSeconds, "overlapSeconds") } }
-          : {}),
-        headers: keyed(idempotencyKey, "token"),
-      }).then(unwrapDeployment),
-
     stopPreviousToken: (id) =>
       omegaJson(deploymentSettingsRoutes.accessTokenPrevious(id), {
         method: "DELETE",
@@ -1065,7 +1052,7 @@ export function createDeploymentSettingsApi({
     getActivityEvents: (id) =>
       omegaJson(deploymentSettingsRoutes.events(id)).then((body) => ({
         events: Array.isArray(body?.events) ? body.events : [],
-        verified: body?.verified ?? null,
+        verified: body?.integrity?.verified ?? body?.verified ?? null,
       })),
 
     getUsage: (id, { from, to } = {}) =>
