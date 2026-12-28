@@ -430,7 +430,7 @@ to date: the tool runners of older ones run each `tool_use` block, whatever the 
     a call that stands last in an answer that ended at its limit is left out, also when it was
     whole. When a text or another call follows it, it is whole and stays;
   - from any provider, when nothing of the parameters had come.
-  `finishReason` is `MAX_TOKENS`, as before.
+    `finishReason` is `MAX_TOKENS`, as before.
 - A stream for a request with `candidateCount` above 1 has the first candidate alone, as the
   answer that is not streamed. The texts and the calls of all of them were mixed into one.
 - Two calls that a server streams under the same number are two calls. They were mixed too.
@@ -597,6 +597,19 @@ Proof: `TestManyRequestsAtOnceWaitForTheQuotaCheck`,
 Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 `TestAPartOfAnAcceptedTextKeepsItsResult`,
 `TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
+
+### A connection to a server nearby has a receive buffer of a fixed size
+
+- A connection over HTTP/1.1 to a model or to an MCP tool nearby now has a receive buffer
+  of a fixed size. Nearby means a round trip of less than 5 ms. Connections over HTTP/2 and
+  connections to servers further away stay as they were.
+- An answer of usual size is not slower. A very large answer from a server nearby can take
+  a fraction of a second longer.
+
+This is for a gateway on Linux. **What to do:** nothing.
+
+Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBounded`,
+`TestAConnectionIsBoundedAtItsFirstUse`.
 
 ### The check for personal data takes less processor time on long texts
 
