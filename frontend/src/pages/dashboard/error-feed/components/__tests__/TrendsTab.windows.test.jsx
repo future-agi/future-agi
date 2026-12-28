@@ -1,3 +1,4 @@
+/* eslint-env node */
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
