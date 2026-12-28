@@ -72,6 +72,14 @@ const inlineArray = (name) => {
 // prefixes, capitals, trailing slashes, encoded slashes and double slashes.
 const PAGE_PATHS = {
   "support-sign-in": ["/sos", "/sos/", "/SOS", "/sos//", "/%73os"],
+  "signin-unlock": [
+    "/auth/jwt/unlock-account",
+    "/auth/jwt/unlock-account/",
+    "/Auth/JWT/Unlock-Account",
+    "/auth%2Fjwt%2Funlock-account",
+    "/auth/jwt/%75nlock-account",
+    "/auth//jwt//unlock-account//",
+  ],
   "mcp-authorization": [
     "/api/mcp/oauth/approve-info/",
     "/mcp/authorize",
@@ -120,6 +128,9 @@ const NEAR_MISS_PATHS = [
   "/sosx",
   "/sos/x",
   "/dashboard/sos",
+  "/auth/jwt/unlock-accounts",
+  "/auth/jwt/unlock-account/x",
+  "/console/auth/jwt/unlock-account",
   "/mcp/authorize-help",
   "/mcp/authorize/x",
   "/xmcp/authorize",
