@@ -551,6 +551,44 @@ describe("TaskDetailPage", () => {
       const body = await saveAndConfirm();
       expect(body).not.toHaveProperty("weekly_spend_limit_usd");
     });
+
+    it("copies the saved limit when the task is duplicated", async () => {
+      useGetTaskData.mockReturnValue({
+        data: loadedTask({
+          name: "Limited Task",
+          run_type: "historical",
+          row_type: "spans",
+          spans_limit: 50,
+          sampling_rate: 100,
+          evals_applied: [{ id: "eval-2" }],
+          filters_applied: { project_id: "project-1" },
+          weekly_spend_limit_usd: "5.000000",
+        }),
+        isLoading: false,
+        isError: false,
+      });
+      renderTaskDetail("task-1");
+
+      fireEvent.click(screen.getByRole("button", { name: /actions/i }));
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: /duplicate/i }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /^create$/i }));
+
+      await waitFor(() => {
+        expect(axiosPostMock).toHaveBeenCalledWith("/tracer/eval-task/", {
+          name: "Limited Task-duplicate",
+          project: "project-1",
+          run_type: "historical",
+          row_type: "spans",
+          spans_limit: 50,
+          sampling_rate: 100,
+          evals: ["eval-2"],
+          filters: { project_id: "project-1" },
+          weekly_spend_limit_usd: "5",
+        });
+      });
+    });
   });
 
   it("opens the confirm dialog as a re-run when it comes from the header", async () => {
