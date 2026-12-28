@@ -366,6 +366,20 @@ Proof: `TestKeyHasNoPolicyOnlyWhenTheHeldSnapshotSaysSo`, `TestKeyHasNoPolicyFor
 `TestAKeyGetsAPolicyWhileItsCallRuns`, `TestAStoredResponseIsReadUnderTheKeysPolicy`,
 `TestACachedAnswerIsNotServedPastANewPolicy`.
 
+### A guardrail policy with several checks takes less processor time
+
+- Before the checks of a policy for chosen keys run, the gateway looks once whether it has
+  the whole request, or the whole answer. The checks of the policy that need this share it.
+  The next policy looks again.
+- What the checks read, and what they block, stays the same.
+
+**Who notices:** people who run a gateway whose keys have a policy with several checks.
+**What to do:** nothing.
+
+Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
+`TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
+`TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
