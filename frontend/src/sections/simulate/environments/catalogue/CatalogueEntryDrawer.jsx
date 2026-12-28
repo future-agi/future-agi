@@ -486,9 +486,11 @@ export default function CatalogueEntryDrawer({
               />
             ) : (
               <Stack spacing={2}>
-                <Alert severity="info" sx={{ ...T12 }}>
-                  {statusNote}
-                </Alert>
+                {!(entry.can_prepare || entry.byo_only) && (
+                  <Alert severity="info" sx={{ ...T12 }}>
+                    {statusNote}
+                  </Alert>
+                )}
 
                 {(entry.description || entry.tagline) && (
                   <Typography sx={{ ...T13, color: "text.primary" }}>
@@ -620,16 +622,18 @@ export default function CatalogueEntryDrawer({
                       <Iconify icon="solar:arrow-right-up-linear" width={12} />
                     </Link>
                   )}
-                  <InterestAction
-                    entryKey={entry.entry_key}
-                    userRequested={Boolean(entry.user_requested)}
-                    interestCount={entry.interest_count || 0}
-                    canEdit={canEdit}
-                    isRequesting={isRequesting}
-                    variant="contained"
-                    color="primary"
-                    onRequestInterest={onRequestInterest}
-                  />
+                  {!(entry.can_prepare || entry.byo_only) && (
+                    <InterestAction
+                      entryKey={entry.entry_key}
+                      userRequested={Boolean(entry.user_requested)}
+                      interestCount={entry.interest_count || 0}
+                      canEdit={canEdit}
+                      isRequesting={isRequesting}
+                      variant="contained"
+                      color="primary"
+                      onRequestInterest={onRequestInterest}
+                    />
+                  )}
                 </Stack>
               </Stack>
             )}

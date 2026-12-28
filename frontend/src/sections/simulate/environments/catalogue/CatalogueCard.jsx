@@ -199,39 +199,104 @@ const CatalogueCard = forwardRef(function CatalogueCard(
       </ButtonBase>
 
       {/* Ready to run: Use with my agent and Customize are in the details.
-          Not runnable here: the way to its source stays on the card. */}
+          Tier 2 pull-through: Prepare for Platform; Tier 3 BYO: Import with ALK;
+          genuinely unsupported links keep source link + demand button. */}
       {!entry.can_run && (
         <Stack
           direction="row"
           sx={{ px: 1.5, pb: 1.5, flexWrap: "wrap", gap: 0.75 }}
         >
-          <>
-            {entry.source_url && (
+          {entry.can_prepare && !entry.byo_only ? (
+            <>
               <Button
-                component="a"
-                href={entry.source_url}
-                target="_blank"
-                rel="noopener noreferrer"
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={
+                  <Iconify icon="solar:play-circle-linear" width={13} />
+                }
+                onClick={() => onOpen(entry, "world")}
+                sx={BTN_SX}
+              >
+                Prepare for Platform
+              </Button>
+              {entry.source_url && (
+                <Button
+                  component="a"
+                  href={entry.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  endIcon={
+                    <Iconify icon="solar:arrow-right-up-linear" width={12} />
+                  }
+                  sx={ACTION_BTN_SX}
+                >
+                  View on source
+                </Button>
+              )}
+            </>
+          ) : entry.byo_only ? (
+            <>
+              <Button
                 size="small"
                 variant="outlined"
-                color="inherit"
-                endIcon={
-                  <Iconify icon="solar:arrow-right-up-linear" width={12} />
-                }
-                sx={ACTION_BTN_SX}
+                color="warning"
+                startIcon={<Iconify icon="solar:copy-linear" width={13} />}
+                onClick={() => onOpen(entry, "world")}
+                sx={BTN_SX}
               >
-                View on source
+                Import with ALK
               </Button>
-            )}
-            <InterestAction
-              entryKey={entry.entry_key}
-              userRequested={Boolean(entry.user_requested)}
-              interestCount={entry.interest_count || 0}
-              canEdit={canEdit}
-              isRequesting={isRequesting}
-              onRequestInterest={onRequestInterest}
-            />
-          </>
+              {entry.source_url && (
+                <Button
+                  component="a"
+                  href={entry.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  endIcon={
+                    <Iconify icon="solar:arrow-right-up-linear" width={12} />
+                  }
+                  sx={ACTION_BTN_SX}
+                >
+                  View on source
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              {entry.source_url && (
+                <Button
+                  component="a"
+                  href={entry.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  endIcon={
+                    <Iconify icon="solar:arrow-right-up-linear" width={12} />
+                  }
+                  sx={ACTION_BTN_SX}
+                >
+                  View on source
+                </Button>
+              )}
+              <InterestAction
+                entryKey={entry.entry_key}
+                userRequested={Boolean(entry.user_requested)}
+                interestCount={entry.interest_count || 0}
+                canEdit={canEdit}
+                isRequesting={isRequesting}
+                onRequestInterest={onRequestInterest}
+              />
+            </>
+          )}
         </Stack>
       )}
     </Box>
@@ -252,6 +317,8 @@ CatalogueCard.propTypes = {
     support_status: PropTypes.string,
     support_label: PropTypes.string.isRequired,
     can_run: PropTypes.bool,
+    can_prepare: PropTypes.bool,
+    byo_only: PropTypes.bool,
     tasks_count: PropTypes.number,
     splits: PropTypes.arrayOf(PropTypes.string),
     rl_access: PropTypes.string,
