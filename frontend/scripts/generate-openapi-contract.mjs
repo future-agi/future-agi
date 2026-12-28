@@ -165,18 +165,18 @@ Object.keys(swagger.paths || {})
       methods[method] = {
         operationId: operation.operationId || null,
         ...(operation["x-read-query-post"] && { readQueryPost: true }),
-        runtimeRequestValidation: Boolean(
-          operation["x-runtime-request-validation"],
-        ),
-        runtimeResponseValidation: Boolean(
-          operation["x-runtime-response-validation"],
-        ),
-        // Most operations take no body or no query. They leave the key out, as
-        // the file has to stay well under the size a committed file may have.
+        // What an operation doesn't have is left out: with thousands of them,
+        // writing it out took the file to its size budget.
+        ...(operation["x-runtime-request-validation"] && {
+          runtimeRequestValidation: true,
+        }),
+        ...(operation["x-runtime-response-validation"] && {
+          runtimeResponseValidation: true,
+        }),
         ...(bodyParameter?.schema && {
           requestBody: stripDocMetadata(bodyParameter.schema),
         }),
-        ...(Object.keys(queryParameters).length > 0 && { queryParameters }),
+        ...(Object.keys(queryParameters).length && { queryParameters }),
         responses,
       };
     });

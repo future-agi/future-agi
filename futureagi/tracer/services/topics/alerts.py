@@ -1150,7 +1150,7 @@ def _cursor(monitor):
     return monitor.created_at
 
 
-def _under_since(previous: dict | None, now) -> datetime | None:
+def _under_since(previous: dict | None, now: datetime) -> datetime | None:
     """Since when a count that is under its line now has been, while that is
     still to be told; None for one that was under from the first look, and for
     one already told. The state keeps it as ``since`` until then."""
@@ -1407,16 +1407,16 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         if expected_step(project, topic_id, measure_id, base[0], now):
             return None
         value, measured = current_reading(project, topic_id, lens, measure_id, window)
-        before, had = current_reading(project, topic_id, lens, measure_id, base)
-        if value is None or before is None or min(measured, had) < MIN_UNITS:
+        earlier, had = current_reading(project, topic_id, lens, measure_id, base)
+        if value is None or earlier is None or min(measured, had) < MIN_UNITS:
             return None
-        drop = before - value
+        drop = earlier - value
         if drop < threshold:
             return None
         message = (
             f"{where}: {label} fell {round(drop * 100)} points to "
             f"{fmt_value(measure_id, value)} over the last 24 hours, from "
-            f"{fmt_value(measure_id, before)} the week before (alert at "
+            f"{fmt_value(measure_id, earlier)} the week before (alert at "
             f"{round(threshold * 100)} points). {n:,} {many}.\n{link}"
         )
         return _fire(

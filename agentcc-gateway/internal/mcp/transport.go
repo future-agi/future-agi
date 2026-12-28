@@ -254,6 +254,8 @@ func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 		c.Transport = sourceTransport{next: c.Transport, src: auth.Source}
 	}
 	installRequestCredential(c, auth)
+	// Last, since the steps before look for an *http.Transport.
+	c.Transport = answer.Near(c.Transport)
 	return c
 }
 

@@ -1940,6 +1940,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 logger.warning(
                     "session_retrieve_eval_count_unavailable",
                     error_type=type(exc).__name__,
+                    exc_info=True,
                 )
                 return {"total_evals": None}
 

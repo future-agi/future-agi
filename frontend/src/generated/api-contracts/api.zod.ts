@@ -182213,6 +182213,7 @@ export const TracerFeedIssuesReadResponse = zod.object({
               synthesis: zod.string().optional(),
               fix: zod.string().optional(),
               confidence: zod.string().min(1).optional(),
+              suggested_questions: zod.array(zod.string().min(1)).optional(),
             }),
           )
           .optional(),
@@ -182345,6 +182346,7 @@ export const TracerFeedIssuesPartialUpdateResponse = zod.object({
               synthesis: zod.string().optional(),
               fix: zod.string().optional(),
               confidence: zod.string().min(1).optional(),
+              suggested_questions: zod.array(zod.string().min(1)).optional(),
             }),
           )
           .optional(),
@@ -182553,6 +182555,7 @@ export const TracerFeedIssuesRcaTraceListResponse = zod.object({
         synthesis: zod.string().optional(),
         fix: zod.string().optional(),
         confidence: zod.string().min(1).optional(),
+        suggested_questions: zod.array(zod.string().min(1)).optional(),
       }),
     ),
   }),
@@ -198747,6 +198750,9 @@ export const TracerSharedReadResponse = zod.object({
                   synthesis: zod.string().optional(),
                   fix: zod.string().optional(),
                   confidence: zod.string().min(1).optional(),
+                  suggested_questions: zod
+                    .array(zod.string().min(1))
+                    .optional(),
                 }),
               )
               .optional(),

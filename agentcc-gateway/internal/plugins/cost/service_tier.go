@@ -22,10 +22,17 @@ func setPricedTier(rc *models.RequestContext, a *models.Attempt, usage *models.U
 	if usage.ServiceTier == "" && serving && rc.Response != nil {
 		usage.ServiceTier = rc.Response.ServiceTier
 	}
-	if slices.Contains(listPriceTiers, usage.ServiceTier) || a.CredentialType == models.CredentialManaged ||
-		rc.Metadata["billing_mode"] == models.BillingModeManaged || prepaidKey(rc) || models.PlatformKey(rc) || servedFromCache(rc) {
+	if slices.Contains(listPriceTiers, usage.ServiceTier) || !recordedOnly(rc, a) || servedFromCache(rc) {
 		usage.ServiceTier = ""
 	}
+}
+
+// recordedOnly reports whether the cost of a is recorded and nobody pays it to us: an
+// ordinary key on the organization's own provider key. A prepaid key is debited the cost,
+// credits are charged, and the platform bills the work of its own keys.
+func recordedOnly(rc *models.RequestContext, a *models.Attempt) bool {
+	return a.CredentialType != models.CredentialManaged && rc.Metadata["billing_mode"] != models.BillingModeManaged &&
+		!prepaidKey(rc) && !models.PlatformKey(rc)
 }
 
 // cardAtTier is card, the one that cardFor found for a in source, at the service tier

@@ -13,6 +13,7 @@ import {
 import userEvent from "@testing-library/user-event";
 
 import BudgetRBACSection from "./BudgetRBACSection";
+import { lastGrid } from "../providers/__tests__/grid-mock";
 
 // The spent / limit pair is now one span per amount (so it can wrap at the
 // separator and neither amount is cut), no longer one text node; this matches
@@ -433,5 +434,40 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
       screen.queryByText(/Not enforced on this gateway/i),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/Enforcement unknown/i)).not.toBeInTheDocument();
+  });
+
+  it("refreshes the label column on row data updates so Not in force updates right after Save", () => {
+    mockConfig.budgets = {
+      org_limit: { limit: 100, on_exceed: "warn", saved_at: T1 },
+      hard_limit: { limit: 50, on_exceed: "block", saved_at: T2 },
+    };
+    renderTab();
+    const resetRowHeights = vi.fn();
+    const refreshCells = vi.fn();
+    lastGrid.props.onRowDataUpdated({
+      api: { resetRowHeights, refreshCells },
+    });
+    expect(resetRowHeights).toHaveBeenCalledTimes(1);
+    expect(refreshCells).toHaveBeenCalledWith({
+      force: true,
+      columns: ["label"],
+    });
+  });
+
+  it("displays the matched key name when a key budget is stored under its gateway key ID", () => {
+    mockConfig.budgets = {
+      enabled: true,
+      keys: { "gk-prod-1": { limit: 25, hard: true } },
+    };
+    mockConfig.budget_key_matches = {
+      "gk-prod-1": {
+        matched: true,
+        key_id: "uuid-1",
+        gateway_key_id: "gk-prod-1",
+        key_name: "Production Key",
+      },
+    };
+    renderTab();
+    expect(screen.getByText("Key Production Key")).toBeInTheDocument();
   });
 });

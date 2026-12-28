@@ -289,6 +289,10 @@ services:
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-}
       AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
       AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}
+      # The gateway's time to end at a stop: server.shutdown_timeout (30 s) for open
+      # requests and the running items of a batch, and 45 s to settle and send what
+      # it has. stop_grace_period below covers it: change both together.
+      STANDALONE_GATEWAY_STOP_SECONDS: "75"
       RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
       RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
       MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
@@ -438,8 +442,11 @@ services:
       # or over half an hour on a slow or busy host. Failed probes do not
       # count until then; a passing one marks the app healthy at once.
       start_period: 3600s
-    # Covers the Temporal worker drain (supervisord stopwaitsecs=50).
-    stop_grace_period: 60s
+    # supervisord stops the programs one after the other: the API and, with
+    # GRANIAN_WORKERS above 1, the worker (50 s each), then the gateway
+    # (STANDALONE_GATEWAY_STOP_SECONDS above), then the others. Only a limit: the
+    # container ends as soon as its programs have. bin/update takes it over.
+    stop_grace_period: 260s
     # Caps a fork bomb in a code eval at the container, not the host.
     pids_limit: 4096
     # Every program runs as uid 10001 (the image's USER). The container

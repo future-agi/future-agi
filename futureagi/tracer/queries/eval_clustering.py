@@ -585,7 +585,7 @@ class ClosedIssues(NamedTuple):
     """The issues that close: the first few by name, and how many in all."""
 
     names: list[str]
-    count: int
+    total: int
 
 
 def _held_by_these_alone(results: QuerySet[EvalLogger]) -> QuerySet[TraceErrorGroup]:
@@ -805,7 +805,8 @@ def _eval_name_in(field: str, eval_name: str | None) -> str:
     """The eval's name as ``TraceErrorGroup.<field>`` holds it. A name can be a
     whole question, longer than an issue's columns take; the issue shows its
     start, and ``eval_config`` says which eval it is."""
-    return (eval_name or "")[: TraceErrorGroup._meta.get_field(field).max_length]
+    room = getattr(TraceErrorGroup._meta.get_field(field), "max_length", None)
+    return (eval_name or "")[:room]
 
 
 def create_cluster(

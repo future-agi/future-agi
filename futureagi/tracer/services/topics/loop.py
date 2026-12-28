@@ -223,7 +223,7 @@ def _live_answers(task) -> dict[str, Any]:
     return {
         "answers": answers.filter(status=EvalEntryStatus.COMPLETED).count(),
         "issues": issues.names,
-        "issue_count": issues.count,
+        "issue_count": issues.total,
     }
 
 
@@ -313,7 +313,7 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         "status": task.status,
         "question": _question(config),
         "sampling_rate": _answered_share(task),
-        "run_id": str(made_with["id"]) if answering else None,
+        "run_id": str(made_with["id"]) if made_with is not None and answering else None,
         "answers_id": str(made_with["id"])
         if made_with is not None and not made_with["deleted"]
         else None,
@@ -548,10 +548,11 @@ def topic_epoch(import_ids) -> dict | None:
     elif run.state in AgentFixRun.ACTIVE_STATES:
         state = EPOCH_RUNNING
     else:
-        state = {
+        ended_as: dict[str, str] = {
             states.READY: EPOCH_WON,
             states.NO_IMPROVEMENT: EPOCH_NO_FIX,
-        }.get(run.state, EPOCH_ENDED)
+        }
+        state = ended_as.get(run.state, EPOCH_ENDED)
     return {
         "state": state,
         "fix_run_id": str(run.pk) if run is not None else None,
@@ -648,7 +649,8 @@ def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
     from simulate.selectors.error_feed_evidence import imported_observe_sources
     from simulate.services.harness_environment import environment_name
 
-    lens = Topic.all_objects.filter(id=ids[0]).values_list("lens", flat=True).first()
+    lenses = Topic.all_objects.filter(id=ids[0]).values_list("lens", flat=True)
+    lens = lenses.first() or ""
     imports = EvidenceImport.no_workspace_objects
     last_of_each = (
         imports.filter(
@@ -718,7 +720,8 @@ def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
             .values_list("source_id", "archived")
             .distinct()
         )
-        run, archived = set(), set()
+        run: set[str] = set()
+        archived: set[str] = set()
         for source_id, is_archived in tests_there:
             (archived if is_archived else run).add(source_id)
         archived -= run
