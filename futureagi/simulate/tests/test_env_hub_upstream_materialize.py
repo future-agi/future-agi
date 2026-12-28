@@ -688,8 +688,8 @@ def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejec
     )
     ptr_rej = EnvHubVersion.objects.create(
         entry=entry_rej,
-        version="0.0.0-ptr",
-        semver_key="000000.000000.000000",
+        version="0.0.1",
+        semver_key="000000.000000.000001",
         packaging_kind=EnvHubPackaging.HARBOR,
         runtime_kind="harbor",
         license_spdx="Apache-2.0",
@@ -824,8 +824,8 @@ def test_certification_on_commit_hook_isolated_and_prepare_inline_reconcile(
     )
     ptr = EnvHubVersion.objects.create(
         entry=entry,
-        version="0.0.0-ptr",
-        semver_key="000000.000000.000000",
+        version="0.0.1",
+        semver_key="000000.000000.000001",
         packaging_kind=EnvHubPackaging.HARBOR,
         runtime_kind="harbor",
         license_spdx="Apache-2.0",
