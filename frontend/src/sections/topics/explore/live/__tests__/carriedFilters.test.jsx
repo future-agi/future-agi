@@ -3,6 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
 import { carriedFrom, createLiveCohorts } from "../liveCohort";
 import {
+  readValuesSeen,
   readWholeValuePage,
   removedNote,
   supportedRows,
@@ -118,6 +119,36 @@ describe("readWholeValuePage", () => {
     );
     expect(read).toHaveBeenCalledTimes(1);
     expect(page).toEqual({ values: [], has_more: true });
+  });
+});
+
+describe("readValuesSeen", () => {
+  const values = Array.from({ length: 10 }, (_, n) => `model-${n}`);
+
+  it("reads 4 values at once and can't tell once its budget runs out", async () => {
+    vi.useFakeTimers();
+    try {
+      // Reads that never answer and ignore their signal.
+      const readValue = vi.fn(() => new Promise(() => {}));
+      const seen = readValuesSeen(values, readValue, 15000);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readValue).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(15000);
+      await expect(seen).resolves.toBeNull();
+      expect(readValue).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads nothing when its signal has already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const readValue = vi.fn();
+    await expect(
+      readValuesSeen(values, readValue, 15000, controller.signal),
+    ).resolves.toBeNull();
+    expect(readValue).not.toHaveBeenCalled();
   });
 });
 
@@ -397,6 +428,97 @@ describe("useCarriedFilters", () => {
     expect(read).toHaveBeenCalledTimes(1);
     expect(onApply).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
+
+  it("reads 4 values at once and stops at the first one listed", async () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [{ id: "model", name: "Model", category: "system" }],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    const row = {
+      ...MODEL_ROW,
+      value: Array.from({ length: 10 }, (_, n) => `model-${n}`),
+    };
+    // Reads that answer only when told to and ignore their signal.
+    const answers = [];
+    const read = vi.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    const store = createLiveCohorts("coding", "ws", "u1", {
+      rows: [row],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "coding",
+        unit: "traces",
+        projectName: "coding-agent",
+        onApply,
+      }),
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(read).toHaveBeenCalledTimes(4);
+    // The second read finds its value; the other three never answer.
+    answers[1](codingModels([read.mock.calls[1][1].search]));
+    await waitFor(() => expect(onApply).toHaveBeenCalledWith([row]));
+    for (const n of [0, 2, 3]) {
+      expect(read.mock.calls[n][2].signal.aborted).toBe(true);
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(toast).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
+
+  it("removes a row when every value is read whole and unlisted", async () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [{ id: "model", name: "Model", category: "system" }],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    const row = {
+      ...MODEL_ROW,
+      value: Array.from({ length: 5 }, (_, n) => `model-${n}`),
+    };
+    const read = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue(codingModels(["gpt-5.1-codex"]));
+    const store = createLiveCohorts("coding", "ws", "u1", {
+      rows: [row],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "coding",
+        unit: "traces",
+        projectName: "coding-agent",
+        onApply,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "Filters that coding-agent does not have were removed.",
+        { variant: "info" },
+      ),
+    );
+    expect(onApply).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(5);
     read.mockRestore();
   });
 

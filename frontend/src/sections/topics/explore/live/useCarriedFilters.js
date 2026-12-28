@@ -6,6 +6,7 @@ import {
   mergeTraceFilterProperties,
   useTraceFilterProperties,
 } from "src/sections/projects/LLMTracing/TraceFilterPanel";
+import { mapLimit } from "src/sections/common/export/resultsExport";
 import { hubFilterConfig } from "../TopicsScope";
 
 // A switch to another project in the hub carries its Topics filters along.
@@ -13,10 +14,12 @@ import { hubFilterConfig } from "../TopicsScope";
 // a property it lacks, or a System field's values it never sees.
 
 const VALUE_CHECK_PAGE = 20;
-// How long one value's check may follow the list's pages, in all.
+// How long the check of a row's values may take, in all.
 const VALUE_CHECK_MS = 15000;
 // The most pages one value's check reads.
 const VALUE_CHECK_PAGES = 12;
+// The most values read at once.
+const VALUE_CHECK_WORKERS = 4;
 
 /**
  * One value's search, following the list's continuation pages (the list
@@ -77,6 +80,55 @@ export function valuesSeen(values, pages) {
   return pages.every((page) => page && page.has_more === false) ? false : null;
 }
 
+/**
+ * Whether a project sees any of `values`, read VALUE_CHECK_WORKERS at a time
+ * within one `budgetMs`. `readValue(value, cursor, left, stopSignal)` reads
+ * one page. The check stops at the first listed value, when the budget runs
+ * out or when `signal` aborts: no further read starts, reads in flight get
+ * the stop signal, and a value not read whole answers "can't tell".
+ */
+export async function readValuesSeen(values, readValue, budgetMs, signal) {
+  const stop = new AbortController();
+  const halt = () => stop.abort();
+  const deadline = Date.now() + budgetMs;
+  const timer = setTimeout(halt, budgetMs);
+  signal?.addEventListener("abort", halt);
+  if (signal?.aborted) halt();
+  // A read that ignores its signal can't hold the answer past the stop.
+  const stopped = new Promise((resolve) => {
+    if (stop.signal.aborted) resolve();
+    else stop.signal.addEventListener("abort", () => resolve());
+  });
+  const pages = new Array(values.length).fill(null);
+  let listed = false;
+  try {
+    await Promise.race([
+      mapLimit(values, VALUE_CHECK_WORKERS, async (value, index) => {
+        if (stop.signal.aborted) return null;
+        // A read that fails proves nothing: its page stays null.
+        const page = await readWholeValuePage(
+          (cursor, left) => readValue(value, cursor, left, stop.signal),
+          value,
+          deadline - Date.now(),
+          stop.signal,
+        ).catch(() => null);
+        pages[index] = page;
+        if (valuesSeen([value], [page])) {
+          listed = true;
+          halt();
+        }
+        return page;
+      }),
+      stopped,
+    ]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", halt);
+    halt();
+  }
+  return listed ? true : valuesSeen(values, pages);
+}
+
 // Whether the project sees the carried row's values: `{pending, seen}`.
 function useCarriedValuesSeen(projectId, row) {
   const key =
@@ -94,31 +146,26 @@ function useCarriedValuesSeen(projectId, row) {
     // The value list's own read (a POST, as the value picker sends it),
     // with its continuation pages. The carried filters wait for it, so it
     // gets VALUE_CHECK_MS in all; a read that runs out keeps the row.
-    Promise.all(
-      values.map((value) =>
-        readWholeValuePage(
-          (cursor, left) =>
-            readQuery(endpoints.dashboard.filterValues, {
-              timeout: Math.min(FILTER_VALUE_REQUEST_TIMEOUT_MS, left),
-              signal: controller.signal,
-              params: {
-                property_id: registryId,
-                metric_name: name.join(":"),
-                metric_type: "system_metric",
-                project_ids: project,
-                source,
-                search: String(value),
-                page_size: VALUE_CHECK_PAGE,
-                ...(cursor ? { cursor } : {}),
-              },
-            }).then((res) => res.data?.result ?? null),
-          value,
-          VALUE_CHECK_MS,
-          controller.signal,
-        ),
-      ),
+    readValuesSeen(
+      values,
+      (value, cursor, left, stop) =>
+        readQuery(endpoints.dashboard.filterValues, {
+          timeout: Math.min(FILTER_VALUE_REQUEST_TIMEOUT_MS, left),
+          signal: stop,
+          params: {
+            property_id: registryId,
+            metric_name: name.join(":"),
+            metric_type: "system_metric",
+            project_ids: project,
+            source,
+            search: String(value),
+            page_size: VALUE_CHECK_PAGE,
+            ...(cursor ? { cursor } : {}),
+          },
+        }).then((res) => res.data?.result ?? null),
+      VALUE_CHECK_MS,
+      controller.signal,
     )
-      .then((pages) => valuesSeen(values, pages))
       // A read that fails proves nothing: the row stays.
       .catch(() => null)
       .then((seen) => {
