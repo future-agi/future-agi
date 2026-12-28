@@ -861,12 +861,12 @@ def test_certification_on_commit_hook_isolated_and_prepare_inline_reconcile(
 
     # 1. Sibling on_commit hook still runs even if reconcile raises
     sibling_ran: list[bool] = []
-    with django_capture_on_commit_callbacks(execute=True):
-        with transaction.atomic():
-            with patch(
-                "simulate.services.env_hub.importers.materialize.reconcile_certified_version_by_id",
-                side_effect=RuntimeError("boom"),
-            ):
+    with patch(
+        "simulate.services.env_hub.importers.materialize.reconcile_certified_version_by_id",
+        side_effect=RuntimeError("boom"),
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            with transaction.atomic():
                 _schedule_upstream_pin_reconcile_on_commit(ver.id)
                 transaction.on_commit(lambda: sibling_ran.append(True))
     assert sibling_ran == [True]
