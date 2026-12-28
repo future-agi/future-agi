@@ -559,6 +559,7 @@ def hard_erase_organization(organization, *, using: str = "default"):
         locked_preflight,
     )
     from accounts.services.service_grants import revoke_grants
+    from mcp_server.oauth_revocation import cache_revocation_at_commit
 
     if using != DEFAULT_DB_ALIAS:
         raise HardEraseRefused(
@@ -573,7 +574,7 @@ def hard_erase_organization(organization, *, using: str = "default"):
             "Hard erase refused: target organization must be persisted"
         )
 
-    with transaction.atomic(using=using):
+    with transaction.atomic(using=using), cache_revocation_at_commit():
         revoke_grants(
             ServiceGrant.objects.filter(org=organization.pk),
             reason="organization_erased",
