@@ -352,6 +352,10 @@ def get_model_info(model_name: str) -> dict | None:
     Returns:
         Full model configuration dict or None if not found
     """
+    # By its exact name only, so that no other name finds a retired model.
+    for model in _RETIRED_MODELS:
+        if model["model_name"] == model_name:
+            return model
     return _resolve_model_info(model_name, AVAILABLE_MODELS)
 
 
@@ -426,6 +430,14 @@ except ImportError:
     _EE_ONLY_PRICING_MODELS: list[dict[str, Any]] = []
 else:
     _EE_ONLY_PRICING_MODELS = EE_ONLY_PRICING_MODELS
+
+
+try:
+    from agentic_eval.core_evals.run_prompt.available_models import RETIRED_MODELS
+except ImportError:  # a catalogue put in place of the real one may have none
+    _RETIRED_MODELS: list[dict[str, Any]] = []
+else:
+    _RETIRED_MODELS = RETIRED_MODELS
 
 
 # A known price does not add a model to the list available for inference.
@@ -933,6 +945,37 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
             if per_1m_field in pricing:
                 pricing[per_1m_field] = _per_1m(rates[row_field])
     return pricing
+
+
+def platform_price_instant(at: datetime | None = None) -> datetime | None:
+    """The instant the platform's own AI features are priced at: ``at`` (None
+    is the clock), but never after ``settings.PLATFORM_AI_PRICES_AT``.
+
+    With that setting, the default on Cloud, a later row of the schedule does
+    not change what customers pay for these features. The gateway, trace costs
+    and a customer's own prompt runs do not call this.
+    """
+    from django.conf import settings
+
+    held = getattr(settings, "PLATFORM_AI_PRICES_AT", None)
+    return at if held is None else min(_pricing_instant(at), held)
+
+
+def platform_model_cost(model_name: str, gateway_cost: float) -> float:
+    """``gateway_cost``, what the gateway says a call just made cost, at the
+    rates of ``platform_price_instant``: the gateway prices at those of now."""
+    held = platform_price_instant()
+    if held is None:
+        return gateway_cost
+    then, now = get_model_pricing(model_name, at=held), get_model_pricing(model_name)
+    if not then or not now or then == now:
+        return gateway_cost
+    # A call's token mix is not known here. One step moves all rates alike
+    # (tests check); if a later one does not, take the lowest.
+    factor: float = min(
+        then[field] / now[field] for field, _ in _PER_1M_FROM_ROW if field in now
+    )
+    return gateway_cost * factor
 
 
 def price_changes(model_name: str) -> tuple[datetime, ...]:

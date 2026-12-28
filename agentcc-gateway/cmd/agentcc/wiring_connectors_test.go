@@ -19,8 +19,8 @@ import (
 // The connectors step loads the connector catalog: the embedded bundle by
 // default, connectors.catalog_dir in its place, and a directory that does not
 // load stops the gateway. The org config handlers get it whether or not MCP
-// is on, so a catalog_ref server is refused at the PUT exactly when the MCP
-// pool would refuse it; the tenancy step gets the
+// is on, so the answer to a PUT names a catalog_ref server exactly when the MCP
+// pool does not serve it for its app; the tenancy step gets the
 // same catalog (wiring_mcp_tenancy.go).
 func TestConnectorsWiring(t *testing.T) {
 	put := func(srv *server.Server, body string) *httptest.ResponseRecorder {
@@ -66,10 +66,10 @@ func TestConnectorsWiring(t *testing.T) {
 		if _, parts, ok := d.connectorCatalog.CredentialParts("close", "api-key"); !ok || len(parts) != 2 {
 			t.Fatalf("close/api-key: ok %t, %d parts", ok, len(parts))
 		}
-		if w := put(srv, closeServer("close/api-key@1.0.0")); w.Code != http.StatusOK {
+		if w := put(srv, closeServer("close/api-key@1.0.0")); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "not_served") {
 			t.Fatalf("close/api-key@1.0.0: PUT = %d %s", w.Code, w.Body.String())
 		}
-		if w := put(srv, closeServer("close/api-key@2.0.0")); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "mcp.servers.close.catalog_ref") {
+		if w := put(srv, closeServer("close/api-key@2.0.0")); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"mcp_servers_not_served":["close"]`) {
 			t.Fatalf("another major version: PUT = %d %s", w.Code, w.Body.String())
 		}
 	})
@@ -85,7 +85,7 @@ func TestConnectorsWiring(t *testing.T) {
 		if _, _, ok := d.connectorCatalog.CredentialParts("close", "close-mcp"); !ok {
 			t.Fatal("the directory's close/close-mcp is not loaded")
 		}
-		if w := put(srv, closeServer("close/api-key@1.0.0")); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "does not have") {
+		if w := put(srv, closeServer("close/api-key@1.0.0")); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"mcp_servers_not_served":["close"]`) {
 			t.Fatalf("a provider only the embedded catalog has: PUT = %d %s", w.Code, w.Body.String())
 		}
 	})

@@ -18,7 +18,7 @@ import {
 
 const axiosGetMock = vi.hoisted(() => vi.fn());
 const axiosPatchMock = vi.hoisted(() => vi.fn());
-const fetchAllObserveProjectsMock = vi.hoisted(() => vi.fn());
+const fetchObserveKnownTagsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("src/utils/axios", () => ({
   default: { get: axiosGetMock, patch: axiosPatchMock },
@@ -28,7 +28,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 vi.mock("src/api/project/observe-project-list", () => ({
-  fetchAllObserveProjects: fetchAllObserveProjectsMock,
+  fetchObserveKnownTags: fetchObserveKnownTagsMock,
 }));
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
@@ -107,11 +107,8 @@ describe("TagEditor", () => {
   beforeEach(() => {
     axiosGetMock.mockReset();
     axiosPatchMock.mockReset();
-    fetchAllObserveProjectsMock.mockReset();
-    fetchAllObserveProjectsMock.mockResolvedValue([
-      { id: "p1", tags: ["prod"] },
-      { id: "p2", tags: ["staging"] },
-    ]);
+    fetchObserveKnownTagsMock.mockReset();
+    fetchObserveKnownTagsMock.mockResolvedValue(["prod", "staging"]);
     vi.mocked(enqueueSnackbar).mockClear();
   });
 
@@ -155,9 +152,7 @@ describe("TagEditor", () => {
       .mockResolvedValue({
         data: { status: true, result: { id: "p1", tags: ["x", "a", "b"] } },
       });
-    fetchAllObserveProjectsMock.mockResolvedValue([
-      { id: "p9", tags: ["a", "b"] },
-    ]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["a", "b"]);
     const first = deferred();
     const second = deferred();
     axiosPatchMock
@@ -208,9 +203,7 @@ describe("TagEditor", () => {
       .mockResolvedValue({
         data: { status: true, result: { id: "p1", tags: ["x", "a", "b"] } },
       });
-    fetchAllObserveProjectsMock.mockResolvedValue([
-      { id: "p9", tags: ["a", "b"] },
-    ]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["a", "b"]);
     const first = deferred();
     const second = deferred();
     axiosPatchMock
@@ -253,9 +246,7 @@ describe("TagEditor", () => {
         },
       }),
     );
-    fetchAllObserveProjectsMock.mockResolvedValue([
-      { id: "p9", tags: ["a", "b"] },
-    ]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["a", "b"]);
     const first = deferred();
     axiosPatchMock
       .mockReturnValueOnce(first.promise)
@@ -295,7 +286,7 @@ describe("TagEditor", () => {
             data: { status: true, result: { id: "p1", tags: ["x"] } },
           }),
     );
-    fetchAllObserveProjectsMock.mockResolvedValue([{ id: "p9", tags: ["a"] }]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["a"]);
     const queryClient = makeClient();
     const { container, rerender } = renderWithClient(
       <TagEditor projectId="p1" />,
@@ -323,9 +314,7 @@ describe("TagEditor", () => {
         data: { status: true, result: { id: "p1", tags: ["x"] } },
       })
       .mockReturnValue(new Promise(() => {}));
-    fetchAllObserveProjectsMock.mockResolvedValue([
-      { id: "p9", tags: ["a", "b"] },
-    ]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["a", "b"]);
     const first = deferred();
     const second = deferred();
     axiosPatchMock
@@ -357,9 +346,7 @@ describe("TagEditor", () => {
         data: { status: true, result: { id: "p1", tags: ["x"] } },
       })
       .mockReturnValue(new Promise(() => {}));
-    fetchAllObserveProjectsMock.mockResolvedValue([
-      { id: "p9", tags: ["a", "b"] },
-    ]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["a", "b"]);
     const first = deferred();
     const second = deferred();
     axiosPatchMock
@@ -395,7 +382,7 @@ describe("TagEditor", () => {
         data: { status: true, result: { id: "p1", tags: ["x"] } },
       })
       .mockReturnValue(new Promise(() => {}));
-    fetchAllObserveProjectsMock.mockResolvedValue([{ id: "p9", tags: ["a"] }]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["a"]);
     axiosPatchMock.mockRejectedValue(new Error("Request failed with status 500"));
     // E.g. an annotation save, whose variables also carry the projectId.
     const OtherSave = () => {
@@ -504,9 +491,7 @@ describe("TagEditor", () => {
     axiosGetMock.mockResolvedValue({
       data: { status: true, result: { id: "p1", tags: ["prod"] } },
     });
-    fetchAllObserveProjectsMock.mockResolvedValue([
-      { id: "p9", tags: ["grid", "head"] },
-    ]);
+    fetchObserveKnownTagsMock.mockResolvedValue(["grid", "head"]);
     const gridSave = deferred();
     axiosPatchMock
       .mockReturnValueOnce(gridSave.promise)
@@ -847,13 +832,13 @@ describe("TagEditor", () => {
       await screen.findByRole("dialog", { name: "Tags (1)" }),
     ).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fetchAllObserveProjectsMock).not.toHaveBeenCalled();
+    expect(fetchObserveKnownTagsMock).not.toHaveBeenCalled();
     expect(axiosPatchMock).not.toHaveBeenCalled();
     expect(detailCalls()).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit tags" }));
     await waitFor(() =>
-      expect(fetchAllObserveProjectsMock).toHaveBeenCalledTimes(1),
+      expect(fetchObserveKnownTagsMock).toHaveBeenCalledTimes(1),
     );
     expect(
       await screen.findByRole("checkbox", { name: "staging" }),
@@ -887,7 +872,7 @@ describe("TagEditor", () => {
     expect(edit).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(edit);
     expect(screen.queryByPlaceholderText("Search tags")).toBeNull();
-    expect(fetchAllObserveProjectsMock).not.toHaveBeenCalled();
+    expect(fetchObserveKnownTagsMock).not.toHaveBeenCalled();
     expect(axiosPatchMock).not.toHaveBeenCalled();
   });
 

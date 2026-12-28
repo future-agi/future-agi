@@ -31,6 +31,8 @@ export function normalizeApiKey(key) {
     keyPrefix: key.keyPrefix ?? key.key_prefix ?? "",
     allowedModels: key.allowedModels ?? key.allowed_models ?? [],
     allowedProviders: key.allowedProviders ?? key.allowed_providers ?? [],
+    // null when the reply does not carry it: unknown, not "any address".
+    allowedIps: key.allowedIps ?? key.allowed_ips ?? null,
     createdAt: key.createdAt ?? key.created_at ?? null,
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,
@@ -165,6 +167,8 @@ export function useRotateApiKey() {
   const mutation = useMutation({
     // Unmounting must not retain the show-once reply for the default cache TTL.
     gcTime: 0,
+    // The page says itself why a key was not replaced: no app-wide toast too.
+    meta: { errorHandled: true },
     mutationFn: async (key) => {
       if (typeof key?.id !== "string" || !key.id) {
         throw new Error("Key rotation is not permitted");

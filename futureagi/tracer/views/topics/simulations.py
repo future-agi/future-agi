@@ -2,14 +2,15 @@
 What Simulate found when it tried each topic's fix.
 
 GET /tracer/topics/simulations/?project_id=…[&lens=want]
-    → {"lens", "results": [{"topic_id", "with_fix", "was", "cases",
-       "finished_at", "fix_run_id", "environment_id"}]}
+    → {"lens", "results": [{"topic_id", "with_fix", "was", "cases", "tried",
+       "held", "through", "finished_at", "fix_run_id", "environment_id"}]}
 
 For each topic of the lens whose failing units went to Simulate and whose
 Run Epoch found a winning change, the newest such run: its target cases'
 pass rate with the change and before it (services/topics/simulations.py).
-The Topics cards say it ("88% with fix · was 61%") and offer the topic's
-fix plan.
+The Topics cards say a topic's own ("88% with fix · was 61%") and offer its
+fix plan; one on another topic's units, which hold some of its own, names
+that topic (``through``) and is told on the topic's page alone.
 
 It needs the topics entitlement (TopicsLicenseRequired), answers 404 while
 Topics is off for the caller's organization, 409 while Topics is not live

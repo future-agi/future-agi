@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -12,8 +13,23 @@ import Typography from "@mui/material/Typography";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { NOTIFICATION_EVENTS } from "../../api/deploymentSettingsApi";
-import { newIdempotencyKey } from "../../api/idempotency";
-import { isBusy, liveRevisionOf } from "../../lib/format";
+import { isUncertain, newIdempotencyKey } from "../../api/idempotency";
+import { canNameSecret, serverSays, takesSecret } from "../../lib/cronJobs";
+import { absoluteTime, isBusy, liveRevisionOf } from "../../lib/format";
+import {
+  MAX_MEMBERS,
+  NOTIFICATION_KINDS,
+  eventWords,
+  isCutOff,
+  kindState,
+  notificationChoices,
+  notificationName,
+  nothingToChooseWords,
+  whyNobodyIsTold,
+  whyNothing,
+  whyNotOffered,
+} from "../../lib/notificationTargets";
+import { isNotSent } from "../../lib/switchover";
 import {
   CopyableValue,
   DangerButton,
@@ -22,61 +38,84 @@ import {
   RoleReadOnlyNotice,
   SettingsCard,
   errorText,
+  hasFields,
   isFeatureUnavailable,
+  sameSet,
 } from "./SettingsPrimitives";
+import CronSecretSelect from "./CronSecretSelect";
+import { useMake } from "./useMake";
 
 /** What a row is called, there and in the question before it goes. */
 const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
-/** What the server can send to: `[{ kind, channels | recipients }]`. */
-const targetOf = (targetKinds, kind) =>
-  Array.isArray(targetKinds)
-    ? targetKinds.find((target) => target?.kind === kind)
-    : undefined;
 
-/** Where it goes and for what: two rules can be for the same events. */
-function notificationName(rule, targetKinds) {
-  const events = (rule.events || []).join(", ");
-  if (rule.kind === "slack") {
-    const channel = targetOf(targetKinds, "slack")?.channels?.find(
-      ({ id }) => id === rule.slackChannelId,
-    );
-    const where = channel ? `#${channel.name}` : rule.slackChannelId;
-    return `Slack${where ? ` ${where}` : ""}: ${events}`;
-  }
-  if (rule.kind === "email") {
-    const people = targetOf(targetKinds, "email")?.recipients;
-    const who = (rule.memberAccountIds || []).map(
-      (id) =>
-        people?.find(({ accountId }) => accountId === id)?.email ?? id,
-    );
-    return `Email${who.length ? ` to ${who.join(", ")}` : ""}: ${events}`;
-  }
-  const subscription = rule.notificationSubscriptionId;
-  return `Webhook${subscription ? ` ${subscription}` : ""}: ${events}`;
-}
+/** When it runs next, in the reader's own time; "" where the server does not say. */
+const nextRunWords = (job) => {
+  if (!job.enabled || job.nextRunAt === undefined) return "";
+  return job.nextRunAt === null
+    ? "No next run"
+    : `Next run: ${absoluteTime(job.nextRunAt)}`;
+};
+
+const RUN_WORDS = { cut_off: "cut off" };
+/** One line of the history. A run that never called the agent took no time. */
+const runWords = (run) =>
+  [
+    absoluteTime(run.startedAt) || run.startedAt,
+    run.trigger,
+    `${RUN_WORDS[run.status] || run.status}${run.httpStatus ? ` (HTTP ${run.httpStatus})` : ""}`,
+    run.skippedCount > 1 &&
+      `${run.skippedCount} times, last ${absoluteTime(run.lastSkippedAt)}`,
+    Number.isFinite(run.durationMs) && `${run.durationMs} ms`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/** How often the page looks for the end of a run that was started here. */
+const LOOK_MS = 2_000;
+
+/** In place of an empty list: what is known of it. */
+const listWords = (rows, none) => {
+  if (rows === undefined) return "Loading\u2026";
+  return rows ? none : "";
+};
 
 function CronJobsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
-  const [jobs, setJobs] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [jobs, setJobs] = useState(undefined);
   const [runsByJob, setRunsByJob] = useState({});
   const [unavailable, setUnavailable] = useState(false);
   const [schedule, setSchedule] = useState("*/15 * * * *");
   const [method, setMethod] = useState("POST");
   const [path, setPath] = useState("/cron/tick");
   const [timeoutMs, setTimeoutMs] = useState("30000");
+  const [secret, setSecret] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [makeJob, noteJobs] = useMake(
+    deployment.id,
+    "cron",
+    "Failed to create cron job.",
+  );
+
+  /** Gives the jobs, or null when they could not be read. */
   const load = async () => {
-    if (typeof api?.listCronJobs !== "function") return;
+    if (typeof api?.listCronJobs !== "function") return null;
     try {
-      const rows = await api.listCronJobs(deployment.id);
-      setJobs(Array.isArray(rows) ? rows : []);
+      const listed = await api.listCronJobs(deployment.id);
+      const rows = Array.isArray(listed) ? listed : [];
+      setJobs(rows);
+      noteJobs(rows);
       setUnavailable(false);
+      return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      // What was read once is there: a later reading that fails takes nothing away.
+      if (!jobs && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load cron jobs."));
+      setJobs((before) => before ?? null);
+      return null;
     }
   };
 
@@ -99,25 +138,31 @@ function CronJobsCard({ deployment, canManage }) {
     setPending(true);
     setError("");
     setNotice("");
-    try {
-      await api.createCronJob(
-        deployment.id,
-        {
-          schedule: schedule.trim(),
-          method,
-          path: path.trim(),
-          timeoutMs: ms,
-          enabled: true,
-        },
-        { idempotencyKey: newIdempotencyKey("cron") },
-      );
+    const input = {
+      schedule: schedule.trim(),
+      method,
+      path: path.trim(),
+      timeoutMs: ms,
+      enabled: true,
+      ...(secret && canNameSecret(deployment, jobs)
+        ? { accessTokenSecret: secret }
+        : {}),
+    };
+    const { answer, error: failed } = await makeJob({
+      input,
+      send: (asked, idempotencyKey) =>
+        api.createCronJob(deployment.id, asked, { idempotencyKey }),
+      rows: jobs,
+      read: load,
+      like: (row) => hasFields(row, input, Object.keys(input)),
+    });
+    if (failed) {
+      setError(serverSays(failed) || failed);
+    } else {
       setNotice("Cron job created.");
-      await load();
-    } catch (err) {
-      setError(errorText(err, "Failed to create cron job."));
-    } finally {
-      setPending(false);
+      if (answer) await load();
     }
+    setPending(false);
   };
 
   const handleToggle = async (job) => {
@@ -136,14 +181,62 @@ function CronJobsCard({ deployment, canManage }) {
     }
   };
 
-  const handleRunNow = async (jobId) => {
+  const handleSecret = async (job, name) => {
+    if (typeof api?.updateCronJob !== "function") return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.updateCronJob(deployment.id, job.id, {
+        accessTokenSecret: name || null,
+      });
+      setNotice(
+        name
+          ? `The cron job takes the access token from ${name}.`
+          : "The cron job names no secret now.",
+      );
+      await load();
+    } catch (err) {
+      setError(serverSays(err?.message) || errorText(err, "Failed to update cron job."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const follow = useRef(null);
+  useEffect(() => () => clearTimeout(follow.current), []);
+
+  /** Shows the end of a run that was started here, once the server has it. */
+  const followRun = (job, known) => {
+    clearTimeout(follow.current);
+    const until = Date.now() + (job.timeoutMs || 30_000) + 5 * LOOK_MS;
+    const look = async () => {
+      const runs = await api
+        .listCronRuns(deployment.id, job.id)
+        .catch(() => null);
+      const ended =
+        Array.isArray(runs) && runs.some(({ id }) => !known.has(id));
+      if (ended) {
+        setRunsByJob((prev) => ({ ...prev, [job.id]: runs }));
+        setNotice("");
+        load();
+      } else if (Date.now() < until) follow.current = setTimeout(look, LOOK_MS);
+    };
+    follow.current = setTimeout(look, LOOK_MS / 4);
+  };
+
+  const handleRunNow = async (job) => {
     if (typeof api?.runCronJob !== "function") return;
     setPending(true);
     setError("");
     setNotice("");
     try {
-      await api.runCronJob(deployment.id, jobId);
+      const before = await api.listCronRuns(deployment.id, job.id).catch(() => null);
+      await api.runCronJob(deployment.id, job.id);
       setNotice("Manual cron run queued.");
+      // Without the runs from before nobody can tell which one is new.
+      if (Array.isArray(before))
+        followRun(job, new Set(before.map(({ id }) => id)));
     } catch (err) {
       setError(errorText(err, "Failed to trigger cron job."));
     } finally {
@@ -189,9 +282,9 @@ function CronJobsCard({ deployment, canManage }) {
         </Typography>
       ) : (
         <>
-          {jobs.length === 0 ? (
+          {!jobs?.length ? (
             <Typography typography="s2" color="text.secondary">
-              No scheduled cron jobs configured.
+              {listWords(jobs, "No scheduled cron jobs configured.")}
             </Typography>
           ) : (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -232,8 +325,17 @@ function CronJobsCard({ deployment, canManage }) {
                         <Chip
                           size="small"
                           variant="outlined"
-                          label={`Last: ${job.lastStatus}`}
+                          label={`Last: ${RUN_WORDS[job.lastStatus] || job.lastStatus}`}
                         />
+                      ) : null}
+                      {nextRunWords(job) ? (
+                        <Typography
+                          typography="s3"
+                          color="text.secondary"
+                          data-testid={`cron-next-${job.id}`}
+                        >
+                          {nextRunWords(job)}
+                        </Typography>
                       ) : null}
                     </Box>
                     <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
@@ -260,7 +362,7 @@ function CronJobsCard({ deployment, canManage }) {
                             variant="outlined"
                             color="primary"
                             disabled={pending}
-                            onClick={() => handleRunNow(job.id)}
+                            onClick={() => handleRunNow(job)}
                             data-testid={`cron-run-now-${job.id}`}
                           >
                             Run now
@@ -278,6 +380,28 @@ function CronJobsCard({ deployment, canManage }) {
                       ) : null}
                     </Box>
                   </Box>
+                  {serverSays(job.note) ? (
+                    <Typography
+                      typography="s2"
+                      color="text.secondary"
+                      data-testid={`cron-note-${job.id}`}
+                    >
+                      {serverSays(job.note)}
+                    </Typography>
+                  ) : null}
+                  {canManage && takesSecret(job) ? (
+                    <CronSecretSelect
+                      value={job.accessTokenSecret || ""}
+                      onChange={(name) => handleSecret(job, name)}
+                      disabled={pending}
+                      testId={`cron-secret-${job.id}`}
+                    />
+                  ) : null}
+                  {!canManage && job.accessTokenSecret ? (
+                    <Typography typography="s2" color="text.secondary">
+                      Access token from the secret {job.accessTokenSecret}
+                    </Typography>
+                  ) : null}
                   {Array.isArray(runsByJob[job.id]) ? (
                     <Box sx={{ pl: 1, borderLeft: "2px solid", borderColor: "divider" }}>
                       {runsByJob[job.id].length === 0 ? (
@@ -292,8 +416,12 @@ function CronJobsCard({ deployment, canManage }) {
                             color="text.secondary"
                             sx={{ fontFamily: MONO_FONT }}
                           >
-                            {r.startedAt} · {r.trigger} · {r.status}
-                            {r.httpStatus ? ` (HTTP ${r.httpStatus})` : ""} · {r.durationMs}ms
+                            {runWords(r)}
+                            {serverSays(r.reason) && (
+                              <Box component="span" sx={{ display: "block", fontFamily: "inherit" }}>
+                                {serverSays(r.reason)}
+                              </Box>
+                            )}
                           </Typography>
                         ))
                       )}
@@ -313,7 +441,7 @@ function CronJobsCard({ deployment, canManage }) {
                 display: "flex",
                 gap: 1,
                 flexWrap: "wrap",
-                alignItems: "center",
+                alignItems: "flex-start",
               }}
             >
               <TextField
@@ -360,6 +488,14 @@ function CronJobsCard({ deployment, canManage }) {
                 inputProps={{ min: 1000, max: 300000 }}
                 sx={{ width: 130 }}
               />
+              {canNameSecret(deployment, jobs) ? (
+                <CronSecretSelect
+                  value={secret}
+                  onChange={setSecret}
+                  disabled={pending}
+                  testId="cron-secret-select"
+                />
+              ) : null}
               <Button
                 size="small"
                 variant="contained"
@@ -385,7 +521,8 @@ CronJobsCard.propTypes = {
 
 function DeployHooksCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
-  const [hooks, setHooks] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [hooks, setHooks] = useState(undefined);
   const [unavailable, setUnavailable] = useState(false);
   const [name, setName] = useState("");
   const [createdHook, setCreatedHook] = useState(null);
@@ -393,15 +530,29 @@ function DeployHooksCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // The server keeps no key for a hook: only the list tells of a lost answer.
+  const [makeHook, noteHooks] = useMake(
+    deployment.id,
+    "hook",
+    "Failed to create deploy hook.",
+    { keepsKeys: false },
+  );
+
+  /** Gives the hooks, or null when they could not be read. */
   const load = async () => {
-    if (typeof api?.listDeployHooks !== "function") return;
+    if (typeof api?.listDeployHooks !== "function") return null;
     try {
-      const rows = await api.listDeployHooks(deployment.id);
-      setHooks(Array.isArray(rows) ? rows : []);
+      const listed = await api.listDeployHooks(deployment.id);
+      const rows = Array.isArray(listed) ? listed : [];
+      setHooks(rows);
+      noteHooks(rows);
       setUnavailable(false);
+      return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      if (!hooks && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load deploy hooks."));
+      setHooks((before) => before ?? null);
+      return null;
     }
   };
 
@@ -420,17 +571,31 @@ function DeployHooksCard({ deployment, canManage }) {
     setError("");
     setNotice("");
     setCreatedHook(null);
-    try {
-      const res = await api.createDeployHook(deployment.id, { name: name.trim() });
+    const input = { name: name.trim() };
+    const { answer, error: failed } = await makeHook({
+      input,
+      send: (asked) => api.createDeployHook(deployment.id, asked),
+      rows: hooks,
+      read: load,
+      like: (row) => row.name === input.name,
+    });
+    if (failed) {
+      setError(failed);
+    } else {
       setName("");
-      setCreatedHook(res);
-      setNotice("Deploy hook created. Copy its URL and token now; the token is shown once.");
-      await load();
-    } catch (err) {
-      setError(errorText(err, "Failed to create deploy hook."));
-    } finally {
-      setPending(false);
+      setCreatedHook(answer ?? null);
+      if (answer) {
+        setNotice(
+          "Deploy hook created. Copy its URL and token now; the token is shown once.",
+        );
+        await load();
+      } else {
+        setError(
+          `There is now a deploy hook "${input.name}", but its address and token did not reach this page. If nobody else made it, it is yours: rotate it to get the address and a new token.`,
+        );
+      }
     }
+    setPending(false);
   };
 
   const handleRotate = async (hookId) => {
@@ -445,7 +610,12 @@ function DeployHooksCard({ deployment, canManage }) {
       setNotice("Deploy hook token rotated.");
       await load();
     } catch (err) {
-      setError(errorText(err, "Failed to rotate deploy hook."));
+      const reason = errorText(err, "Failed to rotate deploy hook.");
+      setError(
+        isUncertain(err) && !isNotSent(err)
+          ? `${reason} The hook may have a new token all the same, and the one before does not work then. Rotate it again to get one that works.`
+          : reason,
+      );
     } finally {
       setPending(false);
     }
@@ -497,9 +667,9 @@ function DeployHooksCard({ deployment, canManage }) {
         </Typography>
       ) : (
         <>
-          {hooks.length === 0 ? (
+          {!hooks?.length ? (
             <Typography typography="s2" color="text.secondary">
-              No deploy hooks created yet.
+              {listWords(hooks, "No deploy hooks created yet.")}
             </Typography>
           ) : (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -525,7 +695,7 @@ function DeployHooksCard({ deployment, canManage }) {
                     </Typography>
                     <Typography typography="s3" color="text.secondary">
                       {h.lastTriggeredAt
-                        ? `Last triggered ${h.lastTriggeredAt}`
+                        ? `Last triggered ${absoluteTime(h.lastTriggeredAt)}`
                         : "Never triggered"}
                     </Typography>
                   </Box>
@@ -736,29 +906,169 @@ RunWebhooksAndNoticesCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
+/** Why a kind cannot be chosen, after its name in the list. */
+const KIND_NOTE = {
+  unavailable: " (not available)",
+  unknown: " (not known)",
+};
+
+/** Choose where a rule goes; a subscription that cannot be listed is typed. */
+function NotificationTarget({
+  kind,
+  choices,
+  why,
+  cutOff,
+  ids,
+  onChange,
+  disabled,
+}) {
+  const { label } = NOTIFICATION_KINDS.find((row) => row.kind === kind);
+  // The same list as long as nothing else is chosen: another one, drawn with
+  // the page's next reading, would wipe what is being typed.
+  const chosen = useMemo(
+    () => (choices ?? []).filter(({ id }) => ids.includes(id)),
+    [choices, ids],
+  );
+  if (kind === "webhook" && choices === null)
+    return (
+      <TextField
+        size="small"
+        label="Webhook subscription ID"
+        value={ids[0] ?? ""}
+        onChange={(e) => onChange([e.target.value])}
+        disabled={disabled}
+        sx={{ minWidth: 220, maxWidth: "100%" }}
+      />
+    );
+  if (!choices?.length)
+    return (
+      <Typography
+        typography="s2"
+        color="text.secondary"
+        sx={{ alignSelf: "center" }}
+        data-testid="notification-no-target"
+      >
+        {why}
+      </Typography>
+    );
+  const several = kind === "email";
+  const full = several && ids.length >= MAX_MEMBERS;
+  return (
+    <Autocomplete
+      multiple={several}
+      disableCloseOnSelect={several}
+      size="small"
+      options={choices}
+      value={several ? chosen : chosen[0] ?? null}
+      onChange={(_, picked) =>
+        onChange([].concat(picked ?? []).map(({ id }) => id))
+      }
+      isOptionEqualToValue={(option, value) => option.id === value.id}
+      getOptionDisabled={({ id }) => full && !ids.includes(id)}
+      disabled={disabled}
+      noOptionsText={
+        cutOff
+          ? `Not among the first ${choices.length} names`
+          : "No such name"
+      }
+      sx={{
+        flex: "1 1 260px",
+        // A long address stays inside the card.
+        minWidth: 0,
+        maxWidth: 480,
+        // As high as the field beside it.
+        "& .MuiInputBase-root.MuiInputBase-sizeSmall": { py: "2px" },
+      }}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          label={several ? "Members" : label}
+          helperText={
+            [
+              several &&
+                (full
+                  ? `Up to ${MAX_MEMBERS} members in one rule.`
+                  : "Only members whose email address the server knows are listed."),
+              cutOff && "The list ends here; there may be more.",
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
+        />
+      )}
+    />
+  );
+}
+
+NotificationTarget.propTypes = {
+  kind: PropTypes.string.isRequired,
+  choices: PropTypes.array,
+  /** Said when there is nothing to choose. */
+  why: PropTypes.string,
+  cutOff: PropTypes.bool,
+  ids: PropTypes.array.isRequired,
+  onChange: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
+};
+
+/** Whether a rule of the list is what was asked for. */
+const isRuleLike = (input) => (rule) =>
+  sameSet(rule.events, input.events) &&
+  rule.slackChannelId === input.slackChannelId &&
+  rule.notificationSubscriptionId === input.notificationSubscriptionId &&
+  sameSet(rule.memberAccountIds, input.memberAccountIds);
+
 function DeploymentNotificationsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
-  const [rules, setRules] = useState([]);
-  const [targetKinds, setTargetKinds] = useState([]);
+  // Undefined while it is being read; null when it could not be read.
+  const [rules, setRules] = useState(undefined);
+  const [subscriptions, setSubscriptions] = useState(undefined);
+  const [targetKinds, setTargetKinds] = useState(null);
   const [unavailable, setUnavailable] = useState(false);
-  const [kind, setKind] = useState("webhook");
-  const [targetId, setTargetId] = useState("");
+  const [chosenKind, setChosenKind] = useState(null);
+  const [targetIds, setTargetIds] = useState([]);
   const [events, setEvents] = useState(["failed", "rolled_back"]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const load = async () => {
-    if (typeof api?.listNotifications !== "function") return;
+  const [makeRule, noteRules] = useMake(
+    deployment.id,
+    "notify",
+    "Failed to add notification rule.",
+  );
+
+  /** Gives the rules, or null when they could not be read. */
+  const loadRules = async () => {
     try {
       const res = await api.listNotifications(deployment.id);
-      setRules(Array.isArray(res?.rules) ? res.rules : []);
-      setTargetKinds(res?.targetKinds || []);
+      const rows = Array.isArray(res?.rules) ? res.rules : [];
+      setRules(rows);
+      noteRules(rows);
+      setTargetKinds(res?.targetKinds ?? null);
       setUnavailable(false);
+      return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      if (!rules && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load notification rules."));
+      setRules((before) => before ?? null);
+      return null;
     }
+  };
+  // Without the list its ID can still be typed.
+  const loadSubscriptions = async () => {
+    const listed =
+      typeof api.listAlertNotificationTargets === "function"
+        ? await api
+            .listAlertNotificationTargets(deployment.id)
+            .catch(() => null)
+        : null;
+    setSubscriptions(Array.isArray(listed) ? listed : null);
+  };
+  // Each is shown as soon as it is there: the rules do not wait for names.
+  const load = async () => {
+    if (typeof api?.listNotifications !== "function") return;
+    await Promise.all([loadRules(), loadSubscriptions()]);
   };
 
   useEffect(() => {
@@ -772,35 +1082,58 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     );
   };
 
+  const choices = useMemo(
+    () => notificationChoices(targetKinds, subscriptions),
+    [targetKinds, subscriptions],
+  );
+  const kind =
+    chosenKind ??
+    NOTIFICATION_KINDS.find((row) => choices[row.kind]?.length)?.kind ??
+    "webhook";
+  const loaded = rules !== undefined && subscriptions !== undefined;
+  // A subscription that cannot be listed can be typed.
+  const nothingToChoose = (to) =>
+    to === "webhook" ? choices.webhook?.length === 0 : !choices[to]?.length;
+  const nobody = NOTIFICATION_KINDS.every((row) => nothingToChoose(row.kind));
+  const states = NOTIFICATION_KINDS.map((row) => ({
+    ...row,
+    state: kindState(targetKinds, row.kind),
+  }));
+
   const handleCreate = async () => {
     if (typeof api?.createNotification !== "function") return;
-    if (events.length === 0 || !targetId.trim()) {
-      setError("Select at least one lifecycle event and provide a destination.");
+    const ids = targetIds.map((id) => id.trim()).filter(Boolean);
+    if (events.length === 0 || ids.length === 0) {
+      setError("Choose where it goes and at least one event.");
       return;
     }
     let payload;
     if (kind === "slack") {
-      payload = { kind: "slack", events, slackChannelId: targetId.trim() };
+      payload = { kind: "slack", events, slackChannelId: ids[0] };
     } else if (kind === "email") {
-      payload = { kind: "email", events, memberAccountIds: [targetId.trim()] };
+      payload = { kind: "email", events, memberAccountIds: ids };
     } else {
-      payload = { events, notificationSubscriptionId: targetId.trim() };
+      payload = { events, notificationSubscriptionId: ids[0] };
     }
     setPending(true);
     setError("");
     setNotice("");
-    try {
-      await api.createNotification(deployment.id, payload, {
-        idempotencyKey: newIdempotencyKey("notify"),
-      });
-      setTargetId("");
+    const { answer, error: failed } = await makeRule({
+      input: payload,
+      send: (asked, idempotencyKey) =>
+        api.createNotification(deployment.id, asked, { idempotencyKey }),
+      rows: rules,
+      read: loadRules,
+      like: isRuleLike(payload),
+    });
+    if (failed) {
+      setError(failed);
+    } else {
+      setTargetIds([]);
       setNotice("Deployment notification rule added.");
-      await load();
-    } catch (err) {
-      setError(errorText(err, "Failed to add notification rule."));
-    } finally {
-      setPending(false);
+      if (answer) await load();
     }
+    setPending(false);
   };
 
   const handleDelete = async (ruleId) => {
@@ -819,8 +1152,6 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     }
   };
 
-  const slackChannels = targetOf(targetKinds, "slack")?.channels ?? [];
-
   return (
     <SettingsCard
       title="Deployment notifications"
@@ -833,11 +1164,21 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
         </Typography>
       ) : (
         <>
-          {rules.length === 0 ? (
+          {rules === undefined ? (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              data-testid="notification-rules-loading"
+            >
+              Loading notification rules…
+            </Typography>
+          ) : null}
+          {rules?.length === 0 ? (
             <Typography typography="s2" color="text.secondary">
               No notification rules configured.
             </Typography>
-          ) : (
+          ) : null}
+          {rules?.length > 0 ? (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
               {rules.map((r) => (
                 <Box
@@ -859,12 +1200,23 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                     typography="s2"
                     sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                   >
-                    {notificationName(r, targetKinds)}
+                    {notificationName(r, targetKinds, choices)}
+                    {whyNobodyIsTold(r, targetKinds) ? (
+                      <Typography
+                        component="span"
+                        typography="s3"
+                        color="error.main"
+                        sx={{ display: "block" }}
+                        data-testid={`notification-not-told-${r.id}`}
+                      >
+                        {whyNobodyIsTold(r, targetKinds)}
+                      </Typography>
+                    ) : null}
                   </Typography>
                   {canManage ? (
                     <DangerButton
                       title="Remove this notification?"
-                      description={`${notificationName(r, targetKinds)}. Nobody is told about these events through it any more.`}
+                      description={`${notificationName(r, targetKinds, choices)}. Nobody is told about these events through it any more.`}
                       disabled={pending}
                       onConfirm={() => handleDelete(r.id)}
                       testId={`notification-delete-${r.id}`}
@@ -875,8 +1227,17 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                 </Box>
               ))}
             </Box>
-          )}
-          {canManage ? (
+          ) : null}
+          {canManage && loaded && nobody ? (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              data-testid="notification-nobody"
+            >
+              {nothingToChooseWords(targetKinds, rules)}
+            </Typography>
+          ) : null}
+          {canManage && loaded && !nobody ? (
             <Box
               sx={{
                 pt: 1.5,
@@ -891,35 +1252,41 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                 <TextField
                   select
                   size="small"
-                  label="Channel"
+                  label="Send to"
                   value={kind}
-                  onChange={(e) => setKind(e.target.value)}
+                  onChange={(e) => {
+                    setChosenKind(e.target.value);
+                    setTargetIds([]);
+                  }}
                   disabled={pending}
+                  sx={{ minWidth: 200 }}
                   inputProps={{ "data-testid": "notification-kind-select" }}
                 >
-                  <MenuItem value="webhook">Webhook subscription</MenuItem>
-                  <MenuItem value="slack">Slack channel</MenuItem>
-                  <MenuItem value="email">Member email</MenuItem>
+                  {states.map(({ kind: to, label, state }) => (
+                    <MenuItem key={to} value={to} disabled={state !== "ready"}>
+                      {label}
+                      {KIND_NOTE[state]}
+                    </MenuItem>
+                  ))}
                 </TextField>
-                <TextField
-                  size="small"
-                  label={
-                    kind === "slack"
-                      ? "Slack channel ID"
-                      : kind === "email"
-                        ? "Member account ID"
-                        : "Subscription ID"
-                  }
-                  value={targetId}
-                  onChange={(e) => setTargetId(e.target.value)}
+                <NotificationTarget
+                  key={kind}
+                  kind={kind}
+                  choices={choices[kind]}
+                  why={whyNothing(targetKinds, kind)}
+                  cutOff={isCutOff(targetKinds, kind, subscriptions)}
+                  ids={targetIds}
+                  onChange={setTargetIds}
                   disabled={pending}
-                  inputProps={{ "data-testid": "notification-target-input" }}
                 />
               </Box>
-              {slackChannels.length > 0 ? (
-                <Typography typography="s3" color="text.secondary">
-                  Slack channels:{" "}
-                  {slackChannels.map((c) => `${c.name} (${c.id})`).join(", ")}
+              {whyNotOffered(targetKinds) ? (
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  data-testid="notification-not-offered"
+                >
+                  {whyNotOffered(targetKinds)}
                 </Typography>
               ) : null}
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -934,7 +1301,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                         disabled={pending}
                       />
                     }
-                    label={ev}
+                    label={eventWords(ev)}
                   />
                 ))}
               </Box>
@@ -942,7 +1309,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                 <Button
                   size="small"
                   variant="contained"
-                  disabled={pending}
+                  disabled={pending || nothingToChoose(kind)}
                   onClick={handleCreate}
                   data-testid="notification-create-btn"
                 >

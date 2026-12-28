@@ -132,7 +132,7 @@ describe("Request detail drawer, timeline", () => {
     expect(rows[1]).toHaveTextContent("502 · Upstream 5xx");
     expect(rows[1]).toHaveTextContent("+2 ms");
     expect(rows[1]).toHaveTextContent("214 ms");
-    expect(rows[2]).toHaveTextContent("Model fallback · openai / gpt-4o-mini");
+    expect(rows[2]).toHaveTextContent("Model fallback · OpenAI / gpt-4o-mini");
     expect(rows[2]).toHaveTextContent("Billed");
     // Bars are placed and sized on the request's axis (470 ms).
     const bar = rows[1].querySelector("[data-bar]");

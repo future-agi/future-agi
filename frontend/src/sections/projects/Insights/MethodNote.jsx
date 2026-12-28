@@ -19,6 +19,7 @@ import {
   formatDuration,
   formatWhen,
   humanizeKey,
+  unitsRead,
 } from "./insightsFormat";
 import { lensFor } from "./insightsLenses";
 import { engineLabel, samplingText } from "./insightsReport";
@@ -76,7 +77,11 @@ function rowsFor(run, config, { checks = false } = {}) {
     ],
     ["Scope", shownScopeLabel(run.scope)],
     ["Sampled", samplingText(run)],
-    ["Analysed", Number.isFinite(analysed) ? formatCount(analysed) : null],
+    // Every one it read: those its lens left out are said on their own line.
+    [
+      "Analysed",
+      Number.isFinite(analysed) ? formatCount(unitsRead(run)) : null,
+    ],
     [
       "Left out",
       excluded > 0

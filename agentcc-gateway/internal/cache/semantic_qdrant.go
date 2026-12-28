@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -110,7 +111,7 @@ func (q *QdrantBackend) Search(scope, text, model string) *models.ChatCompletion
 			Payload map[string]interface{} `json:"payload"`
 		} `json:"result"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, maxSemanticResponseBytes, &result); err != nil {
 		return nil
 	}
 
@@ -205,7 +206,7 @@ func (q *QdrantBackend) Len() int {
 			PointsCount int `json:"points_count"`
 		} `json:"result"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, maxSemanticResponseBytes, &result); err != nil {
 		return 0
 	}
 	return result.Result.PointsCount
@@ -253,7 +254,7 @@ func (q *QdrantBackend) ensureCollection() error {
 	if err != nil {
 		return err
 	}
-	body2, _ := io.ReadAll(resp.Body)
+	body2, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {

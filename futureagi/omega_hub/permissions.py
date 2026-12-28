@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from django.contrib.auth.models import Permission
+from django.core.exceptions import ValidationError
 from rest_framework.permissions import SAFE_METHODS, AllowAny, BasePermission
 
 from omega_hub import conf
@@ -43,9 +44,12 @@ def org_level(user, organization_id, *, bound_org_id=None) -> int:
         return 0
     if bound_org_id is not None and str(organization_id) != str(bound_org_id):
         return 0
-    membership = OrganizationMembership.no_workspace_objects.filter(
-        user=user, organization_id=organization_id, is_active=True
-    ).first()
+    try:
+        membership = OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization_id=organization_id, is_active=True
+        ).first()
+    except ValidationError:  # nobody has a level in what is no organization
+        return 0
     return membership.level_or_legacy if membership else 0
 
 

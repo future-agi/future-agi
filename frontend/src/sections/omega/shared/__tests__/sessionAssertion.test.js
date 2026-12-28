@@ -46,9 +46,11 @@ describe("createAssertionMinter", () => {
       expiresAt: 46_000,
     });
     expect(SESSION_EXCHANGE_PATH).toBe("/accounts/omega/session-exchange/");
-    expect(post).toHaveBeenCalledWith("/accounts/omega/session-exchange/", {
-      audience: "omega-squad",
-    });
+    expect(post).toHaveBeenCalledWith(
+      "/accounts/omega/session-exchange/",
+      { audience: "omega-squad" },
+      { timeout: 60_000 },
+    );
   });
 
   it("mints a new assertion on every call (one-use credentials are never cached)", async () => {

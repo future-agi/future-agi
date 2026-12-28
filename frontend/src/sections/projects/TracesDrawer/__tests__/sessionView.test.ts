@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   MAX_LOADED_TRACES,
-  highlightSegments,
+  callsOf,
   toolCallsOf,
-  type HighlightRange,
   type TraceDetailEntry,
   type TraceDetailSpan,
 } from "../sessionView";
@@ -162,64 +161,63 @@ describe("toolCallsOf", () => {
   });
 });
 
-describe("highlightSegments", () => {
-  const join = (text: string, ranges: HighlightRange[]) =>
-    highlightSegments(text, ranges)
-      .map((s) => s.text)
-      .join("");
-
-  it("returns the text as one plain segment without ranges", () => {
-    expect(highlightSegments("hello world", [])).toEqual([
-      { text: "hello world", matchIndex: null },
-    ]);
-  });
-
-  it("returns no segments for empty text", () => {
-    expect(highlightSegments("", [])).toEqual([]);
-  });
-
-  it("alternates plain and match segments with global match indexes", () => {
-    const text = "Find the refund, then the Refund total";
-    const ranges: HighlightRange[] = [
-      { start: 9, end: 15, index: 4 },
-      { start: 26, end: 32, index: 5 },
-    ];
-    expect(highlightSegments(text, ranges)).toEqual([
-      { text: "Find the ", matchIndex: null },
-      { text: "refund", matchIndex: 4 },
-      { text: ", then the ", matchIndex: null },
-      { text: "Refund", matchIndex: 5 },
-      { text: " total", matchIndex: null },
-    ]);
-  });
-
-  it("handles matches at the very start and end", () => {
-    const text = "abcXYZabc";
-    const ranges: HighlightRange[] = [
-      { start: 0, end: 3, index: 0 },
-      { start: 6, end: 9, index: 1 },
-    ];
-    expect(highlightSegments(text, ranges)).toEqual([
-      { text: "abc", matchIndex: 0 },
-      { text: "XYZ", matchIndex: null },
-      { text: "abc", matchIndex: 1 },
-    ]);
-  });
-
-  it("round-trips the text for any ranges searchTurns can produce", () => {
-    const text = "aaaa needle bb needle needle";
-    const cases: HighlightRange[][] = [
-      [],
-      [{ start: 5, end: 11, index: 0 }],
-      [
-        { start: 5, end: 11, index: 0 },
-        { start: 15, end: 21, index: 1 },
-        { start: 22, end: 28, index: 2 },
+describe("callsOf", () => {
+  it("says which calls failed and why, and what became of the run itself", () => {
+    const detail = {
+      observation_spans: [
+        node(
+          span("root", { status: "ERROR", status_message: "Out of budget" }),
+          [
+            node(
+              tool("send_mail", {
+                start_time: "2026-12-01T10:00:02Z",
+                input: { to: "a" },
+                output: "",
+                status: "error",
+                status_message: "Mailbox is full",
+              }),
+            ),
+            node(
+              tool("find_order", {
+                start_time: "2026-12-01T10:00:01Z",
+                input: "o-1",
+                output: { state: "sent" },
+                status: "OK",
+                status_message: "fine",
+              }),
+            ),
+            // A step in between that failed is not what became of the run.
+            node(span("plan", { status: "ERROR", status_message: "Again" })),
+          ],
+        ),
       ],
-      [{ start: 0, end: text.length, index: 7 }],
-    ];
-    for (const ranges of cases) {
-      expect(join(text, ranges)).toBe(text);
-    }
+    };
+    expect(callsOf(detail)).toEqual([
+      {
+        name: "find_order",
+        kind: "tool",
+        failed: false,
+        input: "o-1",
+        result: '{"state":"sent"}',
+        error: "",
+      },
+      {
+        name: "send_mail",
+        kind: "tool",
+        failed: true,
+        input: '{"to":"a"}',
+        result: "",
+        error: "Mailbox is full",
+      },
+      {
+        name: "",
+        kind: "step",
+        failed: true,
+        input: "",
+        result: "",
+        error: "Out of budget",
+      },
+    ]);
+    expect(callsOf(null)).toEqual([]);
   });
 });

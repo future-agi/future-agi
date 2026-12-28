@@ -250,6 +250,31 @@ func (s Spec) exposes(t Tool) (*tenant.MCPToolOverride, bool) {
 	return ov, true
 }
 
+// Renames reports whether an override gives t another name than it has without it.
+func (s Spec) Renames(t Tool) bool {
+	return s.exposedName(t, s.override(t)) != s.exposedName(t, nil)
+}
+
+// RenamesRef is Renames for a tool that is known by its ref only, as the holder
+// of a name is. Names that differ only in capitals are one name here, as they are
+// for the holders.
+func (s Spec) RenamesRef(ref string) bool {
+	member := s.memberOf(ref)
+	if member == "" {
+		return false
+	}
+	t := Tool{Member: ParseMember(member), Name: strings.TrimPrefix(ref, member+"/")}
+	return FoldKey(s.exposedName(t, s.override(t))) != FoldKey(s.exposedName(t, nil))
+}
+
+// Hides reports whether an override hides t, and nothing else leaves it out.
+func (s Spec) Hides(t Tool) bool {
+	ov := s.override(t)
+	s.Overrides = nil
+	_, exposed := s.exposes(t)
+	return exposed && ov != nil && ov.Hidden != nil && *ov.Hidden
+}
+
 // absentIncumbents are the holders in prev whose tool is absent from this
 // composition although its member is still configured and the config would
 // still expose it under the same name. Each keeps its name against another

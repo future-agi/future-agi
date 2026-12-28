@@ -41,6 +41,10 @@ import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import axios, { endpoints } from "src/utils/axios";
+import {
+  VIEWER_CANT_CREATE_ALERTS,
+  useCanCreateAlerts,
+} from "src/sections/projects/runPermission";
 
 import {
   useEvalDetail,
@@ -180,6 +184,7 @@ const EvalDetailPage = () => {
   const { role } = useAuthContext();
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
+  const canCreateAlerts = useCanCreateAlerts();
   const [searchParams, setSearchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so gated controls
@@ -1567,15 +1572,22 @@ const EvalDetailPage = () => {
         </Box>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           {evalData?.name && (
-            <Button
-              variant="outlined"
-              color="inherit"
-              size="small"
-              startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
-              onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
-            >
-              Create alert
-            </Button>
+            <Tooltip title={canCreateAlerts ? "" : VIEWER_CANT_CREATE_ALERTS}>
+              <span>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={!canCreateAlerts}
+                  startIcon={
+                    <Iconify icon="solar:bell-bing-linear" width={16} />
+                  }
+                  onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
+                >
+                  Create alert
+                </Button>
+              </span>
+            </Tooltip>
           )}
           {isSystemEval ? (
             <Typography variant="caption" color="text.disabled">

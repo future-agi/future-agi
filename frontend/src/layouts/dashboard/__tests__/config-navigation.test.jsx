@@ -304,8 +304,8 @@ describe("Insights hub nav item", () => {
   });
 
   it.each([
-    [false, "Ask and Reports for every project"],
-    [true, "Topics, Ask and Reports for every project"],
+    [false, "Ask and Insights tabs for every project"],
+    [true, "Topics, Ask and Insights tabs for every project"],
   ])(
     "says what the hub holds in a tooltip, not a caption (topicsTab %s)",
     (topics, tooltip) => {

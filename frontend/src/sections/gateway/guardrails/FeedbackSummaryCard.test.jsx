@@ -1,6 +1,7 @@
 import React, { forwardRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { useLocation } from "react-router-dom";
 
 import { MockAgGrid, fixedHeaders, renderPage } from "./__tests__/helpers";
 import FeedbackSummaryCard from "./FeedbackSummaryCard";
@@ -15,6 +16,10 @@ vi.mock("ag-grid-react", () => ({
     return <MockAgGrid {...props} />;
   }),
 }));
+
+function LocationProbe() {
+  return <output aria-label="Path">{useLocation().pathname}</output>;
+}
 
 describe("Guardrails > Feedback", () => {
   // A block body: a function returned from beforeEach runs as its cleanup.
@@ -61,8 +66,17 @@ describe("Guardrails > Feedback", () => {
 
   it("has one empty state that says where feedback comes from", async () => {
     get.mockResolvedValue({ data: { result: [] } });
-    renderPage(<FeedbackSummaryCard />);
+    renderPage(
+      <>
+        <FeedbackSummaryCard />
+        <LocationProbe />
+      </>,
+    );
     expect(await screen.findByText("No feedback recorded")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open logs" }));
+    expect(screen.getByLabelText("Path")).toHaveTextContent(
+      "/dashboard/gateway/guardrails/logs",
+    );
   });
 
   it("has an error state that is not an empty one", async () => {
