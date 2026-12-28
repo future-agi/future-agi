@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   useRef,
@@ -54,6 +55,7 @@ import ShareViewDialog from "./ShareViewDialog";
 import FixedTab from "./FixedTab";
 import { BAR, hideInNarrowBar } from "./tabBarStyles";
 import CustomViewTab from "./CustomViewTab";
+import OverflowButton from "./OverflowButton";
 import { insideOverlay, typingInto } from "./shortcutGuards";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
@@ -420,13 +422,29 @@ const ObserveTabBar = ({
     [hasScores, projectName],
   );
 
-  // On a phone the fixed tabs scroll sideways: the open one is in view.
-  const fixedTabsRef = useRef(null);
+  // On a phone the fixed tabs scroll sideways, and many views do anywhere:
+  // the open one is in view.
+  const tabsRef = useRef(null);
   useEffect(() => {
-    fixedTabsRef.current
+    tabsRef.current
       ?.querySelector('[role="tab"][aria-selected="true"]')
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [activeTab, visibleFixedTabs]);
+  }, [activeTab, visibleFixedTabs, allCustomTabs]);
+
+  // Where the views' tabs don't all fit, a list names them.
+  const viewTabsRef = useRef(null);
+  const [viewsOverflow, setViewsOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const strip = viewTabsRef.current;
+    if (!strip) return undefined;
+    const measure = () =>
+      setViewsOverflow(strip.scrollWidth > strip.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [allCustomTabs]);
 
   // -----------------------------------------------------------------------
   // Keyboard shortcuts (1-9)
@@ -561,6 +579,7 @@ const ObserveTabBar = ({
     >
       {/* ── Left: Tabs ── */}
       <Box
+        ref={tabsRef}
         data-observe-tabs-group
         role="tablist"
         aria-label="Observe views"
@@ -598,7 +617,6 @@ const ObserveTabBar = ({
       >
         {/* Fixed tabs — always pinned */}
         <Box
-          ref={fixedTabsRef}
           data-fixed-section
           sx={{
             display: "flex",
@@ -711,6 +729,7 @@ const ObserveTabBar = ({
 
         {/* Custom view tabs — horizontally scrollable, sortable via DnD */}
         <Box
+          ref={viewTabsRef}
           sx={{
             display: "flex",
             alignItems: "center",
@@ -773,6 +792,14 @@ const ObserveTabBar = ({
           <Button onClick={refreshViews} size="small">
             Retry views
           </Button>
+        )}
+
+        {viewsOverflow && (
+          <OverflowButton
+            views={allCustomTabs}
+            activeKey={activeTab}
+            onSelect={onTabChange}
+          />
         )}
 
         {/* Create view button — pinned after scrollable area. Insights, Query and

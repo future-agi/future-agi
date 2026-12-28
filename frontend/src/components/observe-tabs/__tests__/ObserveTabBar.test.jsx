@@ -810,6 +810,49 @@ describe("typingInto, the guard of the tab shortcuts", () => {
   });
 });
 
+describe("ObserveTabBar — more views than fit", () => {
+  const views = ["Refunds", "Slow turns", "High cost"].map((name, i) => ({
+    id: `v${i}`,
+    name,
+    tab_type: "traces",
+  }));
+  // jsdom has no layout: the views' strip is 100px wide, its tabs `width`.
+  const tabsAre = (width) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(100);
+    vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(width);
+  };
+  beforeEach(() => {
+    mockSavedViewsList = views;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    mockSavedViewsList = [];
+  });
+
+  it("lists every view where their tabs don't fit, and opens the chosen one", async () => {
+    tabsAre(300);
+    const onTabChange = vi.fn();
+    renderWithCtx({ activeTab: "view-v0", onTabChange });
+
+    fireEvent.click(screen.getByRole("button", { name: "All 3 views" }));
+    const menu = await screen.findByRole("menu", { name: "Views" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Refunds",
+      "Slow turns",
+      "High cost",
+    ]);
+    fireEvent.click(items[2]);
+    expect(onTabChange).toHaveBeenLastCalledWith("view-v2");
+  });
+
+  it("shows no list where the tabs fit", () => {
+    tabsAre(100);
+    renderWithCtx();
+    expect(screen.queryByRole("button", { name: "All 3 views" })).toBeNull();
+  });
+});
+
 describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
   it("wraps the toolbar row instead of painting the selection bar over fixed tabs", () => {
     const { container } = renderWithCtx({ activeTab: "traces" });
