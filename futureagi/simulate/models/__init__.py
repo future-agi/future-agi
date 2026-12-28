@@ -283,3 +283,7 @@ __all__ += [
     "HarnessVersioningBackfillOutcome",
     "HarnessVersioningBackfillProgress",
 ]
+
+from .env_hub_upstream import EnvHubUpstreamPin  # noqa: E402
+
+__all__ += ["EnvHubUpstreamPin"]

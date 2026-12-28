@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/schemas/env-upstream-pin.v1.schema.json",
+  "title": "Future AGI Environment Upstream Pin Sidecar (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "ecosystem",
+    "source_kind",
+    "repo",
+    "revision",
+    "subpath",
+    "oci_digests",
+    "upstream_url",
+    "license",
+    "tier",
+    "imported_at",
+    "alk_version"
+  ],
+  "properties": {
+    "schema": {
+      "const": "futureagi.env-upstream-pin.v1"
+    },
+    "ecosystem": {
+      "type": "string",
+      "enum": ["harbor", "mimo", "nemo_gym", "verifiers", "skyrl_verl"]
+    },
+    "source_kind": {
+      "type": "string",
+      "enum": ["hf_dataset", "hf_space", "github"]
+    },
+    "repo": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "subpath": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "oci_digests": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$"
+      }
+    },
+    "upstream_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://.*$"
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spdx", "source_url"],
+      "properties": {
+        "spdx": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "source_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://.*$"
+        }
+      }
+    },
+    "tier": {
+      "type": "integer",
+      "enum": [1, 2, 3]
+    },
+    "imported_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "alk_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  }
+}
