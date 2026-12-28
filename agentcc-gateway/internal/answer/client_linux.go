@@ -24,7 +24,9 @@ var setAhead = func(c *net.TCPConn, size int) (before int, done bool) {
 			return
 		}
 		now, err := ahead()
-		done = err == nil && now == size
+		if done = err == nil && now == size; !done {
+			_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpNotSentLowat, before)
+		}
 	})
 	return before, done
 }

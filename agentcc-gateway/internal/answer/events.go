@@ -15,8 +15,8 @@ import (
 
 // What a large event of a stream needs for each byte, as measured. Five are for the gateway,
 // while it is read, decoded and encoded again. Up to four more are for the connection to the
-// client, unless that has a bound (holder.eventWeight). What is on its way there does not
-// count.
+// client, unless that has a bound (holder.eventWeight): then it takes only a small part of
+// a fixed size. What is on its way there does not count.
 const (
 	eventWeight      = 9
 	boundEventWeight = 5

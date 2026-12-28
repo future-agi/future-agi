@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
@@ -123,7 +124,11 @@ func TestEachListenerBoundsWhatASlowClientLeaves(t *testing.T) {
 			if size := aheadOfPeer(t, client); (size == 128<<10) == test.h2 {
 				t.Errorf("the connection takes %d ahead", size)
 			}
-			seen <- struct{}{}
+			select {
+			case seen <- struct{}{}:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the provider does not wait")
+			}
 			if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 				t.Fatal(err)
 			}

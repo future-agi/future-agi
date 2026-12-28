@@ -139,9 +139,7 @@ func (h *holder) finish() {
 		h.whenLate(h.late, false)
 	}
 	h.whenLate = nil
-	if h.unbound != nil { // the next answer on the connection can be of another kind
-		h.unbound()
-	}
+	h.unbind()
 	h.drop()
 }
 
@@ -159,6 +157,7 @@ func Sent(ctx context.Context) {
 	h := holderOf(ctx)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.unbind() // the events of a stream can have become one answer
 	if h.share != nil {
 		h.share.Keep(h.sent)
 	}

@@ -7,8 +7,7 @@ import (
 )
 
 // clientAhead is what the connection to a client takes of a stream with large events before
-// it can send it. What is on its way comes on top, so it costs a fast or a far client no
-// speed.
+// it can send it. What is on its way comes on top.
 const clientAhead = 128 << 10
 
 type clientKey struct{}
@@ -20,8 +19,8 @@ func ToClient(ctx context.Context, c net.Conn) context.Context {
 }
 
 // eventWeight is what the large events of a stream to the client of h need. The first one
-// bounds what the connection takes ahead, until the request ends. An answer that is no such
-// stream leaves the connection as it is: its request ends when the connection has taken it.
+// bounds what the connection takes ahead, until unbind. A request ends when the connection
+// has taken the answer, so one that goes out whole has no bound (Sent).
 func (h *holder) eventWeight() Weight {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -32,6 +31,14 @@ func (h *holder) eventWeight() Weight {
 		return Weight{Work: eventWeight, Sent: eventWeight}
 	}
 	return Weight{Work: boundEventWeight, Sent: boundEventWeight}
+}
+
+// unbind leaves the connection to the client as it was before eventWeight; h.mu is held.
+func (h *holder) unbind() {
+	if h.unbound != nil {
+		h.unbound()
+		h.unbound = nil
+	}
 }
 
 // boundAhead bounds what c takes ahead, and returns what ends that, nil when c has no bound.
