@@ -225,13 +225,25 @@ def test_duplicate_with_definition_ignores_project_and_org_in_body(
 def test_duplicate_with_definition_checks_the_monitor_limit(
     auth_client, user_alert_monitor, observe_project
 ):
-    from tfc.ee_gating import EEResource
+    from tfc.ee_gating import EEResource, FeatureUnavailable
+    from tracer.serializers.monitor import UserAlertMonitorEntitlementResponseSerializer
+    from tracer.views.monitor import UserAlertMonitorView
 
     source = _set_channel(user_alert_monitor, webhook_url=WEBHOOK_URL)
-    with patch("tfc.ee_gating.check_ee_can_create") as check:
-        _duplicate(auth_client, source, _definition(observe_project))
+    with patch(
+        "tfc.ee_gating.check_ee_can_create",
+        side_effect=FeatureUnavailable("monitors", detail="Monitor limit reached."),
+    ) as check:
+        response = _duplicate(auth_client, source, _definition(observe_project))
+
+    assert response.status_code == 402
     check.assert_called_once()
     assert check.call_args.args[0] == EEResource.MONITORS
+    assert not UserAlertMonitor.objects.filter(name="Copy").exists()
+    declared = UserAlertMonitorView.duplicate._swagger_auto_schema["post"]["responses"]
+    assert declared[402] is UserAlertMonitorEntitlementResponseSerializer
+    body = UserAlertMonitorEntitlementResponseSerializer(data=response.json())
+    assert body.is_valid(), body.errors
 
 
 def test_duplicate_without_definition_is_unchanged(auth_client, user_alert_monitor):
