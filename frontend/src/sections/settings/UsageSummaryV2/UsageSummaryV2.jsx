@@ -400,8 +400,11 @@ function getPeriodAllowance(freeAllowance, periodMonthCount) {
   return (freeAllowance || 0) * periodMonthCount;
 }
 
+// Rows have six places; the sum does not get more.
 const sumTierUsage = (tiers) =>
-  (tiers || []).reduce((sum, tier) => sum + (tier.usage || 0), 0);
+  Number(
+    (tiers || []).reduce((sum, tier) => sum + (tier.usage || 0), 0).toFixed(6),
+  );
 
 // The invoice of a closed month names only what it charges, so the total of the server
 // can leave out what such a month used free of charge. The tier rows have it.
@@ -427,13 +430,18 @@ export function readOverview(res) {
 
 // Once something is billed, all the rest was free of charge. The tier rows are split
 // month by month, so a month without use does not add its free amount.
-function getFreeUsed(dim) {
-  const billed = sumTierUsage(
-    (dim.tier_breakdown || []).filter((tier) => parseTierRate(tier.rate) > 0),
-  );
-  return billed > 0
-    ? Math.max(0, (dim.current_usage || 0) - billed)
-    : undefined;
+function getUsedParts(dim) {
+  const rows = dim.tier_breakdown || [];
+  const isPaid = (tier) => parseTierRate(tier.rate) > 0;
+  const billed = sumTierUsage(rows.filter(isPaid));
+  if (billed <= 0) return undefined;
+  const free = sumTierUsage(rows.filter((tier) => !isPaid(tier)));
+  // Invoices keep four places, so a smaller difference is only their rounding.
+  const beyondRows = (dim.current_usage || 0) - sumTierUsage(rows);
+  return {
+    billed,
+    free: beyondRows < 0.001 ? free : Number((free + beyondRows).toFixed(6)),
+  };
 }
 
 // ── Usage Gauge (multi-segment bar) ───────────────────────────────────────
@@ -549,9 +557,9 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
     dim.projected_usage,
     dim.display_unit,
   );
-  const freeUsed = dim.free_allowance > 0 ? getFreeUsed(dim) : undefined;
+  const usedParts = dim.free_allowance > 0 ? getUsedParts(dim) : undefined;
   const freeAllowance = normalizeUsageValue(
-    freeUsed ?? periodFreeAllowance,
+    usedParts?.free ?? periodFreeAllowance,
     dim.display_unit,
   );
   const showExactCurrentUsage = isDiscreteUnit(dim.display_unit);
@@ -560,8 +568,10 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
     : dim.current_usage;
   const billableUsage = Math.max(
     0,
-    normalizeUsageValue(displayedCurrentUsage, dim.display_unit) -
-      freeAllowance,
+    normalizeUsageValue(
+      usedParts ? usedParts.free + usedParts.billed : displayedCurrentUsage,
+      dim.display_unit,
+    ) - freeAllowance,
   );
 
   const isWithinAllowance = freeAllowance > 0 && billableUsage <= 0;
@@ -1269,7 +1279,7 @@ export default function UsageSummaryV2({ credits = null }) {
       const free = shared ? sharedLeft.get(shared.id) ?? allowance : allowance;
       // The tier rows of a meter do not say what others took of a shared allowance.
       const freeUsed =
-        (shared ? undefined : getFreeUsed(dim)) ??
+        (shared ? undefined : getUsedParts(dim)?.free) ??
         Math.min(dim.current_usage || 0, free);
       if (shared) sharedLeft.set(shared.id, free - freeUsed);
       return freeUsed > 0 ? sum + freeUsed * paidTierRate : sum;

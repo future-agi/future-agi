@@ -159,6 +159,74 @@ it("keeps the total of the server where its rows differ only by their rounding",
   expect(read(hours)).toBe(hours);
 });
 
+const sandboxHours = (used, free, billed, allowance = 10) => ({
+  key: "sandbox_vcpu_hours",
+  display_name: "Sandbox Compute",
+  display_unit: "vcpu_hour",
+  current_usage: used,
+  current_usage_raw: used,
+  projected_usage: used,
+  free_allowance: allowance,
+  estimated_cost: 2.67,
+  tier_breakdown: [
+    { range: "First 10 vcpu_hour", rate: "$0.00", usage: free, cost: 0 },
+    { range: "Above 10 vcpu_hour", rate: "$0.048", usage: billed, cost: 2.67 },
+  ].filter((row) => row.usage > 0),
+});
+
+const answerWith = (plan, dimension) =>
+  mocks.get.mockImplementation(async (url) => ({
+    data: {
+      result: url.includes("usage-overview")
+        ? { plan, plan_display_name: plan, dimensions: [dimension] }
+        : {},
+    },
+  }));
+
+const savings = () =>
+  screen.getByText("Free tier savings").parentElement.textContent;
+
+it.each([
+  [65.555549, 55.555549, "(10 free + 55.5555 billed)"],
+  [16.121729, 6.121729, "(10 free + 6.1217 billed)"],
+  [16.185497, 6.185497, "(10 free + 6.1855 billed)"],
+])(
+  "shows round savings where %d hours were used this month",
+  async (used, billed, split) => {
+    answerWith("developer", sandboxHours(used, 10, billed));
+    show();
+
+    expect(await screen.findByText("Over free tier")).toBeInTheDocument();
+    expect(document.body).toHaveTextContent(split);
+    expect(savings()).toMatch(/\$0\.48(?!\d)/);
+  },
+);
+
+// An invoice keeps four decimals of a quantity and the rows keep six.
+it("takes the free hours of closed months from the rows, not from the rounded total", async () => {
+  answerWith("developer", sandboxHours(264.666549, 30, 234.666639));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "3M" }));
+
+  expect(await screen.findByText("last 3 months")).toBeInTheDocument();
+  expect(document.body).toHaveTextContent("(30 free + 234.6666 billed)");
+  expect(savings()).toMatch(/\$1\.44(?!\d)/);
+});
+
+it.each([0.00007, -0.00007])(
+  "saves nothing without a free amount where the total is %d off its rows",
+  async (off) => {
+    answerWith(
+      "enterprise",
+      sandboxHours(Number((78.999185 + off).toFixed(6)), 0, 78.999185, 0),
+    );
+    show();
+
+    await screen.findAllByText("Sandbox Compute");
+    expect(savings()).toMatch(/\$0(?![.\d])/);
+  },
+);
+
 it("counts the free calls of closed months also while nothing is billed", async () => {
   ranged = { ...closedMonths(20000), current_usage: 10000, estimated_cost: 0 };
   ranged.current_usage_raw = 10000;
