@@ -76,18 +76,59 @@ def test_a_linked_prompt_version_keeps_its_id_next_to_its_name():
     assert "prompt_version_id" in unit_data.SYSTEM_DIMS
 
 
+def test_a_span_never_linked_keeps_the_template_it_names():
+    name = {"gen_ai.prompt.template.version": "v2"}
+    found = dims.span_dimensions(
+        {"strings": {**name, "gen_ai.prompt.template.name": "Billing desk"}}
+    )
+    assert found == {"prompt_version": "v2", "prompt_template": "Billing desk"}
+    # A linked span keeps its id instead; a template name with no version, an
+    # empty one or one too long is not kept.
+    linked = str(uuid4())
+    assert dims.span_dimensions(
+        {
+            "strings": {**name, "gen_ai.prompt.template.name": "Billing"},
+            "prompt_id": linked,
+        }
+    ) == {"prompt_version": "v2", "prompt_version_id": linked}
+    for strings in (
+        {"gen_ai.prompt.template.name": "Billing"},
+        {**name, "gen_ai.prompt.template.name": " "},
+        {**name, "gen_ai.prompt.template.name": "x" * 129},
+    ):
+        assert "prompt_template" not in dims.span_dimensions({"strings": strings})
+    # Two templates in one session name neither.
+    support, billing = (
+        dims.span_dimensions(
+            {"strings": {**name, "gen_ai.prompt.template.name": template}}
+        )
+        for template in ("Support", "Billing")
+    )
+    assert dims.combine([support, billing], []) == {"prompt_version": "v2"}
+    assert "prompt_template" in unit_data.SYSTEM_DIMS
+    # The child spans' read keeps the attribute.
+    _, params = dims.deployment_query("p", START, END, 9)
+    assert "gen_ai.prompt.template.name" in params["keys"]
+
+
 def test_a_linked_id_is_never_listed_or_grouped_by():
     from tracer.services.topics import map_lobes, split, transcript
     from tracer.services.topics.explore import hurt
 
-    attrs = {"prompt_version": "v2", "prompt_version_id": str(uuid4())}
+    attrs = {
+        "prompt_version": "v2",
+        "prompt_version_id": str(uuid4()),
+        "prompt_template": "Billing",
+    }
     assert [c["key"] for c in transcript.chips_for(attrs)] == ["prompt_version"]
     parts = list(map_lobes._attr_values({"attrs": attrs}, set()))
     assert parts == [("prompt_version", "v2")]
     listed = {entry["key"] for entry in hurt.catalog_from_sample([attrs])}
     assert "prompt_version" in listed and "prompt_version_id" not in listed
-    assert split.eligible({"key": "prompt_version_id"})[0] is False
-    assert "prompt_version_id" in split.NOT_GROUPS
+    assert "prompt_template" not in listed
+    for key in ("prompt_version_id", "prompt_template"):
+        assert split.eligible({"key": key})[0] is False
+        assert key in split.NOT_GROUPS
 
 
 @pytest.mark.parametrize(

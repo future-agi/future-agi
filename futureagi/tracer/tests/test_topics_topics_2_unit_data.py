@@ -109,6 +109,7 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
                     "deployment.environment": "production",
                     "input.value": "the user's words",
                     "llm.output_messages.0": "the agent's words",
+                    "prompt_template": "Raw",
                 },
                 attrs_number={"retries": 2.0, "score": 0.5},
                 attrs_bool={"vip": 1},
@@ -124,6 +125,8 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     assert attrs["model"] == "gpt-x" and attrs["provider"] == "openai"
     assert attrs["prompt_version"] == "v2.4"
     assert attrs["prompt_version_id"] == linked
+    # A raw attribute never stands in for the template the spans named.
+    assert "prompt_template" not in attrs
     assert attrs["service_version"] == "1.8.0"
     assert attrs["environment"] == "production"
     assert attrs["user_id"] == "user-u9"

@@ -238,19 +238,21 @@ def test_a_version_name_another_template_shares_is_matched_by_its_id_only(
 ):
     project, old, new = story["project"], story["old"], story["new"]
     peers = [str(old.id)]
+    sep = topic_compare.TEMPLATE_SEP
     # One template has these names: a session that kept only the name is
     # still told apart.
     assert topic_compare.prompt_values(project, str(new.id), peers) == (
-        {str(new.id), "v2"},
-        {str(old.id), "v1"},
+        {str(new.id), "v2", f"Support{sep}v2"},
+        {str(old.id), "v1", f"Support{sep}v1"},
     )
     billing = PromptTemplate.objects.create(
         name="Billing", organization=organization, workspace=workspace, created_by=user
     )
     PromptVersion.objects.create(original_template=billing, template_version="v2")
+    # The shared name alone no longer tells; with its template's name it does.
     assert topic_compare.prompt_values(project, str(new.id), peers) == (
-        {str(new.id)},
-        {str(old.id), "v1"},
+        {str(new.id), f"Support{sep}v2"},
+        {str(old.id), "v1", f"Support{sep}v1"},
     )
 
     # Support's sessions keep the version they linked, as facts built now do.
@@ -331,9 +333,10 @@ def test_a_name_only_hidden_templates_share_still_matches_by_name(
     ]
     # A deleted template, or one the project's workspace does not see, does
     # not make the name shared.
+    sep = topic_compare.TEMPLATE_SEP
     assert topic_compare.prompt_values(project, str(new.id), [str(old.id)]) == (
-        {str(new.id), "v2"},
-        {str(old.id), "v1"},
+        {str(new.id), "v2", f"Support{sep}v2"},
+        {str(old.id), "v1", f"Support{sep}v1"},
     )
     # Their own versions match only by id, even a name no visible template
     # has ("v9"): the project cannot tell the name is theirs.
@@ -344,8 +347,9 @@ def test_a_name_only_hidden_templates_share_still_matches_by_name(
         )
 
 
+@pytest.mark.parametrize("kept", ["link", "name", "template"])
 def test_a_version_name_another_template_shares_never_raises_the_stretch_share(
-    story, organization, workspace, user
+    story, organization, workspace, user, kept
 ):
     project, metric, old, new = (
         story["project"],
@@ -366,11 +370,17 @@ def test_a_version_name_another_template_shares_never_raises_the_stretch_share(
         original_template=billing, template_version="v2"
     )
     refunds = Topic.no_workspace_objects.get(project=project, name="Refunds")
-    # Billing's v2 runs in the topic on the same days as Support's v2.
+    # Billing's v2 runs in the topic on the same days as Support's v2, its
+    # sessions keeping the version they linked, only its name, or its name
+    # and their template's (spans never linked).
+    attrs = {
+        "link": {"prompt_version": "v2", "prompt_version_id": str(billing_v2.id)},
+        "name": {"prompt_version": "v2"},
+        "template": {"prompt_version": "v2", "prompt_template": "Billing"},
+    }[kept]
     for day in range(7, DAYS):
         for i in range(30):
             at = DAY + timedelta(days=day, minutes=10 + i)
-            attrs = {"prompt_version": "v2", "prompt_version_id": str(billing_v2.id)}
             _fact(project, refunds, at, "unresolved", attrs)
     event = _prompt_event(new)
     sides = ((DAY, ONSET), (ONSET, END))
@@ -382,6 +392,95 @@ def test_a_version_name_another_template_shares_never_raises_the_stretch_share(
     # The same sessions compare_change's with group holds.
     found = topic_compare.compare_change(project, metric, DAY, END, event, [ids["v1"]])
     assert found["with"]["n"] == round(read["after"] * 491) == 210
+
+
+def test_sessions_never_linked_are_told_apart_by_their_templates_name(
+    story, organization, workspace, user
+):
+    project, metric, old, new = (
+        story["project"],
+        story["metric"],
+        story["old"],
+        story["new"],
+    )
+    # Support's spans were never linked: its sessions keep the version's
+    # name and their template's.
+    for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
+        if fact.attrs.get("prompt_version"):
+            fact.attrs = {**fact.attrs, "prompt_template": "Support"}
+            fact.save(update_fields=["attrs"])
+    # Billing has versions of both names, and its v2 runs in the topic on the
+    # same days, every session failing.
+    billing = PromptTemplate.objects.create(
+        name="Billing", organization=organization, workspace=workspace, created_by=user
+    )
+    for name in ("v1", "v2"):
+        PromptVersion.objects.create(original_template=billing, template_version=name)
+    refunds = Topic.no_workspace_objects.get(project=project, name="Refunds")
+    for day in range(7, DAYS):
+        for i in range(30):
+            at = DAY + timedelta(days=day, minutes=10 + i)
+            attrs = {"prompt_version": "v2", "prompt_template": "Billing"}
+            _fact(project, refunds, at, "unresolved", attrs)
+    event = _prompt_event(new)
+    found = topic_compare.compare_change(
+        project, metric, DAY, END, event, [str(old.id)]
+    )
+    # Support's sessions are on their sides, as when the names were its own;
+    # Billing's are on neither.
+    with_it, without = found["with"], found["without"]
+    assert with_it["n"] == 7 * 30 and with_it["value"] == pytest.approx(50.0, abs=0.5)
+    assert without["n"] == 7 * 10 and without["value"] == pytest.approx(95.7, abs=0.1)
+    sides = ((DAY, ONSET), (ONSET, END))
+    read = topic_compare.shares(project, metric, sides, [event])[event["id"]]
+    assert read["after"] == pytest.approx(210 / 491)
+
+
+def test_a_model_change_is_balanced_on_the_prompt_name_in_every_read(
+    story, monkeypatch
+):
+    project, metric, old, new = (
+        story["project"],
+        story["metric"],
+        story["old"],
+        story["new"],
+    )
+    ids = {"v1": str(old.id), "v2": str(new.id)}
+    for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
+        version = fact.attrs.get("prompt_version")
+        if version in ids:
+            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.save(update_fields=["attrs"])
+    column = topic_compare.why_compare.dimension_column(topic_compare.PROMPT)
+    seen: list[set] = []
+    summarise = topic_compare.compare.summarise
+
+    def spy(metric, cells, kind, *rest, **options):
+        seen.append({cell.get(column) for cell in cells} - {None})
+        return summarise(metric, cells, kind, *rest, **options)
+
+    monkeypatch.setattr(topic_compare.compare, "summarise", spy)
+    first = _model_event()
+    # A later model, so what the first did is read against it (``_lasting``).
+    model = "openai/gpt-5.1-mini"
+    then = lanes.event(
+        "model",
+        model,
+        LANDED + timedelta(days=2),
+        model,
+        "from span model and provider",
+        model,
+    )
+    sides = ((DAY, ONSET), (ONSET, END))
+    topic_compare.shares(project, metric, sides, [first, then])
+    shared = set().union(*seen)
+    seen.clear()
+    topic_compare.compare_change(project, metric, DAY, END, first, [])
+    compared = set().union(*seen)
+    # The stretch shares balance on the strata compare_change does: the
+    # versions' names, never the ids the sessions linked.
+    assert shared == {"v1", "v2"}
+    assert shared <= compared
 
 
 def test_only_means_of_the_sessions_are_compared():
@@ -668,7 +767,7 @@ def _became(kind, days, line, **given):
     day it landed)``), over ``days``: ``{day: {name: (sessions, resolved)}}``.
     The names of what kept it, moved further and could not be told."""
     lane = f"ran_{kind}"
-    peer = f"ran_{topic_compare.other_lane(kind)}"
+    peer = f"peer_{kind}"
     rows = [
         {
             "day": DAY + timedelta(days=day),

@@ -126,7 +126,6 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
     per cell."""
     if other is not None and not other:
         return []
-    peer_key = topic_compare.KEYS[topic_compare.other_lane(kind)]
     rows = (
         topic_series._facts(project, metric, start, end)
         .annotate(
@@ -134,7 +133,7 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
             level=topic_compare.level_of(kind),
             name=KeyTextTransform(topic_compare.KEYS[kind], "attrs"),
             peer=Coalesce(
-                KeyTextTransform(peer_key, "attrs"),
+                topic_compare.peer_of(kind),
                 Value(""),
                 output_field=TextField(),
             ),

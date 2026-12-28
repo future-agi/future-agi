@@ -49,13 +49,13 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Coalesce, TruncDay, TruncHour
+from django.db.models.functions import Cast, Coalesce, Concat, TruncDay, TruncHour
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2.query_builders import why_compare
 from tracer.services.topics import measures
-from tracer.services.topics.change_dimensions import PROMPT_VERSION_ID
+from tracer.services.topics.change_dimensions import PROMPT_TEMPLATE, PROMPT_VERSION_ID
 from tracer.services.why import compare, explain, topic_series
 from tracer.services.why.collectors import model as model_lane
 from tracer.services.why.lanes import utc
@@ -77,15 +77,37 @@ COST_LABEL = "Cost per session"
 NOT_SET = compare.NOT_SET
 
 
+# Between a template's name and its version's in a prompt lane value; never
+# in a version name (``change_dimensions._IDENTIFIER``), so never ambiguous.
+TEMPLATE_SEP = "\x1f"
+
+
 def level_of(kind: str, attrs: str = "attrs"):
     """A session's value of the change's lane as an SQL expression. A prompt
     is read by the version id the session linked (``prompt_version_id``),
-    else by its label, since labels repeat across templates."""
+    else by its template's name and its label (``prompt_template``, from a
+    span never linked), else by its label alone, since labels repeat across
+    templates."""
     if kind == PROMPT:
-        return Coalesce(
-            KeyTextTransform(PROMPT_VERSION_ID, attrs),
-            KeyTextTransform(KEYS[PROMPT], attrs),
+        label = KeyTextTransform(KEYS[PROMPT], attrs)
+        named = Case(
+            When(
+                **{
+                    f"{attrs}__{PROMPT_TEMPLATE}__isnull": False,
+                    f"{attrs}__{KEYS[PROMPT]}__isnull": False,
+                },
+                then=Concat(
+                    KeyTextTransform(PROMPT_TEMPLATE, attrs),
+                    Value(TEMPLATE_SEP),
+                    label,
+                    output_field=TextField(),
+                ),
+            ),
+            default=label,
             output_field=TextField(),
+        )
+        return Coalesce(
+            KeyTextTransform(PROMPT_VERSION_ID, attrs), named, output_field=TextField()
         )
     return KeyTextTransform(KEYS[kind], attrs)
 
@@ -94,6 +116,12 @@ def other_lane(kind: str) -> str:
     """The lane the groups are balanced on: the model for a prompt version or
     a release, the prompt version for a model."""
     return PROMPT if kind == MODEL else MODEL
+
+
+def peer_of(kind: str, attrs: str = "attrs"):
+    """A session's value of the lane a change of ``kind`` is balanced on, as
+    an SQL expression: its label, the same in every read of the change."""
+    return KeyTextTransform(KEYS[other_lane(kind)], attrs)
 
 
 def supported(metric: dict) -> bool:
@@ -145,23 +173,36 @@ def _reading(metric: dict, prefix: str = ""):
 def _version_levels(project, found: dict) -> dict[str, set[str]]:
     """``{version id: values}``: what a session's prompt lane (``level_of``)
     holds when it ran each version of ``found`` (``{id: (name, template
-    id)}``): its id, and its name only when no other template the project
-    sees (``compare._versions``) has a version of that name. A session that
-    kept only a name other templates share (its spans were never linked to
-    a version) cannot be told apart, so it is on neither side."""
+    id)}``): its id; its template's name and its name when no other template
+    the project sees (``compare._versions``) has both, as the prompt lane
+    resolves an unlinked span; and its name alone only when no other such
+    template has a version of that name. A session that kept only a name
+    other templates share, with no template name, cannot be told apart, so
+    it is on neither side."""
     named = {name for name, _ in found.values() if name}
     owners: dict[str, set] = {}
-    for name, template in (
+    titles: dict = {}
+    in_template: dict[tuple[str, str], set] = {}
+    for name, template, title in (
         compare._versions(project)
         .filter(template_version__in=named)
-        .values_list("template_version", "original_template_id")
+        .values_list(
+            "template_version", "original_template_id", "original_template__name"
+        )
     ):
         owners.setdefault(name, set()).add(template)
+        titles[template] = title
+        in_template.setdefault((title, name), set()).add(template)
     levels: dict[str, set[str]] = {}
     for version, (name, template) in found.items():
         levels[str(version)] = {str(version)}
-        if name and owners.get(name) == {template}:
+        if not name:
+            continue
+        if owners.get(name) == {template}:
             levels[str(version)].add(str(name))
+        title = titles.get(template)
+        if title and in_template.get((title, name)) == {template}:
+            levels[str(version)].add(f"{title}{TEMPLATE_SEP}{name}")
     return levels
 
 
@@ -358,7 +399,7 @@ def _cells(
         .annotate(
             hour=TruncHour("started_at", tzinfo=UTC),
             level=level_of(kind),
-            peer=KeyTextTransform(KEYS[other_lane(kind)], "attrs"),
+            peer=peer_of(kind),
             reading=_reading(metric),
         )
         .values("hour", "level", "peer")
@@ -722,9 +763,13 @@ def shares(project, metric, sides, changes) -> dict[str, dict]:
     ran = _ran_values(project, changes)
     if not ran:
         return {}
-    kinds = {change.kind for change in ran}
-    kinds |= {other_lane(kind) for kind in kinds}
-    levels = {f"ran_{kind}": level_of(kind) for kind in sorted(kinds)}
+    kinds = sorted({change.kind for change in ran})
+    # Each change's own lane by ``level_of``, the lane it is balanced on by
+    # ``peer_of``, as ``compare_change`` reads them.
+    levels = {
+        **{f"ran_{kind}": level_of(kind) for kind in kinds},
+        **{f"peer_{kind}": peer_of(kind) for kind in kinds},
+    }
     before, after = (
         Count("reading", filter=Q(started_at__gte=start, started_at__lt=end))
         for start, end in sides
@@ -792,7 +837,7 @@ def _day_cells(metric, kind, rows) -> list[dict]:
                 "day": utc(row["day"]),
                 "level": str(level),
                 "member": True,
-                peer_column: row[f"ran_{other_lane(kind)}"] or NOT_SET,
+                peer_column: row[f"peer_{kind}"] or NOT_SET,
                 "traces": n,
                 "m_sum": n,
                 "m_sq": n,

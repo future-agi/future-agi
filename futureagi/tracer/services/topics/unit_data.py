@@ -46,6 +46,7 @@ SYSTEM_DIMS = (
     "provider",
     "prompt_version",
     versions.PROMPT_VERSION_ID,
+    versions.PROMPT_TEMPLATE,
     "service_version",
     "environment",
     "user_id",
@@ -457,6 +458,8 @@ def attrs_for_units(
         # Keep unrelated customer split fields as before. A raw alias cannot
         # reintroduce an ambiguous or invalid version into a later comparison.
         attributes = scalar_attrs(span)
+        # Only the spans' own template name tells prompt versions apart.
+        attributes.pop(versions.PROMPT_TEMPLATE, None)
         for key in versions.ATTRIBUTE_KEYS.intersection(attributes):
             canonical = versions.canonical_dimensions({key: attributes[key]})
             if not canonical or not canonical.items() <= dims.items():
