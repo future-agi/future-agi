@@ -1,7 +1,7 @@
 import React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import CreditBalance from "../CreditBalance";
 import UsageSummaryV2 from "../UsageSummaryV2";
 
@@ -101,6 +101,65 @@ it("adds up what was free in each month with use", async () => {
     await screen.findByText(/\(180 free \+ 50 billed\)/),
   ).toBeInTheDocument();
   expect(screen.getByText("$18")).toBeInTheDocument();
+});
+
+// Answers of the server once the two months before are closed: their invoices do not
+// name what cost nothing, so its total has only the 26,000 calls of this month.
+const closedMonths = (included) => ({
+  ...CALLS,
+  current_usage: 26000,
+  current_usage_raw: 26000,
+  projected_usage: 26000,
+  free_allowance: 25000,
+  estimated_cost: 1.5,
+  tier_breakdown: [
+    ["Included each month", "$0.00", included, 0],
+    ["First 25000 call (included) each month", "$0.00", 25000, 0],
+    ["Above 25000 call each month", "$0.0015", 1000, 1.5],
+  ].map(([range, rate, usage, cost]) => ({ range, rate, usage, cost })),
+});
+
+it.each([
+  [20000, "46,000", /\(45,000 free \+ 1,000 billed\)/, "46.0K calls total"],
+  [45000, "71,000", /\(70,000 free \+ 1,000 billed\)/, "71.0K calls total"],
+])(
+  "counts the %i free calls of closed months as used",
+  async (included, used, split, total) => {
+    ranged = closedMonths(included);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "3M" }));
+
+    const line = await screen.findByText(split);
+    expect(line.textContent.startsWith(used)).toBe(true);
+    expect(screen.getByText("Over free tier")).toBeInTheDocument();
+    expect(screen.queryByText(/projected/)).not.toBeInTheDocument();
+    expect(document.body).toHaveTextContent(total);
+  },
+);
+
+it("counts the free calls of closed months also while nothing is billed", async () => {
+  ranged = { ...closedMonths(20000), current_usage: 10000, estimated_cost: 0 };
+  ranged.current_usage_raw = 10000;
+  ranged.tier_breakdown = [
+    { ...ranged.tier_breakdown[0] },
+    { ...ranged.tier_breakdown[1], usage: 10000 },
+  ];
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "3M" }));
+
+  expect(await screen.findByText("last 3 months")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(document.body).toHaveTextContent("30,000 of 75,000 calls free"),
+  );
+});
+
+it("bills only what the rows charge where they do not name all that was used", async () => {
+  ranged = { ...CALLS, tier_breakdown: rows(60, 40, " each month") };
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "3M" }));
+
+  const line = await screen.findByText(/\(110 free \+ 40 billed\)/);
+  expect(line).toHaveTextContent(/^150 calls/);
 });
 
 it("keeps the free amount of the plan where the rows name only what is charged", async () => {

@@ -400,15 +400,38 @@ function getPeriodAllowance(freeAllowance, periodMonthCount) {
   return (freeAllowance || 0) * periodMonthCount;
 }
 
-// What was used free of charge, from the tier rows that the server split month by
-// month: a month without use does not add its free amount. Undefined where they do
-// not say it: rows can also name only what is charged.
-function getFreeUsed(tierBreakdown) {
-  const free = (tierBreakdown || []).filter(
-    (tier) => parseTierRate(tier.rate) === 0,
+const sumTierUsage = (tiers) =>
+  (tiers || []).reduce((sum, tier) => sum + (tier.usage || 0), 0);
+
+// The invoice of a closed month names only what it charges, so the total of the server
+// can leave out what such a month used free of charge. The tier rows have it.
+function readOverview(res) {
+  const overview = res.data?.result;
+  if (!Array.isArray(overview?.dimensions)) return overview;
+  return {
+    ...overview,
+    dimensions: overview.dimensions.map((dim) => {
+      const inRows = sumTierUsage(dim.tier_breakdown);
+      if (inRows <= (dim.current_usage || 0)) return dim;
+      const hasOneUnit = dim.current_usage_raw === dim.current_usage;
+      return {
+        ...dim,
+        current_usage: inRows,
+        current_usage_raw: hasOneUnit ? inRows : dim.current_usage_raw,
+      };
+    }),
+  };
+}
+
+// Once something is billed, all the rest was free of charge. The tier rows are split
+// month by month, so a month without use does not add its free amount.
+function getFreeUsed(dim) {
+  const billed = sumTierUsage(
+    (dim.tier_breakdown || []).filter((tier) => parseTierRate(tier.rate) > 0),
   );
-  if (!free.length || free.some((tier) => tier.usage == null)) return undefined;
-  return free.reduce((sum, tier) => sum + tier.usage, 0);
+  return billed > 0
+    ? Math.max(0, (dim.current_usage || 0) - billed)
+    : undefined;
 }
 
 // ── Usage Gauge (multi-segment bar) ───────────────────────────────────────
@@ -524,13 +547,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
     dim.projected_usage,
     dim.display_unit,
   );
-  // Once something is billed, the free part is what was used of it.
-  const isBilled =
-    dim.free_allowance > 0 &&
-    (dim.tier_breakdown || []).some(
-      (tier) => tier.usage > 0 && parseTierRate(tier.rate) > 0,
-    );
-  const freeUsed = isBilled ? getFreeUsed(dim.tier_breakdown) : undefined;
+  const freeUsed = dim.free_allowance > 0 ? getFreeUsed(dim) : undefined;
   const freeAllowance = normalizeUsageValue(
     freeUsed ?? periodFreeAllowance,
     dim.display_unit,
@@ -1168,7 +1185,7 @@ export default function UsageSummaryV2({ credits = null }) {
       axios.get(endpoints.settings.v2.usageOverview, {
         params: periodParams,
       }),
-    select: (res) => res.data?.result,
+    select: readOverview,
     refetchInterval: 60000,
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
@@ -1250,7 +1267,7 @@ export default function UsageSummaryV2({ credits = null }) {
       const free = shared ? sharedLeft.get(shared.id) ?? allowance : allowance;
       // The tier rows of a meter do not say what others took of a shared allowance.
       const freeUsed =
-        (shared ? undefined : getFreeUsed(dim.tier_breakdown)) ??
+        (shared ? undefined : getFreeUsed(dim)) ??
         Math.min(dim.current_usage || 0, free);
       if (shared) sharedLeft.set(shared.id, free - freeUsed);
       return freeUsed > 0 ? sum + freeUsed * paidTierRate : sum;
