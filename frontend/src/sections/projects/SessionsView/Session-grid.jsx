@@ -36,8 +36,10 @@ import {
   toBackendFilters,
 } from "src/sections/projects/LLMTracing/common";
 import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
   getTraceAttributeRequestKey,
   getTraceAttributeRequestParamsFromKey,
+  isAttributeKeyBudgetError,
 } from "src/sections/projects/LLMTracing/traceAttributeRequest";
 import {
   useSessionsGridStore,
@@ -990,7 +992,9 @@ const SessionGrid = React.forwardRef(
               }
               setContinuationNotice(null);
               enqueueSnackbar(
-                "Session data could not be loaded. Please retry.",
+                isAttributeKeyBudgetError(error)
+                  ? ATTRIBUTE_KEY_BUDGET_MESSAGE
+                  : "Session data could not be loaded. Please retry.",
                 {
                   variant: "error",
                 },

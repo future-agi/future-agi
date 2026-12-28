@@ -11,7 +11,10 @@ import {
 } from "src/api/project/saved-views";
 import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
 import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
-import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
+import {
+  ATTRIBUTE_KEY_BUDGET,
+  hydrateStoredFilterList,
+} from "src/api/contracts/filter-contract";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
 import React, {
@@ -1714,6 +1717,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+        attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
       />
 
       <ConflictDialog

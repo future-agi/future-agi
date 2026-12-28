@@ -90,6 +90,8 @@ import * as listCursorPagination from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 import { rereadTopics } from "../../../topics/explore/observe/observeTopicColumn";
 import { useTopicFilterMeta } from "../../../topics/explore/topicFilterStore";
+import { ATTRIBUTE_KEY_BUDGET } from "src/api/contracts/filter-contract";
+import { ATTRIBUTE_KEY_BUDGET_MESSAGE } from "src/sections/projects/LLMTracing/traceAttributeRequest";
 
 const sessionResponse = ({
   rows = [],
@@ -2198,5 +2200,29 @@ describe("SessionGrid custom columns", () => {
       JSON.stringify(["custom.child_tag"]),
     );
     expect(getMock.mock.calls[2][1].params).not.toHaveProperty("cursor");
+  });
+
+  it("says the custom columns are over budget instead of the generic failure", async () => {
+    enqueueSnackbarMock.mockReset();
+    getMock.mockReset();
+    getMock.mockRejectedValue({
+      response: {
+        status: 400,
+        data: { code: ATTRIBUTE_KEY_BUDGET.overBudgetCode },
+      },
+    });
+    render(element([...base, custom("custom.child_tag")]));
+    const params = makeParams();
+    await getRows(params);
+    expect(params.fail).toHaveBeenCalledOnce();
+    expect(params.success).not.toHaveBeenCalled();
+    expect(enqueueSnackbarMock).toHaveBeenCalledWith(
+      ATTRIBUTE_KEY_BUDGET_MESSAGE,
+      { variant: "error" },
+    );
+    expect(enqueueSnackbarMock).not.toHaveBeenCalledWith(
+      "Session data could not be loaded. Please retry.",
+      expect.anything(),
+    );
   });
 });

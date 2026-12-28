@@ -2807,6 +2807,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     # Rule B's wall bounds an interactive page, not a
                     # download. The users export already opts out this way.
                     page_wall=False,
+                    # TODO: the CSV export ignores custom attribute columns
+                    # until its catalog offers them.
+                    attribute_keys=[],
                 )
             validated_data["filters"] = bind_request_my_annotations_principal(
                 request,

@@ -446,6 +446,49 @@ def test_member_values_go_through_attachment_stripping_as_root_values_do():
     assert "fi-attachment:" not in str(member["note"])
 
 
+# --- Bounded CSV export -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("bounded_export", "expected_keys"),
+    [(True, []), (False, ["child_tag"])],
+    ids=["export-ignores-keys", "list-keeps-keys"],
+)
+def test_session_export_ignores_attribute_keys(bounded_export, expected_keys):
+    request = mock.MagicMock()
+    request.query_params = {}
+    request.user.organization = SimpleNamespace(id="org-1")
+    request.validated_query_data = {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "filters": [],
+        "page_number": 0,
+        "page_size": 20,
+        "attribute_keys": ["child_tag"],
+    }
+    view = TraceSessionView()
+    view.request = request
+    sentinel = object()
+
+    with (
+        mock.patch(
+            "tracer.views.trace_session._project_queryset_for_request"
+        ) as projects,
+        mock.patch("tracer.views.trace_session.V2AnalyticsQueryService"),
+        mock.patch.object(
+            TraceSessionView, "_build_bookmark_filter", return_value=None
+        ),
+        mock.patch.object(
+            TraceSessionView, "_list_sessions_clickhouse", return_value=sentinel
+        ) as internal_list,
+    ):
+        projects.return_value.get.return_value = SimpleNamespace(source="observe")
+        kwargs = {"bounded_export": True} if bounded_export else {}
+        response = TraceSessionView.list_sessions.__wrapped__(view, request, **kwargs)
+
+    assert response is sentinel
+    assert internal_list.call_args.args[4]["attribute_keys"] == expected_keys
+
+
 # --- Request validation ---------------------------------------------------------
 
 
