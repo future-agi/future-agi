@@ -172,7 +172,7 @@ def test_trends_window_is_one_query(observe_project, seeded, django_assert_num_q
         patch("django.utils.timezone.now", return_value=NOW),
         django_assert_num_queries(1),
     ):
-        trends = feed._fetch_trends_batch(pks, days=7, whole_utc_days=True)
+        _members, trends = feed._page_members(pks)
 
     assert [p.value for p in trends[pks[0]]] == [0, 0, 0, 0, 0, 0, 2]
     assert [p.value for p in trends[pks[1]]] == [1, 0, 0, 0, 0, 0, 0]

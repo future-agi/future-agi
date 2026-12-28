@@ -73,6 +73,8 @@ type SharedCreatedKeyStore interface {
 // SharedKeyCreditStore persists prepaid managed-key top-ups in Redis so
 // top-ups survive subsequent balance checks and are visible across replicas.
 type SharedKeyCreditStore interface {
+	// LookupBalance reads a key's shared balance and reports whether it exists.
+	LookupBalance(keyID string) (int64, bool, error)
 	// TopUpMicros adds amount once for each idempotencyKey (redisstate.CreditStore).
 	TopUpMicros(ctx context.Context, keyID string, amount int64, idempotencyKey string) (int64, error)
 }
@@ -147,6 +149,20 @@ func (h *KeyHandlers) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
 // top-ups update Redis atomically and are visible across all replicas.
 func (h *KeyHandlers) SetCreditStore(store SharedKeyCreditStore) {
 	h.creditStore = store
+}
+
+// balanceMicros returns the current balance for a managed key. A shared store
+// is authoritative when configured, while an unavailable or empty store makes
+// the balance unknown. Without a shared store, the local key mirror is used.
+func (h *KeyHandlers) balanceMicros(key *auth.APIKey) (int64, bool) {
+	if h.creditStore == nil {
+		return key.BalanceMicros(), true
+	}
+	balance, exists, err := h.creditStore.LookupBalance(key.ID)
+	if err != nil || !exists {
+		return 0, false
+	}
+	return balance, true
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -397,7 +413,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 		resp["last_used_at"] = lastUsed
 	}
 	if key.IsManaged() {
-		resp["credit_balance"] = key.BalanceUSD()
+		if balance, known := h.balanceMicros(key); known {
+			resp["credit_balance"] = auth.MicrosToUSD(balance)
+		}
 	}
 	if key.ExpiresAt != nil {
 		resp["expires_at"] = key.ExpiresAt

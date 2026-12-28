@@ -10,9 +10,9 @@ import random
 import re
 import statistics
 import uuid
-from collections import Counter
-from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime, timedelta
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -192,10 +192,15 @@ def voice_project_providers(project_ids: list[str]) -> dict[str, str]:
     ``others``) from the voice ``AgentDefinition``'s observability provider so
     callers can distinguish hosted voice providers from code-based agents.
     """
+    return _voice_projects(project_ids)[1]
+
+
+def _voice_projects(project_ids: list[str]) -> tuple[set[str], dict[str, str]]:
+    """Keep voice modality even when every provider slug for a project is blank."""
     from simulate.models.agent_definition import AgentDefinition, AgentTypeChoices
 
     if not project_ids:
-        return {}
+        return set(), {}
     rows = (
         AgentDefinition.objects.filter(
             observability_provider__project_id__in=project_ids,
@@ -207,12 +212,14 @@ def voice_project_providers(project_ids: list[str]) -> dict[str, str]:
             "observability_provider__provider",
         )
     )
+    voice_ids: set[str] = set()
     providers: dict[str, str] = {}
     for pid, provider in rows:
         key = str(pid)
+        voice_ids.add(key)
         if key not in providers and provider:
             providers[key] = str(provider)
-    return providers
+    return voice_ids, providers
 
 
 def voice_provider_for_project(project_id) -> str | None:
@@ -377,32 +384,25 @@ def _apply_filters(
 # ---------------------------------------------------------------------------
 
 
-def _fetch_trends_batch(
-    cluster_pks: list[str], days: int = 14, *, whole_utc_days: bool = False
-) -> dict:
-    """
-    Return {cluster_pk: [TrendPoint, ...]} with daily UTC buckets over `days`.
+_TREND_DAYS = 14
+_LIST_TREND_DAYS = 7
 
-    Default: sparse points over a rolling `days` window. With
-    ``whole_utc_days``: exactly `days` zero-filled points, one per UTC date,
-    oldest first, ending today; future-dated rows are dropped.
+
+def _fetch_trends_batch(cluster_pks: list[str], days: int = _TREND_DAYS) -> dict:
+    """
+    Return {cluster_pk: [TrendPoint, ...]} with sparse daily UTC buckets over a
+    rolling `days` window.
     """
     if not cluster_pks:
         return {}
 
-    now = timezone.now()
-    since = now - timedelta(days=days)
-    bounds: dict[str, datetime] = {"occurrence_at__gte": since}
-    if whole_utc_days:
-        today = datetime.combine(now.astimezone(UTC).date(), datetime.min.time(), UTC)
-        since = today - timedelta(days=days - 1)
-        bounds = {
-            "occurrence_at__gte": since,
-            "occurrence_at__lt": today + timedelta(days=1),
-        }
+    since = timezone.now() - timedelta(days=days)
     rows = (
         _members_with_occurrence_time()
-        .filter(cluster_id__in=cluster_pks, **bounds)
+        .filter(
+            cluster_id__in=cluster_pks,
+            occurrence_at__gte=since,
+        )
         .annotate(bucket=TruncDate("occurrence_at", tzinfo=UTC))
         .values("cluster_id", "bucket")
         .annotate(value=Count("id"))
@@ -418,14 +418,6 @@ def _fetch_trends_batch(
             if not isinstance(bucket, datetime):
                 bucket = datetime.combine(bucket, datetime.min.time(), tzinfo=UTC)
             result[pk].append(TrendPoint(timestamp=bucket, value=row["value"], users=0))
-    if whole_utc_days:
-        day_starts = [since + timedelta(days=n) for n in range(days)]
-        for pk, points in result.items():
-            by_day = {p.timestamp: p for p in points}
-            result[pk] = [
-                by_day.get(day) or TrendPoint(timestamp=day, value=0, users=0)
-                for day in day_starts
-            ]
     return result
 
 
@@ -445,48 +437,108 @@ def _cluster_member_keys(cluster_pks: list[str]) -> list[_MemberKey]:
     )
 
 
-def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
+def _page_members(
+    cluster_pks: list[str],
+) -> tuple[dict[_MemberKey, datetime], dict[str, list[TrendPoint]]]:
+    """Keep the newest occurrence per member and count every finding per UTC day.
+
+    Trends are exactly `_LIST_TREND_DAYS` zero-filled points per cluster, one
+    per UTC date, oldest first, ending today; future-dated rows are not counted.
+    """
+    today = datetime.combine(
+        timezone.now().astimezone(UTC).date(), datetime.min.time(), UTC
+    )
+    day_starts = [
+        today - timedelta(days=_LIST_TREND_DAYS - 1 - n)
+        for n in range(_LIST_TREND_DAYS)
+    ]
+    # Occurrences outside the window still contribute to counts and latest
+    # trace selection. Collapse them into one null bucket per member.
+    rows = (
+        _members_with_occurrence_time()
+        .filter(cluster_id__in=cluster_pks)
+        .order_by()
+        .annotate(
+            bucket=Case(
+                When(
+                    occurrence_at__gte=day_starts[0],
+                    occurrence_at__lt=today + timedelta(days=1),
+                    then=TruncDate("occurrence_at", tzinfo=UTC),
+                ),
+            )
+        )
+        .values_list(
+            "trace_id",
+            "trace_session_id",
+            "cluster_id",
+            "cluster__project_id",
+            "bucket",
+        )
+        .annotate(latest=Max("occurrence_at"), occurrences=Count("id"))
+    )
+    members: dict[_MemberKey, datetime] = {}
+    daily: dict[str, Counter[date]] = defaultdict(Counter)
+    for tid, sid, cid, pid, bucket, latest, occurrences in rows.iterator():
+        key = (tid, sid, cid, pid)
+        if key not in members or latest > members[key]:
+            members[key] = latest
+        if bucket is not None:
+            daily[str(cid)][bucket] += occurrences
+
+    trends = {
+        pk: [
+            TrendPoint(
+                timestamp=day,
+                value=daily[pk][day.date()],
+                users=0,
+            )
+            for day in day_starts
+        ]
+        for pk in cluster_pks
+    }
+    return members, trends
+
+
+_SessionTraces = dict[str, dict[str, list[str]]]
+
+
+def _member_session_traces(members: Collection[_MemberKey]) -> _SessionTraces:
+    """Resolve all turns of session members once per project."""
+    sessions: dict[str, set[str]] = defaultdict(set)
+    for tid, sid, _cid, pid in members:
+        if sid and not tid:
+            sessions[str(pid)].add(str(sid))
+    if not sessions:
+        return {}
+    with get_reader() as reader:
+        return {
+            pid: reader.session_trace_ids_map(pid, list(sids))
+            for pid, sids in sessions.items()
+        }
+
+
+def _fetch_users_affected_batch(
+    members: Collection[_MemberKey], *, session_traces: _SessionTraces | None = None
+) -> dict:
     """
     Return {cluster_pk: distinct_end_user_count}.
 
     A trace can belong to multiple clusters. Count its users once in each
     cluster, including users of every turn of a session member.
     """
-    # trace_id → set of cluster_ids it belongs to (one trace can sit in
-    # many clusters via separate ECT rows). Session members (trace NULL)
-    # fan out to ALL of the session's traces — the user count must cover
-    # the whole conversation, not just the representative turn.
-    trace_to_clusters: dict[str, set] = {}
-    session_to_clusters: dict[str, set] = {}
-    # This batch may span projects (get_stats is multi-project); session→trace
-    # resolution is multi-tenant-pinned, so group sessions by their project
-    # (read off the junction's cluster, never a PG TraceSession row).
-    sessions_by_project: dict[str, set[str]] = {}
-    # Collect the tenant set so the CH user-count read can prune by primary-key
-    # prefix (trace_id sits below project_id in the PK — an unscoped FINAL read
-    # can't prune parts). Every trace_id below belongs to one of these projects.
+    if session_traces is None:
+        session_traces = _member_session_traces(members)
+    trace_to_clusters: dict[str, set[str]] = defaultdict(set)
     project_ids: set[str] = set()
     for trace_pk, session_pk, cluster_pk, project_pk in members:
         cid = str(cluster_pk)
         pid = str(project_pk)
         project_ids.add(pid)
         if trace_pk:
-            trace_to_clusters.setdefault(str(trace_pk), set()).add(cid)
+            trace_to_clusters[str(trace_pk)].add(cid)
         elif session_pk:
-            session_to_clusters.setdefault(str(session_pk), set()).add(cid)
-            sessions_by_project.setdefault(pid, set()).add(str(session_pk))
-
-    # Membership only: a count needs no turn order, so the root start times that
-    # _session_traces_map reads to sort by are not read here.
-    if sessions_by_project:
-        with get_reader() as reader:
-            for pid, sids in sessions_by_project.items():
-                session_traces = reader.session_trace_ids_map(pid, list(sids))
-                for sid, tids in session_traces.items():
-                    for tid in tids:
-                        trace_to_clusters.setdefault(tid, set()).update(
-                            session_to_clusters[sid]
-                        )
+            for tid in session_traces[pid].get(str(session_pk), []):
+                trace_to_clusters[tid].add(cid)
 
     if not trace_to_clusters:
         return {}
@@ -507,7 +559,7 @@ def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
     return {cid: len(users) for cid, users in users_by_cluster.items() if users}
 
 
-def _fetch_sessions_batch(members: list[_MemberKey]) -> dict:
+def _fetch_sessions_batch(members: Collection[_MemberKey]) -> dict:
     """Return {cluster_pk: distinct_session_count}.
 
     Session members carry their session on the junction row; trace members
@@ -537,14 +589,49 @@ def _fetch_sessions_batch(members: list[_MemberKey]) -> dict:
     return {cid: len(s) for cid, s in sessions_by_cluster.items() if s}
 
 
-def _user_and_session_counts(
-    cluster_pks: list[str], stages: "FeedStages | None" = None
-) -> tuple[dict, dict]:
+def _user_and_session_counts(cluster_pks: list[str]) -> tuple[dict, dict]:
     members = _cluster_member_keys(cluster_pks)
-    if stages is not None:
-        stages.move("member_enrich")
-        stages.members_selected(len(members))
     return _fetch_users_affected_batch(members), _fetch_sessions_batch(members)
+
+
+def _latest_page_traces(
+    members: dict[_MemberKey, datetime], session_traces: _SessionTraces
+) -> dict[str, str]:
+    """Prefer a direct trace, falling back to the newest session's latest turn."""
+    latest: dict[uuid.UUID, _MemberKey] = {}
+    for key, occurred_at in members.items():
+        tid, sid, cid, _pid = key
+        if tid is None and sid is None:
+            continue
+        previous = latest.get(cid)
+        if previous is None or (tid is not None, occurred_at) > (
+            previous[0] is not None,
+            members[previous],
+        ):
+            latest[cid] = key
+
+    out: dict[str, str] = {}
+    fallback: dict[str, dict[str, str]] = defaultdict(dict)
+    for tid, sid, cid, pid in latest.values():
+        if tid:
+            out[str(cid)] = str(tid)
+        elif sid:
+            turns = session_traces[str(pid)].get(str(sid))
+            if not turns:
+                continue
+            if len(turns) == 1:
+                out[str(cid)] = turns[0]
+            else:
+                fallback[str(pid)][str(cid)] = str(sid)
+
+    for project, sessions in fallback.items():
+        ordered = _session_traces_map(
+            list(set(sessions.values())), project, resolved=session_traces[project]
+        )
+        for cluster, session in sessions.items():
+            if session in ordered:
+                out[cluster] = ordered[session][0]
+    return out
 
 
 def _fetch_latest_trace_id_batch(cluster_pks: list[str]) -> dict:
@@ -767,11 +854,13 @@ def list_clusters(
         qs = qs.order_by(order, "id")
 
     total = qs.count()
-    clusters = list(
-        qs.only(*_LIST_CLUSTER_FIELDS).annotate(
-            rca_preview_head=Left("rca_synthesis", _ROOT_CAUSE_PREVIEW_CHARS)
-        )[offset : offset + limit]
-    )
+    clusters = []
+    if offset < total:
+        clusters = list(
+            qs.only(*_LIST_CLUSTER_FIELDS).annotate(
+                rca_preview_head=Left("rca_synthesis", _ROOT_CAUSE_PREVIEW_CHARS)
+            )[offset : offset + limit]
+        )
     if stages is not None:
         stages.page_selected(len(clusters))
         if clusters:
@@ -783,17 +872,21 @@ def list_clusters(
         return FeedListResponse(data=[], total=total, limit=limit, offset=offset)
 
     cluster_pks = [str(c.pk) for c in clusters]
-    trends_map = _fetch_trends_batch(cluster_pks, days=7, whole_utc_days=True)
-    users_map, sessions_map = _user_and_session_counts(cluster_pks, stages)
+    members, trends_map = _page_members(cluster_pks)
+    if stages is not None:
+        stages.move("member_enrich")
+        stages.members_selected(len(members))
+    session_traces = _member_session_traces(members)
+    users_map = _fetch_users_affected_batch(members, session_traces=session_traces)
+    sessions_map = _fetch_sessions_batch(members)
     if stages is not None:
         stages.move("latest")
-    latest_trace_map = _fetch_latest_trace_id_batch(cluster_pks)
+    latest_trace_map = _latest_page_traces(members, session_traces)
     if stages is not None:
         stages.move("build_rows")
-    voice_pids = voice_project_ids(
+    voice_pids, voice_providers = _voice_projects(
         list(dict.fromkeys(str(c.project_id) for c in clusters))
     )
-    voice_providers = voice_project_providers(sorted(voice_pids)) if voice_pids else {}
 
     rows = [
         _row_from_cluster(
@@ -1632,7 +1725,10 @@ def _cluster_member_ids(
 
 
 def _session_traces_map(
-    session_ids: list[str], project_id: str
+    session_ids: list[str],
+    project_id: str,
+    *,
+    resolved: dict[str, list[str]] | None = None,
 ) -> dict[str, list[str]]:
     """{session_id: [trace_ids, newest first]} for sessions in one project.
 
@@ -1642,7 +1738,13 @@ def _session_traces_map(
     if not session_ids:
         return {}
     with get_reader() as reader:
-        sid_to_trace_ids = reader.session_trace_ids_map(project_id, session_ids)
+        # The list has already expanded every session for user counts. Rank
+        # only the sessions needed to represent clusters without direct traces.
+        sid_to_trace_ids = (
+            reader.session_trace_ids_map(project_id, session_ids)
+            if resolved is None
+            else {sid: resolved.get(sid, []) for sid in session_ids}
+        )
         all_trace_ids = {tid for tids in sid_to_trace_ids.values() for tid in tids}
         if not all_trace_ids:
             return {}
