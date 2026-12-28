@@ -94,18 +94,38 @@ def _fact(project, unit_id, *, user_id="", deleted=False, started_at=None, pk=No
     return fact
 
 
+def _checked(fact):
+    """The fact, with what somebody said of its reading."""
+    from tracer.models.topics import TopicReadingVerdict
+
+    TopicReadingVerdict.objects.create(
+        project_id=fact.project_id,
+        lens="want",
+        fact=fact,
+        verdict="wrong",
+        nothing_broke=True,
+        read_at=fact.read_at,
+    )
+    return fact
+
+
 def _exists(model, **filters) -> bool:
     return model._base_manager.filter(**filters).exists()
 
 
 def test_erasure_removes_readings_for_good_and_their_quotes(observe_project):
-    from tracer.models.topics import TopicAssignment, TopicMapPoint, TopicSessionFact
+    from tracer.models.topics import (
+        TopicAssignment,
+        TopicMapPoint,
+        TopicReadingVerdict,
+        TopicSessionFact,
+    )
 
     session = uuid.uuid4()
     kept = str(uuid.uuid4())
-    live_fact = _fact(observe_project, str(session))
-    tombstoned = _fact(observe_project, session.hex, deleted=True)
-    other = _fact(observe_project, kept)
+    live_fact = _checked(_fact(observe_project, str(session)))
+    tombstoned = _checked(_fact(observe_project, session.hex, deleted=True))
+    other = _checked(_fact(observe_project, kept))
     item = TopicReviewItem.objects.create(
         project=observe_project,
         lens="want",
@@ -134,7 +154,9 @@ def test_erasure_removes_readings_for_good_and_their_quotes(observe_project):
         assert not _exists(TopicSessionFact, pk=fact.pk)
         assert not _exists(TopicAssignment, fact_id=fact.pk)
         assert not _exists(TopicMapPoint, fact_id=fact.pk)
+        assert not _exists(TopicReadingVerdict, fact_id=fact.pk)
     assert _exists(TopicSessionFact, pk=other.pk)
+    assert _exists(TopicReadingVerdict, fact_id=other.pk)
     item.refresh_from_db()
     cause.refresh_from_db()
     assert item.quotes == [{"quote": "keep me", "session_id": kept}]
@@ -496,7 +518,7 @@ def _made_by_topics(project):
         TopicTaxonomyVersion,
     )
 
-    _fact(project, str(uuid.uuid4()))
+    _checked(_fact(project, str(uuid.uuid4())))
     _fact(project, str(uuid.uuid4()), deleted=True)
     topic = Topic.objects.create(project=project, lens="want", name="Refunds")
     Topic.objects.create(project=project, lens="want", name="Late", parent=topic)
@@ -535,6 +557,7 @@ def _topics_rows(project) -> dict[str, int]:
         "TopicSessionFact",
         "TopicAssignment",
         "TopicMapPoint",
+        "TopicReadingVerdict",
         "TopicMapLayout",
         "TopicCentroid",
         "TopicReviewItem",
@@ -566,7 +589,7 @@ def test_a_whole_project_is_erased_and_its_settings_stay(
     held = _topics_rows(other)
     assert all(held.values())
 
-    assert _erase_project(observe_project) == "Erased 13 Topics rows."
+    assert _erase_project(observe_project) == "Erased 14 Topics rows."
 
     assert not any(_topics_rows(observe_project).values())
     assert _topics_rows(other) == held

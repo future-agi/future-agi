@@ -2321,12 +2321,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the session delete took from Project.no_workspace_objects"
             ),
         ),
-        "every_span_deleted": filed(
+        "span_counts": filed(
             PROJECT_SET,
             why=(
-                "counts live and deleted spans of one Topics unit in the project "
-                "the transcript view took from project_queryset_for_request, "
-                "which uses Project.no_workspace_objects"
+                "counts live and deleted spans of the Topics units of one page in "
+                "the project the transcript and list views took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
             ),
         ),
     },
@@ -3869,6 +3869,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.views.trace_session": {
+        "_count_session_evals": filed(
+            NO_SPAN_TABLE,
+            why="the number of a session's eval results",
+            table="tracer_eval_logger",
+        ),
         "TraceSessionView._fetch_end_user_info": filed(
             PROJECT_SET,
             why="session list end-user enrichment",
@@ -5235,6 +5240,9 @@ ROW_TYPES = {
     # Topics rows for its own demo projects, which are not hidden.
     "tracer.TopicConfig.project": USER_MADE,
     "tracer.TopicEdit.project": USER_MADE,
+    # What a person says of a reading, by the verdict view only, from that same
+    # queryset too.
+    "tracer.TopicReadingVerdict.project": USER_MADE,
     # Written by the Topics workflows, whose activities resolve the project
     # through Project.no_workspace_objects and write nothing for one it does not
     # return; the views that also make topics and taxonomy versions take the

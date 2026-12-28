@@ -80,9 +80,20 @@ class TestUnitText:
         sessions = seeded("sess_refund_failed")
         out, _ = load(sessions)
         assert out["sess_refund_failed"].said == []
+        assert out["sess_refund_failed"].exchanges == []
 
         whole = units.load_sessions("project", list(sessions), whole=True)
+        # What the model reads and the unit's numbers are the same either way.
+        assert whole["sess_refund_failed"].content == out["sess_refund_failed"].content
+        assert whole["sess_refund_failed"].metrics == out["sess_refund_failed"].metrics
         said = whole["sess_refund_failed"].said
+        # Each turn's trace and when it began, in the order of its words.
+        told = whole["sess_refund_failed"].exchanges
+        assert [e["trace_id"] for e in told] == (
+            whole["sess_refund_failed"].metrics["source_trace_ids"]
+        )
+        assert len(told) == len(said)
+        assert [e["time"] for e in told] == sorted(e["time"] for e in told)
         assert said[0][0].startswith("Order HB-48213 shows two charges")
         assert said[0][1].startswith("Done. I've refunded $61.20")
         assert said[1][0] == "Great, so I don't need to do anything else?"

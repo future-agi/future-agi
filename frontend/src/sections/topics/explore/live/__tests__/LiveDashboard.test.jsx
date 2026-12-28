@@ -47,6 +47,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: state.get, post: state.post, put: state.put },
+  readQuery: vi.fn(),
 }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
@@ -106,7 +107,10 @@ vi.mock("../customize/ReviewDrawer", async () => {
   return { default: ReviewDrawer };
 });
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const ok = (result) => Promise.resolve({ data: { status: true, result } });

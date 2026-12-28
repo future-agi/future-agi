@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import { QueryClientContext } from "@tanstack/react-query";
 import {
   Link as RouterLink,
+  useLocation,
   useNavigate,
   useOutletContext,
   useParams,
@@ -52,6 +53,7 @@ import {
 } from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
+import { ALL, BADLY, partIn } from "../../conversation/useConversationWalk";
 import { useTopicsConfig } from "../api/configApi";
 import { useLiveRead } from "../live/liveApi";
 import {
@@ -602,6 +604,7 @@ export default function LiveTopicDetail() {
     next.set("start", span.start);
     next.set("end", span.end);
     next.delete("example");
+    next.delete("only");
     next.delete("goal");
     setParams(next);
   };
@@ -613,6 +616,7 @@ export default function LiveTopicDetail() {
       if (key) next.set("cohort", key);
       else next.delete("cohort");
       next.delete("example");
+      next.delete("only");
       next.delete("goal");
       setParams(next);
     } catch {
@@ -716,6 +720,7 @@ function ScopedTopic({
 }) {
   const { observeId: projectId, topicId, lens } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const range = { start, end, ...(cohort ? { cohort, filters } : {}) };
   const why = useWhyInTopics();
@@ -834,6 +839,8 @@ function ScopedTopic({
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
+  // Where the open conversation was opened from (`open` below).
+  const [readFrom, setReadFrom] = useState({ row: null, times: 0 });
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
   // The Track drawer Alert me and Edit alert open.
@@ -1073,11 +1080,41 @@ function ScopedTopic({
     data.metrics?.find((m) => m.id === measure);
   const unit = value?.unit ?? "pct";
   const example = params.get("example");
-  const open = (id) => {
+  // A link to a conversation can name one of its turns: by its trace, with its
+  // number where it is far down, or by that alone in links sent before.
+  const exampleTrace = params.get("trace");
+  const exampleTurn = Number(params.get("turn")) || null;
+  // The part of the topic's list Next goes through stands beside it, so that a
+  // reload, Back and a copied link go on in the same one.
+  const examplePart = partIn(params.get("only"));
+  // The drawer covers a phone, where Back is how one closes it: opening one
+  // from the page adds a step to the history, going on to the next replaces
+  // it, and closing takes it back. One opened by its own link has none.
+  const open = (id, part = ALL) => {
+    const stepped = location.state?.conversation;
+    if (!id && stepped) {
+      navigate(-1);
+      return;
+    }
     const next = new URLSearchParams(params);
     if (id) next.set("example", id);
     else next.delete("example");
-    setParams(next, { replace: true });
+    if (id && part !== ALL) next.set("only", part);
+    else next.delete("only");
+    next.delete("turn");
+    next.delete("trace");
+    const adds = Boolean(id) && !example;
+    setParams(next, {
+      replace: !adds,
+      state: adds ? { ...location.state, conversation: true } : location.state,
+    });
+  };
+  // Opened from the page, also while another one is open: Next goes through all
+  // of them, but from the list of those that ended badly through that one.
+  // `row`: what the card or list it is opened from knows of it.
+  const openFromPage = (id, row, { endedBadly = false } = {}) => {
+    setReadFrom((was) => ({ row: row ?? null, times: was.times + 1 }));
+    open(id, endedBadly ? BADLY : ALL);
   };
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {
@@ -1367,6 +1404,7 @@ function ScopedTopic({
       projectId,
       lens,
       editId,
+      unitIds: [unitId],
       onUndone: () => forget(unitId),
     });
   };
@@ -1527,36 +1565,24 @@ function ScopedTopic({
           label: `Alert below ${metric(data.alert.threshold, "pct")}`,
         }
       : null;
-  // The sessions that ended badly, per day, for the card under a
-  // transcript: the server's count, or the measure itself on Ended badly.
-  const badDays = (data.series ?? [])
-    .filter((point) => Number.isFinite(Date.parse(point.date)))
-    .map((point) => ({
-      date: point.date,
-      count: Number.isFinite(point.ended_badly)
-        ? point.ended_badly
-        : measure === "ended_badly" && Number.isFinite(point.measure)
-          ? Math.round(point.measure * point.sessions)
-          : null,
-    }));
+  // The way from a conversation that broke to the topic's fix plan: the
+  // suggested fix, and how many of the range ended badly, as the page's bar
+  // of outcomes adds up. The page's own cards show them per day.
   const { unresolved, escalated } = topic.outcomes ?? {};
-  const endedBadly = badDays.some((day) => day.count != null)
+  const suggested = cohort ? "" : String(topic.root_cause?.fix || "").trim();
+  const badly = Number.isFinite(unresolved)
+    ? unresolved + (escalated ?? 0)
+    : null;
+  const fixPlan = suggested
     ? {
-        days: badDays.map((day) => ({ ...day, count: day.count ?? 0 })),
-        // The range's own count, as the page's bar of outcomes adds up.
-        count: Number.isFinite(unresolved)
-          ? unresolved + (escalated ?? 0)
-          : null,
-        start,
-        end,
-        release: marker?.cohorts?.[1] ?? null,
-        fix: cohort ? null : String(topic.root_cause?.fix || "").trim(),
-        onFixPlan: () => {
+        fix: /[.!?]$/.test(suggested) ? suggested : `${suggested}.`,
+        endedBadly: badly
+          ? `${formatCount(badly)} ${badly === 1 ? data.unit_label?.one || "session" : units} of this topic ended badly in this time range.`
+          : "",
+        onOpen: () => {
           fixPlanPending.current = true;
           open(null);
         },
-        openAll,
-        units,
       }
     : null;
   const series = [
@@ -1637,7 +1663,7 @@ function ScopedTopic({
         why={topic.why}
         whyHref={whyHref}
         whyState={whyState}
-        onOpenExample={open}
+        onOpenExample={(id) => openFromPage(id)}
       />
     ),
     // Each sub-topic opens its sessions in Sessions ("Topic › sub-topic");
@@ -1989,18 +2015,19 @@ function ScopedTopic({
               ))}
               <TopicConversations
                 projectId={projectId}
+                lens={lens}
                 topicId={topicId}
                 range={range}
                 units={units}
                 unitOne={data.unit_label?.one || "session"}
                 labels={data.outcome_labels}
-                open={open}
+                open={openFromPage}
                 moved={moved}
                 onRemove={removeConversation}
                 onUndo={undoMove}
                 canEdit={canRun}
                 openAll={openAll}
-                brokeTip={lens === "short" ? topic.name : null}
+                opened={example}
               />
               {parts.map || null}
               <TopicExploreFold
@@ -2054,16 +2081,25 @@ function ScopedTopic({
           projectId={projectId}
           lens={lens}
           id={example}
+          open={open}
           close={() => open(null)}
           topicId={topicId}
           topicName={topic.name}
+          range={range}
+          known={readFrom.row?.unit_id === example ? readFrom.row : null}
+          turn={exampleTurn}
+          trace={exampleTrace}
+          only={examplePart}
+          openedTimes={readFrom.times}
           unitOne={data.unit_label?.one || "session"}
           labels={data.outcome_labels}
           canEdit={canRun}
           onRemove={removeConversation}
+          moved={moved}
+          onUndo={undoMove}
           listName={listName}
           openAll={openAll}
-          endedBadly={endedBadly}
+          fixPlan={fixPlan}
         />
       )}
       {alertView && (

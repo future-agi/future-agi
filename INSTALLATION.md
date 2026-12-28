@@ -2200,8 +2200,8 @@ Sessions read before an upgrade keep the reading they have, and turning Topics
 off and on keeps the readings and the topics. To have a project read from the
 start, turn Topics off for it, run the command below, and turn Topics on again
 (in Standalone, use `app` in place of `backend`). It removes every reading and
-every topic of that project for good, the topics people added or renamed
-included; its Topics settings stay, and so do its sessions and traces. The new
+every topic of that project for good, the topics people added or renamed and
+what they said of a reading included; its Topics settings stay, and so do its sessions and traces. The new
 topics are other topics even where a name is the same: a link, an alert or a
 saved explanation about an old one no longer finds it. Reading the last 30 days
 again uses AI credits as the first time did.

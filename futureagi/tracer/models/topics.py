@@ -105,6 +105,13 @@ class AssignedBy(models.TextChoices):
     LABEL = "label", "Label"
 
 
+class ReadingVerdict(models.TextChoices):
+    """What a person says of a unit's reading."""
+
+    RIGHT = "right", "Right"
+    WRONG = "wrong", "Wrong"
+
+
 class FactOutcome(models.TextChoices):
     RESOLVED = "resolved", "Resolved"
     PARTIALLY_RESOLVED = "partially_resolved", "Partially resolved"
@@ -955,6 +962,74 @@ class TopicAssignment(BaseModel):
 
     def __str__(self):
         return f"Topic assignment {self.lens}:{self.unit_id}"
+
+
+class TopicReadingVerdict(models.Model):
+    """What one person says of one unit's reading in one lens: that it is
+    right or that it is wrong and then, where they say so, that nothing broke
+    or the turn where it really broke (the reading's own [Turn N] count).
+
+    ``read_at`` is the reading's. A person's next word replaces their row and
+    taking it back deletes it (``tracer.services.topics.verdicts``). It goes
+    with the reading: it is deleted when the unit is read again and when its
+    fact is tombstoned or erased. No count, chart or report reads it, and
+    writing one never touches the fact."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # No constraint in the database: the fact's own holds it to a project that
+    # is there, and adding one would hold up every write to the projects.
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="topic_reading_verdicts",
+        db_constraint=False,
+    )
+    lens = models.CharField(max_length=64)
+    # Found by the constraint's index, whose first column it is.
+    fact = models.ForeignKey(
+        TopicSessionFact,
+        on_delete=models.CASCADE,
+        related_name="verdicts",
+        db_index=False,
+    )
+    actor = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="topic_reading_verdicts",
+    )
+    verdict = models.CharField(max_length=8, choices=ReadingVerdict.choices)
+    # With "wrong" only, and never both.
+    nothing_broke = models.BooleanField(default=False)
+    broke_turn = models.PositiveIntegerField(null=True, blank=True)
+    read_at = models.DateTimeField()
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "tracer_topic_reading_verdict"
+        ordering = ["-at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["fact", "lens", "actor"],
+                name="topic_reading_verdict_unique",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(nothing_broke=False, broke_turn__isnull=True)
+                    | models.Q(
+                        verdict="wrong", nothing_broke=True, broke_turn__isnull=True
+                    )
+                    | models.Q(
+                        verdict="wrong", nothing_broke=False, broke_turn__isnull=False
+                    )
+                ),
+                name="topic_reading_verdict_place",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Topic reading verdict {self.lens}: {self.verdict}"
 
 
 # The topic id an hour's counts keep for Other (no topic) and no sub-topic,

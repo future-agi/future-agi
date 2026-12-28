@@ -36,6 +36,7 @@ from tracer.models.topics import (
     TopicConfig,
     TopicConfigStatus,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicSessionFact,
     TopicStatus,
     TopicTaxonomySource,
@@ -442,7 +443,7 @@ def upsert_fact(
                     return None
                 now = timezone.now()
                 if fact is not None:
-                    began = fact.started_at
+                    began, read_at = fact.started_at, fact.read_at
                     for name, value in values.items():
                         setattr(fact, name, value)
                     changed = set(values)
@@ -460,6 +461,9 @@ def upsert_fact(
                         TopicAssignment._base_manager.filter(
                             project_id=pid, fact_id=fact.pk, deleted=False
                         ).update(started_at=fact.started_at, updated_at=now)
+                    if fact.read_at != read_at:
+                        # What people said was of the reading this one replaces.
+                        TopicReadingVerdict.objects.filter(fact_id=fact.pk).delete()
                     return fact
                 create = dict(values)
                 create.setdefault("reads", 1)
@@ -1223,8 +1227,9 @@ def _live_of(project_id: str, ids: list[str]):
 
 
 def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
-    """Soft-deletes the facts, assignments and map points of these units.
-    Returns the facts it deleted (0 when none was left)."""
+    """Soft-deletes the facts, assignments and map points of these units, and
+    deletes what people said of their readings. Returns the facts it deleted
+    (0 when none was left)."""
     from tracer.services.topics.erasure import _spellings
 
     ids = sorted(_spellings(unit_ids))
@@ -1251,6 +1256,9 @@ def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
             project_id=project_id,
             deleted=False,
         ).update(deleted=True, deleted_at=now, updated_at=now)
+        # What people said of the readings goes for good: it is of no use
+        # without them.
+        TopicReadingVerdict.objects.filter(fact_id__in=fact_ids).delete()
         changed = TopicSessionFact._base_manager.filter(id__in=fact_ids).update(
             deleted=True,
             deleted_at=now,

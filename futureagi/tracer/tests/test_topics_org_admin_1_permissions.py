@@ -76,8 +76,8 @@ def scene(observe_project):
 
 
 def _routes(scene) -> list[tuple[str, str, str, dict]]:
-    """(id, method, path, body or query) for E01-E57. E58 is the existing
-    session and trace lists, whose roles the list views own."""
+    """(id, method, path, body or query) for E01-E57 and E59. E58 is the
+    existing session and trace lists, whose roles the list views own."""
     pid = str(scene["project"].id)
     tid = str(scene["topic"].id)
     any_id = str(uuid.uuid4())
@@ -430,6 +430,24 @@ def _routes(scene) -> list[tuple[str, str, str, dict]]:
         ),
         ("E56", "delete", f"/tracer/why/markers/{any_id}/", {}),
         ("E57", "post", "/tracer/why/behaviour/", {"project_id": pid, **window}),
+        (
+            "E59-GET",
+            "get",
+            "/tracer/topics/verdicts/",
+            {"project_id": pid, "unit_id": any_id, "lens": "want"},
+        ),
+        (
+            "E59-POST",
+            "post",
+            "/tracer/topics/verdicts/",
+            {
+                "project_id": pid,
+                "unit_id": any_id,
+                "lens": "want",
+                "read_at": "2026-12-05T10:00:00Z",
+                "verdict": "right",
+            },
+        ),
     ]
 
 
@@ -459,6 +477,7 @@ KINDS = {
             "E51",
             "E55-POST",
             "E56",
+            "E59-POST",
         ],
         WRITE,
     ),
@@ -505,6 +524,8 @@ ROUTE_IDS = [
     "E55-POST",
     "E56",
     "E57",
+    "E59-GET",
+    "E59-POST",
 ]
 
 

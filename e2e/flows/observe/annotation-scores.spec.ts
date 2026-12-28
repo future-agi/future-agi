@@ -49,7 +49,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       'open the score and read the answer, the bars, who scored and whether the two agree',
       'press the thumbs down bar and see exactly the traces that were thumbed down in the Trace list',
       'open the score given to sessions, press its thumbs down bar and see exactly those sessions in the Sessions list',
-      'open the session on which the two people differ beside the page, and the Trace list its link leads to',
+      'open the session on which the two people differ beside the page, and the page of its own its link leads to',
       'open the trace on which they differ beside the page, read what each said and close it again',
       'pick one of the two people by name, then ask for the scores of end users, of which there are none, and return to everyone',
       'open a range without scores and take the offered range that has them',
@@ -237,7 +237,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(page.getByText(`2 sessions with Solved ${suffix}`).first()).toBeVisible();
   });
 
-  await test.step('the session on which the two differ, beside the page and as a list of its traces', async () => {
+  await test.step('the session on which the two differ, beside the page and as a page of its own', async () => {
     await page.goto(`${scoresPage}?score=${solved}`, { waitUntil: 'domcontentloaded' });
     const difference = page.getByTestId('score-difference');
     await expect(difference).toHaveCount(1);
@@ -246,9 +246,10 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(page.getByRole('dialog').getByText('Question 2?').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('score-said')).toHaveCount(0);
-    // Opened as a link, it is the Trace list with the traces of that session.
+    // Opened as a link, it is the session at its own address.
+    await expect(difference).toHaveAttribute('href', `/dashboard/observe/${pid}/session/${sessions[1]}`);
     await page.goto((await difference.getAttribute('href'))!, { waitUntil: 'domcontentloaded' });
-    await expect.poll(() => rowIds(page), { timeout: UI_READY }).toEqual([traces[1]]);
+    await expect(page.getByTestId('session-screen').getByText('Question 2?').first()).toBeVisible({ timeout: UI_READY });
   });
 
   await test.step('the trace on which the two differ, with what each said', async () => {

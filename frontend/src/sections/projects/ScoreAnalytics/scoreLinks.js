@@ -1,4 +1,5 @@
 import { startOfDay } from "date-fns";
+import { paths } from "src/routes/paths";
 import { formatDate } from "src/utils/report-utils";
 import { OBSERVE_LINK_FILTER_PARAM } from "../LLMTracing/common";
 import { SCORE_FILTER_TYPE } from "../LLMTracing/scoreFilter";
@@ -205,29 +206,12 @@ export function groupLinks(projectId, label, counts, given, now) {
     }));
 }
 
-/** One trace, span or session of a list, as a page of its own. A session has
- * none: the Trace list opens on its traces. */
-export function itemHref(projectId, item, itemsFrom, now = Date.now()) {
-  if (item.source_type === "trace_session") {
-    if (!item.session_id) return null;
-    const params = new URLSearchParams({ tab: "traces", selectedTab: "trace" });
-    // A session goes on after it was scored: its later traces belong to it.
-    params.set("primaryTraceDateFilter", listDates(now, itemsFrom));
-    params.set(
-      OBSERVE_LINK_FILTER_PARAM,
-      JSON.stringify([
-        {
-          column_id: "session_id",
-          filter_config: {
-            filter_type: "text",
-            filter_op: "equals",
-            filter_value: item.session_id,
-          },
-        },
-      ]),
-    );
-    return `/dashboard/observe/${projectId}/llm-tracing?${params.toString()}`;
-  }
+/** One trace, span or session of a list, as a page of its own. */
+export function itemHref(projectId, item) {
+  if (item.source_type === "trace_session")
+    return item.session_id
+      ? paths.dashboard.observeSession(projectId, item.session_id)
+      : null;
   if (!item.trace_id) return null;
   const span =
     item.source_type === "observation_span" && item.span_id

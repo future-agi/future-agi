@@ -203168,12 +203168,16 @@ export const TracerTopicsTrackCreateResponse = zod.object({
 
 /**
  * One unit's conversation: its messages, a timeline marking where it
-broke, its topic in the lens, and where it opens in Observe.
+broke, its topic in the lens, and where it opens in Observe. Without
+``words`` only its reading, with the traces of the turns that names.
  */
 export const tracerTopicsTranscriptListQueryUnitIdMax = 128;
 
 export const tracerTopicsTranscriptListQueryLensDefault = `want`;
 export const tracerTopicsTranscriptListQueryLensMax = 64;
+
+export const tracerTopicsTranscriptListQueryWordsDefault = true;
+export const tracerTopicsTranscriptListQueryAllTracesDefault = false;
 
 export const TracerTopicsTranscriptListQueryParams = zod.object({
   project_id: zod.guid(),
@@ -203183,6 +203187,10 @@ export const TracerTopicsTranscriptListQueryParams = zod.object({
     .min(1)
     .max(tracerTopicsTranscriptListQueryLensMax)
     .default(tracerTopicsTranscriptListQueryLensDefault),
+  words: zod.boolean().default(tracerTopicsTranscriptListQueryWordsDefault),
+  all_traces: zod
+    .boolean()
+    .default(tracerTopicsTranscriptListQueryAllTracesDefault),
 });
 
 export const tracerTopicsTranscriptListResponseStatusDefault = true;
@@ -203198,7 +203206,7 @@ export const TracerTopicsTranscriptListResponse = zod.object({
       one: zod.string().min(1),
       many: zod.string().min(1),
     }),
-    started_at: zod.string().min(1),
+    started_at: zod.union([zod.string().min(1), zod.null()]),
     outcome: zod.enum([
       "resolved",
       "partial",
@@ -203206,11 +203214,14 @@ export const TracerTopicsTranscriptListResponse = zod.object({
       "unresolved",
       "unclear",
     ]),
-    topic: zod.object({
-      id: zod.string().min(1),
-      name: zod.string().min(1),
-      lens: zod.string().min(1),
-    }),
+    topic: zod.union([
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        lens: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
     summary: zod.string(),
     chips: zod.array(
       zod.object({
@@ -203222,38 +203233,241 @@ export const TracerTopicsTranscriptListResponse = zod.object({
     timeline: zod.array(
       zod.object({
         turn: zod.number(),
-        role: zod.enum(["user", "agent", "tool"]),
+        role: zod.enum(["user", "agent", "tool", "other"]),
         status: zod.enum(["ok", "error", "broke"]),
       }),
     ),
     turns: zod.array(
       zod.object({
         index: zod.number(),
-        role: zod.enum(["user", "agent", "tool"]),
+        role: zod.enum(["user", "agent", "tool", "other"]),
         text: zod.string(),
-        tool: zod.object({
-          name: zod.string().min(1),
-          status: zod.enum(["ok", "error"]),
-        }),
+        tool: zod.union([
+          zod.object({
+            name: zod.string().min(1),
+            status: zod.enum(["ok", "error"]),
+            kind: zod.enum(["tool", "step"]).optional(),
+            step_kind: zod.string().optional(),
+            input: zod.string().optional(),
+            result: zod.string().optional(),
+            error: zod.string().optional(),
+          }),
+          zod.null(),
+        ]),
         broke: zod.boolean(),
         turn: zod.number().optional(),
         omitted_before: zod.number().optional(),
         steps_unlisted: zod.boolean().optional(),
+        read: zod.enum(["whole", "part", "none"]).optional(),
+        cut: zod.union([zod.number(), zod.null()]).optional(),
       }),
     ),
     links: zod.object({
-      session_url: zod.string().min(1),
-      trace_url: zod.string().min(1),
+      session_url: zod.union([zod.string().min(1), zod.null()]),
+      trace_url: zod.union([zod.string().min(1), zod.null()]),
     }),
     text_missing: zod.boolean().optional(),
     content_unavailable: zod.boolean().optional(),
     reading: zod
-      .object({
-        asked: zod.string(),
-        did: zod.string(),
-        quotes: zod.array(zod.string().min(1)),
-      })
+      .union([
+        zod.object({
+          asked: zod.string(),
+          did: zod.string(),
+          quotes: zod.array(zod.string().min(1)),
+        }),
+        zod.null(),
+      ])
       .optional(),
+    diagnosis: zod
+      .union([
+        zod.object({
+          by_model: zod.boolean(),
+          failure_present: zod.boolean(),
+          title: zod.string(),
+          sentence: zod.string(),
+          mode: zod.string(),
+          wanted: zod.string(),
+          wanted_label: zod.string(),
+          did: zod.string(),
+          feeling: zod.string(),
+          feeling_words: zod.string(),
+          signals: zod.array(
+            zod.enum(["reasked", "corrected", "asked_human", "left_mid"]),
+          ),
+          quotes: zod.array(
+            zod.object({
+              text: zod.string().min(1),
+              turn: zod.union([zod.number(), zod.null()]),
+              broke: zod.union([zod.boolean(), zod.null()]).optional(),
+            }),
+          ),
+          broke_turn: zod.union([zod.number(), zod.null()]),
+          read_at: zod.union([zod.string().min(1), zod.null()]),
+          metrics: zod.object({
+            turns: zod.union([zod.number(), zod.null()]),
+            duration_ms: zod.union([zod.number(), zod.null()]),
+            tokens: zod.union([zod.number(), zod.null()]),
+            cost_usd: zod.union([zod.number(), zod.null()]),
+            error_count: zod.union([zod.number(), zod.null()]),
+          }),
+          evals: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              passed: zod.union([zod.boolean(), zod.null()]),
+              score: zod.union([zod.number(), zod.null()]),
+              label: zod.string(),
+            }),
+          ),
+          verdict: zod
+            .union([
+              zod.object({
+                verdict: zod.enum(["right", "wrong"]),
+                nothing_broke: zod.boolean(),
+                turn: zod.union([zod.number(), zod.null()]),
+                by: zod.union([
+                  zod.object({
+                    id: zod.string().min(1),
+                    name: zod.string(),
+                  }),
+                  zod.null(),
+                ]),
+                mine: zod.boolean(),
+                at: zod.string().min(1),
+              }),
+              zod.null(),
+            ])
+            .optional(),
+        }),
+        zod.null(),
+      ])
+      .optional(),
+    verdicts: zod
+      .array(
+        zod.object({
+          verdict: zod.enum(["right", "wrong"]),
+          nothing_broke: zod.boolean(),
+          turn: zod.union([zod.number(), zod.null()]),
+          by: zod.union([
+            zod.object({
+              id: zod.string().min(1),
+              name: zod.string(),
+            }),
+            zod.null(),
+          ]),
+          mine: zod.boolean(),
+          at: zod.string().min(1),
+        }),
+      )
+      .optional(),
+    exchanges: zod
+      .array(
+        zod.object({
+          turn: zod.number(),
+          started_at: zod.union([zod.string().min(1), zod.null()]),
+          latency_ms: zod.union([zod.number(), zod.null()]),
+          trace_id: zod.string(),
+          trace_url: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      )
+      .optional(),
+  }),
+});
+
+/**
+ * What people say of one unit's reading, the newest word first.
+ */
+export const tracerTopicsVerdictsListQueryUnitIdMax = 128;
+
+export const tracerTopicsVerdictsListQueryLensMax = 64;
+
+export const TracerTopicsVerdictsListQueryParams = zod.object({
+  project_id: zod.guid(),
+  unit_id: zod.string().min(1).max(tracerTopicsVerdictsListQueryUnitIdMax),
+  lens: zod.string().min(1).max(tracerTopicsVerdictsListQueryLensMax),
+});
+
+export const tracerTopicsVerdictsListResponseStatusDefault = true;
+
+export const TracerTopicsVerdictsListResponse = zod.object({
+  status: zod.boolean().default(tracerTopicsVerdictsListResponseStatusDefault),
+  result: zod.object({
+    unit_id: zod.string().min(1),
+    lens: zod.string().min(1),
+    read_at: zod.string().min(1),
+    verdicts: zod.array(
+      zod.object({
+        verdict: zod.enum(["right", "wrong"]),
+        nothing_broke: zod.boolean(),
+        turn: zod.union([zod.number(), zod.null()]),
+        by: zod.union([
+          zod.object({
+            id: zod.string().min(1),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        mine: zod.boolean(),
+        at: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Say that a unit's reading is right or wrong, and with wrong that
+nothing broke or in which turn it really broke. It takes the place of
+what the same person said before; a null verdict takes that back.
+ */
+export const tracerTopicsVerdictsCreateBodyUnitIdMax = 128;
+
+export const tracerTopicsVerdictsCreateBodyLensMax = 64;
+
+export const tracerTopicsVerdictsCreateBodyNothingBrokeDefault = false;
+export const tracerTopicsVerdictsCreateBodyTurnOneMax = 100000;
+
+export const TracerTopicsVerdictsCreateBody = zod.object({
+  project_id: zod.guid(),
+  unit_id: zod.string().min(1).max(tracerTopicsVerdictsCreateBodyUnitIdMax),
+  lens: zod.string().min(1).max(tracerTopicsVerdictsCreateBodyLensMax),
+  read_at: zod.iso.datetime({ offset: true }),
+  verdict: zod.union([zod.enum(["right", "wrong"]), zod.null()]),
+  nothing_broke: zod
+    .boolean()
+    .default(tracerTopicsVerdictsCreateBodyNothingBrokeDefault),
+  turn: zod
+    .union([
+      zod.number().min(1).max(tracerTopicsVerdictsCreateBodyTurnOneMax),
+      zod.null(),
+    ])
+    .optional(),
+});
+
+export const tracerTopicsVerdictsCreateResponseStatusDefault = true;
+
+export const TracerTopicsVerdictsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerTopicsVerdictsCreateResponseStatusDefault),
+  result: zod.object({
+    unit_id: zod.string().min(1),
+    lens: zod.string().min(1),
+    read_at: zod.string().min(1),
+    verdicts: zod.array(
+      zod.object({
+        verdict: zod.enum(["right", "wrong"]),
+        nothing_broke: zod.boolean(),
+        turn: zod.union([zod.number(), zod.null()]),
+        by: zod.union([
+          zod.object({
+            id: zod.string().min(1),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        mine: zod.boolean(),
+        at: zod.string().min(1),
+      }),
+    ),
   }),
 });
 
@@ -203669,7 +203883,9 @@ export const TracerTopicsRootCauseCreateResponse = zod.object({
 /**
  * A topic's units in the window: three examples that cover how they
 end, every unit newest first, the units that ended badly with 14 days
-of counts, or just their ids.
+of counts, or just their ids. A unit that was deleted is no row, also
+while its reading is not removed yet; the page and the ids keep its
+place.
  */
 export const TracerTopicsSessionsListParams = zod.object({
   topic_id: zod.string(),
@@ -203684,6 +203900,13 @@ export const tracerTopicsSessionsListQueryPageSizeMax = 50;
 
 export const tracerTopicsSessionsListQueryLimitDefault = 1000;
 export const tracerTopicsSessionsListQueryLimitMax = 5000;
+
+export const tracerTopicsSessionsListQueryEndedBadlyDefault = false;
+export const tracerTopicsSessionsListQueryOutcomesDefault = false;
+export const tracerTopicsSessionsListQueryOffsetMin = 0;
+export const tracerTopicsSessionsListQueryOffsetMax = 5000;
+
+export const tracerTopicsSessionsListQueryWordsDefault = false;
 
 export const TracerTopicsSessionsListQueryParams = zod.object({
   project_id: zod.guid(),
@@ -203708,6 +203931,16 @@ export const TracerTopicsSessionsListQueryParams = zod.object({
     .min(1)
     .max(tracerTopicsSessionsListQueryLimitMax)
     .default(tracerTopicsSessionsListQueryLimitDefault),
+  ended_badly: zod
+    .boolean()
+    .default(tracerTopicsSessionsListQueryEndedBadlyDefault),
+  outcomes: zod.boolean().default(tracerTopicsSessionsListQueryOutcomesDefault),
+  offset: zod
+    .number()
+    .min(tracerTopicsSessionsListQueryOffsetMin)
+    .max(tracerTopicsSessionsListQueryOffsetMax)
+    .optional(),
+  words: zod.boolean().default(tracerTopicsSessionsListQueryWordsDefault),
 });
 
 export const tracerTopicsSessionsListResponseStatusDefault = true;
@@ -203719,7 +203952,7 @@ export const TracerTopicsSessionsListResponse = zod.object({
     rows: zod.array(
       zod.object({
         unit_id: zod.string().min(1),
-        started_at: zod.string().min(1),
+        started_at: zod.union([zod.string().min(1), zod.null()]),
         outcome: zod.enum([
           "resolved",
           "partial",
@@ -203737,21 +203970,105 @@ export const TracerTopicsSessionsListResponse = zod.object({
         ),
         ask: zod.string(),
         broke_reply: zod.string(),
-        broke_turn: zod.number(),
+        broke_turn: zod.union([zod.number(), zod.null()]),
         summary: zod.string(),
         moved_out: zod.boolean(),
         tool_failed: zod.boolean().optional(),
+        diagnosis: zod
+          .union([
+            zod.object({
+              by_model: zod.boolean(),
+              failure_present: zod.boolean(),
+              title: zod.string(),
+              sentence: zod.string(),
+              mode: zod.string(),
+              wanted: zod.string(),
+              wanted_label: zod.string(),
+              did: zod.string(),
+              feeling: zod.string(),
+              feeling_words: zod.string(),
+              signals: zod.array(
+                zod.enum(["reasked", "corrected", "asked_human", "left_mid"]),
+              ),
+              quotes: zod.array(
+                zod.object({
+                  text: zod.string().min(1),
+                  turn: zod.union([zod.number(), zod.null()]),
+                  broke: zod.union([zod.boolean(), zod.null()]).optional(),
+                }),
+              ),
+              broke_turn: zod.union([zod.number(), zod.null()]),
+              read_at: zod.union([zod.string().min(1), zod.null()]),
+              metrics: zod.object({
+                turns: zod.union([zod.number(), zod.null()]),
+                duration_ms: zod.union([zod.number(), zod.null()]),
+                tokens: zod.union([zod.number(), zod.null()]),
+                cost_usd: zod.union([zod.number(), zod.null()]),
+                error_count: zod.union([zod.number(), zod.null()]),
+              }),
+              evals: zod.array(
+                zod.object({
+                  name: zod.string().min(1),
+                  passed: zod.union([zod.boolean(), zod.null()]),
+                  score: zod.union([zod.number(), zod.null()]),
+                  label: zod.string(),
+                }),
+              ),
+              verdict: zod
+                .union([
+                  zod.object({
+                    verdict: zod.enum(["right", "wrong"]),
+                    nothing_broke: zod.boolean(),
+                    turn: zod.union([zod.number(), zod.null()]),
+                    by: zod.union([
+                      zod.object({
+                        id: zod.string().min(1),
+                        name: zod.string(),
+                      }),
+                      zod.null(),
+                    ]),
+                    mine: zod.boolean(),
+                    at: zod.string().min(1),
+                  }),
+                  zod.null(),
+                ])
+                .optional(),
+            }),
+            zod.null(),
+          ])
+          .optional(),
       }),
     ),
-    next_cursor: zod.string().min(1),
-    daily: zod.array(
-      zod.object({
-        date: zod.iso.date(),
-        sessions: zod.number(),
-        this_week: zod.boolean(),
-      }),
-    ),
+    next_cursor: zod.union([zod.string().min(1), zod.null()]),
+    daily: zod.union([
+      zod.array(
+        zod.object({
+          date: zod.iso.date(),
+          sessions: zod.number(),
+          this_week: zod.boolean(),
+        }),
+      ),
+      zod.null(),
+    ]),
     ids: zod.array(zod.string().min(1)).optional(),
+    checked: zod
+      .union([
+        zod.object({
+          total: zod.number(),
+          right: zod.number(),
+        }),
+        zod.null(),
+      ])
+      .optional(),
+    outcomes: zod
+      .object({
+        resolved: zod.number(),
+        partial: zod.number(),
+        escalated: zod.number(),
+        unresolved: zod.number(),
+        unclear: zod.number(),
+      })
+      .optional(),
   }),
 });
 
@@ -204972,6 +205289,7 @@ export const TracerTraceSessionQueryParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceSessionQueryQueryNavigationDefault = `list`;
 export const tracerTraceSessionQueryQueryFiltersDefault = `[]`;
 
 export const tracerTraceSessionQueryQuerySortParamsDefault = `[]`;
@@ -204984,6 +205302,12 @@ export const tracerTraceSessionQueryQueryPageSizeMax = 500;
 
 export const TracerTraceSessionQueryQueryParams = zod.object({
   navigation_context: zod.string().optional(),
+  navigation: zod
+    .enum(["list", "none", "only"])
+    .default(tracerTraceSessionQueryQueryNavigationDefault)
+    .describe(
+      "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+    ),
   user_id: zod.string().optional(),
   filters: zod
     .string()
@@ -205015,7 +205339,11 @@ export const tracerTraceSessionQueryResponseResultCaptureCoverageRequestCountMin
 export const TracerTraceSessionQueryResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    session_metadata: zod.record(zod.string(), zod.unknown()),
+    session_metadata: zod
+      .record(zod.string(), zod.unknown())
+      .describe(
+        "The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted.",
+      ),
     cost_coverage: zod
       .object({
         status: zod.enum(["complete", "partial", "unknown"]),
@@ -205076,6 +205404,7 @@ export const TracerTraceSessionQueryCreateParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceSessionQueryCreateBodyNavigationDefault = `list`;
 export const tracerTraceSessionQueryCreateBodyFiltersDefault = `[]`;
 
 export const tracerTraceSessionQueryCreateBodySortParamsDefault = `[]`;
@@ -205088,6 +205417,12 @@ export const tracerTraceSessionQueryCreateBodyPageSizeMax = 500;
 
 export const TracerTraceSessionQueryCreateBody = zod.object({
   navigation_context: zod.string().optional().describe("JSON-encoded object."),
+  navigation: zod
+    .enum(["list", "none", "only"])
+    .default(tracerTraceSessionQueryCreateBodyNavigationDefault)
+    .describe(
+      "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+    ),
   user_id: zod.string().optional(),
   filters: zod
     .string()

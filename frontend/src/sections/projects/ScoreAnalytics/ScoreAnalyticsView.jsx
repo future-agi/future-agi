@@ -30,6 +30,7 @@ import useObserveProjectPermissions from "src/sections/project/useObserveProject
 import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import { useObserveUrlDateFilter } from "../LLMTracing/useLLMTracingFilters";
+import { useStepLeft } from "../TracesDrawer/useBackStep";
 import {
   NoScoresHere,
   NoScoresYet,
@@ -120,14 +121,28 @@ const scrolledTo = new Map();
  * the page takes the focus to its title, or to the part the link leads to:
  * the row that was pressed is gone. */
 function useKeptScroll(isReady, scoreId) {
-  const { key, hash } = useLocation();
+  const { key, hash, state } = useLocation();
   const arrivedBy = useNavigationType();
   const ref = useRef(null);
   const shown = useRef(null);
+  // A session that is open beside the page has a step of its own in the
+  // history (OpenedItem): the page stays where it is, also when that is taken
+  // back.
+  const isBeside = Boolean(state?.openSession);
+  const pageKey = useRef(key);
+  if (!isBeside) pageKey.current = key;
+  const placedAt = useRef(null);
   useLayoutEffect(() => {
-    if (!isReady || !ref.current) return;
+    if (!isReady || !ref.current) {
+      placedAt.current = null;
+      return;
+    }
+    if (isBeside) return;
     const isOpened = shown.current !== null && shown.current !== scoreId;
     shown.current = scoreId;
+    const isThere = arrivedBy === "POP" && placedAt.current === key;
+    placedAt.current = key;
+    if (isThere) return;
     if (arrivedBy === "POP") ref.current.scrollTop = scrolledTo.get(key) ?? 0;
     if (arrivedBy !== "PUSH") return;
     // A link can lead to one part of a score's page.
@@ -139,10 +154,10 @@ function useKeptScroll(isReady, scoreId) {
       (part || ref.current.querySelector("h1, h2"))?.focus({
         preventScroll: true,
       });
-  }, [isReady, key, hash, arrivedBy, scoreId]);
+  }, [isReady, key, hash, arrivedBy, scoreId, isBeside]);
   const onScroll = (event) => {
     if (event.target === ref.current)
-      scrolledTo.set(key, ref.current.scrollTop);
+      scrolledTo.set(pageKey.current, ref.current.scrollTop);
   };
   return { ref, onScroll };
 }
@@ -176,6 +191,8 @@ function ScoresPage({ observeId }) {
   const { source, person, setGiver } = useGiver();
   const { canEdit } = useObserveProjectPermissions();
   const { isReloading, read } = useHeaderReload(observeId);
+  // Loaded again with a session open beside it, the page has none.
+  useStepLeft("openSession");
   const defaultDate = useMemo(
     () => ({
       dateFilter: observePresetDateFilter(DEFAULT_RANGE),

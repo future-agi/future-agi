@@ -10,13 +10,22 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { MemoryRouter } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
+import { refund } from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
+import { readingQuery } from "../../api/topicSessionsApi";
 import MapTranscript from "../MapTranscript";
 import { MapLabel } from "../MapMarks";
 
@@ -34,13 +43,22 @@ vi.mock("../../api/reviewApi", () => ({
     },
   }),
 }));
-const transcript = vi.hoisted(() => ({
-  read: { data: null, isLoading: false },
+// The screen a conversation is read in has its own tests.
+const shown = vi.hoisted(() => ({ screen: vi.fn() }));
+vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
+  default: (props) => {
+    shown.screen(props);
+    return (
+      <div role="dialog" aria-label="Conversation">
+        <button type="button" onClick={props.onClose}>
+          Close the screen
+        </button>
+      </div>
+    );
+  },
 }));
-vi.mock("../../api/topicSessionsApi", () => ({
-  useTranscript: () => transcript.read,
-}));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
@@ -188,6 +206,7 @@ const view = (extra = {}) => {
         {...extra}
       />
     </ThemeProvider>,
+    { wrapper: MemoryRouter },
   );
 };
 
@@ -357,6 +376,7 @@ describe("live conversation map", () => {
           onOpenTopic={vi.fn()}
         />
       </ThemeProvider>,
+      { wrapper: MemoryRouter },
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
@@ -657,6 +677,43 @@ describe("live conversation map", () => {
     ).toHaveTextContent("Promo code");
   });
 
+  it("says which group the keyboard is on, and Enter leads into its panel and Escape back", () => {
+    view();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    const said = () => map.querySelector("[aria-live]").textContent;
+    const panel = () =>
+      screen.queryByRole("complementary", { name: "Cluster details" });
+    const press = (key) => fireEvent.keyDown(document.activeElement, { key });
+    expect(map).toHaveAccessibleDescription(/Enter opens the one you are on/);
+    map.focus();
+    // Nothing to open yet.
+    press("Enter");
+    expect(panel()).toBeNull();
+    press("Tab");
+    expect(said()).toBe(
+      "Refunds, 12,480 sessions, 100% of all, 0% failed, group 1 of 4",
+    );
+    press("Tab");
+    // The panel says 72% in its tooltip and 40% failed in its bar.
+    expect(said()).toBe(
+      "Promo code, 9,000 sessions, 72% of all, 40% failed, group 2 of 4",
+    );
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    press("Escape");
+    expect(panel()).toBeNull();
+    expect(map).toHaveFocus();
+    // The one that was closed is still the one the keyboard is on.
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    expect(map).toHaveFocus();
+    press("Tab");
+    expect(said()).toMatch(/^Price match request, suggested, 1,180 sessions/);
+  });
+
   it("flies to a group on Tab, but not on a topic page's map", () => {
     // A camera flight runs on animation frames: count the ones asked for.
     const frames = vi.fn(() => 1);
@@ -888,6 +945,7 @@ describe("live conversation map", () => {
             onOpenTopic={vi.fn()}
           />
         </ThemeProvider>,
+        { wrapper: MemoryRouter },
       );
     const first = keep();
     fireEvent.click(screen.getByRole("button", { name: "More map options" }));
@@ -1946,148 +2004,178 @@ describe("a map label", () => {
   });
 });
 
+describe("a conversation opened from the map", () => {
+  let go;
+  let place;
+  function Where() {
+    go = useNavigate();
+    place = useLocation().pathname;
+    return null;
+  }
+  const open = () => {
+    explained.data = refunds;
+    projects += 1;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/before", "/map"]} initialIndex={1}>
+            <Where />
+            <Routes>
+              <Route path="/before" element={null} />
+              <Route
+                path="/map"
+                element={
+                  <MapView
+                    model={model}
+                    shown={model.groups.map((g) => g.topic)}
+                    projectId={`p${projects}`}
+                    onOpenTopic={vi.fn()}
+                  />
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+  };
+  const sentence = () =>
+    screen.getByRole("button", { name: /Asked when the refund arrives/ });
+  const dialog = () => screen.queryByRole("dialog", { name: "Conversation" });
+  // The screen holds the focus while it is there.
+  const close = () => {
+    const button = within(dialog()).getByRole("button");
+    button.focus();
+    fireEvent.click(button);
+    expect(dialog()).toBeNull();
+  };
+
+  it("gives the focus back to the sentence it was opened from", async () => {
+    open();
+    sentence().focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(sentence()).toHaveFocus());
+  });
+
+  it("gives it back to the map for a dot, and where the sentence is gone", async () => {
+    open();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    // Pressed on the map, the map has the focus.
+    map.focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
+    sentence().focus();
+    fireEvent.click(sentence());
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
+  });
+
+  // On a phone the screen covers the map, and Back is how one closes it.
+  it("closes with Back and stays on the map, and leaves no step behind on closing", () => {
+    const back = (steps) => act(() => go(steps));
+    open();
+    fireEvent.click(sentence());
+    expect(dialog()).not.toBeNull();
+    back(-1);
+    expect(dialog()).toBeNull();
+    expect(place).toBe("/map");
+    // Forward opens it again, with the group's panel still there.
+    back(1);
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-1",
+    );
+    expect(sentence()).toBeVisible();
+    // Another one takes its place: one Back closes that one too.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Asked to change the address/ }),
+    );
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-2",
+    );
+    back(-1);
+    expect(dialog()).toBeNull();
+    // Closed by its own button, the next Back leaves the map.
+    fireEvent.click(sentence());
+    close();
+    back(-1);
+    expect(place).toBe("/before");
+  });
+
+  it("stays open when the page behind changes its address", () => {
+    open();
+    fireEvent.click(sentence());
+    act(() => go("/map?days=14"));
+    expect(dialog()).not.toBeNull();
+    // Closing goes nowhere then.
+    close();
+    expect(place).toBe("/map");
+    act(() => go(-1));
+    expect(dialog()).not.toBeNull();
+  });
+});
+
 describe("a dot read over the map", () => {
   const point = model.groups[0].points[0];
-  const reader = (extra = {}) =>
+  const reader = ({ known = null, ...extra } = {}) => {
+    const client = new QueryClient();
+    if (known) {
+      const { queryKey } = readingQuery("p1", point.id, "want");
+      client.setQueryData(queryKey, known);
+    }
     render(
-      <MemoryRouter>
+      <QueryClientProvider client={client}>
         <ThemeProvider theme={theme}>
           <MapTranscript
             projectId="p1"
             lens="want"
-            point={{ ...point, attrs: { prompt_version: "v2.4" } }}
+            point={point}
             group={model.groups[0]}
             meta={payload.meta}
             onClose={vi.fn()}
             {...extra}
           />
         </ThemeProvider>
-      </MemoryRouter>,
+      </QueryClientProvider>,
     );
+    return shown.screen.mock.calls.at(-1)[0];
+  };
 
-  it("shows its summary, topic, outcome, day and values", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
-        links: { session_url: "/dashboard/session/1" },
-        started_at: "2026-12-20T00:28:00Z",
-      },
-    };
+  it("opens in the session screen, in one column, with no next one", () => {
+    const props = reader();
+    expect(props).toMatchObject({
+      unit: "session",
+      rowData: { session_id: point.id },
+      width: "narrow",
+      labels: payload.meta.outcome_labels,
+      // Every dot of the map was read.
+      awaitsReading: true,
+      more: [],
+    });
+    // The dots have no order, and do not say where their conversation broke:
+    // it opens at its beginning.
+    expect(props.walk).toBeUndefined();
+    expect(props.at).toBeUndefined();
+    expect(props.topic.id).toBeUndefined();
+  });
+
+  it("offers the page of its topic, once that is known", () => {
+    const topic = { id: "Refunds", name: "Refunds", lens: "want" };
     const onOpenTopic = vi.fn();
-    reader({ onOpenTopic });
-    const drawer = document.body;
-    expect(drawer).toHaveTextContent(point.label);
-    expect(drawer).toHaveTextContent("Topic");
-    expect(drawer).toHaveTextContent("Failed");
-    // The value already names its attribute: never "Prompt version:
-    // Prompt v2.4". The day is the session's own start.
-    expect(drawer).toHaveTextContent("Prompt v2.4");
-    expect(drawer).not.toHaveTextContent("Prompt version:");
-    expect(drawer).toHaveTextContent("Dec 20");
-    expect(drawer).toHaveTextContent("Where is my refund?");
-    expect(
-      screen.getByRole("link", { name: "Open in Observe" }),
-    ).toHaveAttribute("href", "/dashboard/session/1");
-    fireEvent.click(screen.getByRole("button", { name: "Open Refunds" }));
+    const { more } = reader({ known: refund({ topic }), onOpenTopic });
+    expect(more.map((one) => one.text)).toEqual(["Open Refunds"]);
+    more[0].onClick();
     expect(onOpenTopic).toHaveBeenCalledWith(
       expect.objectContaining({ id: "Refunds" }),
       point.id,
     );
-  });
-
-  it("offers a retry when the conversation cannot be read", () => {
-    transcript.read = {
-      isLoading: false,
-      isError: true,
-      error: { statusCode: 500 },
-      refetch: vi.fn(),
-    };
-    reader();
-    expect(screen.getByText("Conversation unavailable")).toBeInTheDocument();
-    // With no topic page to open, there is no Open button.
-    expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
-    transcript.read = { data: null, isLoading: false };
-  });
-
-  it("reads what its reading recorded when the conversation is gone", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [],
-        text_missing: true,
-        reading: {
-          asked: "wanted to know where the refund is",
-          did: "it said the refund was done",
-          quotes: ["Where is my refund?"],
-        },
-        links: {},
-      },
-    };
-    reader();
-    expect(
-      screen.getByRole("heading", { name: "What they asked" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Wanted to know where the refund is."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "What the AI did" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("It said the refund was done."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
-    // Each heading stands on its own, never run into the text after it.
-    expect(
-      screen.getByRole("heading", { name: "Conversation" }),
-    ).toBeInTheDocument();
-    transcript.read = { data: null, isLoading: false };
-  });
-
-  it("says a conversation whose text can't be read can't be shown", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [],
-        text_missing: true,
-        content_unavailable: true,
-        reading: { asked: "", did: "", quotes: ["Where is my refund?"] },
-        links: {},
-      },
-    };
-    reader();
-    expect(
-      screen.getByText("This conversation's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
-    // Never the words for a conversation that is gone, nor a retry.
-    expect(screen.queryByText(/no longer stored/)).toBeNull();
-    expect(screen.queryByText("No retained transcript")).toBeNull();
-    expect(screen.queryByText("Conversation unavailable")).toBeNull();
-    transcript.read = { data: null, isLoading: false };
-  });
-
-  it("shows no quote heading when nothing was quoted", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: null,
-        turns: [],
-        text_missing: true,
-        content_unavailable: true,
-        reading: null,
-        links: {},
-      },
-    };
-    reader();
-    expect(
-      screen.getByText("This conversation's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Quoted from it/)).toBeNull();
-    transcript.read = { data: null, isLoading: false };
+    // Not on that topic's own page.
+    cleanup();
+    expect(reader({ known: refund({ topic }) }).more).toEqual([]);
   });
 });

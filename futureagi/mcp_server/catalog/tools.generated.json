@@ -4261,6 +4261,16 @@
           "navigation_context": {
             "type": "string"
           },
+          "navigation": {
+            "type": "string",
+            "enum": [
+              "list",
+              "none",
+              "only"
+            ],
+            "default": "list",
+            "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces."
+          },
           "user_id": {
             "type": "string"
           },
@@ -4306,6 +4316,7 @@
           ],
           "query": [
             "navigation_context",
+            "navigation",
             "user_id",
             "filters",
             "sort_params",

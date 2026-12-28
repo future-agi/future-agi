@@ -338,6 +338,13 @@ def test_session_root_ids_read_the_same_roots_and_stop_at_the_limit(world):
         )
         assert len(capped) == 2
         assert {root.trace_id for root in capped} < {t["plain"], t["plain2"], t["late"]}
+        # Every root: the ones the content read has, in its order.
+        every = reader.root_ids_by_session_ids(
+            asked, project_id=project, limit=100, every=True
+        )
+        assert [(r.trace_session_id, r.trace_id, r.id) for r in every] == [
+            (r.trace_session_id, r.trace_id, r.id) for r in expected
+        ]
 
 
 @pytest.mark.integration

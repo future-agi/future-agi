@@ -6,7 +6,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   Box,
   Button,
@@ -81,6 +81,7 @@ import {
   ShowMe,
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
+import MapBack from "./live/MapBack";
 import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
@@ -846,6 +847,8 @@ export function MapView({
   const [focus, setFocus] = useState(null);
   const [focusLobe, setFocusLobe] = useState(null);
   const [reading, setReading] = useState(null);
+  const plot = useRef(null);
+  const focusMap = () => plot.current?.focus({ preventScroll: true });
   const [moves, setMoves] = useState([]);
   // Whether the person moved the camera (drag, zoom, keys) since the map
   // last framed itself.
@@ -1205,6 +1208,18 @@ export function MapView({
     setPanelLobe(null);
     setFocus(null);
   };
+  // The panel of a group beside the map.
+  const section = useRef(null);
+  const panelOf = () => section.current?.querySelector("aside");
+  // Closed, it takes the focus with it: the map has it again.
+  const closePanel = () => {
+    if (spatial && panelOf()?.contains(document.activeElement)) focusMap();
+    clear();
+  };
+  const enterGroup = (id) => {
+    if (selection.id !== id) flushSync(() => flyTo(id));
+    panelOf()?.focus();
+  };
   const finishSelection = (ids) => {
     setChosen(ids);
     setSelecting(false);
@@ -1371,6 +1386,8 @@ export function MapView({
     setFocusLobe(lobeId);
     setPanelLobe(explainPart ? lobeId : null);
     setPicked(null);
+    // An open session lies where the group's panel comes.
+    setReading(null);
     if (size !== "topic") setFocus({ id, lobeId, nonce: Date.now() });
   };
   const flyRef = useRef(flyTo);
@@ -1685,12 +1702,13 @@ export function MapView({
     <Box
       component="section"
       aria-label="Conversation map"
+      ref={section}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (selecting) setSelecting(false);
         else if (spatial && picked) setPicked(null);
         else if (spatial && chosen) setChosen(null);
-        else if (selected) clear();
+        else if (selected) closePanel();
         else if (spatial && listOpen) setListOpen(false);
         else setChosen(null);
       }}
@@ -1900,6 +1918,7 @@ export function MapView({
             sx={{ position: "relative" }}
           >
             <ConversationPlot
+              surfaceRef={plot}
               selecting={selecting}
               onSelect={spatial ? selectDots : finishSelection}
               spread={spread}
@@ -1929,6 +1948,7 @@ export function MapView({
               onFly={fly}
               onFit={fit}
               onOpenGroup={(id, lobeId) => flyTo(id, lobeId)}
+              onEnterGroup={enterGroup}
               labelMemo={saved?.memo}
               mapName={spatial ? plotLabel : undefined}
               size={size}
@@ -1997,7 +2017,7 @@ export function MapView({
                 days={meta.days ?? days}
                 meta={meta}
                 canWrite={canWrite}
-                onClose={clear}
+                onClose={closePanel}
                 onOpenTopic={onOpenTopic}
                 onDecided={decideIsland}
                 onAdded={addIsland}
@@ -2029,7 +2049,7 @@ export function MapView({
                 layoutVersion={model.layoutVersion}
                 week={explainWeek}
                 reading={thisWeek ? readingOf(selected) : null}
-                onClose={clear}
+                onClose={closePanel}
                 onOpen={(id) => flyTo(id)}
                 onExplainLobe={(lobeId) => flyTo(selected.id, lobeId, true)}
                 onSelect={selectLive}
@@ -2173,6 +2193,14 @@ export function MapView({
       {spatial && (
         <HowMapIsMade meta={meta} popover={how} onSettings={onSettings} />
       )}
+      {spatial && projectId && (
+        <MapBack
+          map={size}
+          id={reading ? String(reading.point.id) : null}
+          onOpen={readDot}
+          onClose={() => setReading(null)}
+        />
+      )}
       {reading && (
         <MapTranscript
           projectId={projectId}
@@ -2181,6 +2209,7 @@ export function MapView({
           group={reading.group}
           meta={meta}
           onClose={() => setReading(null)}
+          focusMap={focusMap}
           onOpenTopic={onOpenExample}
         />
       )}

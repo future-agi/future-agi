@@ -155196,7 +155196,7 @@
         "/tracer/topics/transcript/": {
             "get": {
                 "operationId": "tracer_topics_transcript_list",
-                "description": "One unit's conversation: its messages, a timeline marking where it\nbroke, its topic in the lens, and where it opens in Observe.",
+                "description": "One unit's conversation: its messages, a timeline marking where it\nbroke, its topic in the lens, and where it opens in Observe. Without\n``words`` only its reading, with the traces of the turns that names.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -155221,6 +155221,20 @@
                         "default": "want",
                         "maxLength": 64,
                         "minLength": 1
+                    },
+                    {
+                        "name": "words",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": true
+                    },
+                    {
+                        "name": "all_traces",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -155237,6 +155251,150 @@
                         }
                     },
                     "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/topics/verdicts/": {
+            "get": {
+                "operationId": "tracer_topics_verdicts_list",
+                "description": "What people say of one unit's reading, the newest word first.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "unit_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicVerdictsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "tracer_topics_verdicts_create",
+                "description": "Say that a unit's reading is right or wrong, and with wrong that\nnothing broke or in which turn it really broke. It takes the place of\nwhat the same person said before; a null verdict takes that back.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TopicVerdictRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicVerdictsResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -155738,7 +155896,7 @@
         "/tracer/topics/{topic_id}/sessions/": {
             "get": {
                 "operationId": "tracer_topics_sessions_list",
-                "description": "A topic's units in the window: three examples that cover how they\nend, every unit newest first, the units that ended badly with 14 days\nof counts, or just their ids.",
+                "description": "A topic's units in the window: three examples that cover how they\nend, every unit newest first, the units that ended badly with 14 days\nof counts, or just their ids. A unit that was deleted is no row, also\nwhile its reading is not removed yet; the page and the ids keep its\nplace.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -155826,6 +155984,35 @@
                         "default": 1000,
                         "maximum": 5000,
                         "minimum": 1
+                    },
+                    {
+                        "name": "ended_badly",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "outcomes",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 5000,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "words",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -155836,6 +156023,12 @@
                         }
                     },
                     "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -157015,6 +157208,19 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "navigation",
+                        "in": "query",
+                        "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "list",
+                            "none",
+                            "only"
+                        ],
+                        "default": "list"
                     },
                     {
                         "name": "user_id",
@@ -404047,7 +404253,8 @@
                     "enum": [
                         "user",
                         "agent",
-                        "tool"
+                        "tool",
+                        "other"
                     ]
                 },
                 "status": {
@@ -404080,6 +404287,30 @@
                         "ok",
                         "error"
                     ]
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "tool",
+                        "step"
+                    ]
+                },
+                "step_kind": {
+                    "title": "Step kind",
+                    "type": "string"
+                },
+                "input": {
+                    "title": "Input",
+                    "type": "string"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -404104,7 +404335,8 @@
                     "enum": [
                         "user",
                         "agent",
-                        "tool"
+                        "tool",
+                        "other"
                     ]
                 },
                 "text": {
@@ -404129,6 +404361,20 @@
                 "steps_unlisted": {
                     "title": "Steps unlisted",
                     "type": "boolean"
+                },
+                "read": {
+                    "title": "Read",
+                    "type": "string",
+                    "enum": [
+                        "whole",
+                        "part",
+                        "none"
+                    ]
+                },
+                "cut": {
+                    "title": "Cut",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -404178,6 +404424,301 @@
                 }
             },
             "x-nullable": true
+        },
+        "TopicDiagnosisQuote": {
+            "required": [
+                "text",
+                "turn"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "broke": {
+                    "title": "Broke",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TopicDiagnosisMetrics": {
+            "required": [
+                "turns",
+                "duration_ms",
+                "tokens",
+                "cost_usd",
+                "error_count"
+            ],
+            "type": "object",
+            "properties": {
+                "turns": {
+                    "title": "Turns",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TopicDiagnosisEval": {
+            "required": [
+                "name",
+                "passed",
+                "score",
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                }
+            }
+        },
+        "TopicVerdictPerson": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicVerdict": {
+            "required": [
+                "verdict",
+                "nothing_broke",
+                "turn",
+                "by",
+                "mine",
+                "at"
+            ],
+            "type": "object",
+            "properties": {
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "enum": [
+                        "right",
+                        "wrong"
+                    ]
+                },
+                "nothing_broke": {
+                    "title": "Nothing broke",
+                    "type": "boolean"
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "by": {
+                    "$ref": "#/definitions/TopicVerdictPerson"
+                },
+                "mine": {
+                    "title": "Mine",
+                    "type": "boolean"
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicDiagnosis": {
+            "required": [
+                "by_model",
+                "failure_present",
+                "title",
+                "sentence",
+                "mode",
+                "wanted",
+                "wanted_label",
+                "did",
+                "feeling",
+                "feeling_words",
+                "signals",
+                "quotes",
+                "broke_turn",
+                "read_at",
+                "metrics",
+                "evals"
+            ],
+            "type": "object",
+            "properties": {
+                "by_model": {
+                    "title": "By model",
+                    "type": "boolean"
+                },
+                "failure_present": {
+                    "title": "Failure present",
+                    "type": "boolean"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "sentence": {
+                    "title": "Sentence",
+                    "type": "string"
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string"
+                },
+                "wanted": {
+                    "title": "Wanted",
+                    "type": "string"
+                },
+                "wanted_label": {
+                    "title": "Wanted label",
+                    "type": "string"
+                },
+                "did": {
+                    "title": "Did",
+                    "type": "string"
+                },
+                "feeling": {
+                    "title": "Feeling",
+                    "type": "string"
+                },
+                "feeling_words": {
+                    "title": "Feeling words",
+                    "type": "string"
+                },
+                "signals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "reasked",
+                            "corrected",
+                            "asked_human",
+                            "left_mid"
+                        ]
+                    }
+                },
+                "quotes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicDiagnosisQuote"
+                    }
+                },
+                "broke_turn": {
+                    "title": "Broke turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "metrics": {
+                    "$ref": "#/definitions/TopicDiagnosisMetrics"
+                },
+                "evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicDiagnosisEval"
+                    }
+                },
+                "verdict": {
+                    "$ref": "#/definitions/TopicVerdict"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicTranscriptExchange": {
+            "required": [
+                "turn",
+                "started_at",
+                "latency_ms",
+                "trace_id",
+                "trace_url"
+            ],
+            "type": "object",
+            "properties": {
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string"
+                },
+                "trace_url": {
+                    "title": "Trace url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
         },
         "TopicTranscript": {
             "required": [
@@ -404266,6 +404807,21 @@
                 },
                 "reading": {
                     "$ref": "#/definitions/TopicTranscriptReading"
+                },
+                "diagnosis": {
+                    "$ref": "#/definitions/TopicDiagnosis"
+                },
+                "verdicts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicVerdict"
+                    }
+                },
+                "exchanges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicTranscriptExchange"
+                    }
                 }
             }
         },
@@ -404282,6 +404838,109 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicTranscript"
+                }
+            }
+        },
+        "TopicVerdicts": {
+            "required": [
+                "unit_id",
+                "lens",
+                "read_at",
+                "verdicts"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "verdicts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicVerdict"
+                    }
+                }
+            }
+        },
+        "TopicVerdictsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TopicVerdicts"
+                }
+            }
+        },
+        "TopicVerdictRequest": {
+            "required": [
+                "project_id",
+                "unit_id",
+                "lens",
+                "read_at",
+                "verdict"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "enum": [
+                        "right",
+                        "wrong"
+                    ],
+                    "x-nullable": true
+                },
+                "nothing_broke": {
+                    "title": "Nothing broke",
+                    "type": "boolean",
+                    "default": false
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "maximum": 100000,
+                    "minimum": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -405632,6 +406291,9 @@
                 "tool_failed": {
                     "title": "Tool failed",
                     "type": "boolean"
+                },
+                "diagnosis": {
+                    "$ref": "#/definitions/TopicDiagnosis"
                 }
             }
         },
@@ -405655,6 +406317,57 @@
                 "this_week": {
                     "title": "This week",
                     "type": "boolean"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicSessionsChecked": {
+            "required": [
+                "total",
+                "right"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "right": {
+                    "title": "Right",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicSessionsOutcomes": {
+            "required": [
+                "resolved",
+                "partial",
+                "escalated",
+                "unresolved",
+                "unclear"
+            ],
+            "type": "object",
+            "properties": {
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "integer"
+                },
+                "partial": {
+                    "title": "Partial",
+                    "type": "integer"
+                },
+                "escalated": {
+                    "title": "Escalated",
+                    "type": "integer"
+                },
+                "unresolved": {
+                    "title": "Unresolved",
+                    "type": "integer"
+                },
+                "unclear": {
+                    "title": "Unclear",
+                    "type": "integer"
                 }
             },
             "x-nullable": true
@@ -405697,6 +406410,12 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "checked": {
+                    "$ref": "#/definitions/TopicSessionsChecked"
+                },
+                "outcomes": {
+                    "$ref": "#/definitions/TopicSessionsOutcomes"
                 }
             }
         },
@@ -407126,6 +407845,7 @@
             "properties": {
                 "session_metadata": {
                     "title": "Session metadata",
+                    "description": "The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted.",
                     "type": "object",
                     "additionalProperties": true
                 },
@@ -407171,6 +407891,17 @@
                     "title": "Navigation context",
                     "type": "string",
                     "description": "JSON-encoded object."
+                },
+                "navigation": {
+                    "title": "Navigation",
+                    "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+                    "type": "string",
+                    "enum": [
+                        "list",
+                        "none",
+                        "only"
+                    ],
+                    "default": "list"
                 },
                 "user_id": {
                     "title": "User id",

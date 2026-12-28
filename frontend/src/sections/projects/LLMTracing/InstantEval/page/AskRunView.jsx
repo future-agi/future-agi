@@ -134,10 +134,13 @@ import {
   sourceViewTitle,
   userPageLink,
 } from "./askLinks";
+import { useStepLeft } from "../../../TracesDrawer/useBackStep";
 
 const TracesDrawer = lazy(() => import("../../../TracesDrawer/TracesDrawer"));
 
 const CONTENT_WIDTH = 1180;
+// So near the last loaded row an open session's screen has the next ones read.
+const ROWS_AHEAD = 3;
 // History read for the same question asked again, without its evaluators.
 const NO_CONFIGS = {};
 
@@ -1094,6 +1097,8 @@ export default function AskRunView({
   // selects rows by id (it has every row).
   const [selection, setSelection] = useState(null);
   const [opened, setOpened] = useState(null);
+  const openedFrom = useRef(null);
+  useStepLeft("openSession");
   const [copied, setCopied] = useState(false);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState(null);
@@ -1396,6 +1401,16 @@ export default function AskRunView({
     }
     setOpened(record);
   };
+  // The session's screen is gone with its row, so the focus is given back
+  // here: to what was pressed in the page.
+  const openFromPage = (id) => {
+    openedFrom.current = document.activeElement;
+    openRow(id);
+  };
+  const closeSession = () => {
+    setOpened(null);
+    openedFrom.current?.focus?.({ preventScroll: true });
+  };
   // Inside the hub a session or trace opened from its answer shows its
   // topic (a trace's where Topics counts traces: an agent's runs).
   const openedTopic = useRowTopic({
@@ -1420,6 +1435,35 @@ export default function AskRunView({
   const stepTo = (offset) => {
     const record = tableRows[openedAt + offset];
     if (record) setOpened(record);
+  };
+  // A session's screen goes through them itself: "3 of 40".
+  const besideOpened = (offset) =>
+    openedAt >= 0 ? tableRows[openedAt + offset] : undefined;
+  // It goes on past the rows that are loaded: the next ones are read as it
+  // comes near their end, and until they are here the way on is not known.
+  const isLast = openedAt >= 0 && openedAt === tableRows.length - 1;
+  const nearLast = openedAt >= 0 && openedAt >= tableRows.length - ROWS_AHEAD;
+  const { loadMore: loadMoreRows } = rows;
+  const readsOn =
+    unit === "sessions" &&
+    nearLast &&
+    !selectedRecords &&
+    !rows.isPlaceholder &&
+    rows.hasMore;
+  useEffect(() => {
+    if (readsOn && !rows.isFetchingMore) loadMoreRows();
+    // Once for each step: a page that failed is asked for again by the next
+    // one or by the table's own button, not over and over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readsOn, openedAt, tableRows.length, loadMoreRows]);
+  const sessionWalk = {
+    index: isLast && readsOn && rows.isFetchingMore ? null : openedAt,
+    total: Math.max(tableTotal ?? 0, tableRows.length),
+    prevId: besideOpened(-1)?.id ?? null,
+    nextId: besideOpened(1)?.id ?? null,
+    nameAt: (offset) =>
+      String(besideOpened(offset)?.excerpt || "").slice(0, 80),
+    onOpen: openRow,
   };
 
   const control = async (action, options = {}) => {
@@ -1868,7 +1912,7 @@ export default function AskRunView({
       setSelection(null);
     },
     onSelect,
-    onOpen: openRow,
+    onOpen: openFromPage,
     running,
     window: run.window,
     unit,
@@ -2664,7 +2708,7 @@ export default function AskRunView({
               records={tableRows}
               questions={questions}
               unit={unit}
-              onOpen={openRow}
+              onOpen={openFromPage}
               filterLabel={filterLabel}
               onClearFilter={clearFilter}
               total={tableTotal}
@@ -2722,15 +2766,12 @@ export default function AskRunView({
       {opened && unit === "sessions" && (
         <Suspense fallback={null}>
           <TracesDrawer
-            key={opened.id}
             open
-            onClose={() => setOpened(null)}
+            onClose={closeSession}
+            projectId={projectId}
             rowData={{ session_id: opened.id }}
             topic={openedTopicChip}
-            onPrev={() => stepTo(-1)}
-            onNext={() => stepTo(1)}
-            hasPrev={openedAt > 0}
-            hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
+            walk={sessionWalk}
           />
         </Suspense>
       )}

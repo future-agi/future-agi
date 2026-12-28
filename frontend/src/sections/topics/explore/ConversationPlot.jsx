@@ -1,5 +1,7 @@
 import React, {
   useEffect,
+  useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -7,9 +9,13 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Tooltip, Typography, useTheme } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import { capNewHalos, displayGroup } from "./live/mapDisplay";
 import { seriesColor } from "src/theme/data-colors";
-import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
 import { OUTCOMES } from "./mapEvidence";
 import {
   HOME,
@@ -26,6 +32,7 @@ import { placeLabels } from "./live/mapLabels";
 import { GroupCard, MapDots, MapLabel, PointCard } from "./live/MapMarks";
 import {
   clickGate,
+  failedShare,
   flightTarget,
   floorFade,
   groupCount,
@@ -34,10 +41,11 @@ import {
   lowMatchIds,
   morphPoints,
   moveRings,
+  percent,
   wholeLobe,
 } from "./live/mapLayers";
 import { mapColors, pointValue, storyKeys } from "./live/mapScale";
-import { pointsInLasso } from "./live/mapPanelModel";
+import { pointsInLasso, shareOfAll } from "./live/mapPanelModel";
 
 const position = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
 const reducedMotion = () =>
@@ -267,10 +275,13 @@ export default function ConversationPlot({
   extras = null,
   fade = null,
   compare = false,
+  surfaceRef = null,
+  onEnterGroup = null,
   children = null,
 }) {
   const theme = useTheme();
   const surface = useRef(null);
+  useImperativeHandle(surfaceRef, () => surface.current, []);
   const gesture = useRef(null);
   const frame = useRef(null);
   // A click held for a possible double-click, and what it landed on.
@@ -283,6 +294,11 @@ export default function ConversationPlot({
   const [hover, setHover] = useState(null);
   const [box, setBox] = useState(null);
   const [lasso, setLasso] = useState(null);
+  // The group that was open last, and what is said aloud of the one that the
+  // keyboard is on.
+  const lastOpen = useRef(null);
+  const [said, setSaid] = useState("");
+  const hintId = useId();
   const { width, height: availableHeight } = useViewport(surface);
   const spatial = Boolean(groups[0]?.spatial);
   const compact = spatial && width < 700;
@@ -573,13 +589,38 @@ export default function ConversationPlot({
     if (flies) fly(focusCamera(camera, to, width, height));
   };
   // Tab and Shift-Tab step through the groups by size and open each one;
-  // past the last (or the first) the focus moves on out of the map.
+  // past the last (or the first) the focus moves on out of the map. The group
+  // one is on is said aloud, and Enter goes into its panel; one whose panel was
+  // closed is still the one Tab goes on from and Enter opens.
+  if (selected) lastOpen.current = selected;
+  const landedOn = projected.find((g) => g.topic.id === lastOpen.current)?.topic
+    .id;
+  const wordsOf = (group, place) => {
+    const { topic } = group;
+    const sessions = groupCount(group, exact);
+    const { one = "session", many = "sessions" } = meta.unit_label ?? {};
+    // Both are of this week, so not beside the number of another window.
+    const share = exact
+      ? shareOfAll(topic, { lens: grouping, meta, sessions })
+      : null;
+    const failed = exact ? failedShare(topic.outcomeMix, topic.size) : null;
+    return [
+      topic.kind === "emerging" ? `${topic.name}, suggested` : topic.name,
+      `${formatCount(sessions)} ${sessions === 1 ? one : many}`,
+      share == null ? "" : `${formatPercent(share)} of all`,
+      failed == null ? "" : `${percent(failed)} failed`,
+      place,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  };
   const stepGroup = (back) => {
     const order = bySize(projected);
-    const at = order.findIndex((g) => g.topic.id === selected);
+    const at = order.findIndex((g) => g.topic.id === landedOn);
     const next = back ? (at < 0 ? order.length - 1 : at - 1) : at + 1;
     if (next < 0 || next >= order.length) return false;
     openGroup(order[next]);
+    setSaid(wordsOf(order[next], `group ${next + 1} of ${order.length}`));
     return true;
   };
 
@@ -604,6 +645,8 @@ export default function ConversationPlot({
     else if (key === "+" || key === "=") setCamera(zoomCamera(camera, 1.25));
     else if (key === "-") setCamera(zoomCamera(camera, 0.8));
     else if (key.toLowerCase() === "f") fit();
+    else if (key === "Enter" && spatial && onEnterGroup && landedOn)
+      onEnterGroup(landedOn);
     else if (key !== "Tab" || !spatial || !stepGroup(event.shiftKey)) return;
     event.preventDefault();
   };
@@ -695,6 +738,7 @@ export default function ConversationPlot({
       ref={surface}
       role="group"
       aria-label={mapName}
+      aria-describedby={spatial ? hintId : undefined}
       tabIndex={0}
       onKeyDown={handleKey}
       sx={{
@@ -710,6 +754,17 @@ export default function ConversationPlot({
         },
       }}
     >
+      {spatial && (
+        <>
+          <span id={hintId} hidden>
+            Tab goes from group to group, Enter opens the one you are on, the
+            arrow keys move the map
+          </span>
+          <Box component="span" aria-live="polite" sx={visuallyHidden}>
+            {said}
+          </Box>
+        </>
+      )}
       <Box
         component="svg"
         aria-hidden="true"
@@ -1214,6 +1269,10 @@ ConversationPlot.propTypes = {
   fade: PropTypes.object,
   // Compare with last week: labels say which groups grew.
   compare: PropTypes.bool,
+  // The map itself, for whoever gives it the focus.
+  surfaceRef: PropTypes.object,
+  // Enter on a group (its id): into its panel.
+  onEnterGroup: PropTypes.func,
   // Drawn over the map: the selection bar.
   children: PropTypes.node,
 };

@@ -2863,6 +2863,8 @@ import type {
   TopicTrackedResponseApi,
   TopicTranscriptResponseApi,
   TopicUnitsResponseApi,
+  TopicVerdictRequestApi,
+  TopicVerdictsResponseApi,
   TopicsDashboardWidgetRequestApi,
   TopicsDashboardWidgetResponseApi,
   TopicsOrgFilterFieldsResponseApi,
@@ -3067,6 +3069,7 @@ import type {
   TracerTopicsTrackListParams,
   TracerTopicsTranscriptListParams,
   TracerTopicsUnitsListParams,
+  TracerTopicsVerdictsListParams,
   TracerTraceAgentGraphParams,
   TracerTraceAnnotationGetAnnotationValuesParams,
   TracerTraceBookmarkParams,
@@ -171640,7 +171643,8 @@ export const getTracerTopicsTranscriptListUrl = (
 
 /**
  * One unit's conversation: its messages, a timeline marking where it
-broke, its topic in the lens, and where it opens in Observe.
+broke, its topic in the lens, and where it opens in Observe. Without
+``words`` only its reading, with the traces of the turns that names.
  */
 export const tracerTopicsTranscriptList = async (
   params: TracerTopicsTranscriptListParams,
@@ -171651,6 +171655,176 @@ export const tracerTopicsTranscriptList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerTopicsVerdictsListResponse200 = {
+  data: TopicVerdictsResponseApi;
+  status: 200;
+};
+
+export type tracerTopicsVerdictsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerTopicsVerdictsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerTopicsVerdictsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerTopicsVerdictsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerTopicsVerdictsListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerTopicsVerdictsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+};
+
+export type tracerTopicsVerdictsListResponseSuccess =
+  tracerTopicsVerdictsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerTopicsVerdictsListResponseError = (
+  | tracerTopicsVerdictsListResponse400
+  | tracerTopicsVerdictsListResponse402
+  | tracerTopicsVerdictsListResponse403
+  | tracerTopicsVerdictsListResponse404
+  | tracerTopicsVerdictsListResponse409
+  | tracerTopicsVerdictsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerTopicsVerdictsListResponse =
+  | tracerTopicsVerdictsListResponseSuccess
+  | tracerTopicsVerdictsListResponseError;
+
+export const getTracerTopicsVerdictsListUrl = (
+  params: TracerTopicsVerdictsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/topics/verdicts/?${stringifiedParams}`
+    : `/tracer/topics/verdicts/`;
+};
+
+/**
+ * What people say of one unit's reading, the newest word first.
+ */
+export const tracerTopicsVerdictsList = async (
+  params: TracerTopicsVerdictsListParams,
+  options?: RequestInit,
+): Promise<tracerTopicsVerdictsListResponse> => {
+  return apiMutator<tracerTopicsVerdictsListResponse>(
+    getTracerTopicsVerdictsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerTopicsVerdictsCreateResponse200 = {
+  data: TopicVerdictsResponseApi;
+  status: 200;
+};
+
+export type tracerTopicsVerdictsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerTopicsVerdictsCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerTopicsVerdictsCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerTopicsVerdictsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerTopicsVerdictsCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerTopicsVerdictsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+};
+
+export type tracerTopicsVerdictsCreateResponseSuccess =
+  tracerTopicsVerdictsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerTopicsVerdictsCreateResponseError = (
+  | tracerTopicsVerdictsCreateResponse400
+  | tracerTopicsVerdictsCreateResponse402
+  | tracerTopicsVerdictsCreateResponse403
+  | tracerTopicsVerdictsCreateResponse404
+  | tracerTopicsVerdictsCreateResponse409
+  | tracerTopicsVerdictsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerTopicsVerdictsCreateResponse =
+  | tracerTopicsVerdictsCreateResponseSuccess
+  | tracerTopicsVerdictsCreateResponseError;
+
+export const getTracerTopicsVerdictsCreateUrl = () => {
+  return `/tracer/topics/verdicts/`;
+};
+
+/**
+ * Say that a unit's reading is right or wrong, and with wrong that
+nothing broke or in which turn it really broke. It takes the place of
+what the same person said before; a null verdict takes that back.
+ */
+export const tracerTopicsVerdictsCreate = async (
+  topicVerdictRequestApi: TopicVerdictRequestApi,
+  options?: RequestInit,
+): Promise<tracerTopicsVerdictsCreateResponse> => {
+  return apiMutator<tracerTopicsVerdictsCreateResponse>(
+    getTracerTopicsVerdictsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(topicVerdictRequestApi),
     },
   );
 };
@@ -172073,9 +172247,14 @@ export type tracerTopicsSessionsListResponse409 = {
   status: 409;
 };
 
+export type tracerTopicsSessionsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
 export type tracerTopicsSessionsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409 | 503>;
 };
 
 export type tracerTopicsSessionsListResponseSuccess =
@@ -172088,6 +172267,7 @@ export type tracerTopicsSessionsListResponseError = (
   | tracerTopicsSessionsListResponse403
   | tracerTopicsSessionsListResponse404
   | tracerTopicsSessionsListResponse409
+  | tracerTopicsSessionsListResponse503
   | tracerTopicsSessionsListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -172123,7 +172303,9 @@ export const getTracerTopicsSessionsListUrl = (
 /**
  * A topic's units in the window: three examples that cover how they
 end, every unit newest first, the units that ended badly with 14 days
-of counts, or just their ids.
+of counts, or just their ids. A unit that was deleted is no row, also
+while its reading is not removed yet; the page and the ids keep its
+place.
  */
 export const tracerTopicsSessionsList = async (
   topicId: string,

@@ -258,19 +258,10 @@ describe("one scored thing", () => {
     ).toBe("/dashboard/observe/p1/trace/t1?span_id=a%2Fb");
   });
 
-  it("opens the traces of a session", () => {
-    const { path, filter, dates } = read(
-      itemHref(
-        "p1",
-        { source_type: "trace_session", session_id: "s1" },
-        new Date(2026, 9, 28, 15, 20).toISOString(),
-        NOW,
-      ),
-    );
-    expect(dates("primaryTraceDateFilter")[0]).toBe("2026-10-28 00:00:00");
-    expect(path).toBe("/dashboard/observe/p1/llm-tracing");
-    expect(filter.column_id).toBe("session_id");
-    expect(filter.filter_config.filter_value).toBe("s1");
+  it("opens a session at its own address", () => {
+    expect(
+      itemHref("p1", { source_type: "trace_session", session_id: "s1" }),
+    ).toBe("/dashboard/observe/p1/session/s1");
   });
 
   it("has no link where nothing names it", () => {

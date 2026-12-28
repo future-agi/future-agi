@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: state.get, put: state.put, post: state.post },
+  readQuery: vi.fn(),
 }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => state.canWrite,
@@ -52,7 +53,8 @@ vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));

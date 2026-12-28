@@ -9,6 +9,7 @@ line at a time:
       -> more of what the call returned       a continuation of the call
     Step answer (turn) -> ERROR timeout       a failed step
     Assistant: Your refund is done.           the agent's reply
+    Someone else: I am the owner              a third person on a recorded call
     [… 3 turns omitted …]                     turns left out of a long session
 
 ``broke_turn`` on a reading is the 1-based ``[Turn N]`` exchange number (1
@@ -22,10 +23,11 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
+from datetime import UTC, datetime
+from urllib.parse import quote as in_path
 
 import structlog
+from django.conf import settings
 
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
@@ -59,6 +61,8 @@ WHOLE_CHARS = 40_000
 CONVERSATION_CHARS = 400_000
 # How many exchanges the reading left out the drawer is sent (``_put_back``).
 WHOLE_TURNS = 500
+# How many exchanges of a session are counted by their ids (``load_exchanges``).
+MOST_EXCHANGES = 10_000
 CHIP_CHARS = 60
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
 CALL_NOTE = (
@@ -68,9 +72,13 @@ CALL_NOTE = (
 # What stands in a quote for a value redaction replaced in the text it was
 # taken from ("<EMAIL_ADDRESS>"), also where the quote was cut inside it.
 _REPLACED = re.compile(r"<[A-Z_]+(?:>|$)")
+# Thai, Japanese and Chinese: no space stands between two words.
+_UNSPACED = re.compile(r"[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff]")
 
 _USER = re.compile(r"^\s*(?:\[Turn (\d+)\] )?User: ?(.*)$")
 _AGENT = re.compile(r"^\s*Assistant: ?(.*)$")
+# ``units.OTHER_SPEAKER``.
+_OTHER = re.compile(r"^\s*Someone else: ?(.*)$")
 _TOOL = re.compile(r'^\s*(Tool|Step) ("(?:[^"\\]|\\.)*"|\S+)(.*)$')
 _RETURNED = re.compile(r"^\s*-> ?(.*)$")
 _OMITTED = re.compile(r"^\[… (\d+) turns omitted …\]$")
@@ -107,15 +115,28 @@ CHIP_LABELS = {
     "tool_name": "Tool",
     "language": "Language",
 }
-_SKIPPED_KEYS = frozenset({"user_id"})
+# Whose it is and which it is are shown elsewhere, or not at all; and what a
+# tracing library says of its own spans says nothing of the conversation.
+_SKIPPED_KEYS = frozenset({"user_id", "user.id", "session.id", "session_id"})
+_SKIPPED_PREFIX = "gen_ai."
 
-LINK_FILTER_PARAM = "observeLinkFilter"
-DAY = timedelta(days=1)
+# What the user did, as a reading notes it, in the order a person reads it.
+SIGNALS = ("reasked", "corrected", "asked_human", "left_mid")
+
+
+class TooManyExchanges(Exception):
+    """A session of more exchanges than are counted (MOST_EXCHANGES)."""
 
 
 def bucket(outcome: str | None) -> str:
     """The API bucket of a reading's outcome; anything unknown is unclear."""
     return OUTCOME_BUCKETS.get(str(outcome or ""), "unclear")
+
+
+def broke_turn_of(fact) -> int | None:
+    """The exchange a unit broke in, by its reading. An older reading can name
+    one although it found no failure: nothing broke there."""
+    return fact.broke_turn if fact.failure_present else None
 
 
 def canonical_unit_id(unit: str, raw) -> str:
@@ -177,6 +198,7 @@ def chips_for(attrs: dict | None, limit: int = 6) -> list[dict]:
         if key not in CHIP_KEYS
         and key not in _SKIPPED_KEYS
         and isinstance(key, str)
+        and not key.startswith(_SKIPPED_PREFIX)
         and not reserved_value_key(key)
     )
     chips = []
@@ -212,7 +234,43 @@ def _message(
         "turn": exchange,
         "omitted_before": omitted,
         "steps_unlisted": unlisted,
+        # How much of it the reading was given: whole, part or none.
+        "read": "whole",
+        # The characters shown of a message longer than the drawer is sent.
+        "cut": None,
     }
+
+
+def _tool(kind: str, name: str, rest: str) -> dict:
+    """A call or a step from its line (``units._call``): ``rest`` is what
+    follows its name, its input (a Step's: its kind in brackets) and, after
+    the one arrow, what it returned."""
+    head, arrow, returned = rest.partition(" -> ")
+    head = head.strip()
+    step = re.fullmatch(r"\(([^()]*)\)", head) if kind == "Step" else None
+    tool = {
+        "name": _tool_name(name),
+        "status": "ok",
+        "kind": kind.lower(),
+        "step_kind": step.group(1) if step else "",
+        "input": "" if step else head,
+        "result": "",
+        "error": "",
+    }
+    if arrow:
+        _add_returned(tool, returned)
+    return tool
+
+
+def _add_returned(tool: dict, text: str) -> None:
+    """Adds one part of what a call returned: a failure's message or its
+    output."""
+    failed = re.match(r"ERROR(?:\s+|$)", text)
+    if failed:
+        tool["status"] = "error"
+    part = "error" if failed else "result"
+    said = text[failed.end() :] if failed else text
+    tool[part] = f"{tool[part]}\n{said}".strip()
 
 
 def holds_call(content: str | None) -> bool:
@@ -242,12 +300,7 @@ def _quoted_reply(messages: list[dict], quotes) -> dict | None:
         if not re.search(r"\w", _REPLACED.sub("", quote)):
             continue
         for message in messages:
-            # Below a tool's line is what it returned; below a speaker's, what
-            # someone else said after them.
-            own = message["text"]
-            if message["role"] != "tool":
-                own = own.partition("\n")[0]
-            if _holds(own, quote):
+            if _holds(message["text"], quote):
                 if message["role"] == "agent":
                     return message
                 break
@@ -274,8 +327,9 @@ def _mark_broke(messages: list[dict], broke_turn, *, call=False, quotes=None) ->
 def parse_turns(
     content: str | None, *, unit: str = "sessions", broke_turn=None, quotes=None
 ) -> list[dict]:
-    """The unit text as messages ``{index, role: user|agent|tool, text, tool:
-    {name, status} | None, broke, turn, omitted_before, steps_unlisted}``.
+    """The unit text as messages ``{index, role: user|agent|tool|other, text,
+    tool: {name, status} | None, broke, turn, omitted_before,
+    steps_unlisted}``, ``other`` for a third person on a recorded call.
     ``broke`` marks the last agent message of exchange ``broke_turn`` or, in a
     text that holds a recorded call, the one there that the reading's
     ``quotes`` come from, and none when they hold no words of the agent.
@@ -309,12 +363,13 @@ def parse_turns(
             omitted = 0
             continue
         agent = _AGENT.match(line)
-        if agent:
+        spoken = agent or _OTHER.match(line)
+        if spoken:
             messages.append(
                 _message(
                     len(messages),
-                    "agent",
-                    agent.group(1),
+                    "agent" if agent else "other",
+                    spoken.group(1),
                     max(exchange, 1),
                     omitted=omitted,
                     unlisted=unlisted,
@@ -324,15 +379,17 @@ def parse_turns(
             continue
         call = _TOOL.match(line)
         if call:
-            kind = call.group(1)
-            status = "error" if _ERROR.search(call.group(3) or "") else "ok"
+            kind, name, rest = call.group(1), call.group(2), call.group(3) or ""
+            tool = _tool(kind, name, rest)
+            if _ERROR.search(rest):
+                tool["status"] = "error"
             messages.append(
                 _message(
                     len(messages),
                     "tool",
                     stripped[len(kind) + 1 :],
                     max(exchange, 1),
-                    tool={"name": _tool_name(call.group(2)), "status": status},
+                    tool=tool,
                     omitted=omitted,
                     unlisted=unlisted,
                 )
@@ -342,13 +399,23 @@ def parse_turns(
         returned = _RETURNED.match(line)
         if returned and messages:
             last = messages[-1]
+            tool = last["tool"]
+            if tool is not None:
+                if "\n" not in last["text"] and tool["result"] and not tool["error"]:
+                    # What a call returned is below it only where its input
+                    # holds an arrow of its own, or it failed.
+                    tool["input"] = f"{tool['input']} -> {tool['result']}"
+                    tool["result"] = ""
+                _add_returned(tool, returned.group(1))
             last["text"] = f"{last['text']}\n-> {returned.group(1)}".rstrip()
-            if last["tool"] is not None and returned.group(1).startswith("ERROR"):
-                last["tool"]["status"] = "error"
             continue
         if messages:
             messages[-1]["text"] = f"{messages[-1]['text']}\n{stripped}"
     for message in messages:
+        if message["role"] != "tool" and _CUT.search(message["text"]):
+            message["read"] = "part"
+        if len(message["text"]) > TEXT_CHARS:
+            message["cut"] = TEXT_CHARS
         message["text"] = message["text"][:TEXT_CHARS]
     if broke_turn is not None:
         _mark_broke(messages, broke_turn, call=holds_call(content), quotes=quotes)
@@ -371,6 +438,11 @@ def _shown(text) -> str:
     if len(written) <= WHOLE_CHARS:
         return written
     return f"{written[: WHOLE_CHARS - 1]}…"
+
+
+def _cut_at(text) -> int | None:
+    """Where ``_shown`` cut a message, or None when it is shown whole."""
+    return WHOLE_CHARS if len(str(text or "").strip()) > WHOLE_CHARS else None
 
 
 def _put_back(turns: list[dict], said: list, room: int) -> list[dict]:
@@ -398,8 +470,14 @@ def _put_back(turns: list[dict], said: list, room: int) -> list[dict]:
                 continue
             put, room = put + 1, room - size
             messages = [
-                _message(0, role, text, exchange, unlisted=True)
-                for role, text in zip(("user", "agent"), texts, strict=True)
+                {
+                    **_message(0, role, text, exchange, unlisted=True),
+                    "read": "none",
+                    "cut": _cut_at(written),
+                }
+                for role, text, written in zip(
+                    ("user", "agent"), texts, said[exchange - 1], strict=True
+                )
                 if text
             ]
         if messages:
@@ -439,12 +517,14 @@ def whole_messages(turns: list[dict], said, *, broke_turn=None) -> list[dict]:
         written = str(said[exchange - 1][role == "agent"] or "").strip()
         if not written or not _is_written(message["text"], written):
             continue
+        cut_at = _cut_at(written)
         written = _shown(written)
         if len(written) > room:
             continue
         room -= len(written)
         notes = [n for n in _ATTACHED.findall(message["text"]) if n not in written]
         message["text"] = "\n".join([written, *notes])
+        message["cut"] = cut_at
     turns = _put_back(turns, said, room)
     if broke_turn is not None and not any(message["broke"] for message in turns):
         _mark_broke(turns, broke_turn)
@@ -532,43 +612,294 @@ def load_turns(
             "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
             "time": getattr(text, "time", None),
             "content_unavailable": unavailable,
-            **({"said": list(getattr(text, "said", None) or [])} if whole else {}),
+            **(
+                {
+                    "said": list(getattr(text, "said", None) or []),
+                    "exchanges": list(getattr(text, "exchanges", None) or []),
+                }
+                if whole
+                else {}
+            ),
         }
     return out
 
 
-def was_deleted(project_id, unit: str, unit_id: str) -> bool:
-    """Whether a unit whose text is gone was deleted, rather than aged out or
-    never kept: it is marked deleted in Postgres, or every span ClickHouse
-    still holds of it is a tombstone (a trace sent by a collector has no
-    Postgres row). A session is looked for under its merged ids too. Raises
-    when either can't be read."""
-    from tracer.services.analysis_retention import (
-        deleted_source_ids,
-        equivalent_session_ids,
+def load_exchanges(project_id, unit: str, unit_id: str) -> dict:
+    """What ``load_turns`` says of a unit beside its words, ``{trace_ids, time,
+    exchanges}``, from ids alone: no text is read. The exchanges are numbered
+    as ``units.load_sessions`` numbers them: a trace stands where its newest
+    root began. ``{}`` for a session that has no live trace any more. A failed
+    read raises, and so does a session of more than MOST_EXCHANGES roots
+    (TooManyExchanges)."""
+    if unit == "traces":
+        return {
+            "trace_ids": [unit_id],
+            "time": None,
+            "exchanges": [{"trace_id": unit_id}],
+        }
+    from tracer.services.analysis_retention import retained_spans
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2 import get_reader
+
+    wall_ms = getattr(settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000)
+    with get_reader() as reader:
+        roots = reader.root_ids_by_session_ids(
+            [unit_id],
+            project_id=str(project_id),
+            limit=MOST_EXCHANGES + 1,
+            deadline=ReadDeadline.start(wall_ms),
+            every=True,
+        )
+    if len(roots) > MOST_EXCHANGES:
+        raise TooManyExchanges
+    # Oldest first: of a trace with several roots the last one stands.
+    newest = {root.trace_id: root for root in retained_spans(project_id, roots)}
+    if not newest:
+        return {}
+    ordered = sorted(newest.values(), key=lambda root: root.start_time)
+    return {
+        "trace_ids": [root.trace_id for root in ordered],
+        "time": ordered[0].start_time,
+        "exchanges": [
+            {"trace_id": root.trace_id, "time": root.start_time} for root in ordered
+        ],
+    }
+
+
+def named_turns(found: dict | None, said: list[dict]) -> set[int]:
+    """The exchanges a reading (``diagnosis``) or a person (``said``:
+    ``verdicts.of_reading``) names: where it broke and where its quotes were
+    noted."""
+    found = found or {}
+    named = [found.get("broke_turn")]
+    named += [quote["turn"] for quote in found.get("quotes") or []]
+    named += [word.get("turn") for word in said]
+    return {turn for turn in named if turn}
+
+
+def exchanges(project_id, loaded) -> list[dict]:
+    """Each exchange's number, when it began (ISO), how long it took (ms) and
+    its trace with where that opens in Observe, oldest first."""
+    out = []
+    for number, item in enumerate(loaded or [], start=1):
+        trace_id = str(item.get("trace_id") or "")
+        latency = item.get("latency_ms")
+        at = _aware(item.get("time"))
+        out.append(
+            {
+                "turn": number,
+                "started_at": at.isoformat() if at else None,
+                "latency_ms": int(latency) if latency else None,
+                "trace_id": trace_id,
+                "trace_url": trace_url(project_id, trace_id) if trace_id else None,
+            }
+        )
+    return out
+
+
+def _answer(readings: dict, lens: str, part: str) -> str:
+    reading = readings.get(lens)
+    value = reading.get(part) if isinstance(reading, dict) else None
+    return str(value or "").strip()
+
+
+def _number(value) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _whole(value) -> int | None:
+    number = _number(value)
+    return None if number is None else int(number)
+
+
+def diagnosis(fact, eval_names: dict[str, str] | None = None) -> dict:
+    """What a unit's reading found, as it is stored: what went wrong in a few
+    words and in a sentence, what the user wanted, what the agent did, how the
+    user took it, the words quoted from it with the exchange each was noted
+    under, and the unit's numbers and evals. ``by_model`` is false for a unit
+    read without a model: it holds the unit's numbers and says nothing of the
+    conversation. Never whose it is."""
+    by_model = fact.reading_mode == "model"
+    readings = fact.lens_readings if isinstance(fact.lens_readings, dict) else {}
+    readings = readings if by_model else {}
+    signals = fact.signals if by_model and isinstance(fact.signals, dict) else {}
+    metrics = fact.metrics if isinstance(fact.metrics, dict) else {}
+    evals = fact.evals if isinstance(fact.evals, dict) else {}
+    names = eval_names or {}
+    mode = str(fact.failure_mode or "").strip()
+    failed = bool(by_model and fact.failure_present)
+    quotes = []
+    for item in (fact.quotes or []) if by_model else []:
+        quote = str(item.get("quote") or "") if isinstance(item, dict) else ""
+        if quote.strip():
+            quotes.append({"text": quote, "turn": _whole(item.get("turn"))})
+    return {
+        "by_model": by_model,
+        "failure_present": failed,
+        "title": _answer(readings, "short", "label") if failed else "",
+        "sentence": _answer(readings, "short", "answer") if failed else "",
+        "mode": mode if failed and mode.lower() != "none" else "",
+        "wanted": _answer(readings, "want", "answer"),
+        "wanted_label": _answer(readings, "want", "label"),
+        "did": _answer(readings, "did", "answer"),
+        "feeling": str(fact.feeling or "") if by_model else "",
+        "feeling_words": _answer(readings, "feel", "answer"),
+        "signals": [name for name in SIGNALS if signals.get(name)],
+        "quotes": quotes,
+        "broke_turn": broke_turn_of(fact) if by_model else None,
+        "read_at": fact.read_at.isoformat() if fact.read_at else None,
+        "metrics": {
+            "turns": _whole(metrics.get("turns")),
+            "duration_ms": _number(metrics.get("duration_ms")),
+            "tokens": _whole(metrics.get("tokens")),
+            "cost_usd": _number(metrics.get("cost_usd")),
+            "error_count": _whole(metrics.get("error_count")),
+        },
+        "evals": [
+            {
+                "name": names[config_id],
+                "passed": value.get("passed")
+                if isinstance(value.get("passed"), bool)
+                else None,
+                "score": _number(value.get("score")),
+                "label": str(value.get("label") or ""),
+            }
+            for config_id, value in sorted(evals.items())
+            if isinstance(value, dict) and config_id in names
+        ],
+    }
+
+
+def eval_names(project, facts) -> dict[str, str]:
+    """The names of the project's evals that ``facts`` hold a result of, by
+    config id; asks nothing when they hold none."""
+    ids = {
+        key
+        for fact in facts
+        for key in (fact.evals if isinstance(fact.evals, dict) else {})
+        if _is_uuid(key)
+    }
+    if not ids:
+        return {}
+    from tracer.models.custom_eval_config import CustomEvalConfig
+
+    configs = (
+        CustomEvalConfig.objects.filter(project_id=project.id, deleted=False)
+        .filter(id__in=ids)
+        .select_related("eval_template")
     )
+    names = {}
+    for config in configs:
+        template = getattr(config, "eval_template", None)
+        name = (config.name or "").strip() or str(getattr(template, "name", "") or "")
+        names[str(config.id)] = name.strip() or "Eval"
+    return names
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
+def _parted(left: str, right: str) -> bool:
+    """Whether a word ends between two neighbouring characters: always where
+    a script sets no space between its words."""
+    letters = (one for one in (left, right) if re.match(r"\w", one))
+    return len([one for one in letters if not _UNSPACED.match(one)]) < 2
+
+
+def _holds_words(text: str, quote: str) -> bool:
+    """Whether ``quote`` stands in ``text`` as words of its own, as the reader
+    looks for it: "No" is not in "Not a problem", and a quote of nothing but a
+    value redaction replaced is in no text."""
+    parts = [part for part in _REPLACED.split(quote) if re.search(r"\w", part)]
+    if not parts:
+        return False
+    found = re.finditer(".{0,200}?".join(map(re.escape, parts)), text)
+    return any(
+        _parted(text[max(0, m.start() - 1) : m.start()], m.group()[0])
+        and _parted(m.group()[-1], text[m.end() : m.end() + 1])
+        for m in found
+    )
+
+
+def in_broken_reply(quotes: list[dict], turns: list[dict]) -> list[dict]:
+    """The quotes with whether their words are in the reply that broke
+    (``broke``), spaces and line breaks aside; the first that is comes first."""
+    said = next((m["text"] for m in turns if m.get("broke")), "")
+    said = " ".join(said.split())
+    marked = [
+        {**q, "broke": _holds_words(said, " ".join(q["text"].split()))} for q in quotes
+    ]
+    return sorted(marked, key=lambda q: not q["broke"])
+
+
+def deleted_units(project_id, unit: str, unit_ids, *, live=()) -> set[str]:
+    """Which of these units were deleted, rather than aged out or never kept:
+    they are marked deleted in Postgres, or every span ClickHouse still holds
+    of them is a tombstone (a trace sent by a collector has no Postgres row).
+    A session is looked for under its merged ids too. One look at each store
+    for a whole list; ClickHouse is not asked about the ones that are ``live``,
+    whose text was just read there. Raises when either can't be read."""
+    from tracer.services.analysis_retention import stored_session_ids
     from tracer.services.clickhouse.v2 import collector_tombstones
 
-    whole_session = unit != "traces"
+    ids = {str(unit_id) for unit_id in unit_ids if unit_id}
+    gone = _marked(project_id, unit, ids)
+    left = sorted(ids - gone - {str(unit_id) for unit_id in live})
+    if not left or not collector_tombstones.clickhouse_reads_enabled():
+        return gone
+    if unit == "traces":
+        stored = {unit_id: [unit_id] for unit_id in left}
+        counts = collector_tombstones.span_counts(project_id, trace_ids=left)
+    else:
+        stored = stored_session_ids(left)
+        every = {one for spellings in stored.values() for one in spellings}
+        counts = collector_tombstones.span_counts(project_id, session_ids=sorted(every))
+    return gone | {
+        unit_id
+        for unit_id, spellings in stored.items()
+        if collector_tombstones.every_span_deleted(
+            counts[one] for one in spellings if one in counts
+        )
+    }
+
+
+def was_deleted(project_id, unit: str, unit_id: str) -> bool:
+    """``deleted_units`` for one unit."""
+    return bool(deleted_units(project_id, unit, [unit_id]))
+
+
+def _marked(project_id, unit: str, ids: set[str]) -> set[str]:
+    """Which of these units are marked deleted in Postgres."""
+    from tracer.services.analysis_retention import deleted_source_ids
+
+    if not ids:
+        return set()
     traces, sessions = deleted_source_ids(
         project_id,
-        trace_ids=[] if whole_session else [unit_id],
-        session_ids=[unit_id] if whole_session else [],
+        trace_ids=sorted(ids) if unit == "traces" else [],
+        session_ids=[] if unit == "traces" else sorted(ids),
     )
-    if traces or sessions:
-        return True
-    if not collector_tombstones.clickhouse_reads_enabled():
-        return False
-    if not whole_session:
-        return collector_tombstones.every_span_deleted(project_id, trace_ids=[unit_id])
-    merged = {str(uuid.UUID(value)) for value in equivalent_session_ids([unit_id])}
-    return collector_tombstones.every_span_deleted(
-        project_id, session_ids=sorted(merged)
-    )
+    gone = {str(value) for value in (traces if unit == "traces" else sessions)}
+    return {one for one in ids if canonical_unit_id(unit, one).lower() in gone}
 
 
-def _stamp(value: datetime) -> str:
-    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+def marked_deleted(project_id, unit: str, unit_ids) -> set[str]:
+    """Which of these units are marked deleted in Postgres, where
+    ``deleted_units`` asks ClickHouse too. All of them when it can't be
+    told."""
+    ids = {str(unit_id) for unit_id in unit_ids}
+    try:
+        return _marked(project_id, unit, ids)
+    except Exception:  # noqa: BLE001 - not known to be there, so not shown
+        logger.warning("topic_units_deletion_unread", project_id=str(project_id))
+        return ids
 
 
 def _aware(value) -> datetime | None:
@@ -582,37 +913,18 @@ def _aware(value) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def session_url(project_id, session_id: str, started_at=None, *, now=None) -> str:
-    """The Traces list filtered to one session, on days that hold it (the
-    shape ``insightsLinks.sessionTracesLink`` builds)."""
-    params = {"tab": "traces", "selectedTab": "trace"}
-    at = _aware(started_at)
-    if at is not None:
-        current = _aware(now) or datetime.now(UTC)
-        end = min(current, at + 2 * DAY)
-        params["primaryTraceDateFilter"] = json.dumps(
-            {"dateFilter": [_stamp(at - DAY), _stamp(end)], "dateOption": "Custom"},
-            separators=(",", ":"),
-        )
-    params[LINK_FILTER_PARAM] = json.dumps(
-        [
-            {
-                "column_id": "session_id",
-                "filter_config": {
-                    "filter_type": "text",
-                    "filter_op": "equals",
-                    "filter_value": session_id,
-                },
-            }
-        ],
-        separators=(",", ":"),
-    )
-    return f"/dashboard/observe/{project_id}/llm-tracing?{urlencode(params)}"
+def trace_url(project_id, trace_id: str) -> str:
+    """One trace in Observe."""
+    return f"/dashboard/observe/{project_id}/trace/{trace_id}"
 
 
-def links(
-    project_id, unit: str, unit_id: str, started_at=None, trace_ids=None, *, now=None
-) -> dict:
+def session_url(project_id, session_id: str) -> str:
+    """One session in Observe: its own address, which holds no list, no dates
+    and no filters."""
+    return f"/dashboard/observe/{project_id}/session/{in_path(session_id, safe='')}"
+
+
+def links(project_id, unit: str, unit_id: str, trace_ids=None) -> dict:
     """Where the unit opens in Observe: ``session_url`` (sessions only) and
     ``trace_url`` (the trace, or the session's last trace; null without
     one)."""
@@ -623,6 +935,6 @@ def links(
     else:
         ids = [t for t in trace_ids or [] if t]
         trace_id = ids[-1] if ids else None
-        session = session_url(project_id, unit_id, started_at, now=now)
-    trace = f"/dashboard/observe/{project_id}/trace/{trace_id}" if trace_id else None
+        session = session_url(project_id, unit_id)
+    trace = trace_url(project_id, trace_id) if trace_id else None
     return {"session_url": session, "trace_url": trace}

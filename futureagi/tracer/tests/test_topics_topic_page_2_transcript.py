@@ -12,8 +12,7 @@ stubbed; the store's readings are real rows.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
-from urllib.parse import parse_qs, urlsplit
+from datetime import timedelta
 
 import pytest
 from django.utils import timezone
@@ -64,11 +63,17 @@ def test_session_text_becomes_messages_by_role():
     assert [m["omitted_before"] for m in turns if m["index"] != 2] == [0, 0, 0, 0]
 
 
+def _named(message) -> tuple[str, str]:
+    """A call's name and status; its other parts are tested with the reader's
+    other fields (test_topics_conversation_diagnosis)."""
+    return message["tool"]["name"], message["tool"]["status"]
+
+
 def test_a_tool_call_keeps_its_name_status_and_continuation():
     turns = transcript.parse_turns(SESSION_TEXT, unit="sessions")
     tool = turns[3]
 
-    assert tool["tool"] == {"name": "refund.create", "status": "error"}
+    assert _named(tool) == ("refund.create", "error")
     assert tool["text"].startswith('refund.create {"order": 7} -> ERROR pending')
     assert tool["text"].endswith("-> retry later")
 
@@ -84,7 +89,7 @@ def test_an_error_on_a_continuation_line_marks_the_call():
     )
     turns = transcript.parse_turns(text, unit="sessions")
 
-    assert turns[1]["tool"] == {"name": "lookup order", "status": "error"}
+    assert _named(turns[1]) == ("lookup order", "error")
 
 
 def test_broke_goes_on_the_agent_reply_of_that_exchange():
@@ -104,7 +109,7 @@ def test_trace_text_without_a_marker_is_turn_one():
     turns = transcript.parse_turns(TRACE_TEXT, unit="traces", broke_turn=1)
 
     assert [m["turn"] for m in turns] == [1, 1, 1]
-    assert turns[1]["tool"] == {"name": "lookup", "status": "ok"}
+    assert _named(turns[1]) == ("lookup", "ok")
     assert turns[2]["broke"] is True
 
 
@@ -217,6 +222,37 @@ def test_each_line_of_a_call_shows_its_own_words():
     )
 
     assert [(m["role"], m["text"]) for m in turns] == lines
+
+
+def test_a_third_person_on_a_call_speaks_for_themselves():
+    """Neither the caller nor the agent: their words are nobody else's, also
+    where they speak first, and a quote of them marks no reply as broken."""
+    content, _said = _session_of(
+        [
+            ("supervisor", "This call is recorded."),
+            ("user", "Where is my refund?"),
+            ("agent", "Let me ask."),
+            ("supervisor", "Your refund is refused."),
+            ("agent", "Sorry about that."),
+        ]
+    )
+
+    def broke(quote):
+        turns = transcript.parse_turns(
+            content, broke_turn=1, quotes=[{"quote": quote, "turn": 1}]
+        )
+        return [m["text"] for m in turns if m["broke"]]
+
+    turns = [(m["role"], m["text"]) for m in transcript.parse_turns(content)]
+    assert [turn for turn in turns if turn[1]] == [
+        ("other", "This call is recorded."),
+        ("user", "Where is my refund?"),
+        ("agent", "Let me ask."),
+        ("other", "Your refund is refused."),
+        ("agent", "Sorry about that."),
+    ]
+    assert broke("Your refund is refused.") == []
+    assert broke("Let me ask.") == ["Let me ask."]
 
 
 def _session_of(call, *turns):
@@ -437,6 +473,16 @@ def test_chips_put_system_dimensions_first_and_stop_at_the_limit():
     assert transcript.chips_for(None) == []
 
 
+def test_whose_and_which_a_unit_is_is_no_chip():
+    """A trace's reading keeps its session under ``session_id``, a session's
+    under the name its spans have."""
+    ids = dict.fromkeys(("user_id", "user.id", "session.id", "session_id"), "8f3a51c2")
+
+    assert transcript.chips_for({**ids, "plan": "free"}) == [
+        {"key": "plan", "label": "Plan", "value": "free"}
+    ]
+
+
 def test_chips_never_show_skill_file_read_evidence():
     attrs = {
         "model": "gpt-5.1-mini",
@@ -483,41 +529,24 @@ def test_outcome_buckets(outcome, expected):
     assert transcript.bucket(outcome) == expected
 
 
-def test_session_links_filter_the_traces_list_to_the_session():
-    at = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-    now = datetime(2026, 12, 9, 0, 0, tzinfo=UTC)
+def test_session_links_are_the_sessions_own_address():
+    links = transcript.links("p1", "sessions", "s-1", ["t-1", "t-2"])
 
-    links = transcript.links("p1", "sessions", "s-1", at, ["t-1", "t-2"], now=now)
-
-    assert links["trace_url"] == "/dashboard/observe/p1/trace/t-2"
-    url = urlsplit(links["session_url"])
-    assert url.path == "/dashboard/observe/p1/llm-tracing"
-    query = parse_qs(url.query)
-    assert query["tab"] == ["traces"]
-    assert query["selectedTab"] == ["trace"]
-    assert json.loads(query["observeLinkFilter"][0]) == [
-        {
-            "column_id": "session_id",
-            "filter_config": {
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "s-1",
-            },
-        }
-    ]
-    assert json.loads(query["primaryTraceDateFilter"][0]) == {
-        "dateFilter": ["2026-11-30 10:00:00", "2026-12-03 10:00:00"],
-        "dateOption": "Custom",
+    assert links == {
+        "session_url": "/dashboard/observe/p1/session/s-1",
+        "trace_url": "/dashboard/observe/p1/trace/t-2",
     }
+    # An id a sender made up stays one part of the address.
+    odd = transcript.links("p1", "sessions", "a/b?c", [])
+    assert odd["session_url"] == "/dashboard/observe/p1/session/a%2Fb%3Fc"
+    assert odd["trace_url"] is None
 
 
 def test_trace_links_open_the_trace():
-    links = transcript.links("p1", "traces", "abc123", None, [])
-    assert links == {
+    assert transcript.links("p1", "traces", "abc123", []) == {
         "session_url": None,
         "trace_url": "/dashboard/observe/p1/trace/abc123",
     }
-    assert transcript.links("p1", "sessions", "s-1", None, [])["trace_url"] is None
 
 
 def test_session_ids_are_canonical():
