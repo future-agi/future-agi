@@ -16,9 +16,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// BudgetStore provides Redis-backed budget counter operations.
-// All monetary values are stored as integer microdollars (1 USD = 1,000,000)
-// to avoid floating-point drift from HINCRBYFLOAT.
 type reserveHoldWarnKey struct {
 	org   string
 	level string
@@ -61,6 +58,9 @@ func (l *reserveHoldWarnLimiter) allow(org, level string, now time.Time) bool {
 	return true
 }
 
+// BudgetStore provides Redis-backed budget counter operations.
+// All monetary values are stored as integer microdollars (1 USD = 1,000,000)
+// to avoid floating-point drift from HINCRBYFLOAT.
 type BudgetStore struct {
 	client               *Client
 	prefix               string

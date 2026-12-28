@@ -961,7 +961,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			if orgCfg != nil {
 				budgets = orgCfg.Budgets
 			}
-			p.recordOrgHierarchicalSpendWithMatcher(budgets, isProvider, orgID, rc, cost)
+			p.recordOrgHierarchicalSpend(budgets, isProvider, orgID, rc, cost)
 		}
 	}
 
@@ -995,15 +995,7 @@ func orgBudgetPeriod(budgets *tenant.BudgetsConfig) string {
 // has a budgets section, against each level it configures, on or off, so
 // switching budgets on enforces the period's spend so far. Response
 // metadata is written only for an org whose budgets are on.
-func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext, cost float64) {
-	var isProvider func(string) bool
-	if p.tenantStore != nil && orgID != "" {
-		_, isProvider, _ = p.tenantStore.GetWithProviderIndex(orgID)
-	}
-	p.recordOrgHierarchicalSpendWithMatcher(budgets, isProvider, orgID, rc, cost)
-}
-
-func (p *Plugin) recordOrgHierarchicalSpendWithMatcher(budgets *tenant.BudgetsConfig, isProvider func(string) bool, orgID string, rc *models.RequestContext, cost float64) {
+func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, isProvider func(string) bool, orgID string, rc *models.RequestContext, cost float64) {
 	p.recordLevels(orgID, spendLevels(budgets, isProvider, rc), cost)
 	if budgets == nil {
 		return
