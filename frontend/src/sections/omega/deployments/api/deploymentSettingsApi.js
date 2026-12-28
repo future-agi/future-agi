@@ -142,6 +142,9 @@ export const deploymentSettingsRoutes = {
   githubSource: (id) => `${ROOT}/${segment(id)}/source/github`,
   githubWebhookSecret: (id) =>
     `${ROOT}/${segment(id)}/source/github/webhook-secret`,
+  githubInstallations: () => "/workspace/github/installations",
+  githubRepos: (installationId) =>
+    `/workspace/github/installations/${safePart(installationId, "GitHub account id")}/repos`,
   githubRetry: (id) => `${ROOT}/${segment(id)}/source/github/retry`,
   previews: (id) => `${ROOT}/${segment(id)}/previews`,
   previewSettings: (id) => `${ROOT}/${segment(id)}/previews/settings`,
@@ -1020,6 +1023,27 @@ export function createDeploymentSettingsApi({
         json: payload,
         ...(idempotencyKey ? { headers: keyed(idempotencyKey, "gh") } : {}),
       }),
+
+    /** The accounts that have the GitHub App and are open to this workspace. */
+    listGithubInstallations: () =>
+      omegaJson(deploymentSettingsRoutes.githubInstallations()).then(
+        (body) => ({
+          configured: body?.configured !== false,
+          installations:
+            body?.configured === false
+              ? []
+              : requireList(body, "installations"),
+        }),
+      ),
+
+    /** One page of the repositories that the App may see in an account. */
+    listGithubRepos: (installationId, { cursor = null } = {}) =>
+      omegaJson(deploymentSettingsRoutes.githubRepos(installationId), {
+        query: { cursor },
+      }).then((body) => ({
+        repos: requireList(body, "repos"),
+        nextCursor: body.nextCursor ?? null,
+      })),
 
     disconnectGithubSource: (id) =>
       omegaJson(deploymentSettingsRoutes.githubSource(id), {
