@@ -834,10 +834,16 @@ def execute_evaluation():
                         args=(eval_task,), task_id=task_id
                     )
                     queued_ids.add(eval_id)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - external Temporal dispatch boundary; retries once with same task_id or re-raises
                     if is_workflow_already_started(exc):
                         queued_ids.add(eval_id)
                         continue
+                    logger.warning(
+                        "execute_evaluation_dispatch_retry",
+                        eval_id=eval_id,
+                        task_id=task_id,
+                        error_type=type(exc).__name__,
+                    )
                     # Record ambiguity before touching the DB so a DB blip during
                     # the status check cannot drop the guard and double-bill.
                     if _is_ambiguous_dispatch_error(exc):
