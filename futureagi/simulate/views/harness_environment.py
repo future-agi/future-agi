@@ -2649,7 +2649,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
 
     @staticmethod
-    def _selection_with_topic(project, selection, source) -> dict | None:
+    def _selection_with_topic(project, selection: dict | None, source) -> dict | None:
         """The selection an Observe import keeps, with the topic of the project
         its sources were picked from, if the request names one: the topic's page
         finds the import by it (tracer.services.topics.loop). A topic that is

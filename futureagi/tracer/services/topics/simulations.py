@@ -192,7 +192,7 @@ def _import_owners(
     for import_id, selection in EvidenceImport.no_workspace_objects.filter(
         id__in=import_ids, selection__has_key=TOPIC_KEY
     ).values_list("id", "selection"):
-        topic = selection[TOPIC_KEY] or {}
+        topic = (selection or {}).get(TOPIC_KEY) or {}
         picked = topic.get(TOPIC_SOURCES)
         if picked is not None:
             own = {store.canonical_unit_id(source_id) for source_id in picked}
