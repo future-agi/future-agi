@@ -3843,6 +3843,7 @@ class DashboardQueryBuilder:
                     deadline=deadline,
                     trace_execute=trace_execute,
                     memo=active_memo,
+                    slice_window=True,
                 )
                 served_by_slot[slot_idx] = verdicts.served
                 lookup_errored = lookup_errored or verdicts.errored

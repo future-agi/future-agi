@@ -13,13 +13,17 @@ Covers:
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from clickhouse_driver.errors import ServerException
 
+from tracer.services.clickhouse import value_recording_gate
 from tracer.services.clickhouse.exact_attribute_detail import (
     read_exact_attribute_detail,
 )
@@ -34,7 +38,11 @@ from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
-from tracer.services.clickhouse.value_recording_gate import decide_url_values
+from tracer.services.clickhouse.value_recording_gate import (
+    _micros,
+    _window_slices,
+    decide_url_values,
+)
 from tracer.services.exact_aggregation_cache import exact_payload_is_complete
 from tracer.services.simulation_recordings import (
     TraceEvidenceLaneDeclined,
@@ -122,13 +130,58 @@ class _FakeTraceStore:
         resource_marked_traces: set[tuple[str, str]] | None = None,
         fail_evidence: bool = False,
         only_when_unbounded: set[str] | None = None,
+        span_times: dict[str, dict[str, list[datetime]]] | None = None,
+        fail_source: (
+            Callable[[int, dict[str, Any]], BaseException | None] | None
+        ) = None,
     ) -> None:
         self.value_sources = value_sources
         self.trace_evidence = trace_evidence
         self.resource_marked_traces = set(resource_marked_traces or ())
         self.fail_evidence = fail_evidence
         self.only_when_unbounded = set(only_when_unbounded or ())
+        # Bounded mode: value -> trace id -> span start times. Source lookups
+        # then honour sv_from/sv_to, take each trace's newest matching span,
+        # and apply ``ORDER BY ... LIMIT n BY sv_value`` like ClickHouse.
+        self.span_times = span_times
+        self.fail_source = fail_source
+        self.source_timeouts: list[int] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def _bounded_source_rows(
+        self, statement: str, params: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        assert self.span_times is not None
+        low, high = params.get("sv_from"), params.get("sv_to")
+        match = re.search(r"LIMIT (\d+) BY sv_value", statement)
+        assert match is not None
+        limit = int(match.group(1))
+        rows: list[dict[str, Any]] = []
+        if PROJECT_ID not in set(params.get("sv_projects") or ()):
+            return rows
+        for value in params["sv_values"]:
+            ranked: list[tuple[int, str]] = []
+            for trace_id, times in self.span_times.get(value, {}).items():
+                inside = [
+                    _micros(moment)
+                    for moment in times
+                    if (low is None or _micros(moment) >= low)
+                    and (high is None or _micros(moment) <= high)
+                ]
+                if inside:
+                    ranked.append((max(inside), trace_id))
+            ranked.sort(key=lambda item: (-item[0], item[1]))
+            rows.extend(
+                {
+                    "sv_value": value,
+                    "sv_project_id": PROJECT_ID,
+                    "sv_trace_id": trace_id,
+                    "sv_last": last,
+                    "sv_resource_mark": 0,
+                }
+                for last, trace_id in ranked[:limit]
+            )
+        return rows
 
     def __call__(
         self,
@@ -139,6 +192,13 @@ class _FakeTraceStore:
     ) -> list[dict[str, Any]]:
         self.calls.append((statement, dict(params)))
         if "sv_values" in params:
+            self.source_timeouts.append(_timeout_ms)
+            if self.fail_source is not None:
+                failure = self.fail_source(len(self.source_timeouts), params)
+                if failure is not None:
+                    raise failure
+            if self.span_times is not None:
+                return self._bounded_source_rows(statement, params)
             bounded = "sv_from" in params or "sv_to" in params
             projects = set(params.get("sv_projects") or ())
             rows: list[dict[str, Any]] = []
@@ -1687,3 +1747,386 @@ def test_dashboard_widget_execute_gates_breakdowns_before_completeness(monkeypat
                 },
             )
         assert failed.value.error_code == "query_failed"
+
+
+# ---------------------------------------------------------------------------
+# URL source lookup walked in newest-first window slices
+# ---------------------------------------------------------------------------
+
+SLICE_END = datetime(2026, 4, 8, tzinfo=UTC)
+SLICE_START = SLICE_END - timedelta(days=7)
+DAY_MICROS = 24 * 60 * 60 * 1_000_000
+URL_A = "https://app.example.test/a"
+URL_B = "https://app.example.test/b"
+URL_C = "https://app.example.test/c"
+URL_D = "https://app.example.test/d"
+
+# value -> trace id -> (keeps its recordings, span start times)
+_SliceSpec = dict[str, dict[str, tuple[bool, list[datetime]]]]
+
+
+def _in_slice(slice_number: int, hour: int = 12, minute: int = 0) -> datetime:
+    """A moment inside the ``slice_number``-th newest slice of the 7D window."""
+    return SLICE_END - timedelta(days=slice_number, hours=-hour, minutes=-minute)
+
+
+def _held(
+    prefix: str, slice_number: int, count: int, *, start_hour: int = 1
+) -> dict[str, tuple[bool, list[datetime]]]:
+    return {
+        f"{prefix}-{index}": (False, [_in_slice(slice_number, start_hour + index)])
+        for index in range(count)
+    }
+
+
+def _sliced_store(
+    spec: _SliceSpec,
+    *,
+    fail_source: Callable[[int, dict[str, Any]], BaseException | None] | None = None,
+) -> _FakeTraceStore:
+    evidence = {
+        (PROJECT_ID, trace_id): [
+            _evidence_element(links=[KEPT_CALL_ID if keeps else WITHHELD_CALL_ID])
+        ]
+        for traces in spec.values()
+        for trace_id, (keeps, _times) in traces.items()
+    }
+    return _FakeTraceStore(
+        value_sources={},
+        trace_evidence=evidence,
+        span_times={
+            value: {trace_id: times for trace_id, (_keeps, times) in traces.items()}
+            for value, traces in spec.items()
+        },
+        fail_source=fail_source,
+    )
+
+
+def _decide_in_window(
+    values: list[str],
+    store: _FakeTraceStore,
+    *,
+    slice_window: bool,
+    widen_on_miss: bool = False,
+    deadline: ReadDeadline | None = None,
+):
+    return decide_url_values(
+        values,
+        project_ids=[PROJECT_ID],
+        value_sql="attrs_string[%(sv_key)s]",
+        held_sql="mapContains(attrs_string, %(sv_key)s)",
+        attribute_key="http.url",
+        window_start=SLICE_START,
+        window_end=SLICE_END,
+        widen_on_miss=widen_on_miss,
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=deadline or ReadDeadline.start(60_000),
+        trace_execute=store,
+        slice_window=slice_window,
+    )
+
+
+class _JudgedSpy:
+    """Records each ``_withheld_traces`` call's sources and whether the source
+    lookup before it was window-bounded."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.store: _FakeTraceStore | None = None
+        self.records: list[tuple[bool, dict[str, list[Any]]]] = []
+        original = value_recording_gate._withheld_traces
+
+        def spy(sources, **kwargs):
+            assert self.store is not None
+            last = [p for _sql, p in self.store.calls if "sv_values" in p][-1]
+            self.records.append(
+                ("sv_from" in last, {v: list(keys) for v, keys in sources.items()})
+            )
+            return original(sources, **kwargs)
+
+        monkeypatch.setattr(value_recording_gate, "_withheld_traces", spy)
+
+    def watch(self, store: _FakeTraceStore) -> None:
+        self.store, self.records = store, []
+
+    def joined(self) -> dict[tuple[bool, str], list[Any]]:
+        """Each value's judged keys in order, per window / all-time phase."""
+        out: dict[tuple[bool, str], list[Any]] = {}
+        for bounded, sources in self.records:
+            for value, keys in sources.items():
+                out.setdefault((bounded, value), []).extend(keys)
+        return out
+
+
+def _source_params(store: _FakeTraceStore) -> list[dict[str, Any]]:
+    return [params for _sql, params in store.calls if "sv_values" in params]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("start", "end", "count"),
+    [
+        (SLICE_START, SLICE_END, 7),
+        (SLICE_END - timedelta(days=30), SLICE_END, 30),
+        (SLICE_END - timedelta(hours=6), SLICE_END, 1),
+        (SLICE_END - timedelta(hours=24), SLICE_END, 1),
+        (
+            SLICE_START + timedelta(minutes=5),
+            SLICE_END + timedelta(minutes=5),
+            7,
+        ),
+    ],
+    ids=["7d", "30d", "6h", "exact-24h", "ends-00-05"],
+)
+def test_url_window_slices_cover_window_newest_first(start, end, count):
+    slices = _window_slices(start, end)
+
+    assert len(slices) == count
+    assert slices[0][1] == end
+    assert slices[-1][0] == start
+    for low, high in slices:
+        assert low <= high
+        assert high - low <= timedelta(hours=24)
+    # Newest first, disjoint and gap-free under inclusive µs bounds.
+    for (newer_low, _), (_, older_high) in zip(slices, slices[1:], strict=False):
+        assert _micros(newer_low) - _micros(older_high) == 1
+    if end - start <= timedelta(hours=24):
+        assert slices == [(start, end)]
+
+
+@pytest.mark.unit
+def test_decide_url_values_slices_decide_newest_first(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    store = _sliced_store(
+        {
+            URL_A: {"a-keep": (True, [_in_slice(1)])},
+            URL_B: {
+                "b-held": (False, [_in_slice(1)]),
+                "b-keep": (True, [_in_slice(4)]),
+            },
+            URL_C: _held("c-held", 6, 3),
+        }
+    )
+    spy = _JudgedSpy(monkeypatch)
+    spy.watch(store)
+
+    verdicts = _decide_in_window([URL_A, URL_B, URL_C], store, slice_window=True)
+
+    assert verdicts.served == {URL_A, URL_B}
+    assert verdicts.withheld == {URL_C}
+    assert verdicts.omitted == frozenset()
+    assert verdicts.errored is False
+    source_calls = _source_params(store)
+    assert [set(p["sv_values"]) for p in source_calls] == (
+        [{URL_A, URL_B, URL_C}] + [{URL_B, URL_C}] * 3 + [{URL_C}] * 3
+    )
+    assert [(p["sv_from"], p["sv_to"]) for p in source_calls] == [
+        (_micros(low), _micros(high))
+        for low, high in _window_slices(SLICE_START, SLICE_END)
+    ]
+    assert not any(
+        p["sv_from"] == _micros(SLICE_START) and p["sv_to"] == _micros(SLICE_END)
+        for p in source_calls
+    )
+    for keys in spy.joined().values():
+        assert len(keys) == len(set(keys))
+
+
+_MATCH_CASES: dict[str, _SliceSpec] = {
+    "full-withheld-then-older-keep": {
+        URL_A: {
+            **_held("a1", 1, 6),
+            **_held("a2", 2, 5),
+            **_held("a3", 3, 5),
+            "a-keep": (True, [_in_slice(4)]),
+        }
+    },
+    "trace-in-two-slices-ranks-low": {
+        URL_A: {
+            **_held("a1", 1, 9, start_hour=2),
+            "a-twice": (False, [_in_slice(1, 1), _in_slice(3, 23)]),
+            **_held("a2", 2, 3),
+            **_held("a3", 3, 5),
+        }
+    },
+    "more-than-limit-in-one-slice": {
+        URL_A: {**_held("a2", 2, 20), "a-keep": (True, [_in_slice(3)])},
+        URL_B: {**_held("b2", 2, 20), "b-keep": (True, [_in_slice(2, 10, 30)])},
+    },
+    "fewer-than-limit-withheld": {
+        URL_A: {
+            "a-2": (False, [_in_slice(2)]),
+            "a-5": (False, [_in_slice(5)]),
+            "a-7": (False, [_in_slice(7)]),
+            "a-before": (True, [SLICE_START - timedelta(days=2)]),
+        }
+    },
+    "keep-only-in-newest-slice": {URL_A: {"a-keep": (True, [_in_slice(1)])}},
+    "no-trace-in-window": {
+        URL_A: {"a-old": (True, [SLICE_START - timedelta(hours=1)])},
+        URL_B: {},
+    },
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("widen_on_miss", [False, True])
+@pytest.mark.parametrize("case", sorted(_MATCH_CASES))
+def test_decide_url_values_slices_match_whole_window(monkeypatch, case, widen_on_miss):
+    # Each trace reads one evidence row, so every page stays far below
+    # EVIDENCE_PAGE_ROWS and the page budget sets nothing aside.
+    _stub_recording_visibility(monkeypatch)
+    spec = _MATCH_CASES[case]
+    values = sorted(spec)
+    spy = _JudgedSpy(monkeypatch)
+
+    whole_store = _sliced_store(spec)
+    spy.watch(whole_store)
+    whole = _decide_in_window(
+        values, whole_store, slice_window=False, widen_on_miss=widen_on_miss
+    )
+    whole_keys = spy.joined()
+
+    sliced_store = _sliced_store(spec)
+    spy.watch(sliced_store)
+    sliced = _decide_in_window(
+        values, sliced_store, slice_window=True, widen_on_miss=widen_on_miss
+    )
+
+    assert (sliced.served, sliced.withheld, sliced.omitted, sliced.errored) == (
+        whole.served,
+        whole.withheld,
+        whole.omitted,
+        whole.errored,
+    )
+    assert spy.joined() == whole_keys
+    assert len(_source_params(whole_store)) <= 2
+    assert all(
+        p["sv_to"] - p["sv_from"] <= DAY_MICROS
+        for p in _source_params(sliced_store)
+        if "sv_from" in p
+    )
+
+
+@pytest.mark.unit
+def test_decide_url_values_slice_failure_keeps_decided(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    store = _sliced_store(
+        {
+            URL_A: {"a-keep": (True, [_in_slice(1)])},
+            URL_B: _held("b", 2, 16),
+            URL_C: {"c-keep": (True, [_in_slice(5)])},
+            URL_D: {"d-held": (False, [_in_slice(1)])},
+        },
+        fail_source=lambda number, _params: (
+            ServerException("too many bytes to read", code=307) if number == 3 else None
+        ),
+    )
+    deadline = ReadDeadline.start(60_000)
+
+    verdicts = _decide_in_window(
+        [URL_A, URL_B, URL_C, URL_D], store, slice_window=True, deadline=deadline
+    )
+
+    assert verdicts.served == {URL_A}
+    assert verdicts.withheld == {URL_B}
+    assert verdicts.omitted == {URL_C, URL_D}
+    assert verdicts.errored is True
+    assert len(_source_params(store)) == 3
+    # One shared deadline: no statement gets more time than the one before.
+    assert store.source_timeouts == sorted(store.source_timeouts, reverse=True)
+    assert all(0 < timeout <= 60_000 for timeout in store.source_timeouts)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("path", ["foreground", "worker"])
+def test_dashboard_url_breakdown_slices_window_under_read_cap(monkeypatch, path):
+    from tracer.services.clickhouse.query_builders import dashboard as dashboard_qb
+
+    _stub_recording_visibility(monkeypatch)
+    url_x = "https://api.example.test/x"
+    url_y = "https://api.example.test/y"
+    url_z = "https://api.example.test/z"
+    url_w = "https://api.example.test/w"
+    spec: _SliceSpec = {
+        url_x: {"x-keep": (True, [_in_slice(1)])},
+        url_y: {"y-keep": (True, [_in_slice(1, 3)])},
+        url_z: {"z-keep": (True, [_in_slice(4)])},
+        url_w: _held("w-held", 2, 3),
+    }
+
+    def over_read_cap(_number: int, params: dict[str, Any]) -> BaseException | None:
+        low, high = params.get("sv_from"), params.get("sv_to")
+        if low is None or high is None or high - low > 2 * DAY_MICROS:
+            return ServerException("too many bytes to read", code=307)
+        return None
+
+    metric = {
+        "id": "m_spans",
+        "name": "span_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    config = _dashboard_config(
+        metric=metric,
+        breakdowns=[
+            {"type": "custom_attribute", "name": "http.url", "attribute_type": "string"}
+        ],
+    )
+    config["time_range"] = {
+        "preset": "custom",
+        "custom_start": SLICE_START.isoformat(),
+        "custom_end": SLICE_END.isoformat(),
+    }
+    builder = DashboardQueryBuilderV2(config)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": label, "value": count}
+        for count, label in enumerate([url_x, url_y, url_z, url_w, "plain"], 1)
+    ]
+
+    def run(store: _FakeTraceStore) -> tuple[set[str], dict[str, Any]]:
+        org = SimpleNamespace(id=ORG_ID)
+        if path == "foreground":
+            formatted = builder.format_results(
+                [(metric_info, rows)], organization=org, trace_execute=store
+            )
+            result = formatted["metrics"][0]
+            return {series["name"] for series in result["series"]}, result
+        [(info, gated)] = builder.gate_breakdown_results(
+            [(metric_info, rows)],
+            organization=org,
+            trace_execute=store,
+            degrade_on_lookup_error=True,
+        )
+        return {row["breakdown_value"] for row in gated}, info
+
+    store = _sliced_store(spec, fail_source=over_read_cap)
+    names, info = run(store)
+
+    assert names == {url_x, url_y, url_z, "plain"}
+    assert info["query_complete"] is True
+    assert info["query_status"] == "complete"
+    assert info.get("query_error_code") is None
+    assert _source_params(store)
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in _source_params(store))
+
+    # Control: the whole-window lookup trips the read cap and drops every URL.
+    whole_window = dashboard_qb.decide_url_values
+    monkeypatch.setattr(
+        dashboard_qb,
+        "decide_url_values",
+        lambda *args, **kwargs: whole_window(
+            *args, **{**kwargs, "slice_window": False}
+        ),
+    )
+    control_names, control_info = run(_sliced_store(spec, fail_source=over_read_cap))
+    assert control_names == {"plain"}
+    if path == "worker":
+        assert control_info["query_complete"] is False
+        assert control_info["query_status"] == "degraded"

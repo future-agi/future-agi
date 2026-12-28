@@ -54,6 +54,8 @@ logger = structlog.get_logger(__name__)
 DEFAULT_URL_SOURCE_TRACES: int = 16
 # Fallback wall budget when a caller does not supply a ReadDeadline.
 DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
+# Widest time slice one source lookup scans when a caller walks its window.
+_URL_SOURCE_SLICE: timedelta = timedelta(hours=24)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
@@ -138,9 +140,31 @@ def value_holds_a_url(value: Any) -> bool:
     return False
 
 
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def _micros(moment: datetime) -> int:
-    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    return (aware - _EPOCH) // timedelta(microseconds=1)
+    return (_aware(moment) - _EPOCH) // timedelta(microseconds=1)
+
+
+def _window_slices(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Newest-first slices of at most ``_URL_SOURCE_SLICE`` covering
+    ``[start, end]``.
+
+    Bounds are inclusive at microsecond precision (as ``_source_traces`` binds
+    them), so each slice ends 1 µs before the newer one starts: the slices are
+    disjoint and leave no gap. A window no wider than one slice is returned
+    whole.
+    """
+    lower_bound, upper = _aware(start), _aware(end)
+    slices: list[tuple[datetime, datetime]] = []
+    while True:
+        lower = max(lower_bound, upper - _URL_SOURCE_SLICE)
+        slices.append((lower, upper))
+        if lower <= lower_bound:
+            return slices
+        upper = lower - timedelta(microseconds=1)
 
 
 def _source_batches(
@@ -316,6 +340,7 @@ def decide_url_values(
     memo: dict[Any, Any] | None = None,
     source_trace_limit: int = DEFAULT_URL_SOURCE_TRACES,
     value_to_attribute: Mapping[str, Any] | None = None,
+    slice_window: bool = False,
 ) -> UrlValueVerdicts:
     """Decide which URL-bearing ``values`` have a keeping source trace.
 
@@ -329,6 +354,15 @@ def decide_url_values(
     ``errored`` is True when a lookup or evidence read failed or ran out of
     time; a read-only lane refusal (``TraceEvidenceLaneDeclined``) is a
     standing setting and leaves it False.
+
+    With ``slice_window`` and both window bounds, the window is looked up in
+    newest-first slices of at most ``_URL_SOURCE_SLICE`` instead of one
+    statement, so each statement scans a smaller range under the same read
+    caps. A value's source traces build up across slices in whole-window
+    order, up to ``source_trace_limit``, and a value stops being looked up
+    once decided. A slice that fails omits only the values still undecided.
+    This narrows each statement; a single busy slice can still hit the caps,
+    and the walk shares ``deadline``.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -346,7 +380,10 @@ def decide_url_values(
 
     passes: list[tuple[datetime | None, datetime | None]]
     if window_start is not None or window_end is not None:
-        passes = [(window_start, window_end)]
+        if slice_window and window_start is not None and window_end is not None:
+            passes = list(_window_slices(window_start, window_end))
+        else:
+            passes = [(window_start, window_end)]
         if widen_on_miss:
             passes.append((None, None))
     else:
@@ -357,11 +394,17 @@ def decide_url_values(
     omitted: set[str] = set()
     errored = False
     todo: list[str] = list(unique_values)
+    # Carried across window slices; the all-time pass starts afresh.
+    acc: dict[str, list[TraceKey]] = {}
+    withheld: set[TraceKey] = set()
+    marked: set[TraceKey] = set()
 
     for pass_index, (pass_start, pass_end) in enumerate(passes):
         if not todo:
             break
         is_last_pass = pass_index == len(passes) - 1
+        if pass_start is None and pass_end is None:
+            acc, withheld, marked = {}, set(), set()
         try:
             sources, resource_marked = _source_traces(
                 todo,
@@ -376,15 +419,27 @@ def decide_url_values(
                 execute=execute,
                 deadline=active_deadline,
             )
-            withheld = _withheld_traces(
-                sources,
+            # Keys append in returned order after those of newer slices; only
+            # keys new to a value are judged.
+            fresh: dict[str, list[TraceKey]] = {}
+            for value, found in sources.items():
+                keys = acc.setdefault(value, [])
+                for key in found:
+                    if len(keys) >= limit:
+                        break
+                    if key not in keys:
+                        keys.append(key)
+                        fresh.setdefault(value, []).append(key)
+            marked.update(resource_marked)
+            withheld |= _withheld_traces(
+                fresh,
                 attribute_key=attribute_key,
                 value_to_attribute=value_to_attribute,
                 organization=organization,
                 execute=execute,
                 deadline=active_deadline,
                 memo=active_memo,
-                resource_marked=resource_marked,
+                resource_marked=marked,
             )
         except Exception as exc:  # noqa: BLE001 - no verdict: values omitted
             logger.warning(
@@ -399,7 +454,7 @@ def decide_url_values(
 
         undecided: list[str] = []
         for value in todo:
-            keys = sources.get(value, [])
+            keys = acc.get(value, [])
             if any(key not in withheld for key in keys):
                 served.add(value)
             elif is_last_pass or len(keys) >= limit:
