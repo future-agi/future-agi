@@ -4,10 +4,11 @@ Reads need an ``observe:read`` (or full) key. Writes need a full key whose user
 may write to the workspace, the same rule that gates every API-key write; they
 go through ``model_hub.services.custom_model_prices.add_price``, the service the
 app's ``custom_models/<id>/prices/`` route uses. As in the app,
-organization-level models are read-only from a workspace-bound key. History is
-append-only, so there is no price delete (the app has none either). A new price
-applies to spans that start at or after its ``effective_from``; stored span
-costs are never re-priced.
+organization-level models are read-only whenever the request resolves to a
+workspace, including a key with no workspace bound that falls back to its
+user's default workspace. History is append-only, so there is no price delete
+(the app has none either). A new price applies to spans that start at or after
+its ``effective_from``; stored span costs are never re-priced.
 """
 
 import uuid

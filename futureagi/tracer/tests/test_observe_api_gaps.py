@@ -743,3 +743,37 @@ def test_public_model_price_post_refuses_org_level_model_from_workspace_key():
     names = {row["model_name"] for row in listed.json()["data"]}
     assert {"org-gpt", "ws-gpt"} <= names
     assert "other-gpt" not in names
+
+
+def test_public_model_price_post_refuses_org_level_model_from_unbound_admin_key():
+    from model_hub.models.custom_models import CustomAIModelPrice
+    from model_hub.views.custom_model import ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE
+
+    org, _ws, admin, _project = _make_tenant("mp-admin", role=OrganizationRoles.ADMIN)
+    org_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=None,
+        user_model_id="org-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    # No workspace bound: the key falls back to its user's default workspace.
+    key, secret = _mint_api_key(org, admin, scope="full")
+    assert key.workspace_id is None
+    client = _api_key_client(key, secret)
+    rows = CustomAIModelPrice.objects.filter(custom_model=org_model).count()
+
+    resp = client.post(
+        "/tracer/public/v1/model-prices/",
+        {
+            "model_name": "org-gpt",
+            "input_price_per_million": 0,
+            "output_price_per_million": 0,
+        },
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.content
+    assert ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE in resp.content.decode()
+    assert CustomAIModelPrice.objects.filter(custom_model=org_model).count() == rows
