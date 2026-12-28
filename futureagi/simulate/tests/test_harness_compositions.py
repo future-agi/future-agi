@@ -662,6 +662,41 @@ class TestRuns:
             conversation__job=composition
         ).exists()
 
+    @pytest.mark.parametrize("kind", ["benchmark", "rerun"])
+    def test_extend_on_a_benchmark_or_a_rerun_is_still_refused(
+        self, auth_client, composition, kind
+    ):
+        """A benchmark is locked and a rerun is not the composition itself; neither
+        reaches the builder."""
+        from unittest.mock import patch
+
+        from simulate.models import HostedHarnessConversationMessage
+
+        if kind == "benchmark":
+            job = composition
+            job.payload["metadata"]["benchmark_release"] = {"benchmark_id": "bench"}
+        else:
+            job = _run(composition, "kept")
+            job.payload["metadata"]["release_composition"] = composition.payload[
+                "metadata"
+            ]["release_composition"]
+        assert not job.payload["metadata"].get("authoring_object_key")
+        job.state = HostedHarnessJob.State.COMPLETED
+        job.save(update_fields=["state", "payload"])
+        with patch(
+            "simulate.services.harness_usage.require_harness_authoring",
+            return_value=None,
+        ):
+            response = auth_client.post(
+                f"{JOBS}{job.id}/extend/", {"count": 3}, format="json"
+            )
+
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "extend_authoring_snapshot_missing"
+        assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=job
+        ).exists()
+
     def test_its_scenarios_are_edited_in_its_chat(self, auth_client, composition):
         response = auth_client.post(
             f"{JOBS}{composition.id}/scenarios/amend/",

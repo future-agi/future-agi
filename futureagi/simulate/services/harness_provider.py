@@ -8973,10 +8973,17 @@ class HostedHarnessProvider:
                     )
                 metadata = (job.payload or {}).get("metadata") or {}
                 if not metadata.get("authoring_object_key"):
+                    from simulate.services.public_benchmarks import (
+                        is_public_benchmark_environment,
+                    )
+
                     # A composition has no snapshot to replay: its workspace is assembled
-                    # from its releases, so its builder adds them, as its chat does.
-                    if job.environment_id is None and metadata.get(
-                        "release_composition"
+                    # from its releases, so its builder adds them, as its chat does. A
+                    # benchmark is locked, so its builder could never save them.
+                    if (
+                        job.environment_id is None
+                        and metadata.get("release_composition")
+                        and not is_public_benchmark_environment(job)
                     ):
                         require_harness_authoring(str(organization.id))
                         return self._extend_in_chat(
