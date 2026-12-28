@@ -113,6 +113,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.harness_bundle_upload",
     "simulate.tasks.agent_scans",
     "simulate.tasks.stranded_runs_sweep",
+    "simulate.tasks.env_hub_upstream",
     # The ask's job and its later settle
     "simulate.services.ask_engine",
     # voice tasks

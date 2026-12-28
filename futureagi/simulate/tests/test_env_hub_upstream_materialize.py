@@ -1,0 +1,421 @@
+"""Tests for isolated upstream materialization, OSS/EE boundary, egress allowlist, and lock verification."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import tarfile
+from collections.abc import Mapping
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from django.test import override_settings
+
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from omega_hub.models import Publisher
+from simulate.models.env_hub import (
+    EnvHubCertification,
+    EnvHubEntry,
+    EnvHubVersion,
+    EnvHubVisibility,
+)
+from simulate.models.env_hub_upstream import (
+    EnvHubUpstreamPin,
+    UpstreamEcosystem,
+    UpstreamPinState,
+    UpstreamSourceKind,
+    UpstreamStorageTier,
+)
+from simulate.services.env_hub.importers import (
+    get_materializer,
+    register_materializer,
+)
+from simulate.services.env_hub.importers.contracts import (
+    PIN_SCHEMA_ID,
+    UPSTREAM_LOCK_FILENAME,
+    Ecosystem,
+    SourceKind,
+    StorageTier,
+    UpstreamErrorCode,
+    UpstreamIndexError,
+)
+from simulate.services.env_hub.importers.materialize import (
+    SandboxMaterializer,
+    deterministic_workflow_id,
+    get_default_materializer,
+    materialization_available,
+    materialization_egress_domains,
+    verify_upstream_lock,
+)
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+
+VALID_SHA = "a" * 40
+OTHER_SHA = "b" * 40
+VALID_OCI_DIGEST = "sha256:" + ("1" * 64)
+OTHER_OCI_DIGEST = "sha256:" + ("2" * 64)
+
+
+def _tar_bytes(files: Mapping[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for path, data in sorted(files.items()):
+            info = tarfile.TarInfo(name=path)
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _build_valid_harbor_archive(
+    *,
+    repo: str = "FineEnvs/sample",
+    revision: str = VALID_SHA,
+    subpath: str = "",
+    oci_digests: Mapping[str, str] | None = None,
+    tier: int = int(StorageTier.FEATURED),
+    handle: str = "upstream",
+    env_name: str = "harbor-mat-test",
+    version: str = "1.0.0",
+    include_lock: bool = True,
+) -> bytes:
+    manifest_toml = (
+        'schema_version = "futureagi.env-package.v1"\n'
+        'api_version = "1"\n'
+        f'name = "@{handle}/{env_name}"\n'
+        f'version = "{version}"\n'
+        'kind = "harbor"\n'
+        'title = "Materialized Harbor Env"\n'
+        'summary = "Isolated upstream import test package."\n'
+        'domain = "coding"\n'
+        'modalities = ["text"]\n'
+        'answer_exposure = "public_upstream"\n'
+        "\n"
+        "[harbor]\n"
+        'root = "tasks"\n'
+        "\n"
+        "[splits]\n"
+        "train = 1\n"
+        "test = 1\n"
+        "\n"
+        "[license]\n"
+        'package = "Apache-2.0"\n'
+        'notice = "NOTICE"\n'
+        "\n"
+        "[[license.data]]\n"
+        'spdx = "Apache-2.0"\n'
+        'holder = "Upstream"\n'
+        f'source_url = "https://huggingface.co/datasets/{repo}/tree/{revision}"\n'
+        'attribution = "Upstream authors"\n'
+    ).encode("utf-8")
+
+    files: dict[str, bytes] = {
+        "alk-env.toml": manifest_toml,
+        "NOTICE": b"Copyright Upstream Authors\nApache-2.0\n",
+        "tasks/t1/task.toml": b'[metadata]\nsplit = "train"\n',
+        "tasks/t1/instruction.md": b"Fix task 1.\n",
+        "tasks/t1/environment/Dockerfile": b"FROM python:3.12-slim\n",
+        "tasks/t1/tests/test.sh": b"#!/bin/sh\nexit 0\n",
+        "tasks/t2/task.toml": b'[metadata]\nsplit = "test"\n',
+        "tasks/t2/instruction.md": b"Fix task 2.\n",
+        "tasks/t2/environment/Dockerfile": b"FROM python:3.12-slim\n",
+        "tasks/t2/tests/test.sh": b"#!/bin/sh\nexit 0\n",
+    }
+
+    if include_lock:
+        sidecar = json.dumps(
+            {
+                "schema": PIN_SCHEMA_ID,
+                "ecosystem": Ecosystem.HARBOR.value,
+                "source_kind": SourceKind.HF_DATASET.value,
+                "repo": repo,
+                "revision": revision,
+                "subpath": subpath,
+                "oci_digests": dict(oci_digests or {}),
+                "upstream_url": f"https://huggingface.co/datasets/{repo}/tree/{revision}",
+                "license": {
+                    "spdx": "Apache-2.0",
+                    "source_url": f"https://huggingface.co/datasets/{repo}/tree/{revision}",
+                },
+                "tier": tier,
+                "imported_at": "2026-12-28T08:00:00Z",
+                "alk_version": "0.1.0",
+            }
+        ).encode("utf-8")
+        files[UPSTREAM_LOCK_FILENAME] = sidecar
+
+    return _tar_bytes(files)
+
+
+def _make_pin(
+    *,
+    repo: str = "FineEnvs/sample",
+    revision: str = VALID_SHA,
+    subpath: str = "",
+    tier: UpstreamStorageTier = UpstreamStorageTier.LONG_TAIL,
+    state: UpstreamPinState = UpstreamPinState.POINTER,
+    source_kind: UpstreamSourceKind = UpstreamSourceKind.HF_DATASET,
+    oci_digests: dict[str, str] | None = None,
+) -> EnvHubUpstreamPin:
+    return EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=source_kind,
+        repo=repo,
+        subpath=subpath,
+        revision=revision,
+        oci_digests=oci_digests or {},
+        tier=tier,
+        state=state,
+        upstream_license_spdx="Apache-2.0",
+    )
+
+
+def test_materialization_available_single_oss_ee_boundary() -> None:
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch("simulate.services.env_hub.importers.materialize.ee_gating.is_oss", return_value=True):
+            assert materialization_available() is False
+        with patch("simulate.services.env_hub.importers.materialize.ee_gating.is_oss", return_value=False):
+            assert materialization_available() is True
+
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=False):
+        with patch("simulate.services.env_hub.importers.materialize.ee_gating.is_oss", return_value=False):
+            assert materialization_available() is False
+
+    with override_settings(
+        ENV_HUB_UPSTREAM_IMPORT=True,
+        ENV_HUB_UPSTREAM_ALLOW_OSS_MATERIALIZE=True,
+    ):
+        with patch("simulate.services.env_hub.importers.materialize.ee_gating.is_oss", return_value=True):
+            assert materialization_available() is True
+
+
+@pytest.mark.django_db
+def test_deterministic_workflow_id_matches_sha256_contract() -> None:
+    pin = _make_pin(repo="FineEnvs/dedupe-env", subpath="tasks/v1", revision=VALID_SHA)
+    expected = (
+        "env-hub-import:"
+        + hashlib.sha256(
+            f"harbor|FineEnvs/dedupe-env|tasks/v1|{VALID_SHA}".encode("utf-8")
+        ).hexdigest()
+    )
+    assert deterministic_workflow_id(pin) == expected
+    assert deterministic_workflow_id(pin) == deterministic_workflow_id(pin)
+
+
+@pytest.mark.django_db
+def test_egress_allowlist_hf_github_and_mirror() -> None:
+    hf_pin = _make_pin(source_kind=UpstreamSourceKind.HF_DATASET, repo="FineEnvs/hf-egress")
+    gh_pin = _make_pin(source_kind=UpstreamSourceKind.GITHUB, repo="org/gh-egress")
+
+    with override_settings(ENV_HUB_REGISTRY_MIRROR="https://mirror.internal.futureagi.com/v2"):
+        hf_domains = materialization_egress_domains(hf_pin)
+        gh_domains = materialization_egress_domains(gh_pin)
+
+    assert "huggingface.co" in hf_domains
+    assert "github.com" not in hf_domains
+    assert "mirror.internal.futureagi.com" in hf_domains
+    assert "github.com" in gh_domains
+    assert "huggingface.co" not in gh_domains
+    assert "mirror.internal.futureagi.com" in gh_domains
+    assert "*" not in hf_domains
+    assert "*" not in gh_domains
+
+
+@pytest.mark.django_db
+def test_request_rejects_tier3_byo_with_409() -> None:
+    pin = _make_pin(repo="FineEnvs/byo-refused", tier=UpstreamStorageTier.BYO)
+    materializer = SandboxMaterializer()
+
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch("simulate.services.env_hub.importers.materialize.ee_gating.is_oss", return_value=False):
+            with pytest.raises(UpstreamIndexError) as exc_info:
+                materializer.request(pin)
+
+    assert exc_info.value.code is UpstreamErrorCode.LICENSE_REFUSED
+    assert exc_info.value.status_code == 409
+
+
+@pytest.mark.django_db
+def test_request_returns_501_on_oss() -> None:
+    pin = _make_pin(repo="FineEnvs/oss-check", tier=UpstreamStorageTier.LONG_TAIL)
+    materializer = SandboxMaterializer()
+
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch("simulate.services.env_hub.importers.materialize.ee_gating.is_oss", return_value=True):
+            with pytest.raises(UpstreamIndexError) as exc_info:
+                materializer.request(pin)
+
+    assert exc_info.value.code is UpstreamErrorCode.MATERIALIZATION_UNAVAILABLE
+    assert exc_info.value.status_code == 501
+
+
+@pytest.mark.django_db
+def test_request_dedupes_concurrent_callers_and_increments_attempts_once() -> None:
+    pin = _make_pin(repo="FineEnvs/dedupe-callers", tier=UpstreamStorageTier.LONG_TAIL)
+    started: list[tuple[str, str]] = []
+
+    def fake_starter(target_pin: EnvHubUpstreamPin, wf_id: str) -> str:
+        started.append((str(target_pin.id), wf_id))
+        return wf_id
+
+    materializer = SandboxMaterializer(workflow_starter=fake_starter)
+
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch("simulate.services.env_hub.importers.materialize.ee_gating.is_oss", return_value=False):
+            wf_1 = materializer.request(pin)
+            wf_2 = materializer.request(pin)
+
+    assert wf_1 == wf_2 == deterministic_workflow_id(pin)
+    assert len(started) == 1
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.MATERIALIZING
+    assert pin.materialize_attempts == 1
+
+
+@pytest.mark.django_db
+def test_request_enqueues_once_when_caller_pre_transitions_to_materializing() -> None:
+    pin = _make_pin(
+        repo="FineEnvs/w6-pretransition",
+        tier=UpstreamStorageTier.FEATURED,
+        state=UpstreamPinState.MATERIALIZING,
+    )
+    started: list[str] = []
+    materializer = SandboxMaterializer(
+        workflow_starter=lambda _p, wf: (started.append(wf) or wf)
+    )
+
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch(
+            "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+            return_value=False,
+        ):
+            wf_1 = materializer.request(pin)
+            wf_2 = materializer.request(pin)
+
+    assert wf_1 == wf_2 == deterministic_workflow_id(pin)
+    assert len(started) == 1
+
+
+@pytest.mark.django_db
+def test_verify_upstream_lock_detects_revision_and_oci_mismatch() -> None:
+    pin = _make_pin(
+        repo="FineEnvs/lock-check",
+        revision=VALID_SHA,
+        oci_digests={"ghcr.io/fineenvs/base": VALID_OCI_DIGEST},
+    )
+
+    good_archive = _build_valid_harbor_archive(
+        repo="FineEnvs/lock-check",
+        revision=VALID_SHA,
+        oci_digests={"ghcr.io/fineenvs/base": VALID_OCI_DIGEST},
+    )
+    lock_doc = verify_upstream_lock(good_archive, pin)
+    assert lock_doc["revision"] == VALID_SHA
+
+    bad_rev_archive = _build_valid_harbor_archive(
+        repo="FineEnvs/lock-check",
+        revision=OTHER_SHA,
+        oci_digests={"ghcr.io/fineenvs/base": VALID_OCI_DIGEST},
+    )
+    with pytest.raises(UpstreamIndexError) as rev_exc:
+        verify_upstream_lock(bad_rev_archive, pin)
+    assert rev_exc.value.code is UpstreamErrorCode.PIN_CONFLICT
+
+    bad_oci_archive = _build_valid_harbor_archive(
+        repo="FineEnvs/lock-check",
+        revision=VALID_SHA,
+        oci_digests={"ghcr.io/fineenvs/base": OTHER_OCI_DIGEST},
+    )
+    with pytest.raises(UpstreamIndexError) as oci_exc:
+        verify_upstream_lock(bad_oci_archive, pin)
+    assert oci_exc.value.code is UpstreamErrorCode.PIN_CONFLICT
+
+    missing_lock_archive = _build_valid_harbor_archive(
+        repo="FineEnvs/lock-check",
+        include_lock=False,
+    )
+    with pytest.raises(UpstreamIndexError) as missing_exc:
+        verify_upstream_lock(missing_lock_archive, pin)
+    assert missing_exc.value.code is UpstreamErrorCode.FORMAT_UNRECOGNIZED
+
+
+@pytest.mark.django_db
+def test_execute_materialization_submits_public_via_submit_package() -> None:
+    org = Organization.objects.create(name="Upstream Test Org")
+    user = User.objects.create(email="mat-admin@example.com", is_active=True)
+    OrganizationMembership.objects.create(
+        user=user,
+        organization=org,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    publisher = Publisher.objects.create(
+        handle="upstream",
+        kind=Publisher.Kind.ORGANIZATION,
+        owner_org=org,
+        display_name="Upstream Mirrors",
+        tier=Publisher.Tier.VERIFIED,
+    )
+    pin = _make_pin(repo="FineEnvs/submit-ok", tier=UpstreamStorageTier.FEATURED)
+    archive_bytes = _build_valid_harbor_archive(
+        repo="FineEnvs/submit-ok",
+        handle="upstream",
+        env_name="harbor-submit-ok",
+    )
+
+    uploaded_objects: dict[str, bytes] = {}
+    dispatched_versions: list[Any] = []
+
+    def fake_upload(object_key: str, data: bytes) -> None:
+        uploaded_objects[object_key] = data
+
+    def fake_dispatch(version_id: Any = None, **_kwargs: Any) -> None:
+        dispatched_versions.append(version_id)
+
+    materializer = SandboxMaterializer(publisher=publisher, actor_user=user)
+
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with (
+            patch(
+                "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.env_hub.packages.harness_releases.upload_release_archive",
+                side_effect=fake_upload,
+            ),
+            patch(
+                "simulate.services.env_hub.certification.dispatch_certification_on_commit",
+                side_effect=fake_dispatch,
+            ),
+        ):
+            version = materializer.execute_materialization(
+                pin,
+                archive_bytes_provider=lambda _p: archive_bytes,
+            )
+
+    assert isinstance(version, EnvHubVersion)
+    assert version.entry.visibility == EnvHubVisibility.PUBLIC
+    assert version.entry.publisher_id == publisher.id
+    assert version.certification_status == EnvHubCertification.PENDING
+    assert version.object_key in uploaded_objects
+    assert dispatched_versions == [version.id]
+
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.CERTIFYING
+    assert pin.sealed_version_id == version.id
+
+
+def test_lazy_default_materializer_registration() -> None:
+    register_materializer(None)
+    try:
+        port = get_materializer()
+        assert isinstance(port, SandboxMaterializer)
+        assert isinstance(get_default_materializer(), SandboxMaterializer)
+    finally:
+        register_materializer(None)

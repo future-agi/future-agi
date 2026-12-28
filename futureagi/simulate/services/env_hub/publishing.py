@@ -905,7 +905,15 @@ def publish_version(
         locked_version.license_spdx,
         locked_version.data_licenses or (),
     )
-    if not decision.allows_visibility(visibility):
+    is_public_byo_pointer = (
+        visibility is EnvHubVisibility.PUBLIC
+        and decision.byo_only
+        and locked_version.byo_only
+        and not locked_version.commercial_safe
+        and locked_version.object_key == ""
+        and locked_version.package_digest == ""
+    )
+    if not decision.allows_visibility(visibility) and not is_public_byo_pointer:
         raise EnvHubPublishError(
             PublishErrorCode.LICENSE_NOT_ALLOWED,
             f"Licence {locked_version.license_spdx!r} is not allowed for {visibility.value} publishing.",

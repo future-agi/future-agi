@@ -43,6 +43,9 @@ from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
 from tfc.temporal.schedules.deployment_telemetry import (
     DEPLOYMENT_TELEMETRY_SCHEDULES,
 )
+from tfc.temporal.schedules.env_hub_upstream import (
+    ENV_HUB_UPSTREAM_SCHEDULES,
+)
 from tfc.temporal.schedules.enterprise_heartbeat import (
     ENTERPRISE_HEARTBEAT_SCHEDULES,
 )
@@ -76,6 +79,7 @@ ALL_SCHEDULES = [
     *TRACER_SCHEDULES,
     *SIMULATE_SCHEDULES,
     *SIMULATE_STRANDED_SCHEDULES,
+    *ENV_HUB_UPSTREAM_SCHEDULES,
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
     *MANAGED_TOOL_PRICING_SCHEDULES,

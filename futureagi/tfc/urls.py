@@ -117,6 +117,7 @@ urlpatterns = [
     path("api/audit-logs/", AuditLogListView.as_view(), name="audit-log-list"),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
+    path("simulate/", include("simulate.urls_env_hub")),
     path("agent-playground/", include("agent_playground.urls")),
     path("omega-hub/", include("omega_hub.urls")),
     path("omega-rollout/", include("omega_rollout.urls")),
