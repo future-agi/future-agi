@@ -321,3 +321,93 @@ def test_start_transition_applies_the_coverage_floor_rule(
     assert _start(eval_task) == expected
     # The edit path's Python rule and the start transition's SQL agree.
     assert continuous_coverage_floor(before, now=now) == expected
+
+
+def test_a_task_with_a_sampling_rule_is_not_resumed_from_now(
+    auth_client, eval_task, monkeypatch
+):
+    """Without a cursor a rule is read from its own start, which goes back
+    further than a plain resume: the request is refused and changes nothing."""
+    stopped = (timezone.now() - timedelta(hours=6)).replace(microsecond=0)
+    EvalTask.objects.filter(pk=eval_task.pk).update(
+        run_type=RunType.CONTINUOUS,
+        status=EvalTaskStatus.PAUSED,
+        start_time=stopped - timedelta(days=2),
+        continuous_cursor=stopped,
+        sampling_policy={"mode": "live"},
+    )
+    dispatched = _dispatch_recorder(monkeypatch)
+    url = f"{UNPAUSE}?eval_task_id={eval_task.pk}"
+
+    refused = auth_client.post(f"{url}&from_now=true", {}, format="json")
+
+    eval_task.refresh_from_db()
+    assert refused.status_code == 400, refused.content
+    assert (eval_task.status, eval_task.continuous_cursor, dispatched) == (
+        EvalTaskStatus.PAUSED,
+        stopped,
+        [],
+    )
+    resumed = auth_client.post(url, {}, format="json")
+    eval_task.refresh_from_db()
+    assert resumed.status_code == 200, resumed.content
+    assert (eval_task.continuous_cursor, dispatched) == (stopped, [eval_task.pk])
+
+
+@pytest.mark.parametrize("from_now", [False, True])
+def test_a_resume_goes_back_over_the_stop_unless_it_starts_from_now(
+    auth_client, eval_task, custom_eval_config, monkeypatch, from_now
+):
+    """A paused task answers, once resumed, what came while it was stopped and
+    what it still had to answer. ``from_now`` leaves both out."""
+    stopped = (timezone.now() - timedelta(hours=6)).replace(microsecond=0)
+    resumed = stopped + timedelta(hours=3)
+    project = eval_task.project
+    answered = _span(project, "answered", stopped - timedelta(hours=2))
+    waiting = _span(project, "waiting", stopped - timedelta(hours=1))
+    missed = _span(project, "missed", stopped + timedelta(hours=1))
+    new = _span(project, "new", resumed + timedelta(minutes=5))
+    EvalTask.objects.filter(pk=eval_task.pk).update(
+        run_type=RunType.CONTINUOUS,
+        status=EvalTaskStatus.PAUSED,
+        created_at=stopped - timedelta(days=2),
+        start_time=stopped - timedelta(days=2),
+        continuous_cursor=stopped,
+        last_run=stopped,
+        sampling_rate=100,
+        spans_limit=None,
+    )
+    for span, entry in (
+        (answered, EvalEntryStatus.COMPLETED),
+        (waiting, EvalEntryStatus.PENDING),
+    ):
+        EvalLogger.objects.create(
+            observation_span=span,
+            trace=span.trace,
+            custom_eval_config=custom_eval_config,
+            eval_task_id=str(eval_task.pk),
+            status=entry,
+            config_hash=resolved_config_hash(custom_eval_config),
+            error=False,
+        )
+    dispatched = _dispatch_recorder(monkeypatch)
+    spans = [answered, waiting, missed, new]
+    seed_ch_spans(spans, version_from_created_at=True)
+    clock = {"now": resumed}
+    monkeypatch.setattr(timezone, "now", lambda: clock["now"])
+    try:
+        query = f"eval_task_id={eval_task.pk}" + ("&from_now=true" if from_now else "")
+        response = auth_client.post(f"{UNPAUSE}?{query}", {}, format="json")
+        assert response.status_code == 200, response.content
+        assert dispatched == [eval_task.pk]
+        clock["now"] = resumed + timedelta(minutes=1)
+        _start(eval_task)
+        clock["now"] = resumed + timedelta(hours=1)
+        _reconcile_sync(str(eval_task.pk))
+
+        kept = {answered.pk, new.pk}
+        assert _live_span_ids(eval_task) == (
+            kept if from_now else kept | {waiting.pk, missed.pk}
+        )
+    finally:
+        delete_ch_spans(spans)

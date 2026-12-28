@@ -27,8 +27,8 @@ const NOT_RECEIVED =
   "You asked for a new one here, and a newer one was made, but it did not reach this page.";
 
 /** What the notice says about the token under it. */
-function wordsOf({ asked, doubtful, worksUntil }) {
-  if (worksUntil && asked)
+function wordsOf({ asked, byOther, doubtful, worksUntil }) {
+  if (worksUntil && asked && !byOther)
     return `${NOT_RECEIVED} This one works until ${absoluteTime(worksUntil)}, or until you make another one under Settings. Programs need that one then.`;
   if (worksUntil)
     return `A newer access token was made after this one. This one works until ${absoluteTime(worksUntil)}. Give programs the new one before that, or make another one under Settings.`;
@@ -101,7 +101,7 @@ export default function AccessTokenNotice({ id, name, canHide = true }) {
       >
         The access token{name && ` of ${name}`} you got on this page no longer
         works
-        {entry.asked
+        {entry.asked && !entry.byOther
           ? `. ${NOT_RECEIVED} Make another one under Settings.`
           : ": a newer one was made in another tab or by somebody else. Use that one, or make another one under Settings."}
       </DeadToken>

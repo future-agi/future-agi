@@ -243,11 +243,27 @@ const reportApiError = (error) => {
   }
 };
 
+// Every run credit limit this app sends is in $1.00 credits. The API refuses a
+// browser's limit that does not say so: a page loaded before credits changed
+// still counts 100 per dollar (futureagi/simulate/services/run_limit_unit.py).
+export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
+const DOLLAR_CREDIT_UNIT = "usd_1";
+// The address first: no other request's body is looked at here.
+const carriesRunLimit = (config) =>
+  String(config.url || "").includes("/simulate/") &&
+  (config.data?.max_credits != null || config.data?.max_run_credits != null);
+
 axiosInstance.interceptors.request.use((config) => {
   // Start time for the error event's duration. A retried request keeps the
   // first attempt's start, so the duration includes a token refresh.
   if (!Number.isFinite(config[API_ERROR_STARTED_AT])) {
     config[API_ERROR_STARTED_AT] = performance.now();
+  }
+  if (carriesRunLimit(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      CREDIT_UNIT_HEADER,
+      DOLLAR_CREDIT_UNIT,
+    );
   }
   if (usesCookieTokenTransport(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
@@ -289,7 +305,10 @@ axiosInstance.interceptors.response.use(
       // its JSON error body as a Blob. Read it here, so the codes checked below
       // and the caller see the same body as for any other request.
       if (isBlob(error.response.data)) {
-        error.response.data = (await readJsonBlob(error.response.data)) ?? {};
+        error.response = {
+          ...error.response,
+          data: (await readJsonBlob(error.response.data)) ?? {},
+        };
       }
     }
 
@@ -840,6 +859,7 @@ export const endpoints = {
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
+    ssoProviders: apiPath("/saml2_auth/idp-uploads/"),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     handoffRedeem: apiPath("/accounts/handoff/redeem/"),
@@ -2285,6 +2305,9 @@ export const endpoints = {
       apiPath("/tracer/project/update_project_session_config/"),
     traceSession: apiPath("/tracer/trace-session/"),
     scoreAnalytics: () => apiPath("/tracer/score-analytics/"),
+    scoreOverview: () => apiPath("/tracer/score-analytics/overview/"),
+    scoreWhere: () => apiPath("/tracer/score-analytics/where/"),
+    scoreWritten: () => apiPath("/tracer/score-analytics/written/"),
     traceSessionQuery: (id) =>
       apiPath("/tracer/trace-session/{id}/query/", { id }),
     projectExperimentDetail: (projectId) =>

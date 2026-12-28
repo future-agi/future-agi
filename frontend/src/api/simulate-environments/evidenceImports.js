@@ -117,6 +117,7 @@ export const createBody = ({
   sourceKind,
   ids,
   selection,
+  topic,
   selectedAllRows,
   roles,
   transcripts,
@@ -175,6 +176,8 @@ export const createBody = ({
     project_id: projectId,
     source_kind: sourceKind,
     ...(selection ? { selection } : { ids }),
+    // The Insights topic they were picked from, so its page finds the tests.
+    ...(topic ? { topic } : {}),
     goal,
     ...settings,
   };

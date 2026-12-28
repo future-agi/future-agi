@@ -10,6 +10,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import ViewerLock from "../../../components/ViewerLock";
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
+import { takeReturnToTopic } from "../../../workspace/returnToTopic";
 import { WORKSPACE_COPY } from "../../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12 } from "../../drawerStyles";
 import BuildSourceFields from "../../forms/shared/BuildSourceFields";
@@ -37,7 +38,7 @@ export default function CustomizeTab({ world }: { world: ReadyWorld }) {
     change: useWatch({ control, name: "change" }),
   });
   const sources = useBuildSources();
-  const starting = useStartCustomization();
+  const starting = useStartCustomization({ onStarted: takeReturnToTopic });
   const submitting = starting.isPending || starting.isSuccess;
   const sent = useRef(false);
   // Retry an unchanged request; edits to the text or sources start a new request.

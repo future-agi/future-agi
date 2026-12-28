@@ -20,11 +20,15 @@ export default function useRerunFallback({
   checkedPlan: ReturnType<typeof useCheckedPlan>;
   setSplit: Dispatch<SetStateAction<Split | null>>;
 }) {
-  const { data, versionsReady, options, overrides, setOverrides } = versions;
+  const { versioned, data, versionsReady, options, overrides, setOverrides } =
+    versions;
   const { plan, planWanted, refusedPlan } = checkedPlan;
   // A re-run's versions: "checking" until their plan resolves, "fellBack" to the defaults when they can't run now.
+  // With versioning off there are none to check, though the run may carry the ones it had.
   const [rerun, setRerun] = useState<"checking" | "fellBack" | "done">(() =>
-    PICKABLE.some((piece) => initialPicks?.[piece]) ? "checking" : "done",
+    versioned && PICKABLE.some((piece) => initialPicks?.[piece])
+      ? "checking"
+      : "done",
   );
   // Only the re-run's agent version fell back; its other versions are kept.
   const [agentFellBack, setAgentFellBack] = useState(false);

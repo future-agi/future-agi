@@ -6,6 +6,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
+import { takeReturnToTopic } from "../../../workspace/returnToTopic";
 import { T12 } from "../../drawerStyles";
 import { modalityOfWorld } from "../../worlds";
 import AdaptProgress from "../AdaptProgress";
@@ -72,7 +73,7 @@ export default function UseTab({
 
   // A failed creation request stays in the drawer with a retry. A started one
   // stays busy until its page opens.
-  const starting = useStartAdaptation();
+  const starting = useStartAdaptation({ onStarted: takeReturnToTopic });
   const submitting = starting.isPending || starting.isSuccess;
   const { keys, renewKeys } = useStartKeys(versionId, suiteId, pairing);
 

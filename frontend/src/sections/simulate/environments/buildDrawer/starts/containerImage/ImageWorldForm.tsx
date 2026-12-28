@@ -14,6 +14,7 @@ import { useBuildImageWorld } from "src/api/harness/startEnvironment";
 import { useReviewImageWorld } from "src/api/simulate-environments/imageWorlds";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
+import { takeReturnToTopic } from "../../../workspace/returnToTopic";
 import { BTN_SX, OUTLINED_BTN_SX, T12 } from "../../drawerStyles";
 import {
   InspectionRefusalPanel,
@@ -104,7 +105,7 @@ export default function ImageWorldForm({
     : null;
   const review = useReviewImageWorld();
   const savingSection = review.isPending ? review.variables.section : null;
-  const build = useBuildImageWorld();
+  const build = useBuildImageWorld({ onStarted: takeReturnToTopic });
   const buildSent = useRef(false);
   // Stays busy once accepted: this page is about to be replaced by the new environment.
   const starting = build.isPending || build.isSuccess;

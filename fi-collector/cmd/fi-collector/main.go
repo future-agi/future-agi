@@ -144,16 +144,20 @@ func main() {
 
 	priceTable := loadPriceTable(log, os.Getenv("FI_PRICING_JSON"))
 	var pricer *pricing.Pricer
+	var custom *pricing.CustomPricing
 	if priceTable != nil {
-		var custom *pricing.CustomPricing
 		if authenticator != nil && authenticator.PGRead() != nil {
-			custom = pricing.NewCustomPricing(authenticator.PGRead(), 24*time.Hour, log)
+			custom = pricing.NewCustomPricing(authenticator.PGRead(), 10*time.Minute, log)
 		}
 		pricer = pricing.New(priceTable, custom)
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+
+	if custom != nil && rdb != nil {
+		go custom.WatchInvalidations(ctx, rdb)
+	}
 
 	// Sync a newer price table in the background; boot never waits on it.
 	if pricer != nil {
@@ -374,6 +378,16 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	}
 	if v := os.Getenv("FI_CH_TOKEN_FILE"); v != "" {
 		c.Writer.TokenFile = v
+	}
+	if v := os.Getenv("FI_CH_CA_CERT_FILE"); v != "" {
+		c.Writer.CACertFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_CH_ALLOW_INSECURE_HTTP")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Writer.AllowInsecureHTTP = b
+		} else {
+			log.Warn("ignoring invalid FI_CH_ALLOW_INSECURE_HTTP", "value", v)
+		}
 	}
 	for _, o := range []struct {
 		env    string

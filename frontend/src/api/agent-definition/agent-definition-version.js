@@ -60,6 +60,7 @@ export const useAgentDefinitionVersions = ({
   refetchInterval,
   refetchIntervalInBackground = false,
   refetchOnWindowFocus = undefined,
+  refetchOnMount = undefined,
   staleTime = undefined,
 }) => {
   return useInfiniteQuery({
@@ -85,6 +86,7 @@ export const useAgentDefinitionVersions = ({
     refetchInterval,
     refetchIntervalInBackground,
     ...(refetchOnWindowFocus !== undefined ? { refetchOnWindowFocus } : {}),
+    ...(refetchOnMount !== undefined ? { refetchOnMount } : {}),
     ...(staleTime !== undefined ? { staleTime } : {}),
   });
 };

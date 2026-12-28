@@ -15,6 +15,10 @@ const (
 	PriceSourceOrgCustom PriceSource = "org_custom"
 )
 
+// HalfDayWrites is how many times a 30-minute cache write of OpenAI one for 12 hours
+// costs, for each model that is listed with both, December 2026.
+const HalfDayWrites = 2
+
 // PriceCard is what one endpoint charges, in USD per token (Prompt,
 // Completion, CacheRead, CacheWrite, Reasoning) or per unit (Request, Image,
 // WebSearch). A zero price means the endpoint does not charge for that line.

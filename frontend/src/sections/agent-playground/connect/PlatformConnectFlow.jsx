@@ -19,6 +19,7 @@ import {
 } from "src/sections/simulate/environments/components/phoneNumber";
 import { livekitUrlErrorOf } from "src/sections/simulate/environments/components/livekitUrl";
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
+import { refreshAgentLinks } from "src/api/agents/agentLinks";
 import { mapConnectedAgent } from "src/api/agents/connectedAgents";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
 import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
@@ -325,7 +326,7 @@ export default function PlatformConnectFlow({
       ).data,
     onSuccess: (data) => {
       const agentId = data?.agent?.id;
-      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+      refreshAgentLinks(queryClient);
       enqueueSnackbar(
         data?.exists
           ? !isPhone && tracingProject?.mode === "none"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { refreshAgentLinks } from "./agentLinks";
 
 // Connecting a code agent on its own: scan a source for its agents, connect the
 // one picked, and confirm what its first reading found.
@@ -189,8 +190,7 @@ export function useConnectAgent() {
     meta: { errorHandled: true },
     mutationFn: async (body) =>
       unwrap((await axios.post(endpoints.agentDefinitions.connect, body)).data),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+    onSuccess: () => refreshAgentLinks(queryClient),
   });
 }
 

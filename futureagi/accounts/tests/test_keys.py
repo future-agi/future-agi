@@ -493,6 +493,81 @@ class TestGetSecretKeysPagination:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_type_filter_paginates_user_keys_without_non_user_displacement(
+        self, auth_client, seeded_keys, user, organization
+    ):
+        """Filtering by type=user counts and paginates only personal user keys."""
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.get_or_create(
+            organization=organization,
+            type="system",
+            deleted=False,
+            defaults={
+                "name": "system-key",
+                "api_key": f"api-system-{uuid.uuid4().hex[:8]}",
+                "secret_key": f"secret-system-{uuid.uuid4().hex[:8]}",
+                "user": user,
+            },
+        )
+        OrgApiKey.objects.create(
+            name="coding_agent-key",
+            api_key=f"api-coding_agent-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-coding_agent-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="coding_agent",
+            user=None,
+            minted_by=user,
+            simulation_environment_id=uuid.uuid4(),
+        )
+        OrgApiKey.objects.create(
+            name="rl_trainer-key",
+            api_key=f"api-rl_trainer-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-rl_trainer-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="rl_trainer",
+            user=None,
+            minted_by=user,
+        )
+
+        page0 = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&current_page_index=0&page_size=2"
+        )
+        page1 = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&current_page_index=1&page_size=2"
+        )
+
+        assert page0.status_code == status.HTTP_200_OK
+        assert page1.status_code == status.HTTP_200_OK
+        assert _metadata(page0)["total_rows"] == len(seeded_keys)
+        assert _metadata(page0)["total_pages"] == 2
+        assert len(_rows(page0)) == 2
+        assert len(_rows(page1)) == 1
+        all_rows = _rows(page0) + _rows(page1)
+        assert all(row["type"] == "user" for row in all_rows)
+        assert {row["key_name"] for row in all_rows} == set(SEEDED_NAMES)
+
+    @pytest.mark.parametrize("excluded_type", ["ingest", "platform_emit"])
+    def test_type_filter_never_exposes_excluded_platform_types(
+        self, auth_client, user, organization, excluded_type
+    ):
+        """Excluded platform key types remain hidden even when requested explicitly."""
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.create(
+            name=f"{excluded_type}-hidden",
+            api_key=f"api-{excluded_type}-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-{excluded_type}-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type=excluded_type,
+            user=user,
+        )
+
+        response = auth_client.get(f"{SECRET_KEYS_URL}?type={excluded_type}")
+        assert response.status_code == status.HTTP_200_OK
+        assert _rows(response) == []
+        assert _metadata(response)["total_rows"] == 0
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -576,14 +651,68 @@ class TestGetSecretKeysSorting:
 
         assert _seeded_order(camel) == _seeded_order(snake) == SEEDED_NAMES
 
-    def test_sort_by_created_by(self, auth_client, seeded_keys):
-        """Sorting on the related user's name resolves without an N+1 blowup."""
+    def test_sort_by_created_by(self, auth_client, db, organization):
+        """Sorting by created_by orders user and minted_by names consistently."""
+        from accounts.models import OrgApiKey, User
+
+        amy = User.objects.create_user(
+            email=f"amy-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Amy",
+            organization=organization,
+        )
+        ben = User.objects.create_user(
+            email=f"ben-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Ben",
+            organization=organization,
+        )
+        bob = User.objects.create_user(
+            email=f"bob-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Bob",
+            organization=organization,
+        )
+
+        target_names = {"amy-key", "ben-key", "bob-key"}
+        OrgApiKey.objects.create(
+            name="bob-key",
+            api_key=f"api-bob-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-bob-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=bob,
+        )
+        OrgApiKey.objects.create(
+            name="ben-key",
+            api_key=f"api-ben-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-ben-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="rl_trainer",
+            user=None,
+            minted_by=ben,
+        )
+        OrgApiKey.objects.create(
+            name="amy-key",
+            api_key=f"api-amy-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-amy-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=amy,
+        )
+
         response = auth_client.get(
-            f"{SECRET_KEYS_URL}?sort_field=createdBy&sort_order=asc"
+            f"{SECRET_KEYS_URL}?sort_field=created_by&sort_order=asc"
         )
 
         assert response.status_code == status.HTTP_200_OK
-        assert sorted(_seeded_order(response)) == SEEDED_NAMES
+        matched = [row for row in _rows(response) if row["key_name"] in target_names]
+        assert [row["key_name"] for row in matched] == [
+            "amy-key",
+            "ben-key",
+            "bob-key",
+        ]
+        assert [row["created_by"] for row in matched] == ["Amy", "Ben", "Bob"]
 
     @pytest.mark.parametrize("sort_field", ["enabled", "type"])
     def test_sort_by_mapped_boolean_and_choice_columns(

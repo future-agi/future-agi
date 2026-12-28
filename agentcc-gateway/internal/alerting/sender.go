@@ -55,8 +55,28 @@ func NewSender() *Sender {
 // returns at once. An alert goes to all of its rule's channels or, past the
 // limits, to none: then its cooldown does not start, and the next evaluation
 // tries again.
-func (s *Sender) Evaluate(owner string, m *Manager) {
-	for _, d := range m.fire(func(rule string, sends int) bool { return s.admit(owner, rule, sends) }) {
+func (s *Sender) Evaluate(owner string, m *Manager) { s.evaluate(owner, m, nil) }
+
+// EvaluateQuiet is Evaluate for the rules that a window without a request
+// meets. No request ends while such a rule comes true, so a timer calls this.
+func (s *Sender) EvaluateQuiet(owner string, m *Manager) {
+	s.evaluate(owner, m, func(*Rule) bool { return true })
+}
+
+// pauseWindows is how many windows a pause lasts before the request that ends it
+// reports it. One window without a request is no sign on one of several
+// gateways, which gets only its share of them.
+const pauseWindows = 2
+
+// EvaluatePause is EvaluateQuiet for a pause without any request that has just
+// ended: it is called when the next request begins, before that is counted.
+// Where no timer runs, nothing else reports the pause.
+func (s *Sender) EvaluatePause(owner string, m *Manager, pause time.Duration) {
+	s.evaluate(owner, m, func(r *Rule) bool { return pause >= pauseWindows*r.Window })
+}
+
+func (s *Sender) evaluate(owner string, m *Manager, paused func(*Rule) bool) {
+	for _, d := range m.fire(paused, func(rule string, sends int) bool { return s.admit(owner, rule, sends) }) {
 		go s.send(owner, d)
 	}
 }

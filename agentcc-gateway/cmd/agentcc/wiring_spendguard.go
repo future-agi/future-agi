@@ -39,7 +39,12 @@ func initSpendGuard(d *wiringDeps) error {
 		return fmt.Errorf("spend guard alert egress dialer: %w", err)
 	}
 	m := d.cfg.Managed
-	guard := spendguard.NewGuard(redisstate.NewSpendGuardStore(d.redis, ""), m.SpendGuard)
+	store := redisstate.NewSpendGuardStore(d.redis, "")
+	if d.cfg.Redis.QuotaURL != "" {
+		// The platform's spend pauses are where its other usage pauses are.
+		store.ReadSpendPauseWith(d.quota.SpendPaused)
+	}
+	guard := spendguard.NewGuard(store, m.SpendGuard)
 	d.spendGuard = guard
 	// The same managed.* values the credits plugin holds with (initCredits).
 	est := &spendguard.Estimator{Settings: creditsplugin.Settings{

@@ -306,6 +306,96 @@ describe("Console page: viewer (CP P10)", () => {
   });
 });
 
+describe("Console page: operator (OME-4107)", () => {
+  const refusal = (state) => async () => {
+    throw new AssertionMintError({ state });
+  };
+  const checkAgain = () =>
+    userEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+  it.each([
+    ["the workspace role", { org: 3, ws: 2 }],
+    ["the organization role", { org: 2, ws: 3 }],
+    ["both roles", { org: 2, ws: 2 }],
+  ])("calls an operator by %s an operator, and creates no frame", (_, held) => {
+    Object.assign(levels, held);
+    const mint = renderPage();
+    expect(screen.getByTestId("omega-console-operator")).toBeInTheDocument();
+    expect(
+      screen.getByText("Operators can't use Omega Console"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/viewer/i)).toBeNull();
+    expect(screen.queryByTestId("omega-embed-frame")).toBeNull();
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  it("stays with an operator on Check again, and opens the Console for a member", async () => {
+    Object.assign(levels, { org: 3, ws: 2 });
+    const mint = vi.fn(refusal(MINT_STATE.OPERATOR));
+    renderPage({ mintAssertion: mint });
+    await checkAgain();
+    expect(
+      await screen.findByText("Your role in this workspace is still Operator."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("omega-embed-frame")).toBeNull();
+
+    mint.mockImplementation(async () => ({
+      token: keys(1)[0],
+      tokens: keys(1),
+    }));
+    await checkAgain();
+    expect(await screen.findByTestId("omega-embed-frame")).toBeInTheDocument();
+  });
+
+  it("swaps the frame for the operator's panel when the key is an operator's", async () => {
+    // Levels say member: the role was changed after the page had loaded.
+    Object.assign(levels, { org: 3, ws: 3 });
+    renderPage({ mintAssertion: vi.fn(refusal(MINT_STATE.OPERATOR)) });
+    spyOnFrame();
+    await post(HELLO);
+    expect(
+      await screen.findByTestId("omega-console-operator"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("omega-embed-frame")).toBeNull();
+  });
+
+  it("changes its words when Check again finds the other closed role", async () => {
+    Object.assign(levels, { org: 3, ws: 1 });
+    const mint = vi.fn(refusal(MINT_STATE.OPERATOR));
+    renderPage({ mintAssertion: mint });
+    expect(screen.getByTestId("omega-console-viewer")).toBeInTheDocument();
+    await checkAgain();
+    expect(
+      await screen.findByTestId("omega-console-operator"),
+    ).toBeInTheDocument();
+
+    mint.mockImplementation(refusal(MINT_STATE.VIEWER));
+    await checkAgain();
+    expect(
+      await screen.findByTestId("omega-console-viewer"),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["viewer", { org: 3, ws: 1 }, MINT_STATE.VIEWER],
+    ["operator", { org: 3, ws: 2 }, MINT_STATE.OPERATOR],
+  ])(
+    "does not hold a %s to a refusal the levels had said already",
+    async (name, held, state) => {
+      Object.assign(levels, held);
+      renderPage({ mintAssertion: vi.fn(refusal(state)) });
+      await checkAgain();
+      expect(await screen.findByText(/\bstill\b/)).toBeInTheDocument();
+      cleanup();
+      // Later the levels load again with the new role.
+      Object.assign(levels, { org: 3, ws: 3 });
+      renderPage();
+      expect(screen.queryByTestId(`omega-console-${name}`)).toBeNull();
+      expect(screen.getByTestId("omega-embed-frame")).toBeInTheDocument();
+    },
+  );
+});
+
 describe("Console page: the Console on its own origin (CP P6)", () => {
   const CONSOLE = "http://127.0.0.1:43211";
 

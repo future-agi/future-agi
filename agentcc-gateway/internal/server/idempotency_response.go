@@ -74,10 +74,14 @@ func (w *idempotencyResponseWriter) Write(body []byte) (int, error) {
 }
 
 func (w *idempotencyResponseWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *idempotencyResponseWriter) FlushError() error {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *idempotencyResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

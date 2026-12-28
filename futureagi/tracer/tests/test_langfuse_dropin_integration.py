@@ -482,3 +482,165 @@ class TestLangfuseDropInIngestion:
         assert body["errors"] == []
         assert [s["id"] for s in body["successes"]] == ["evt-late-update"]
         assert not Trace.no_workspace_objects.filter(external_id=ext_trace_id).exists()
+
+    def test_inflight_trace_stays_with_original_project_after_new_project_created(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        """Follow-up span updates/creates for an existing trace route to the
+        trace's original observe project even after a newer observe project is
+        created in the same workspace."""
+        project_a = Project.no_workspace_objects.create(
+            name="Observe Project A",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        trace_id = f"lf-inflight-{uuid.uuid4().hex[:8]}"
+        span_1 = f"span-1-{uuid.uuid4().hex[:8]}"
+        span_2 = f"span-2-{uuid.uuid4().hex[:8]}"
+
+        first = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    {
+                        "id": "evt-t",
+                        "type": "trace-create",
+                        "body": {"id": trace_id, "name": "inflight"},
+                    },
+                    {
+                        "id": "evt-s1-create",
+                        "type": "span-create",
+                        "body": {
+                            "id": span_1,
+                            "traceId": trace_id,
+                            "name": "step-1",
+                            "startTime": "2026-12-23T10:00:00Z",
+                        },
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert first.status_code == 207, first.content
+        assert first.json()["errors"] == []
+
+        # Create a newer observe project in the same workspace mid-trace.
+        project_b = Project.no_workspace_objects.create(
+            name="Voice Agent B",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+
+        second = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    {
+                        "id": "evt-s1-update",
+                        "type": "span-update",
+                        "body": {
+                            "id": span_1,
+                            "traceId": trace_id,
+                            "endTime": "2026-12-23T10:00:05Z",
+                            "output": "done",
+                        },
+                    },
+                    {
+                        "id": "evt-s2-create",
+                        "type": "span-create",
+                        "body": {
+                            "id": span_2,
+                            "traceId": trace_id,
+                            "name": "step-2",
+                            "startTime": "2026-12-23T10:00:02Z",
+                        },
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert second.status_code == 207, second.content
+        assert second.json()["errors"] == []
+
+        assert Trace.no_workspace_objects.filter(
+            project=project_a, external_id=trace_id
+        ).exists()
+        assert not Trace.no_workspace_objects.filter(
+            project=project_b, external_id=trace_id
+        ).exists()
+        assert ObservationSpan.no_workspace_objects.filter(
+            project=project_a, id=span_2
+        ).exists()
+        updated_s1 = ObservationSpan.no_workspace_objects.get(
+            project=project_a, id=span_1
+        )
+        assert updated_s1.end_time is not None
+
+    def test_refused_trace_reports_error_instead_of_201(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        """When upsert_langfuse_trace refuses every span of a trace and returns
+        (None, 0, 0), ingestion reports an error instead of silent 201."""
+        Project.no_workspace_objects.create(
+            name="Langfuse Refused Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        trace_id = f"lf-refused-{uuid.uuid4().hex[:8]}"
+        with mock.patch(
+            "tracer.views.langfuse_ingestion.upsert_langfuse_trace",
+            return_value=(None, 0, 0),
+        ):
+            resp = api_client.post(
+                INGESTION_URL,
+                {
+                    "batch": [
+                        {
+                            "id": "evt-refused",
+                            "type": "span-update",
+                            "body": {
+                                "id": f"span-{uuid.uuid4().hex[:8]}",
+                                "traceId": trace_id,
+                                "output": "done",
+                            },
+                        }
+                    ]
+                },
+                format="json",
+            )
+
+        assert resp.status_code == 207, resp.content
+        body = resp.json()
+        assert body["successes"] == []
+        assert len(body["errors"]) == 1
+        assert body["errors"][0]["id"] == "evt-refused"
+        assert body["errors"][0]["status"] == 500

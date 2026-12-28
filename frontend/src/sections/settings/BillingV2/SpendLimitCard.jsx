@@ -57,16 +57,33 @@ const isOwnLimit = (limit) =>
 const readLimit = (res) => res?.data?.result ?? null;
 
 // The billing service stores the limit as the budget of this name. Its owner can
-// set it to notices only, under Usage budgets.
-const limitPausesUsage = (res) =>
-  Boolean(
-    res?.data?.result?.budgets?.some(
-      (budget) =>
-        budget.name === "Spend limit (hard cap)" &&
-        budget.is_active &&
-        budget.action === "pause",
-    ),
+// set it to notices only, under Usage budgets. Undefined where it is not listed.
+const limitPausesUsage = (res) => {
+  const stored = res?.data?.result?.budgets?.filter(
+    (budget) => budget.name === "Spend limit (hard cap)",
   );
+  return stored?.length
+    ? stored.some((budget) => budget.is_active && budget.action === "pause")
+    : undefined;
+};
+
+// Usage is counted after the work, so the limit is not an exact ceiling.
+const LIMIT_PAUSES =
+  "After spend reaches it, usage is paused. That can take several minutes, so spend can end above the limit. Running work can stop partway.";
+// Saving an amount writes the limit as a pause, whatever it was before.
+const LIMIT_ONLY_TELLS =
+  "This limit does not pause usage: it is set to Notify or Warn under Usage budgets. Saving it here makes it pause usage.";
+const LIMIT_NOT_ENFORCED =
+  "Not enforced: usage is not paused when this limit is reached.";
+
+// What reaching the limit does. Nothing is said where that is not known, and
+// about a contract's cap, which is not saved here.
+const whatTheLimitDoes = (limit, pausesUsage, enforced) => {
+  if (enforced === false) return LIMIT_NOT_ENFORCED;
+  if (!enforced || limit?.source === "contract") return null;
+  if (!isOwnLimit(limit) || pausesUsage) return LIMIT_PAUSES;
+  return pausesUsage === false ? LIMIT_ONLY_TELLS : null;
+};
 
 export default function SpendLimitCard() {
   const queryClient = useQueryClient();
@@ -78,7 +95,7 @@ export default function SpendLimitCard() {
     retry: false,
     meta: { errorHandled: true },
   });
-  const { data: pausesUsage = false } = useQuery({
+  const { data: pausesUsage } = useQuery({
     ...BUDGETS_QUERY,
     select: limitPausesUsage,
   });
@@ -245,8 +262,13 @@ export default function SpendLimitCard() {
             Monthly Spend Limit
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Set a hard monthly USD cap across your organization&apos;s billable
-            usage.
+            Set a monthly limit in USD for your organization&apos;s billable
+            usage.{" "}
+            {whatTheLimitDoes(
+              data,
+              pausesUsage,
+              billingPackage?.total_spend_budgets_enforced,
+            )}
           </Typography>
           {!canEdit && (
             <Typography id={reasonId} variant="caption" color="text.secondary">
@@ -300,7 +322,7 @@ export default function SpendLimitCard() {
           alignItems={{ xs: "stretch", sm: "center" }}
         >
           <TextField
-            label="Monthly hard cap (USD)"
+            label="Monthly spend limit (USD)"
             type="text"
             inputMode="decimal"
             size="small"
@@ -312,7 +334,7 @@ export default function SpendLimitCard() {
             disabled={!canEdit}
             sx={{ maxWidth: 260 }}
             inputProps={{
-              "aria-label": "Monthly hard cap (USD)",
+              "aria-label": "Monthly spend limit (USD)",
               "aria-describedby": describedBy,
             }}
           />

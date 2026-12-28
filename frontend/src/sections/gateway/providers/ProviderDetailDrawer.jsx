@@ -283,6 +283,11 @@ export default function ProviderDetailDrawer({
               <DetailRow label="Connection pool">
                 {row.connPoolSize ?? "—"}
               </DetailRow>
+              {row.passUnknownOptions && (
+                <DetailRow label="Picture and sound options">
+                  All are sent
+                </DetailRow>
+              )}
             </Box>
           </DetailSection>
 

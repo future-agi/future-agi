@@ -219,6 +219,35 @@ def test_patch_and_delete_sync_persisted_record():
     )
 
 
+@pytest.mark.parametrize(
+    ("disconnected_here", "answer"),
+    [(1, (200, {"id": "acc_lost", "status": "deleted"})), (0, (404, {"error": "x"}))],
+)
+def test_disconnect_of_an_account_the_gateway_lost_answers_what_was_done(
+    disconnected_here, answer
+):
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (404, {"error": "x"})
+    req = factory.delete("/agentcc/account-pools/acc_lost")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            "agentcc.views.account_pools._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+        patch(
+            "agentcc.views.account_pools.soft_delete_persisted_account",
+            return_value=disconnected_here,
+        ),
+    ):
+        resp = AccountPoolsDetailView.as_view()(req, account_id="acc_lost")
+    assert (resp.status_code, resp.data) == answer
+
+
 def test_persistence_encrypt_decrypt_roundtrip():
     blob = _encrypt_payload({"access_token": "tok_secret_123"})
     assert b"tok_secret_123" not in blob
@@ -258,6 +287,7 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                 "avg_latency_ms": 300.0,
                 "unique_users": 2,
                 "unique_api_keys": 1,
+                "active_accounts": 1,
             }
 
         def values(self, *fields):
@@ -270,6 +300,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1500,
                         "cost_usd": 0.02,
                         "errors": 1,
+                        "cached_tokens": 200,
+                        "last_used": now,
                         "sample_provider": "openai-codex",
                         "sample_label": "Team Codex",
                         "sample_scope": "workspace",
@@ -291,6 +323,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1200,
                         "cost_usd": 0.015,
                         "errors": 0,
+                        "cached_tokens": 200,
+                        "last_used": now,
                         "account_count": 1,
                     },
                     {
@@ -299,6 +333,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 300,
                         "cost_usd": 0.005,
                         "errors": 1,
+                        "cached_tokens": 0,
+                        "last_used": now,
                         "account_count": 1,
                     },
                 ]
@@ -310,6 +346,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1500,
                         "cost_usd": 0.02,
                         "errors": 1,
+                        "cached_tokens": 0,
+                        "last_used": now,
                         "account_count": 1,
                     }
                 ]
@@ -397,10 +435,13 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
         "avg_latency_ms": 300.0,
         "unique_users": 2,
         "unique_api_keys": 1,
+        "active_accounts": 1,
     }
     assert resp.data["by_account"][0]["account_pool_id"] == "acc_codex_1"
     assert resp.data["by_account"][0]["top_model"] == "gpt-5.3-codex"
     assert resp.data["by_account"][0]["error_rate_pct"] == 50.0
+    assert resp.data["by_account"][0]["error_count"] == 1
+    assert [row["error_count"] for row in resp.data["by_user"]] == [0, 1]
     assert resp.data["by_api_key"][0]["name"] == "Alpha Key"
     assert resp.data["by_api_key"][0]["account_count"] == 1
     assert resp.data["by_user"][0]["email"] == "alice@example.com"

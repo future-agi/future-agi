@@ -7,6 +7,8 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { topicWaits } from "../../workspace/__tests__/topicWaits";
+import { readReturnToTopic } from "../../workspace/returnToTopic";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -473,6 +475,7 @@ describe("ContainerImageForm (World from your image)", () => {
     ).toBeInTheDocument();
 
     // Click Build environment -> starts hosted design job, keeps active id until published, navigates to workspace
+    topicWaits();
     fireEvent.click(buildBtn);
     await waitFor(() =>
       expect(buildImageWorld).toHaveBeenCalledWith("img-world-1", {
@@ -488,6 +491,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments/job-1",
     );
+    expect(readReturnToTopic()?.environmentId).toBe("job-1");
   });
 
   it("keeps Build clickable if an inspection is building without a bound design_job_id", async () => {

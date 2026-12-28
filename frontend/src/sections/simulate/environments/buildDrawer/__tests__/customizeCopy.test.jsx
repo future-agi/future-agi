@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { topicWaits } from "../../workspace/__tests__/topicWaits";
+import { readReturnToTopic } from "../../workspace/returnToTopic";
 import {
   act,
   render as baseRender,
@@ -157,6 +159,7 @@ describe("Customize a private copy", () => {
       target: { value: "  Refunds over $500 need a supervisor " },
     });
 
+    topicWaits();
     fireEvent.click(build());
 
     await waitFor(() =>
@@ -164,6 +167,7 @@ describe("Customize a private copy", () => {
         "/dashboard/simulate/environments/copy-job",
       ),
     );
+    expect(readReturnToTopic()?.environmentId).toBe("copy-job");
     expect(createHarnessCustomization).toHaveBeenCalledWith({
       suite_id: "suite-1",
       name: "Retail copy",

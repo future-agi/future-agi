@@ -17,7 +17,10 @@ import {
 import LoadingButton from "@mui/lab/LoadingButton";
 
 import Iconify from "src/components/iconify";
-import type { ManagementAPIErrorResponseApi } from "src/generated/api-contracts/api.schemas";
+import type {
+  EvidenceImportCaseApi,
+  ManagementAPIErrorResponseApi,
+} from "src/generated/api-contracts/api.schemas";
 import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax,
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax,
@@ -95,6 +98,22 @@ type Settings = z.output<typeof settingsSchema>;
 
 const shortId = (id: string) => (id.length > 16 ? id.slice(0, 8) : id);
 
+// Why nothing of an import can be drafted, a line for each reason with how
+// many cases it holds for; null when some wait to be drafted.
+function notDraftable(cases?: EvidenceImportCaseApi[]): string[] | null {
+  if (!cases?.length || cases.some((one) => one.status === "pending"))
+    return null;
+  const reasons = new Map<string, number>();
+  cases.forEach((one) => {
+    const why =
+      one.status === "duplicate"
+        ? SETTINGS_COPY.alreadyThere
+        : one.reason.trim() || SETTINGS_COPY.noReason;
+    reasons.set(why, (reasons.get(why) ?? 0) + 1);
+  });
+  return [...reasons].map(([why, n]) => `${n.toLocaleString("en-US")}: ${why}`);
+}
+
 // Draft settings: the step every Add scenarios panel ends in. It says what was
 // picked, where the drafts go, and what drafting (plus any reproduce check)
 // costs before anything is created. Its environment is the drawer's: never asked.
@@ -113,6 +132,8 @@ export default function DraftSettings(props: DraftSettingsProps) {
   const supportsReproduce = isErrorFeed || isFailingCase;
 
   const [editingStarting, setEditingStarting] = useState(false);
+  // The tests of an Insights topic are found by its name in the environment.
+  const topic = "topic" in picks ? picks.topic : undefined;
   const { control, formState, handleSubmit, register, setValue } = useForm<
     SettingsInput,
     unknown,
@@ -124,7 +145,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
       startingData: "synthetic",
       variationsPerCase: 3,
       reproduce: supportsReproduce,
-      suite: "",
+      suite: (topic?.name ?? "").slice(0, SUITE_CHARS),
       tags: "",
       production: false,
     },
@@ -136,8 +157,10 @@ export default function DraftSettings(props: DraftSettingsProps) {
   const { ref: suiteRef, ...suiteField } = register("suite");
   const { ref: tagsRef, ...tagsField } = register("tags");
   const create = useCreateEvidenceImport();
+  // Why none of the picks can be drafted; another selection is the way on.
+  const nothing = notDraftable(create.data?.cases);
   // Created, but drafting did not start: Retry starts it, never a second import.
-  const createdId: string | null = create.data?.id ?? null;
+  const createdId = nothing ? null : create.data?.id ?? null;
   const draft = useDraftAllPending(env.id);
 
   const effectiveVariations = isFailingCase ? variationsPerCase : 1;
@@ -209,13 +232,25 @@ export default function DraftSettings(props: DraftSettingsProps) {
         projectId: props.picks.projectId,
         ids: props.picks.selection ? undefined : props.picks.ids,
         selection: props.picks.selection,
+        ...(topic?.topic_id
+          ? {
+              topic: {
+                topic_id: topic.topic_id,
+                filters: topic.filters ?? "",
+                ...(topic.source_ids ? { source_ids: topic.source_ids } : {}),
+              },
+            }
+          : {}),
       };
-    let created: { id: string };
+    let created: Awaited<ReturnType<typeof create.mutateAsync>>;
     try {
       created = await create.mutateAsync(body);
     } catch {
       return;
     }
+    // None waits to be drafted: asking for it would only be refused, and the
+    // cases say themselves why.
+    if (notDraftable(created.cases)) return;
     await startDrafting(created.id);
   };
 
@@ -404,6 +439,14 @@ export default function DraftSettings(props: DraftSettingsProps) {
             {SETTINGS_COPY.batches(kind, picks.count, drafts, batches)}
           </Typography>
         )}
+        {nothing ? (
+          <Alert severity="info" role="alert" data-testid="nothing-to-draft">
+            <Box>{SETTINGS_COPY.nothingToDraft(kind)}</Box>
+            {nothing.map((line) => (
+              <Box key={line}>{line}</Box>
+            ))}
+          </Alert>
+        ) : null}
         {failure ? (
           <Alert severity="error" role="alert">
             {failure.map((line) => (
@@ -418,7 +461,9 @@ export default function DraftSettings(props: DraftSettingsProps) {
           variant="contained"
           color="primary"
           loading={busy}
-          disabled={overCap || tagsInvalid || picks.count === 0}
+          disabled={
+            overCap || tagsInvalid || picks.count === 0 || Boolean(nothing)
+          }
           onClick={() =>
             createdId ? startDrafting(createdId) : handleSubmit(submit)()
           }

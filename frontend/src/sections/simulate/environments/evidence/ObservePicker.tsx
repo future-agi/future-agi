@@ -27,6 +27,7 @@ import StatusBadge from "src/components/status-badge";
 import { fDateTime } from "src/utils/format-time";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import {
+  CUSTOM,
   defaultScope,
   makeScope,
   presetWindow,
@@ -36,6 +37,7 @@ import {
 } from "src/sections/projects/observeScope";
 import {
   MAX_IMPORT_SOURCES,
+  idsFilter,
   observeSelection,
   searchFilter,
   useCountObserveRows,
@@ -211,14 +213,26 @@ export default function ObservePicker({
   const [kind, setKind] = useState<ObserveKind>(startKind);
   const autoSwitchedToTrace = useRef(false);
   // A select-all from Observe brings its filter: the list shows what it picks.
+  // Picks from a topic bring the days they are from.
+  const topic = preselected?.topic;
   const [scope, setScope] = useState(() =>
     preselected?.selection
       ? makeScope({
           unit: unitOf(startKind),
           filters: preselected.selection.filter as never[],
         })
-      : defaultScope(unitOf(startKind)),
+      : preselected?.window
+        ? makeScope({
+            unit: unitOf(startKind),
+            dateOption: CUSTOM,
+            window: [preselected.window.start, preselected.window.end],
+          })
+        : defaultScope(unitOf(startKind)),
   );
+  // The picks a topic handed over are shown alone first: among all of the
+  // project's sessions nobody would find them.
+  const handedIds = topic ? preselected?.ids : undefined;
+  const [onlyPicks, setOnlyPicks] = useState(Boolean(handedIds?.length));
   const [term, setTerm] = useState("");
   const [selection, setSelection] = useState<Selection>(() => {
     if (preselected?.selection)
@@ -238,8 +252,12 @@ export default function ObservePicker({
   const [open, setOpen] = useState<string | null>(null);
 
   const filters = useMemo(
-    () => [...scopeApiFilters(scope), ...searchFilter(kind, term)],
-    [scope, kind, term],
+    () => [
+      ...scopeApiFilters(scope),
+      ...searchFilter(kind, term),
+      ...(onlyPicks && handedIds ? idsFilter(kind, handedIds) : []),
+    ],
+    [scope, kind, term, onlyPicks, handedIds],
   );
   const list = useObserveRows({ kind, projectId: project.id, filters });
   const rows = useMemo(
@@ -337,6 +355,7 @@ export default function ObservePicker({
   // count still running is of the old set, so it is dropped.
   const filterKey = JSON.stringify(filters);
   const firstFilterKey = useRef(filterKey);
+  const handedKey = useRef(filterKey);
   useEffect(() => {
     if (filterKey === firstFilterKey.current) return;
     firstFilterKey.current = filterKey;
@@ -393,11 +412,50 @@ export default function ObservePicker({
     dropCount();
     setKind(next);
     setSelection(NONE);
+    setOnlyPicks(false);
     setScope((current) => scopeForUnit(current, unitOf(next)).scope);
     setOpen(null);
   };
 
-  const count = pickedCount(selection);
+  // A row that is in the environment already shows unticked and can't be
+  // ticked, so a hand-over that names it does not count or send it either.
+  const isThere = (id: string) =>
+    importedStatuses[id] === "added" || importedStatuses[id] === "drafted";
+  // What a topic handed over, listed alone as it came, and none of it found:
+  // Observe holds none of these any more, so nothing could be drafted.
+  const noneStored =
+    Boolean(handedIds?.length) &&
+    onlyPicks &&
+    filterKey === handedKey.current &&
+    list.isSuccess &&
+    total === 0 &&
+    !degraded;
+  const pickedIds =
+    selection.mode === "ids"
+      ? [...selection.ids].filter((id) => !isThere(id) && !noneStored)
+      : null;
+  const count = pickedIds ? pickedIds.length : pickedCount(selection);
+  // The topic goes with the picks while some are of those it handed over, and
+  // names them where others were picked too: its page counts its own alone.
+  const ownIds =
+    topic && kind === startKind
+      ? (handedIds ?? []).filter(
+          (id) => isPicked(selection, id) && !isThere(id) && !noneStored,
+        )
+      : [];
+  const onlyOwn = pickedIds?.length === ownIds.length;
+  const sentTopic =
+    topic && ownIds.length
+      ? { ...topic, ...(onlyOwn ? {} : { source_ids: ownIds }) }
+      : null;
+  let topicWords = "";
+  if (topic && onlyOwn) topicWords = OBSERVE_COPY.fromTopic(topic.name);
+  else if (topic)
+    topicWords = OBSERVE_COPY.beyondTopic(
+      ownIds.length,
+      topic.name,
+      Boolean(topic.topic_id),
+    );
   const totalText = formatTotal(total, lowerBound);
   const onContinueClick = () =>
     onContinue({
@@ -405,6 +463,7 @@ export default function ObservePicker({
       count,
       projectId: project.id,
       projectName: project.name,
+      ...(sentTopic ? { topic: sentTopic } : {}),
       ...(selection.mode === "all"
         ? {
             ids: rows
@@ -414,7 +473,7 @@ export default function ObservePicker({
               ...selection.excluded,
             ]),
           }
-        : { ids: [...selection.ids] }),
+        : { ids: pickedIds ?? [] }),
     });
 
   const noun = KIND_NOUN[kind];
@@ -427,6 +486,13 @@ export default function ObservePicker({
         title={OBSERVE_COPY.loadError}
         onRetry={() => list.refetch()}
         sx={{ mt: 1 }}
+      />
+    );
+  } else if (noneStored) {
+    body = (
+      <EmptyState
+        variant="no-results"
+        title={OBSERVE_COPY.noneStored(handedIds?.length ?? 0, kind)}
       />
     );
   } else if (!rows.length) {
@@ -647,11 +713,24 @@ export default function ObservePicker({
                     : totalText,
                 )
               : OBSERVE_COPY.inRange(totalText, kind)}
-            {fromObserve.current && count
-              ? ` · ${OBSERVE_COPY.preselected(count)}`
-              : ""}
+            {topicWords && count
+              ? ` · ${topicWords}`
+              : fromObserve.current && count
+                ? ` · ${OBSERVE_COPY.preselected(count)}`
+                : ""}
           </Typography>
-          {selection.mode === "all" ? (
+          {handedIds?.length && kind === startKind ? (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setOnlyPicks((shown) => !shown)}
+            >
+              {onlyPicks
+                ? OBSERVE_COPY.showAll(kind)
+                : OBSERVE_COPY.showPicks(handedIds.length)}
+            </Button>
+          ) : null}
+          {onlyPicks ? null : selection.mode === "all" ? (
             <Button size="small" onClick={() => setSelection(NONE)}>
               {OBSERVE_COPY.clearSelection}
             </Button>

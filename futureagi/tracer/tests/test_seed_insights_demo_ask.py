@@ -10,6 +10,7 @@ import copy
 import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -529,6 +530,96 @@ def test_no_ask_run_without_spans(organization, workspace, clickhouse):
     assert not EvalTask._base_manager.filter(project_id=support).exists()
     templates = [seed.ask_id(support, key, "template") for key in seed.ASK_KEYS]
     assert not EvalTemplate.no_workspace_objects.filter(pk__in=templates).exists()
+
+
+class _SpanArrivals:
+    """The continuous answerer's ClickHouse, over the fake's spans: a read of
+    the spans that arrived in a window answers by their ``_version``, as
+    ``continuous_candidates`` asks it; every other read finds nothing.
+    Keeps each statement's parameters and how many rows it returned."""
+
+    def __init__(self, spans: list[dict]):
+        self.spans = spans
+        self.windows: list[tuple[int, int, int]] = []
+        self.statements = 0
+
+    def execute_ch_query(self, query, params, **_kwargs):
+        self.statements += 1
+        if "FROM spans" not in query or "arrival_floor_ns" not in params:
+            return SimpleNamespace(data=[])
+        floor, ceiling = params["arrival_floor_ns"], params["arrival_ceiling_ns"]
+        rows = [
+            {
+                "trace_id": span["trace_id"],
+                "id": span["id"],
+                "start_us": int(span["start_time"].timestamp() * 1_000_000),
+            }
+            for span in self.spans
+            if str(span["project_id"]) == params["project_id"]
+            and floor <= int(span["_version"]) < ceiling
+        ]
+        self.windows.append((floor, ceiling, len(rows)))
+        return SimpleNamespace(data=rows[: params.get("candidate_limit", len(rows))])
+
+
+@pytest.mark.parametrize("copy_of", ["first", "reset"])
+def test_the_live_question_starts_past_the_spans_it_answered(
+    organization, workspace, clickhouse, sampler, copy_of
+):
+    """The seed writes its spans after its end. The live task's cursor starts
+    past them, so the live answerer's first pass reads none of them, and each
+    pass moves the cursor on. So it is on the new copy a reset writes."""
+    from tracer.selectors.eval_tasks.continuous_candidates import _epoch_nanoseconds
+    from tracer.services.eval_tasks import reconciler
+
+    end = _end()
+    _seed(organization, workspace, end=end)
+    support = _project_ids(organization, workspace)["support"]
+    if copy_of == "reset":
+        # As a run that wrote every unit leaves it: the reset retires it.
+        first = Project.objects.get(pk=support)
+        demo_spans.record_runs(first, demo_spans.live_runs(first), every=True)
+        _seed(organization, workspace, end=end, reset=True)
+        support = _project_ids(organization, workspace)["support"]
+        assert support != str(first.pk)
+    written = clickhouse.written("spans")
+    seeded = [span for span in written if str(span["project_id"]) == support]
+    assert seeded
+    newest = max(int(span["_version"]) for span in seeded)
+    # At ``end`` the cursor sat below every one of them.
+    assert _epoch_nanoseconds(end) < min(int(span["_version"]) for span in seeded)
+
+    live = seed.ask_id(support, demo_ask.LIVE_KEY, "task")
+    task = EvalTask._base_manager.get(pk=live)
+    assert task.continuous_cursor >= end
+    assert _epoch_nanoseconds(task.continuous_cursor) > newest
+    first_cursor = task.continuous_cursor
+    answered = EvalLogger.objects.filter(eval_task_id=str(task.id)).count()
+    assert answered
+
+    reads = _SpanArrivals(written)
+    overlap = reconciler._CONTINUOUS_CURSOR_OVERLAP
+    cursors = []
+    with patch(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        return_value=reads,
+    ):
+        for minutes in (10, 20):
+            later = timezone.now() + timedelta(minutes=minutes)
+            clock = SimpleNamespace(now=lambda later=later: later)
+            with patch.object(reconciler, "timezone", clock):
+                result = reconciler.reconcile(EvalTask.objects.get(pk=task.pk))
+            assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+            task.refresh_from_db()
+            cursors.append(task.continuous_cursor)
+            assert task.continuous_cursor == later - overlap
+    assert first_cursor < cursors[0] < cursors[1]
+    # Each pass read one window of spans, above every seeded version, and it
+    # held none of them: no rescan of the project.
+    assert len(reads.windows) == 2
+    assert all(floor > newest and found == 0 for floor, _, found in reads.windows)
+    assert reads.statements <= 6
+    assert EvalLogger.objects.filter(eval_task_id=str(task.id)).count() == answered
 
 
 def test_a_refused_question_writes_no_ask_row_and_keeps_the_rest(

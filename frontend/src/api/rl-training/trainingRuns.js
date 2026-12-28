@@ -113,6 +113,12 @@ export const runDetailFromApi = (data = {}) => ({
   heldOut: (data.held_out ?? []).map(heldOutSummaryFromApi),
 });
 
+const trainingScoredOf = (data, runRef) =>
+  (data.scenarios ?? [])
+    .flatMap((row) => row.by_run ?? [])
+    .filter((cell) => cell.run_ref === runRef)
+    .reduce((total, cell) => total + (cell.scored ?? 0), 0);
+
 // Baseline is the first run sent, the target the last; headline and counts compare those two.
 /** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiCompareApi>} [data] */
 export const compareFromApi = (data = {}) => {
@@ -136,6 +142,10 @@ export const compareFromApi = (data = {}) => {
         delta: data.headline?.training?.delta ?? null,
         // improved | worse | "not enough to tell"
         verdict: data.headline?.training?.verdict ?? null,
+        fewestScored: Math.min(
+          trainingScoredOf(data, runs[0]?.id),
+          trainingScoredOf(data, runs.at(-1)?.id),
+        ),
       },
     },
     counts: {

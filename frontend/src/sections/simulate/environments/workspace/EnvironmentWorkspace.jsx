@@ -29,6 +29,7 @@ import CustomizeTheCopy from "./customize/CustomizeTheCopy";
 import WorkspaceHeader from "./WorkspaceHeader";
 import { REVIEW_COPY } from "./designReview/designReview.constants";
 import { withReviewHeaderStatus } from "./designReview/designReview.utils";
+import ReturnToTopicBanner from "./ReturnToTopicBanner";
 import TemplateLockBanner from "./TemplateLockBanner";
 import RlTrainingDrawer from "./rl/RlTrainingDrawer";
 import rlNotReadyReason from "./rl/rlNotReadyReason";
@@ -348,9 +349,26 @@ export default function EnvironmentWorkspace() {
   if (improvementMatch || compareMatch) {
     return (
       <WorkspaceColumn>
-        <Suspense fallback={<LoadingScreen />}>
-          <Outlet context={{ env, envState, backed }} />
-        </Suspense>
+        {/* A topic's page leads to the Epoch that tried a fix for it. */}
+        {improvementMatch && (
+          <ReturnToTopicBanner
+            environmentId={env?.id}
+            buildStatus={env?.buildStatus}
+            status={env?.status}
+          />
+        )}
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            flex: 1,
+            minHeight: 0,
+          }}
+        >
+          <Suspense fallback={<LoadingScreen />}>
+            <Outlet context={{ env, envState, backed }} />
+          </Suspense>
+        </Box>
       </WorkspaceColumn>
     );
   }
@@ -625,7 +643,9 @@ export default function EnvironmentWorkspace() {
         )}
       </Box>
       {runDialog}
-      {rlOn && !rlBlockedReason && <RlTrainingDrawer env={displayEnv} />}
+      {rlOn && !rlBlockedReason && (
+        <RlTrainingDrawer env={displayEnv} detailRead={evalDetailQuery} />
+      )}
       {backed && <BuildLogsDrawer buildLogs={buildLogs} building={building} />}
     </WorkspaceColumn>
   );

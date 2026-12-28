@@ -148,3 +148,25 @@ func TestSettlementRecordOrgIsTheKeysBoundOrg(t *testing.T) {
 		})
 	}
 }
+
+// A call that cost more than its hold is charged in full, also below zero.
+func TestCostAboveTheHoldIsChargedInFull(t *testing.T) {
+	for _, rig := range orgLedgerRigs(t) {
+		t.Run(rig.name, func(t *testing.T) {
+			g := newManagedGateway(t, 0)
+			rig.ledger.SetMicros(testOrg, 20_000)
+			g.plugin.SetOrgLedger(rig.ledger, true)
+			rc := managedRequest("req-above", 1_000)
+			defer rc.Release()
+			if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatal(res.Error)
+			}
+			rc.Billing.BilledMicros = 50_000
+			g.plugin.ProcessResponse(context.Background(), rc)
+			a, err := rig.ledger.Account(context.Background(), testOrg)
+			if err != nil || a.SpentMicros != 50_000 || a.HeldMicros != 0 || a.AvailableMicros() != -30_000 {
+				t.Errorf("account %+v, %v; want 50,000 spent of 20,000", a, err)
+			}
+		})
+	}
+}

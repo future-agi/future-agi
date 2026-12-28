@@ -432,19 +432,22 @@ const TaskConfigPanel = ({
 
   const [pendingProject, setPendingProject] = useState(null);
 
+  const hasTaskFilters = (taskFilters?.length ?? 0) > 0;
+
   const handleProjectFieldChange = useCallback(
     (newVal) => {
       if (!newVal || newVal === project) return;
-      if (configuredEvals.length === 0) return;
+      if (configuredEvals.length === 0 && !hasTaskFilters) return;
       setPendingProject(project);
     },
-    [project, configuredEvals.length],
+    [project, configuredEvals.length, hasTaskFilters],
   );
 
   const handleConfirmProjectChange = useCallback(() => {
     replaceEvals([]);
+    setValue("filters", [], { shouldDirty: true });
     setPendingProject(null);
-  }, [replaceEvals]);
+  }, [replaceEvals, setValue]);
 
   const handleCancelProjectChange = useCallback(() => {
     setValue("project", pendingProject, {
@@ -486,7 +489,20 @@ const TaskConfigPanel = ({
 
       let finalEval = { ...evalConfig, template_id: tplId };
       try {
-        if (customEvalConfigId) {
+        if (customEvalConfigId && mode === "edit") {
+          finalEval = {
+            ...evalConfig,
+            id: customEvalConfigId,
+            template_id: tplId,
+            templateId: tplId,
+            config: {
+              ...(evalConfig.config || {}),
+              ...corePayload.config,
+            },
+            mapping: serialized.mapping,
+            pendingUpdate: corePayload,
+          };
+        } else if (customEvalConfigId) {
           const { data: resp } = await axios.patch(
             endpoints.project.updateEvalTaskConfig(customEvalConfigId),
             corePayload,
@@ -541,7 +557,15 @@ const TaskConfigPanel = ({
       }
       setEditingIndex(null);
     },
-    [project, isDatasetSource, addEval, updateEval, editingIndex, configuredEvals],
+    [
+      mode,
+      project,
+      isDatasetSource,
+      addEval,
+      updateEval,
+      editingIndex,
+      configuredEvals,
+    ],
   );
 
   const handleEditEval = useCallback((index) => {
@@ -966,7 +990,7 @@ const TaskConfigPanel = ({
         onCancelBtn={handleCancelProjectChange}
         onSubmit={handleConfirmProjectChange}
         title="Switch project?"
-        subTitle="Switching the project will remove the evaluations you've already added to this task."
+        subTitle="Switching the project will remove the evaluations and filters you've added to this task."
         actionBtnTitle="Confirm"
         cancelBtnTitle="Cancel"
         isValid

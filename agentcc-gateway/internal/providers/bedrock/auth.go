@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,19 +45,20 @@ func signRequest(req *http.Request, creds *Credentials, region, service string) 
 	dateStamp := now.Format("20060102")
 	amzDate := now.Format("20060102T150405Z")
 
-	// Read and hash the body.
-	var bodyHash string
-	if req.Body != nil {
-		bodyBytes, err := io.ReadAll(req.Body)
+	// Hash the body from a second reader, so that no copy of it is made.
+	hash := sha256.New()
+	if req.GetBody != nil {
+		body, err := req.GetBody()
 		if err != nil {
 			return fmt.Errorf("reading request body: %w", err)
 		}
-		bodyHash = hashSHA256(bodyBytes)
-		req.Body = io.NopCloser(strings.NewReader(string(bodyBytes)))
-		req.ContentLength = int64(len(bodyBytes))
-	} else {
-		bodyHash = hashSHA256(nil)
+		if _, err := io.Copy(hash, body); err != nil {
+			return fmt.Errorf("reading request body: %w", err)
+		}
+	} else if req.Body != nil {
+		return errors.New("the request body can be read only once")
 	}
+	bodyHash := hex.EncodeToString(hash.Sum(nil))
 
 	// Set required headers.
 	req.Header.Set("x-amz-date", amzDate)

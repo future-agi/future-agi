@@ -37,39 +37,46 @@ interface ImageWorldBuildRequest {
   name?: string;
 }
 
-const refreshEnvironmentLists = (queryClient: QueryClient) => {
-  queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
-  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-};
+interface StartOptions {
+  onStarted?: (environmentId: string) => void;
+}
+
+const environmentStarted =
+  (queryClient: QueryClient, { onStarted }: StartOptions) =>
+  ({ job }: StartedEnvironment) => {
+    queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
+    queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    onStarted?.(job.job_id);
+  };
 
 /** Starts a ready environment with the person's agent. */
-export function useStartAdaptation() {
+export function useStartAdaptation(options: StartOptions = {}) {
   const queryClient = useQueryClient();
   return useMutation<StartedEnvironment, unknown, AdaptationRequest>({
     mutationFn: (request) => createHarnessAdaptation(request),
-    onSuccess: () => refreshEnvironmentLists(queryClient),
+    onSuccess: environmentStarted(queryClient, options),
     networkMode: "always",
     meta: { errorHandled: true },
   });
 }
 
 /** Starts a private copy of a ready environment with the person's change. */
-export function useStartCustomization() {
+export function useStartCustomization(options: StartOptions = {}) {
   const queryClient = useQueryClient();
   return useMutation<StartedEnvironment, unknown, CustomizationRequest>({
     mutationFn: (request) => createHarnessCustomization(request),
-    onSuccess: () => refreshEnvironmentLists(queryClient),
+    onSuccess: environmentStarted(queryClient, options),
     networkMode: "always",
     meta: { errorHandled: true },
   });
 }
 
 /** Builds a hosted environment from an inspected container image. */
-export function useBuildImageWorld() {
+export function useBuildImageWorld(options: StartOptions = {}) {
   const queryClient = useQueryClient();
   return useMutation<StartedEnvironment, unknown, ImageWorldBuildRequest>({
     mutationFn: ({ id, name }) => buildImageWorld(id, { name }),
-    onSuccess: () => refreshEnvironmentLists(queryClient),
+    onSuccess: environmentStarted(queryClient, options),
     networkMode: "always",
     meta: { errorHandled: true },
   });

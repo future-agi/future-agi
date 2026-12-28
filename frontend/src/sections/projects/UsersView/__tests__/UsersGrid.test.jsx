@@ -11,7 +11,8 @@ vi.stubGlobal("localStorage", {
   setItem: (key, value) => storedValues.set(key, String(value)),
 });
 
-const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
+const { getMock, gridState, routeState, storeListeners, storeState, validated } =
+  vi.hoisted(
   () => {
     const validated = [
       {
@@ -31,6 +32,7 @@ const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
       gridState: { props: null, api: null },
       routeState: { observeId: "proj-1" },
       validated,
+      storeListeners: new Set(),
       storeState: {
         setGridApi: vi.fn(),
         searchQuery: "",
@@ -72,18 +74,18 @@ vi.mock("ag-grid-react", async () => {
 vi.mock("src/styles/clean-data-table.css", () => ({}));
 vi.mock("../Store/usersStore", async () => {
   const { useSyncExternalStore } = await import("react");
-  const listeners = new Set();
   const subscribe = (listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
+    storeListeners.add(listener);
+    return () => storeListeners.delete(listener);
   };
   storeState.setFilters.mockImplementation((filters) => {
     storeState.filters = filters;
-    listeners.forEach((listener) => listener());
+    storeListeners.forEach((listener) => listener());
   });
   const useUsersStore = () => {
-    // A Zustand filter update must reach React.memo without changing props.
+    // Zustand filter or column updates must reach React.memo without changing props.
     useSyncExternalStore(subscribe, () => storeState.filters);
+    useSyncExternalStore(subscribe, () => storeState.columns);
     return storeState;
   };
   useUsersStore.setState = vi.fn();
@@ -975,11 +977,11 @@ describe("UsersGrid deterministic pagination", () => {
         cursor_mode: true,
         page_size: 25,
         requested_columns: JSON.stringify([
-          "last_active",
-          "total_cost",
-          "num_sessions",
           "avg_trace_latency",
           "eval_score",
+          "last_active",
+          "num_sessions",
+          "total_cost",
         ]),
         attribute_keys: "[]",
       }),
@@ -2039,5 +2041,111 @@ describe("UsersGrid deterministic pagination", () => {
       );
     });
     expect(gridState.api.refreshServerSide).not.toHaveBeenCalled();
+  });
+
+  it("column reorder keeps the datasource and cursor page", async () => {
+    const initialCols = [
+      { id: "last_active", isVisible: true, groupBy: null },
+      { id: "total_cost", isVisible: true, groupBy: null },
+      { id: "num_sessions", isVisible: true, groupBy: null },
+      { id: "avg_trace_latency", isVisible: true, groupBy: null },
+      { id: "eval_score", isVisible: true, groupBy: null },
+    ];
+    storeState.columns = initialCols;
+    const page1Rows = Array.from({ length: 25 }, (_, i) => row(i));
+    const page2Rows = Array.from({ length: 25 }, (_, i) => row(25 + i));
+    getMock
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: page1Rows,
+          totalCount: 75,
+          countIsLowerBound: true,
+          hasMore: true,
+          nextCursor: "cursor-page-2",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: page2Rows,
+          totalCount: 75,
+          countIsLowerBound: true,
+          hasMore: true,
+          nextCursor: "cursor-page-3",
+        }),
+      )
+      .mockResolvedValueOnce(usersResponse({ rows: [row(50)] }));
+
+    const props = {
+      hasActiveFilter: false,
+      setHasData: vi.fn(),
+      setIsLoading: vi.fn(),
+      setSearchState: vi.fn(),
+      cellHeight: "Short",
+    };
+    render(<UsersGrid {...props} />);
+    await readPage(makeGridParams({ startRow: 0, endRow: 25 }));
+    await readPage(makeGridParams({ startRow: 25, endRow: 50 }));
+
+    const datasourceBefore = gridState.props.serverSideDatasource;
+    expect(getMock).toHaveBeenCalledTimes(2);
+
+    // Reorder the exact same visible columns (total_cost first).
+    act(() => {
+      storeState.columns = [
+        initialCols[1],
+        initialCols[0],
+        initialCols[2],
+        initialCols[3],
+        initialCols[4],
+      ];
+      storeListeners.forEach((listener) => listener());
+    });
+
+    expect(gridState.props.serverSideDatasource).toBe(datasourceBefore);
+    expect(getMock).toHaveBeenCalledTimes(2);
+
+    // Next page still uses the stored cursor and does not reset to page 0.
+    await readPage(makeGridParams({ startRow: 50, endRow: 75 }));
+    expect(getMock).toHaveBeenCalledTimes(3);
+    const [, config] = getMock.mock.calls[2];
+    expect(config.params.cursor).toBe("cursor-page-3");
+    expect(config.params).not.toHaveProperty("current_page_index");
+  });
+
+  it("hiding a column rebuilds the datasource and refetches without that column", async () => {
+    const initialCols = [
+      { id: "last_active", isVisible: true, groupBy: null },
+      { id: "total_cost", isVisible: true, groupBy: null },
+      { id: "num_sessions", isVisible: true, groupBy: null },
+    ];
+    storeState.columns = initialCols;
+    getMock.mockResolvedValue(usersResponse());
+
+    const props = {
+      hasActiveFilter: false,
+      setHasData: vi.fn(),
+      setIsLoading: vi.fn(),
+      setSearchState: vi.fn(),
+      cellHeight: "Short",
+    };
+    render(<UsersGrid {...props} />);
+    await readPage(makeGridParams());
+    const datasourceBefore = gridState.props.serverSideDatasource;
+
+    act(() => {
+      storeState.columns = [
+        initialCols[0],
+        { ...initialCols[1], isVisible: false },
+        initialCols[2],
+      ];
+      storeListeners.forEach((listener) => listener());
+    });
+
+    expect(gridState.props.serverSideDatasource).not.toBe(datasourceBefore);
+    await readPage(makeGridParams());
+    const [, config] = getMock.mock.calls.at(-1);
+    expect(config.params.requested_columns).toBe(
+      JSON.stringify(["last_active", "num_sessions"]),
+    );
   });
 });

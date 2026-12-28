@@ -32,7 +32,7 @@ function formatDelta(delta: number | null | undefined): string {
 }
 
 function verdictColor(
-  verdict: string | undefined,
+  verdict: string | null | undefined,
 ): "success" | "error" | "default" {
   if (verdict === "improved") return "success";
   if (verdict === "worse") return "error";

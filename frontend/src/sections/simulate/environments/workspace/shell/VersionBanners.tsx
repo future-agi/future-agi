@@ -2,6 +2,7 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { BUILD_STATUS } from "../../myEnvironments.constants";
 import AgentMoveBanner from "../AgentMoveBanner";
 import ContinueFixingBanner from "../ContinueFixingBanner";
+import ReturnToTopicBanner from "../ReturnToTopicBanner";
 import VersionBar from "../VersionBar";
 import WorkspaceDraftBar from "../drafts/WorkspaceDraftBar";
 import useWorkspaceTab, {
@@ -59,6 +60,11 @@ export default function VersionBanners({
         }
       />
       <ContinueFixingBanner ready={env.buildStatus === BUILD_STATUS.READY} />
+      <ReturnToTopicBanner
+        environmentId={env.id}
+        buildStatus={env.buildStatus}
+        status={env.status}
+      />
     </>
   );
 }

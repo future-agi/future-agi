@@ -11,6 +11,7 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "../../../../utils/axios";
 import { formatNumberWithCommas } from "../../UsersView/common";
 import { getAlertFilterValue, isAlertMuted } from "../common";
+import { useAlertSheetStore } from "./useAlertSheetStore";
 
 const initialColumnDefs = [
   {
@@ -205,9 +206,13 @@ export const useAlertStore = create((set, get) => ({
     }, 200);
   },
 
-  handleOpenSheetView: (id) => set({ openSheetView: id }),
+  handleOpenSheetView: (id) => {
+    useAlertSheetStore.getState().resetSelection();
+    set({ openSheetView: id });
+  },
 
   handleCloseSheetView: () => {
+    useAlertSheetStore.getState().resetSelection();
     const { openSheetView } = get();
     set({ openSheetView: null });
     if (!openSheetView) {

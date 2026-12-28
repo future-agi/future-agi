@@ -129,7 +129,13 @@ const reads = {
   getPreviewSettings: async () => ({ enabled: true, secrets: "none" }),
   listPreviews: async () => [],
   listAlerts: async () => [
-    { id: "al-1", metric: "error_rate", threshold: 0.05, windowMinutes: 5 },
+    {
+      id: "al-1",
+      metric: "error_rate",
+      threshold: 0.05,
+      windowMinutes: 5,
+      notificationSubscriptionId: "sub-1",
+    },
     { id: "al-2", kind: "event", events: ["failed"] },
   ],
   listAlertNotificationTargets: async () => [],
@@ -245,6 +251,12 @@ const BUTTONS = [
     "alert-delete-al-1",
     "deleteAlert",
     "This alert tells nobody any more when it happens.",
+  ],
+  [
+    "health",
+    "alert-delete-al-2",
+    "deleteAlert",
+    "This alert sends no message. After this the page does not show it any more.",
   ],
   [
     "resources",

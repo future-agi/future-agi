@@ -82,6 +82,24 @@ describe("KeyDetailDrawer r5g2", () => {
     expect(screen.queryByText(/team-secret-id/)).toBeNull();
     expect(screen.queryByText(/rate_limit_rpm/)).toBeNull();
     expect(screen.getByText("Rate limit (requests per minute)")).toBeVisible();
+    expect(screen.getByText("60 (not enforced)")).toBeVisible();
+  });
+
+  it("says of each limit whether the gateway holds the key to it", () => {
+    keyState.data = {
+      id: "k",
+      name: "Key",
+      status: "active",
+      metadata: {
+        rate_limit_rpm: "60",
+        rate_limit_tpm: "5000",
+        rate_limits_enforced: "rate_limit_rpm",
+      },
+    };
+    show();
     expect(screen.getByText("60")).toBeVisible();
+    expect(screen.getByText("5000 (not enforced)")).toBeVisible();
+    expect(screen.queryByText(/enforced$/i)).toBeNull();
+    expect(screen.queryByText("rate_limit_rpm")).toBeNull();
   });
 });

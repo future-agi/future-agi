@@ -1,3 +1,5 @@
+import { readBlobJson } from "./readBlob";
+
 type ApiErrorData = Record<string, unknown>;
 
 const isObject = (value: unknown): value is ApiErrorData =>
@@ -6,29 +8,12 @@ const isObject = (value: unknown): value is ApiErrorData =>
 export const isBlob = (value: unknown): value is Blob =>
   typeof Blob !== "undefined" && value instanceof Blob;
 
-// Older engines have no Blob.text().
-const blobText = (blob: Blob): Promise<string> =>
-  typeof blob.text === "function"
-    ? blob.text()
-    : new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ""));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsText(blob);
-      });
-
 /**
  * The JSON object a Blob holds, or null when it holds anything else. A request
  * sent with `responseType: "blob"` gets its error body as a Blob too.
  */
-export async function readJsonBlob(blob: Blob): Promise<ApiErrorData | null> {
-  try {
-    const parsed: unknown = JSON.parse(await blobText(blob));
-    return isObject(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
+export const readJsonBlob = (blob: Blob): Promise<ApiErrorData | null> =>
+  readBlobJson(blob);
 
 /**
  * The response body a failed request carries. The app's axios rejects with the
