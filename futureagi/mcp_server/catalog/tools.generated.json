@@ -4872,6 +4872,18 @@
           "reuse_existing": {
             "title": "Reuse existing",
             "type": "boolean"
+          },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
           }
         },
         "additionalProperties": false,
@@ -4883,6 +4895,54 @@
           "evals"
         ],
         "definitions": {
+          "RunCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5140,6 +5200,48 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5170,7 +5272,10 @@
             "evals_details",
             "evals",
             "failed_spans",
-            "reuse_existing"
+            "reuse_existing",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition"
           ]
         }
       },
@@ -5527,6 +5632,18 @@
               "$ref": "#/definitions/EvalConfigUpdateItem"
             }
           },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
+          },
           "edit_type": {
             "title": "Edit type",
             "type": "string",
@@ -5608,6 +5725,54 @@
                 "type": "boolean"
               }
             }
+          },
+          "RunCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "SamplingAttribute": {
             "required": [
@@ -5866,6 +6031,48 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5893,6 +6100,9 @@
             "status",
             "evals",
             "eval_config_updates",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "edit_type",
             "eval_task_id"
           ]

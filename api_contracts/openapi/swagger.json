@@ -371252,6 +371252,72 @@
             },
             "x-nullable": true
         },
+        "RunCondition": {
+            "required": [
+                "eval_config_id",
+                "operator",
+                "task_id"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "x-nullable": true
+        },
+        "WebhookCondition": {
+            "required": [
+                "eval_config_id",
+                "operator"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "EvalTask": {
             "required": [
                 "project",
@@ -371624,6 +371690,23 @@
                 "reuse_existing": {
                     "title": "Reuse existing",
                     "type": "boolean"
+                },
+                "run_condition": {
+                    "$ref": "#/definitions/RunCondition"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_condition": {
+                    "$ref": "#/definitions/WebhookCondition"
+                },
+                "webhook_configured": {
+                    "title": "Webhook configured",
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },
@@ -371946,7 +372029,10 @@
                 "sampling_policy",
                 "last_run",
                 "run_type",
-                "row_type"
+                "row_type",
+                "run_condition",
+                "webhook_configured",
+                "webhook_condition"
             ],
             "type": "object",
             "properties": {
@@ -372263,6 +372349,20 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "run_condition": {
+                    "title": "Run condition",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "webhook_configured": {
+                    "title": "Webhook configured",
+                    "type": "boolean"
+                },
+                "webhook_condition": {
+                    "title": "Webhook condition",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -374423,6 +374523,18 @@
                     "items": {
                         "$ref": "#/definitions/EvalConfigUpdateItem"
                     }
+                },
+                "run_condition": {
+                    "$ref": "#/definitions/RunCondition"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_condition": {
+                    "$ref": "#/definitions/WebhookCondition"
                 },
                 "edit_type": {
                     "title": "Edit type",
