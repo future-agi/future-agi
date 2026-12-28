@@ -2264,38 +2264,26 @@ class TestExtend:
         assert environment.scenario_count == 2
         assert response.json()["job"]["job_id"] == str(environment.id)
 
-    def test_extend_without_an_authoring_snapshot_still_asks_the_builder(
-        self,
-        user,
-        workspace,
-        storage,
-        auth_client,
-        settings,
-        django_capture_on_commit_callbacks,
+    def test_extend_without_an_authoring_snapshot_is_still_refused(
+        self, user, workspace, storage, auth_client
     ):
-        """A versioned environment from a copy or an agent composition has no authoring
-        snapshot; the builder adds its scenarios, so Extend must not be refused."""
-        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+        """Only a composition's builder works without a snapshot; a versioned
+        environment that lost its own has no workspace for the chat to restore."""
         environment = _built(user, workspace, "d-extend-no-snapshot")
         environment.payload["metadata"].pop("authoring_object_key", None)
         environment.save(update_fields=["payload"])
-        with (
-            patch(
-                "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
-            ) as schedule,
-            patch(
-                "simulate.services.harness_usage.require_harness_authoring",
-                return_value=None,
-            ),
-            django_capture_on_commit_callbacks(execute=True),
+        assert drafts.drafts_apply(environment)
+        with patch(
+            "simulate.services.harness_usage.require_harness_authoring",
+            return_value=None,
         ):
             response = self._extend(auth_client, environment)
-        assert response.status_code == 200, response.content
-        message = HostedHarnessConversationMessage.no_workspace_objects.get(
+
+        assert response.status_code == 409
+        assert response.json()["error"] == "extend_authoring_snapshot_missing"
+        assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
             conversation__job=environment, role="user"
-        )
-        assert message.content == "Add 2 scenarios: refunds"
-        schedule.assert_called_once()
+        ).exists()
 
     @pytest.mark.requires_ee
     def test_a_rerun_extend_at_the_plan_limit_saves_nothing(

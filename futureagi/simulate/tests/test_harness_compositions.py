@@ -622,6 +622,46 @@ class TestRuns:
         assert message.payload["_origin"] == "extend"
         schedule.assert_called_once()
 
+    def test_extend_with_an_authoring_snapshot_still_reruns(
+        self, auth_client, composition
+    ):
+        """A connected environment built from scratch holds both keys; it replays its
+        snapshot as before."""
+        from unittest.mock import patch
+
+        from simulate.models import HostedHarnessConversationMessage
+
+        composition.payload["metadata"]["authoring_object_key"] = "authoring/a"
+        composition.state = HostedHarnessJob.State.COMPLETED
+        composition.save(update_fields=["state", "payload"])
+        with (
+            patch(
+                "simulate.services.harness_usage.require_harness_authoring",
+                return_value=None,
+            ),
+            patch(
+                "simulate.services.harness_provider.HostedHarnessProvider.rerun_saved",
+                return_value={},
+            ) as rerun,
+            patch(
+                "simulate.services.harness_provider.HostedHarnessProvider._extend_in_chat"
+            ) as chat,
+        ):
+            response = auth_client.post(
+                f"{JOBS}{composition.id}/extend/", {"count": 3}, format="json"
+            )
+
+        assert response.status_code == 200, response.content
+        rerun.assert_called_once()
+        chat.assert_not_called()
+        composition.refresh_from_db()
+        assert composition.payload["metadata"]["scenario_extend"]["target_count"] == (
+            composition.scenario_count
+        )
+        assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=composition
+        ).exists()
+
     def test_its_scenarios_are_edited_in_its_chat(self, auth_client, composition):
         response = auth_client.post(
             f"{JOBS}{composition.id}/scenarios/amend/",
