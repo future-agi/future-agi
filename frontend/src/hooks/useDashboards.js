@@ -704,6 +704,7 @@ export function usePropertyCatalog({
     dashboardQuery,
   );
   const query = useInfiniteQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- catalogKey is DASHBOARD_KEYS.propertyCatalog(...) built from every queryFn param
     queryKey: catalogKey,
     queryFn: ({ pageParam, signal }) =>
       readQuery(endpoints.dashboard.metrics, {
