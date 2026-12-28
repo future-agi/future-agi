@@ -146,6 +146,20 @@ func TestWaitingBodyHoldsBackOnlyWhatWaitsForTheSameRoom(t *testing.T) {
 		}
 	})
 
+	testRoom(t, "it leaves the others alone once a part of another one fills its organization", func(r roomTest) {
+		r.in("a", 10) // the first part
+		r.in("c", 40)
+		r.in("d", 40)
+		r.in("b", 10)
+		first := r.waits("a", 25)
+		time.Sleep(old)
+		part, small := r.asks("a", 10, 10), r.waits("b", 5)
+		r.done("d", 15)
+		if first() || !part() || !small() {
+			r.t.Errorf("the older body is in: %v, the part: %v, the body of another organization: %v", first(), part(), small())
+		}
+	})
+
 	testRoom(t, "bodies that arrive in parts do not keep it out", func(r roomTest) {
 		r.in("a", 30)
 		r.in("c", 30)
