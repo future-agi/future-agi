@@ -14521,12 +14521,24 @@ export interface AutomationRuleApi {
   readonly created_at?: string;
 }
 
+export type AutomationRuleEvaluateResultApiOutcome =
+  (typeof AutomationRuleEvaluateResultApiOutcome)[keyof typeof AutomationRuleEvaluateResultApiOutcome];
+
+export const AutomationRuleEvaluateResultApiOutcome = {
+  complete: "complete",
+  partial: "partial",
+} as const;
+
 export interface AutomationRuleEvaluateResultApi {
   matched: number;
   added: number;
   duplicates: number;
   truncated?: boolean;
   error?: string;
+  sampled?: number;
+  failed?: number;
+  deferred?: number;
+  outcome?: AutomationRuleEvaluateResultApiOutcome;
 }
 
 export interface AutomationRuleEvaluateResponseApi {

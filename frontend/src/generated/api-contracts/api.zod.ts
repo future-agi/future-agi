@@ -26761,6 +26761,10 @@ export const ModelHubAnnotationQueuesAutomationRulesEvaluateResponse =
       duplicates: zod.number(),
       truncated: zod.boolean().optional(),
       error: zod.string().optional(),
+      sampled: zod.number().optional(),
+      failed: zod.number().optional(),
+      deferred: zod.number().optional(),
+      outcome: zod.enum(["complete", "partial"]).optional(),
     }),
   });
 
@@ -26788,6 +26792,10 @@ export const ModelHubAnnotationQueuesAutomationRulesPreviewResponse =
       duplicates: zod.number(),
       truncated: zod.boolean().optional(),
       error: zod.string().optional(),
+      sampled: zod.number().optional(),
+      failed: zod.number().optional(),
+      deferred: zod.number().optional(),
+      outcome: zod.enum(["complete", "partial"]).optional(),
     }),
   });
 
