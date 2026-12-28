@@ -41,6 +41,7 @@ import {
   headlineOf,
   mixLevelDigits,
   oddsTiles,
+  waterfallModel,
   withRangeThatSays,
 } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
@@ -2435,6 +2436,54 @@ describe("A users verdict's what-if", () => {
     // A whole level stays whole ("73%", not "73.0%").
     const whole = { ...model.counterfactual, value: 73 };
     expect(counterfactualLevel(whole, "%").tip).toMatch(/^73% /);
+  });
+
+  it("writes it at its waterfall's decimals when a tenth would read 0", () => {
+    // 0.04% → 0.31%, 0.25 of the 0.27 points from a new kind of request.
+    const low = (counterfactual) => {
+      const base = mixed({
+        new_part: 0.25,
+        same_part: 0.02,
+        delta: 0.27,
+        counterfactual,
+      });
+      const [first, second] = base.change.segments;
+      return {
+        ...base,
+        change: {
+          ...base.change,
+          onset: { ...base.change.onset, delta: 0.27 },
+          segments: [
+            { ...first, mean: 0.04 },
+            { ...second, mean: 0.31 },
+          ],
+        },
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 0.04 },
+          { kind: "step", label: "Cancel subscription", d: 0.25 },
+          { kind: "rest", label: "Other topics", d: 0.02 },
+          { kind: "anchor", label: "After", value: 0.31 },
+        ],
+      };
+    };
+    expect(waterfallModel(low(0.06)).digits).toBe(3);
+    expect(mixLevelDigits(low(0.06))).toBe(3);
+    // With no waterfall kept, the change's own size sets them.
+    expect(mixLevelDigits({ ...low(0.06), waterfall: [] })).toBe(3);
+    for (const [value, text] of [
+      [0.06, "0.06%"],
+      [0.04, "0.04%"],
+    ]) {
+      const model = hourly(low(value));
+      expect(readoutAt(model, at(26), "%").rows).toContainEqual({
+        key: "counterfactual",
+        label: "If requests matched last week",
+        text,
+      });
+      expect(counterfactualLevel(model.counterfactual, "%").tip).toBe(
+        `${text} if requests matched last week`,
+      );
+    }
   });
 });
 

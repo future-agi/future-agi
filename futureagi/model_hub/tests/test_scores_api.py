@@ -12,6 +12,7 @@ Tests cover:
 """
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 from rest_framework import status
@@ -767,27 +768,291 @@ class TestRemoveFromDefaultQueue:
         assert feedback.value == {"value": 1}
         assert feedback.queue_item_id == self._items(queue).get().pk
 
-    def test_taking_an_answer_back_locks_its_item_before_the_answer(
+    @pytest.mark.parametrize(
+        "conditions",
+        [
+            {"filter": []},
+            {"rules": [{"field": "name", "op": "equals", "value": "Test Span"}]},
+        ],
+    )
+    def test_an_item_an_automation_rule_picked_stays_as_work_to_do(
+        self, auth_client, user, observation_span, star_label, queue, conditions
+    ):
+        from model_hub.models.annotation_queues import AutomationRule
+        from model_hub.services.bulk_selection import ResolveResult
+        from model_hub.utils.annotation_queue_helpers import evaluate_rule
+
+        self._answer(auth_client, observation_span, star_label, 4)
+        item = self._items(queue).get()
+        rule = AutomationRule.objects.create(
+            queue=queue,
+            name="Every span",
+            source_type="observation_span",
+            conditions=conditions,
+            organization=queue.organization,
+            created_by=user,
+        )
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_span_ids",
+            return_value=ResolveResult(
+                ids=[observation_span.id], total_matching=1, truncated=False
+            ),
+        ):
+            result = evaluate_rule(rule, user=user)
+        assert (result["added"], result["duplicates"]) == (0, 1), result
+
+        self._take_back(auth_client, star_label)
+
+        item.refresh_from_db()
+        assert item.deleted is False
+        assert item.status == QueueItemStatus.PENDING.value
+
+    @pytest.mark.parametrize(
+        ("held", "stays"),
+        [("assigned", True), ("open", True), ("open no more", False)],
+    )
+    def test_an_item_another_person_works_on_stays(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observation_span,
+        star_label,
+        queue,
+        held,
+        stays,
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        anna = create_workspace_member(organization, workspace, email_prefix="anna")
+        self._answer(auth_client, observation_span, star_label, 4)
+        item = self._items(queue).get()
+        if held == "assigned":
+            # Only on the item, as a change of the queue's strategy assigns it.
+            self._items(queue).update(assigned_to=anna)
+        else:
+            hours = 1 if held == "open" else -1
+            self._items(queue).update(
+                reserved_by=anna,
+                reservation_expires_at=timezone.now() + timedelta(hours=hours),
+            )
+
+        self._take_back(auth_client, star_label)
+
+        item.refresh_from_db()
+        assert item.deleted is not stays
+        if stays:
+            assert item.status == QueueItemStatus.PENDING.value
+
+    def _lose_answers(self, item):
+        """Somebody takes the item's answers back."""
+        from model_hub.views.scores import _settle_default_queue_item
+
+        Score.no_workspace_objects.filter(queue_item=item).update(deleted=True)
+        _settle_default_queue_item(item.pk)
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_an_answer_saved_while_the_last_one_is_taken_back_has_a_live_item(
+        self,
+        auth_client,
+        observation_span,
+        star_label,
+        thumbs_label,
+        queue,
+        monkeypatch,
+        bulk,
+    ):
+        from model_hub.views import scores as views
+
+        self._answer(auth_client, observation_span, star_label, 4)
+        item = self._items(queue).get()
+        resolve = views._resolve_queue_item
+        resolved = []
+
+        def resolve_then_lose(*args):
+            found = resolve(*args)
+            if not resolved:
+                self._lose_answers(found)
+            resolved.append(found.pk)
+            return found
+
+        monkeypatch.setattr(views, "_resolve_queue_item", resolve_then_lose)
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        given = {"label_id": str(thumbs_label.id), "value": {"value": "up"}}
+        response = auth_client.post(
+            f"{SCORE_URL}bulk/" if bulk else SCORE_URL,
+            {**source, "scores": [given]} if bulk else {**source, **given},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert resolved[0] == item.pk
+        saved = Score.objects.get(label=thumbs_label, deleted=False)
+        assert saved.queue_item_id == self._items(queue).get().pk != item.pk
+
+    @pytest.mark.parametrize("action", ["submit", "import"])
+    def test_answers_in_the_queue_are_refused_once_their_item_went(
+        self, auth_client, observation_span, star_label, queue, monkeypatch, action
+    ):
+        from model_hub.utils import annotation_queue_helpers as helpers
+
+        self._answer(auth_client, observation_span, star_label, 4)
+        item = self._items(queue).get()
+        locate = helpers.span_locators_for_queue_item
+
+        def locate_then_lose(*args, **kwargs):
+            located = locate(*args, **kwargs)
+            self._lose_answers(item)
+            return located
+
+        monkeypatch.setattr(helpers, "span_locators_for_queue_item", locate_then_lose)
+        response = auth_client.post(
+            f"{self.QUEUES}{queue.pk}/items/{item.pk}/annotations/{action}/",
+            {"annotations": [{"label_id": str(star_label.id), "value": {"rating": 5}}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+        assert not Score.objects.filter(deleted=False).exists()
+
+    def test_an_import_replaces_the_answer_kept_from_a_removed_item(
         self, auth_client, observation_span, star_label, queue
     ):
-        """As a removal of the item does, so the two never wait for each other."""
+        self._answer(auth_client, observation_span, star_label, 4)
+        items_url = f"{self.QUEUES}{queue.pk}/items/"
+        removed = auth_client.delete(f"{items_url}{self._items(queue).get().pk}/")
+        assert removed.status_code == status.HTTP_204_NO_CONTENT, removed.data
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        added = auth_client.post(
+            f"{items_url}add-items/", {"items": [source]}, format="json"
+        )
+        assert added.data["result"]["added"] == 1, added.data
+        item = self._items(queue).get()
+
+        response = auth_client.post(
+            f"{items_url}{item.pk}/annotations/import/",
+            {"annotations": [{"label_id": str(star_label.id), "value": {"rating": 5}}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        score = Score.objects.get(label=star_label, deleted=False)
+        assert score.value == {"rating": 5}
+        assert score.queue_item_id == item.pk
+
+    @pytest.mark.parametrize(
+        "action",
+        [
+            "take back",
+            "save",
+            "bulk save",
+            "submit",
+            "import",
+            "remove",
+            "delete queue",
+        ],
+    )
+    def test_an_item_is_locked_before_its_answers(
+        self, auth_client, observation_span, star_label, queue, settings, action
+    ):
+        """One order everywhere, so no two of these ever wait for each other."""
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
         self._answer(auth_client, observation_span, star_label, 4)
+        score = Score.objects.get(label=star_label, deleted=False)
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        given = {"label_id": str(star_label.id), "value": {"rating": 5}}
+        queue_url = f"{self.QUEUES}{queue.pk}/"
+        item_url = f"{queue_url}items/{score.queue_item_id}/"
+        requests = {
+            "take back": ("delete", f"{SCORE_URL}{score.pk}/", None),
+            "save": ("post", SCORE_URL, {**source, **given}),
+            "bulk save": ("post", f"{SCORE_URL}bulk/", {**source, "scores": [given]}),
+            "submit": (
+                "post",
+                f"{item_url}annotations/submit/",
+                {"annotations": [given]},
+            ),
+            "import": (
+                "post",
+                f"{item_url}annotations/import/",
+                {"annotations": [given]},
+            ),
+            "remove": ("delete", item_url, None),
+            "delete queue": (
+                "post",
+                f"{queue_url}hard-delete/",
+                {"force": True, "confirm_name": queue.name},
+            ),
+        }
+        method, url, body = requests[action]
+        settings.FI_SESSIONS_PG_REVISIONS_ENABLED = True
 
         with CaptureQueriesContext(connection) as asked:
-            self._take_back(auth_client, star_label)
+            response = getattr(auth_client, method)(url, body, format="json")
 
-        table = QueueItem._meta.db_table
-        written = f'UPDATE "{Score._meta.db_table}"'
-        steps = [
-            "item" if "FOR UPDATE" in query["sql"] else "answer"
-            for query in asked
-            if ("FOR UPDATE" in query["sql"] and table in query["sql"])
-            or query["sql"].startswith(written)
+        assert status.is_success(response.status_code), response.data
+
+        def takes(sql, model):
+            table = f'"{model._meta.db_table}"'
+            is_lock = "FOR UPDATE" in sql or "FOR NO KEY UPDATE" in sql
+            return (is_lock and f"FROM {table}" in sql) or sql.startswith(
+                (f"UPDATE {table}", f"INSERT INTO {table}")
+            )
+
+        steps = []
+        for sql in (query["sql"] for query in asked):
+            if "pg_advisory_xact_lock" in sql:
+                steps.append("writer")
+            elif takes(sql, QueueItem):
+                steps.append("item")
+                # An answer's foreign key check does not wait for the item.
+                assert "FOR UPDATE" not in sql or action == "delete queue"
+            elif takes(sql, Score):
+                steps.append("answer")
+        order = [] if action == "delete queue" else ["writer"]
+        assert list(dict.fromkeys(steps)) == [*order, "item", "answer"]
+
+    def test_a_feedback_token_holds_up_no_save_that_adds_a_note_of_the_project(
+        self, auth_client, observation_span, star_label, queue, settings
+    ):
+        """That save holds the item the token waits for, and its note's foreign
+        key check waits for a project locked FOR UPDATE."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self._answer(auth_client, observation_span, star_label, 4)
+        settings.FI_SESSIONS_PG_REVISIONS_ENABLED = True
+
+        with CaptureQueriesContext(connection) as asked:
+            minted = auth_client.post(
+                f"{SCORE_URL}feedback-token/",
+                {
+                    "source_type": "span",
+                    "source_id": observation_span.id,
+                    "key": "liked",
+                },
+                format="json",
+            )
+
+        assert minted.status_code == status.HTTP_200_OK, minted.data
+        steps = []
+        for sql in (query["sql"] for query in asked):
+            if "pg_advisory_xact_lock" in sql:
+                steps.append("writer")
+                continue
+            for table in ("tracer_project", QueueItem._meta.db_table):
+                if f'FROM "{table}"' in sql and " UPDATE" in sql:
+                    assert "FOR NO KEY UPDATE" in sql, sql
+                    steps.append(table)
+        assert list(dict.fromkeys(steps)) == [
+            "writer",
+            "tracer_project",
+            QueueItem._meta.db_table,
         ]
-        assert steps[:2] == ["item", "answer"]
 
     def test_an_item_with_an_answer_left_is_done_no_more_once_one_is_missing(
         self, auth_client, observation_span, star_label, numeric_label, queue

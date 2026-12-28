@@ -1013,11 +1013,12 @@ describe("InsightsHubPage with the topicsTab flag", () => {
 
   it("carries a topic page's period and filters back through the Topics tab", () => {
     setTopicsTabOverride(true);
+    const now = Date.now();
     const search = new URLSearchParams({
       source: "live",
       measure: "resolution_rate",
-      start: "2026-12-01T00:00:00.000Z",
-      end: "2026-12-08T00:00:00.000Z",
+      start: new Date(now - 7 * 86400000).toISOString(),
+      end: new Date(now).toISOString(),
       compare: "prev7",
       cohort: "c1",
     });

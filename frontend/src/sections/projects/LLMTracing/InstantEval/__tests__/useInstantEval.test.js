@@ -311,6 +311,78 @@ describe("startAskRun", () => {
     expect(postBody("/start").config_ids).toEqual(["c-new"]);
   });
 
+  describe("a question handed over with its bad answer", () => {
+    const SHOWS = "Does this session show “Tool failed”?";
+    const OTHER = "Did the agent hallucinate?";
+    const AVOIDS =
+      "Did the agent avoid “Tool failed” in this session? It passes when: No tool call fails.";
+    const saved = (id, question, more) => ({
+      id,
+      name: question,
+      eval_template: `t-${id}`,
+      config: {
+        instant_eval: {
+          question,
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+          reads: "transcript",
+          unit: "sessions",
+          ...more,
+        },
+      },
+    });
+    const asked = (question, problemAnswer) => ({
+      ...QUESTION,
+      question,
+      ...(problemAnswer ? { problemAnswer } : {}),
+    });
+    const start = (configs, questions) => {
+      serve({ configs });
+      return ask({ unit: "sessions", reads: "transcript", questions });
+    };
+
+    // Saved before answers were kept, and the words don't give it: reused,
+    // the run's page and card marked nothing and Track as topic took "No".
+    it("is saved anew when its evaluator doesn't know the answer", async () => {
+      const started = await start(
+        [saved("c8", OTHER), saved("c7", SHOWS)],
+        [asked(SHOWS, "Yes"), asked(OTHER)],
+      );
+      expect(postBody("/config")).toMatchObject({
+        name: `${SHOWS} (2)`,
+        config: { instant_eval: { question: SHOWS, problem_answer: "Yes" } },
+      });
+      expect(postBody("/start").config_ids).toEqual(["c1", "c8"]);
+      expect(started.questions.map((item) => item.problemAnswer)).toEqual([
+        "Yes",
+        undefined,
+      ]);
+    });
+
+    it.each([
+      [
+        "that keeps the answer",
+        [saved("c9", SHOWS), saved("c7", SHOWS, { problem_answer: "Yes" })],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "whose words give the answer",
+        [saved("c7", "Was the issue resolved?")],
+        asked("Was the issue resolved?", "No"),
+      ],
+      [
+        "of a topic's eval",
+        [saved("c7", AVOIDS)],
+        { ...asked(AVOIDS, "No"), name: "Tool failed", forTopic: true },
+      ],
+      ["when no answer is named", [saved("c7", SHOWS)], asked(SHOWS)],
+    ])("reuses the evaluator %s", async (_, configs, question) => {
+      await start(configs, [question]);
+      expect(postBody("/config")).toBeUndefined();
+      expect(postBody("/start").config_ids).toEqual(["c7"]);
+    });
+  });
+
   it("asks a saved question again without saving it twice", async () => {
     serve();
     await startAskRun({

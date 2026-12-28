@@ -114,7 +114,9 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # now sum the billable usage of every live member span.
 # 6: retires snapshots where Month on windows over 90 days was bucketed weekly.
 # 7: retires snapshots whose averages were 0 where nothing ran, whose bars
-# counted spans as traces, and that ended with a bucket after the window.
+# counted spans as traces, and that ended with a bucket after the window. From
+# here on a worker writes its version into the payload (GRAPH_PAYLOAD_VERSION_FIELD),
+# which covers an older worker that takes a current-version job.
 OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
@@ -144,6 +146,9 @@ _DELETED_HOURS_RESULT_COLUMNS = frozenset({"deleted_hour", "stored_spans"})
 # The most an unfiltered graph spends looking for hours that hold deleted spans.
 # A window without any is answered by index analysis.
 _DELETED_HOURS_QUERY_MS = 2_000
+# The most an unfiltered trace graph spends counting the traces of its bars,
+# after its line is ready.
+_TRACE_COUNT_QUERY_MS = 5_000
 # Optional raw trace-ID pruning is worthwhile only for genuinely selective
 # positive scalar witnesses. EXPLAIN ESTIMATE is metadata-only and bounded so
 # a missing/old ClickHouse capability simply retains the ordinary one-pass
@@ -1191,6 +1196,65 @@ def _without_exact_bucket_interval(payload: Any) -> Any:
     return payload
 
 
+# Payload field in which a refresh worker writes the version of the graphs it
+# computes. An older worker ignores the ``payload_version`` of the job it takes
+# and writes no field, or its own version, so its snapshot is a miss and a
+# current worker recomputes it. The field is removed before a hit is served.
+GRAPH_PAYLOAD_VERSION_FIELD = "computed_payload_version"
+# The namespaces whose identity carries OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION.
+_GRAPH_PAYLOAD_VERSION_NAMESPACES = frozenset(
+    {
+        "observe-system-graph",
+        "observe-session-system-graph",
+        "observe-user-system-graph",
+        "observe-eval-graph",
+        "observe-eval-chart-series",
+        "observe-annotation-graph",
+    }
+)
+
+
+def stamp_graph_payload_version(namespace: str, payload: Any) -> Any:
+    """Write the version a worker computes into a payload, before it is cached."""
+
+    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+        return payload
+    if isinstance(payload, list):
+        return [stamp_graph_payload_version(namespace, item) for item in payload]
+    if isinstance(payload, dict):
+        return {
+            **payload,
+            GRAPH_PAYLOAD_VERSION_FIELD: OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+        }
+    return payload
+
+
+def _snapshot_has_current_version(namespace: str, payload: Any) -> bool:
+    """Whether a worker of this version computed a cached snapshot."""
+
+    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+        return True
+    if isinstance(payload, list):
+        return all(_snapshot_has_current_version(namespace, item) for item in payload)
+    return (
+        isinstance(payload, dict)
+        and payload.get(GRAPH_PAYLOAD_VERSION_FIELD)
+        == OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+    )
+
+
+def _without_graph_payload_version(payload: Any) -> Any:
+    if isinstance(payload, list):
+        return [_without_graph_payload_version(item) for item in payload]
+    if isinstance(payload, dict) and GRAPH_PAYLOAD_VERSION_FIELD in payload:
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != GRAPH_PAYLOAD_VERSION_FIELD
+        }
+    return payload
+
+
 def _snapshot_has_monetary_coverage(
     namespace: str, metric_id: str | None, payload: Any
 ) -> bool:
@@ -1288,10 +1352,13 @@ def _read_or_refresh_exact_graph(
             and _snapshot_reads_exact_window_bounds(namespace, payload)
             and _snapshot_counts_completed_choices(namespace, payload)
             and _snapshot_keeps_coarse_interval(namespace, identity, payload)
+            and _snapshot_has_current_version(namespace, payload)
         ),
     )
-    return _without_exact_bucket_interval(
-        _without_eval_choice_denominator(_without_exact_window_bounds(served))
+    return _without_graph_payload_version(
+        _without_exact_bucket_interval(
+            _without_eval_choice_denominator(_without_exact_window_bounds(served))
+        )
     )
 
 
@@ -1864,11 +1931,14 @@ def _root_traffic_query(
 
 def _trace_traffic_beside_rollup(
     *, analytics: Any, builder: TimeSeriesQueryBuilder, started: float, wall_ms: int
-) -> list[dict[str, Any]]:
-    """The bars of a trace graph whose line comes from the hourly states.
+) -> tuple[list[dict[str, Any]], int]:
+    """The bars of a trace graph whose line comes from the hourly states, and
+    the number of reads they took.
 
-    Those count spans, so the traces are read beside them, in what is left of
-    the request. Where that fails the bars have no value; the line stands.
+    Those count spans, so the traces are read beside them. The line waits for
+    this read, so it is costed first, as the Traffic chart's is, and the server
+    stops it at ``_TRACE_COUNT_QUERY_MS``. Where it does not fit or fails the
+    bars have no value; the line stands.
     """
 
     assert builder.start_date is not None and builder.end_date is not None
@@ -1879,26 +1949,42 @@ def _trace_traffic_beside_rollup(
         end_date=builder.end_date,
     )
     rows: list[Any] = []
-    fill: int | None = 0
+    fill: int | None = None
+    query_count = 0
     try:
-        timeout_ms = _remaining_timeout_ms(started, wall_ms, wall_deadline_ms=wall_ms)
-        result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=timeout_ms,
-            settings=GRAPH_READ_SETTINGS,
-            server_execution_cap_ms=timeout_ms,
+        estimated_rows = estimate_raw_graph_scan_rows(
+            analytics=analytics,
+            project_id=str(builder.project_id),
+            scan_start=builder.start_date,
+            scan_end=builder.end_date,
+            timeout_ms=_remaining_timeout_ms(
+                started, _TRACE_COUNT_QUERY_MS, wall_deadline_ms=wall_ms
+            ),
+            root_only=True,
         )
-        rows = list(result.data or [])
-        _require_rollup_result_shape(
-            rows,
-            list(result.columns or []),
-            expected_columns=_TRACE_ROLLUP_RESULT_COLUMNS,
+        timeout_ms = _remaining_timeout_ms(
+            started, _TRACE_COUNT_QUERY_MS, wall_deadline_ms=wall_ms
         )
+        if raw_graph_scan_fits_wall(estimated_rows, remaining_ms=timeout_ms):
+            query_count = 1
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                timeout_ms=timeout_ms,
+                settings=GRAPH_READ_SETTINGS,
+                server_execution_cap_ms=timeout_ms,
+            )
+            rows = list(result.data or [])
+            _require_rollup_result_shape(
+                rows,
+                list(result.columns or []),
+                expected_columns=_TRACE_ROLLUP_RESULT_COLUMNS,
+            )
+            fill = 0
     except (*_GRAPH_SEED_PROBE_ERRORS, BoundedGraphReadError) as exc:
         logger.warning("graph_trace_count_unavailable", error_type=type(exc).__name__)
-        rows, fill = [], None
-    return builder.format_time_series(
+        rows = []
+    traffic = builder.format_time_series(
         rows=[
             (row["time_bucket"], row["traffic_count"])
             if isinstance(row, dict)
@@ -1911,6 +1997,7 @@ def _trace_traffic_beside_rollup(
         end_date=builder.end_date,
         fill=fill,
     )
+    return traffic, query_count
 
 
 def _fetch_rollup_system_metric_graph(
@@ -1999,13 +2086,13 @@ def _fetch_rollup_system_metric_graph(
         )
     metrics = builder.format_result(rows, columns, gaps=True)
     if observe_type == "trace" and query_count:
-        metrics["traffic"] = _trace_traffic_beside_rollup(
+        metrics["traffic"], traffic_query_count = _trace_traffic_beside_rollup(
             analytics=analytics,
             builder=builder,
             started=started,
             wall_ms=interactive_deadline_ms,
         )
-        query_count += 1
+        query_count += traffic_query_count
     response = format_system_metric_graph(metrics, metric_id)
     response.update(
         _complete_metadata(

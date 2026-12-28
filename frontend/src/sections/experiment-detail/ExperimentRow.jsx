@@ -151,6 +151,10 @@ const finishHttpFailed = (action) => {
 const isHttpFailedTarget = (run) =>
   run.source === "http" || runKindOf(run) === "http";
 
+// How long an experiment may still read Running after its last run ended,
+// with the reads of its status that take place meanwhile.
+const SETTLE_MS = 10_000;
+
 /**
  * What Stop says when what it would stop ended while its confirm was open
  * (finished, failed or stopped elsewhere): nothing was sent.
@@ -465,21 +469,44 @@ const ExperimentRow = () => {
   const rerunReasonId = `rerun-paused-${experimentId}`;
   const canResumeLater = runControl === "on";
   // An experiment running with no active run to name (made before runs were
-  // recorded, or running work no run row shows) still spends: while it
-  // runs, Stop cancels it whole with the empty-body stop, as production's
-  // Stop does, whatever the run-control setting. Running and Queued are the
-  // states that stop accepts. Once every run has finished there is nothing left
-  // to stop: the experiment itself reads finished a few seconds later.
-  const allFinished =
+  // recorded, or running work no run row shows, such as an evaluation of
+  // finished runs) still spends: while it runs, Stop cancels it whole with
+  // the empty-body stop, as production's Stop does, whatever the run-control
+  // setting. Running and Queued are the states that stop accepts.
+  const isGoing = ["Running", "Queued"].includes(
+    getRunStatus(experiment?.status).key,
+  );
+  const hasActiveRun = activeRuns.length > 0;
+  // When its last run finishes, the experiment itself reads finished a few
+  // seconds later: Stop is not offered meanwhile. If it still runs after
+  // that, or runs again, there is something to stop.
+  const [settlingId, setSettlingId] = useState(null);
+  const readId = useRef(null);
+  const isRead = Boolean(experiment);
+  const endedAt = Math.max(...runs.map((r) => Date.parse(r.completed_at)));
+  useEffect(() => {
+    if (!isRead) return undefined;
+    const isFirstRead = readId.current !== experimentId;
+    readId.current = experimentId;
+    if (hasActiveRun || !isGoing) {
+      setSettlingId(hasActiveRun ? experimentId : null);
+      return undefined;
+    }
+    // Opened just after the last run ended. A run without its end, or with
+    // one still to come by this clock, is no reason to hide Stop.
+    const age = Date.now() - endedAt;
+    if (isFirstRead && age >= 0 && age < SETTLE_MS) setSettlingId(experimentId);
+    const timer = setTimeout(() => setSettlingId(null), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [experimentId, isRead, hasActiveRun, isGoing, endedAt]);
+  const justFinished =
+    settlingId === experimentId &&
     runs.length > 0 &&
     runs.every((r) =>
       ["Completed", "PartialCompleted", "Failed"].includes(getRunStatus(r).key),
     );
   const wholeStopOnly =
-    activeRuns.length === 0 &&
-    (retryStop ||
-      (!allFinished &&
-        ["Running", "Queued"].includes(getRunStatus(experiment?.status).key)));
+    !hasActiveRun && (retryStop || (isGoing && !justFinished));
   const failedRuns = rerunHere.here.filter(
     (r) => (r.progress?.errors ?? 0) > 0,
   );

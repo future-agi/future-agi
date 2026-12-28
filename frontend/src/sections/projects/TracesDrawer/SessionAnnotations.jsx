@@ -315,6 +315,12 @@ Field.propTypes = {
 
 // The longest a double click takes.
 const DOUBLE_CLICK_MS = 600;
+/** Whether this is the second click of the double click on Annotate that asked
+ * for the form. It is meant for nothing that stands there by then. `openedAt`:
+ * a ref, see AnnotationForm. */
+export const isSecondClick = (event, openedAt) =>
+  event?.detail > 1 && Date.now() - openedAt.current < DOUBLE_CLICK_MS;
+
 /**
  * The label form. A digit answers the label one is on and goes to the next;
  * the arrows go from label to label. `children` stands under the labels, where
@@ -327,6 +333,7 @@ export function AnnotationForm({
   labels,
   answers,
   hasNext,
+  openedAt,
   onNext,
   onClose,
   onAddLabel,
@@ -340,7 +347,10 @@ export function AnnotationForm({
   useEffect(() => {
     fields()[0]?.focus({ preventScroll: true });
   }, [sessionId]);
-  const openedAt = useRef(Date.now());
+  // Annotate stood where Next session or Done is until the form opened.
+  const pressed = (go) => (event) => {
+    if (!isSecondClick(event, openedAt)) go();
+  };
   const onKeyDown = (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
       event.preventDefault();
@@ -444,13 +454,7 @@ export function AnnotationForm({
                 variant="contained"
                 color="primary"
                 size="medium"
-                onClick={(event) => {
-                  // The second click of a double click on Annotate, which
-                  // stood here until the form opened.
-                  const late = Date.now() - openedAt.current;
-                  if (event.detail > 1 && late < DOUBLE_CLICK_MS) return;
-                  onNext();
-                }}
+                onClick={pressed(onNext)}
               >
                 Next session
               </Button>
@@ -460,7 +464,7 @@ export function AnnotationForm({
               variant="outlined"
               color="inherit"
               size="medium"
-              onClick={onClose}
+              onClick={pressed(onClose)}
             >
               Done
             </Button>
@@ -483,6 +487,8 @@ AnnotationForm.propTypes = {
   labels: PropTypes.array.isRequired,
   answers: PropTypes.object.isRequired,
   hasNext: PropTypes.bool,
+  // A ref: when a press opened the form, which goes on from session to session.
+  openedAt: PropTypes.shape({ current: PropTypes.number }).isRequired,
   onNext: PropTypes.func,
   onClose: PropTypes.func.isRequired,
   onAddLabel: PropTypes.func.isRequired,

@@ -184,6 +184,7 @@ from model_hub.utils.annotation_queue_helpers import (
     evaluate_rule,
     filter_available_source_ids_for_annotation,
     get_fk_field_name,
+    hold_queue_item,
     is_source_available_for_annotation,
     keep_added_items,
     pinned_source_project_ids,
@@ -231,6 +232,9 @@ from tracer.services.clickhouse.list_cursor import (
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_settings import ch_query_settings
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -4307,7 +4311,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         # Real DB delete — not BaseModel.delete() which only flips deleted=True.
         # The Manager delete() uses queryset semantics, which Django routes to
         # SQL DELETE rather than per-row .delete() — that's what we want here.
-        AnnotationQueue.all_objects.filter(pk=queue.pk).delete()
+        with transaction.atomic():
+            # The items before the scores on them, as every save on an item
+            # locks them: the cascade would take the scores first.
+            list(
+                QueueItem.no_workspace_objects.select_for_update(of=("self",))
+                .filter(queue=queue)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            AnnotationQueue.all_objects.filter(pk=queue.pk).delete()
         return self._gm.success_response(
             {"deleted": True, "hard_deleted": True, "queue_id": queue_id}
         )
@@ -6691,7 +6704,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return counts
 
         now = timezone.now()
-        with transaction.atomic():
+        with cooperative_pg_response_writer(), transaction.atomic():
             counts["removed"] = QueueItem.objects.filter(
                 id__in=item_ids,
                 deleted=False,
@@ -7732,12 +7745,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 workspace=request_workspace,
             )
             if queue.is_default:
-                # The answers these replace may belong to no item yet.
-                attach_unlinked_scores(
-                    item,
-                    [label.pk for _, label, _ in annotations_to_save],
-                    project_id=tracer_project_id,
-                )
+                with cooperative_pg_response_writer(), transaction.atomic():
+                    if not hold_queue_item(item.pk):
+                        return self._gm.not_found("Queue item not found.")
+                    # The answers these replace may belong to no item yet.
+                    attach_unlinked_scores(
+                        item,
+                        [label.pk for _, label, _ in annotations_to_save],
+                        project_id=tracer_project_id,
+                    )
             # Scoped by queue_item so each queue review context owns its own Score
             # row even when the same annotator scores the same label across queues.
             existing_by_label = {
@@ -7839,7 +7855,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             # key), so the exposure is one user double-submitting an item: the
             # update path is last-writer-wins and can lose one value_history
             # entry, and the create path drops the loser's value below.
-            with transaction.atomic():
+            with cooperative_pg_response_writer(), transaction.atomic():
+                # An answer taken back since the read can have taken the item.
+                if queue.is_default and not hold_queue_item(item.pk):
+                    return self._gm.not_found("Queue item not found.")
                 if to_create:
                     # A concurrent submit of the same label can win the race; the
                     # partial unique index on (source, label, annotator,
@@ -10203,7 +10222,16 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
             if validated_entries and source_id and source_fk_field:
                 score_workspace = getattr(request, "workspace", None) or item.workspace
-                with transaction.atomic():
+                with cooperative_pg_response_writer(), transaction.atomic():
+                    if queue.is_default:
+                        if not hold_queue_item(item.pk):
+                            return self._gm.not_found("Queue item not found.")
+                        # The answers these replace may belong to no item yet.
+                        attach_unlinked_scores(
+                            item,
+                            [label.pk for label, _, _ in validated_entries],
+                            project_id=import_tracer_project_id,
+                        )
                     for label, value, notes in validated_entries:
                         # Scope the upsert by queue_item so an import lands in this
                         # queue's review context. Without queue_item in the lookup

@@ -17,6 +17,7 @@ import {
 } from "./instantEvalPayloads";
 import { normalizeReads, splitScopeFilters } from "./instantEvalUnits";
 import { ERROR_ANSWER } from "./instantEvalAnswers";
+import { unwantedAnswer } from "./page/viz/askAnswers";
 
 export { ERROR_ANSWER };
 
@@ -116,9 +117,18 @@ async function listProjectConfigs(projectId) {
   return result(response) || [];
 }
 
+// Whether a saved question marks the answer you want less of that the asker
+// names for it, by itself or by its words. The run's page, its card and Track
+// as topic read that answer from the saved question, and the server refuses to
+// change one a run has used, so one that marks another is not reused.
+const marksTheSame = (item, question, labels) =>
+  !labels.includes(question.problemAnswer) ||
+  unwantedAnswer(item) === question.problemAnswer;
+
 // Asking a question that already has an evaluator in this project (same
 // wording, answers, inputs and unit) reuses it, so its grid column and history
-// stay one series. Only new questions create a Jev template and an eval config.
+// stay one series. Only new questions, and one whose saved evaluator doesn't
+// know its bad answer, create a Jev template and an eval config.
 export async function resolveEvaluators({ projectId, questions, reads, unit }) {
   // The list comes back newest first, so the first match is the newest
   // evaluator for a question.
@@ -134,15 +144,16 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
       const text = question.question.trim();
       const labels = answerLabels(question);
       const definitions = cleanDefinitions(question.definitions, labels);
-      const reuse = existing.find((item) =>
-        matchesSavedQuestion(item, {
-          text,
-          answerType: question.answerType,
-          labels,
-          definitions,
-          reads,
-          unit,
-        }),
+      const reuse = existing.find(
+        (item) =>
+          matchesSavedQuestion(item, {
+            text,
+            answerType: question.answerType,
+            labels,
+            definitions,
+            reads,
+            unit,
+          }) && marksTheSame(item, question, labels),
       );
       if (reuse) return reuse;
       const template = await axios.post(

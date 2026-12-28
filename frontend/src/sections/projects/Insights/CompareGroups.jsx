@@ -167,7 +167,8 @@ export default function CompareGroups({ run, unitPlural = "sessions" }) {
       <Differences statements={statements} a={a} b={b} />
       {alike && (
         <Typography variant="s1" color="text.secondary" sx={{ mb: 2 }}>
-          No difference between the groups is larger than chance.
+          No difference of 5 points or more between the groups is larger than
+          chance.
         </Typography>
       )}
       {!rows.length ? (

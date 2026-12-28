@@ -42,6 +42,17 @@ export function windowDates(days, start, length, startsAt = null) {
 export const windowLabel = (days, start, length, startsAt = null) =>
   windowDates(days, start, length, startsAt).join(" – ");
 
+/**
+ * When a run of the map's days begins and ends (`{start, end}`): each is 24
+ * hours, and the last of them ends at `end`. Null without an end.
+ */
+export function windowRange(dayCount, start, length, end) {
+  const last = Date.parse(end);
+  if (!Number.isFinite(last)) return null;
+  const at = (day) => new Date(last - (dayCount - day) * DAY_MS).toISOString();
+  return { start: at(start), end: at(Math.min(dayCount, start + length)) };
+}
+
 /** Where Play goes next: the week one day on, or null at the end. */
 export function nextWindow(start, dayCount) {
   return start >= Math.max(0, dayCount - WEEK) ? null : start + 1;
@@ -223,7 +234,7 @@ export function withoutIslands(groups, decided, merged) {
     if (gone.includes(group)) {
       if (other) return [];
       const topic = { ...group.topic, kind: "other", emerging: null };
-      return [{ ...group, topic: { ...topic, name: "Other" } }];
+      return [{ ...group, topic: { ...topic, name: "Other", words: null } }];
     }
     if (group === other && joined.length) {
       const size = Number.isFinite(other.topic.size)
@@ -260,6 +271,8 @@ export function withAdded(groups, added) {
         ...topic,
         kind: "added",
         topic_id: added.get(topic.id) ?? topic.topic_id ?? null,
+        // A topic reads by its name, and by a new one once renamed.
+        words: null,
         emerging: null,
         chips: [],
         flags,
@@ -409,9 +422,12 @@ function priorityOf(id, kind, rank, { selected, hovered, answerId }) {
   return 60 - rank;
 }
 
+const inFrame = (x, y, frame) =>
+  x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
+
 // The subtopics of a topic page's topic: one label each at the middle of
 // its dots, placed outside the topic's halo with a line to that middle.
-function subtopicLabels(group, measure) {
+function subtopicLabels(group, frame, measure) {
   const parts = new Map();
   for (const p of group.points) {
     if (!p.subtopic?.id || p.lobeId) continue;
@@ -438,8 +454,9 @@ function subtopicLabels(group, measure) {
       r: group.radius,
       ring: true,
       line: true,
-      // The circle may fill the map, with no room left beside it.
-      keep: true,
+      // The circle may fill the map, with no room left beside it. One moved
+      // out of the frame is not named inside it.
+      keep: inFrame(x, y, frame),
       w: labelWidth(sub.name, formatCount(count), measure),
       h: 16,
       priority: 70,
@@ -463,7 +480,6 @@ function partLabels(group, frame, measure) {
     // block it (a request that is also a failing part, Confused's Cancel
     // subscription, lost its label to that part's ring), and all three in
     // the frame are named, out on a leader when crowded.
-    const inFrame = x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
     labels.push({
       key: `part:${part.id}`,
       owner: group.topic.id,
@@ -476,7 +492,7 @@ function partLabels(group, frame, measure) {
       r: 6,
       w: labelWidth(part.name, formatCount(count), measure),
       h: 16,
-      keep: inFrame,
+      keep: inFrame(x, y, frame),
       priority: 55,
     });
   }
@@ -520,6 +536,7 @@ export function labelCandidates({
     projected.some((g) => g.topic.id === answerId) &&
     (rank.get(answerId) ?? Infinity) >= LABEL_LIMIT.card;
   const limit = LABEL_LIMIT[mode] - (answerOut ? 1 : 0);
+  const frame = { width, height };
   const out = [];
   for (const group of projected) {
     const { topic } = group;
@@ -554,7 +571,7 @@ export function labelCandidates({
     if (badge) extra.push(badge.text);
     const w = labelWidth(name, extra, measure) + (callout ? 12 : 0);
     // A topic page names its topic's subtopics around it, not the topic.
-    if (id === focusTopic) out.push(...subtopicLabels(group, measure));
+    if (id === focusTopic) out.push(...subtopicLabels(group, frame, measure));
     else if (always || (zoom > ZOOM_ALL && inView)) {
       out.push({
         key: id,
@@ -581,7 +598,7 @@ export function labelCandidates({
       });
     }
     if (zoom > ZOOM_ALL && inView)
-      out.push(...partLabels(group, { width, height }, measure));
+      out.push(...partLabels(group, frame, measure));
     const parts =
       showLobes &&
       (zoom > ZOOM_PARTS || id === selected || id === focusTopic || focusLobe);

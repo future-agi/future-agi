@@ -95,6 +95,7 @@ import {
   answerState,
   formatShares,
   problemAnswer as namedProblemAnswer,
+  unwantedAnswer,
   withUnwanted,
 } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
@@ -1122,14 +1123,14 @@ export default function AskRunView({
   // Its users' sessions are the most it can read, not a count.
   const upTo = unit === "users" ? "up to " : "";
   const { questions: runQuestions, records, summary } = run;
-  // The answer you want less of, where the run names one: what its origin
-  // names ("Yes" to "Did this trace fail …?"), "No" for a "did it resolve?"
-  // check.
+  // The answer you want less of that the run's origin names ("Yes" to "Did
+  // this trace fail …?"), for the one question it was handed over with: of
+  // several questions each names its own.
   const runProblem =
-    summary?.scope?.origin?.problem ||
-    (summary?.scope?.origin?.check === "resolution" ? "No" : null);
-  // In the hub each question carries it, else the one it names itself, so the
-  // page's colours, estimate and links all speak of one answer.
+    (runQuestions.length === 1 && summary?.scope?.origin?.problem) || null;
+  // In the hub each question carries it, else the one it names itself or its
+  // words point to, so the page's colours, estimate and links all speak of
+  // one answer, the one its card marks.
   const questions = useMemo(
     () =>
       inHub
@@ -1215,16 +1216,12 @@ export default function AskRunView({
   const focusAnswer =
     question && focus.configId === question.configId ? focus.answer : null;
   // Only the problem answer becomes a topic: the one in focus, else the one
-  // the run's origin or the question itself names (as Explain in Insights
-  // reads it), else the one the question's words point to ("Yes" to "Did
-  // the agent say … while the tool said pending?").
+  // the page marks (as Explain in Insights reads it), else "No".
   const trackAnswer =
     question && question.answerType !== ANSWER_TYPES.CATEGORY
       ? trackProblemAnswer({
           focus: focusAnswer,
-          origin:
-            summary?.scope?.origin?.problem || namedProblemAnswer(question),
-          question: question.question,
+          origin: unwantedAnswer(question, runProblem),
         })
       : focusAnswer;
   const focused = split?.labels.find((entry) => entry.label === trackAnswer);
@@ -1318,8 +1315,12 @@ export default function AskRunView({
   const explanation = origin?.kind === "why" ? cameFrom : null;
   const back = explanation ? null : cameFrom;
   // The answer you want less of, for the charts' colours, red ring and tones,
-  // or none (a neutral question).
-  const problem = inHub ? question?.problemAnswer || null : runProblem;
+  // or none (a neutral question). Outside the hub only what the run's origin
+  // names or checks marks one.
+  const problem =
+    inHub || origin?.check === "resolution"
+      ? unwantedAnswer(question, runProblem)
+      : runProblem;
   const runDone = run.status === "done";
   const versionSplit = useAskSplit({
     projectId,
@@ -2028,7 +2029,8 @@ export default function AskRunView({
     filters: splitWindow(summary?.scope?.filters).filters,
     dateOption: summary?.scope?.date_preset || "Custom",
     window: run.window,
-    questions: runQuestions.map((item) => ({
+    // Each with the answer this page marks, so asked again it is marked too.
+    questions: questions.map((item) => ({
       ...item,
       question: item.fullQuestion || item.question,
     })),

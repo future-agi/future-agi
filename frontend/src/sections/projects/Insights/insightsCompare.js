@@ -150,7 +150,8 @@ function contrastModel(groups, contrast) {
       refsA: ids(statement.refs_a),
       refsB: ids(statement.refs_b),
     }));
-  // Both groups were read and no gap between them holds.
+  // Both groups were read and no gap the run says holds: it leaves out one
+  // under 5 points even when that is larger than chance.
   const alike = rows.length > 0 && !statements.length;
   return { a, b, rows, statements, alike };
 }
@@ -159,11 +160,11 @@ function contrastModel(groups, contrast) {
  * Each category's share in either group: `{a: {label, window?, n}, b: {…},
  * rows: [{id, name, a, b, shareA, shareB, delta}], statements: [{id,
  * headline, detail, refsA, refsB}], alike?}`, the rows that differ most
- * first; `alike` when the run found no difference larger than chance. A split
- * is read from the run's contrast; groups by days from the run's daily
- * counts, with no statements. Null for a report that compares
- * nothing, or a split run with no contrast yet; `rows` is empty when a
- * group read no units.
+ * first; `alike` when the run found no difference of 5 points or more larger
+ * than chance. A split is read from the run's contrast; groups by days from
+ * the run's daily counts, with no statements. Null for a report that
+ * compares nothing, or a split run with no contrast yet; `rows` is empty
+ * when a group read no units.
  */
 export function compareModel(run) {
   const groups = compareGroups(run?.scope?.compare);

@@ -1017,10 +1017,27 @@ def get_or_create_source_queue_item(
     )
 
 
+def hold_queue_item(item_id: uuid.UUID) -> bool:
+    """Lock a queue item until the transaction ends. False when it is gone.
+
+    Whoever saves or deletes answers on an item takes the revision writer
+    first, then the item, then the answers: in any other order two of them
+    could wait for each other. The lock leaves foreign key checks free.
+    """
+    from model_hub.models.annotation_queues import QueueItem
+
+    held = (
+        QueueItem.no_workspace_objects.select_for_update(of=("self",), no_key=True)
+        .filter(pk=item_id, deleted=False)
+        .first()
+    )
+    return held is not None
+
+
 def keep_added_items(queue, **sources):
-    """The items ``sources`` finds in the queue were added by a person now, or
-    are named by a feedback token, and stay without an answer too, also those
-    an answer had made before."""
+    """The items ``sources`` finds in the queue were added by a person or an
+    automation rule now, or are named by a feedback token, and stay without an
+    answer too, also those an answer had made before."""
     from model_hub.models.annotation_queues import QueueItem
 
     if queue.is_default:
@@ -5560,6 +5577,7 @@ def _add_source_ids_to_queue(
     identity = {f"{fk_field}_id__in": candidate_ids}
     if fk_field in PROJECT_SCOPED_QUEUE_FKS:
         identity["project_id"] = project_id
+    keep_added_items(rule.queue, **identity)
     existing_source_ids = {
         str(source_id)
         for source_id in QueueItem.objects.filter(
@@ -6315,6 +6333,12 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
             project = str(project_id) if scoped and project_id else None
             return project, str(source_pk)
 
+        matched_sources = {f"{fk_field}_id__in": {obj.pk for obj in candidates}}
+        if scoped:
+            matched_sources["project_id__in"] = {
+                obj.project_id for obj in candidates if obj.project_id
+            }
+        keep_added_items(rule.queue, **matched_sources)
         existing_keys = {
             _identity(project_id, source_pk)
             for project_id, source_pk in QueueItem.objects.filter(

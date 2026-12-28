@@ -462,19 +462,25 @@ def detect(
     return _over_rows(kept, points) if fewest else kept
 
 
-def _over_rows(found: dict, points) -> dict:
+def _over_rows(found: dict, points, at=None) -> dict:
     """``found``, for a rate, with each level read over all of its rows. The
     test that finds a change counts each day alike, but in the level a page
     states a day of five hundred sessions does not weigh as much as one of ten
     thousand: the split of the same days by topic, on the same page, counts
     every session. The onset's ``delta`` is then the gap between its two
     levels. ``found`` as it is when the rows would turn the change around, or
-    a level's points do not say how many they were read from."""
+    a level's points do not say how many they were read from.
+
+    ``at`` is the time ``split_at`` was given: the second level is read from
+    there on, also when the first days after it hold too few rows to count as
+    one and its segment starts later."""
     if found.get("pooled") or not found["segments"]:
         return found
     earlier = found.get("earlier") or []
     segments = [dict(segment) for segment in [*earlier, *found["segments"]]]
     starts = [segment["start"] for segment in segments]
+    if at is not None and len(starts) == 2:
+        starts[1] = at
     for segment, start, until in zip(
         segments, starts, [*starts[1:], None], strict=True
     ):
@@ -597,7 +603,7 @@ def split_at(
         read = settled(points, fewest)
         if _shorter_side(read, at) < MIN_SEGMENT <= _shorter_side(points, at):
             found["thin"] = True
-    return _over_rows(found, points) if fewest else found
+    return _over_rows(found, points, at) if fewest else found
 
 
 def _shorter_side(points, at) -> int:

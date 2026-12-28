@@ -110,8 +110,12 @@ const ObserveHeader = ({
   const { observeId } = useParams();
   const { canEdit: canEditProject } = useObserveProjectPermissions();
 
-  const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
-    useGetProjectDetails(observeId, false);
+  // The page around the header reads the project; this only looks on.
+  const {
+    data: projectDetail,
+    isPending: isProjectDetailPending,
+    isPlaceholderData: projectDetailIsPlaceholder,
+  } = useGetProjectDetails(observeId, false);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
 
@@ -589,8 +593,7 @@ const ObserveHeader = ({
           >
             <Typography variant="body2" noWrap>
               {currentProject?.label ||
-                projectDetail?.name ||
-                (observeId && isLoadingProjects
+                (observeId && isProjectDetailPending
                   ? "Loading…"
                   : "Select a project")}
             </Typography>

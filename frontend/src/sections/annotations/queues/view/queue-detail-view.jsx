@@ -284,6 +284,8 @@ export default function QueueDetailView() {
   }, [selectedIds, isBulkRemoving]);
 
   const handleConfirmRemove = () => {
+    // The button can still be pressed while the dialog fades out.
+    if (!removal.open) return;
     closeRemoval();
     if (removal.single) {
       removeItem({ queueId, itemId: removal.ids[0] });

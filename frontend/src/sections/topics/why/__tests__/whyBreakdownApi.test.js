@@ -187,9 +187,9 @@ describe("the headline's rounding", () => {
 });
 
 describe("one string for the cause's points", () => {
-  const modelFor = (after, d, rest) =>
+  const modelFor = (after, d, rest, make = scoreWith) =>
     waterfallModel(
-      resultWith({
+      make({
         waterfall: waterfall(
           92,
           after,
@@ -220,11 +220,11 @@ describe("one string for the cause's points", () => {
     // A cause of −10.4 beside +0.65: padded to "10.40".
     [82.25, -10.4, 0.65, "Prompt v2.4 · 10.4 of 9.75 points", "10.40"],
     // A rate that moved 31 points: whole points, as the title writes it.
-    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30"],
+    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30", resultWith],
   ])(
     "writes the headline's cause as the bar does (after %s, cause %s)",
-    (after, d, rest, saved, points) => {
-      const model = modelFor(after, d, rest);
+    (after, d, rest, saved, points, make) => {
+      const model = modelFor(after, d, rest, make);
       expect(partText(model)).toBe(`−${points}`);
       const shown = causeHeadline(saved, model);
       expect(shown).toBe(saved.replace(/ · [\d.]+ of /, ` · ${points} of `));
@@ -296,7 +296,7 @@ describe("waterfallModel", () => {
     expect(parts.map((c) => c.shown)).toEqual([-30, -1]);
     expect(model.total).toBe(-31);
     expect(model.digits).toBe(0);
-    expect(model.whole).toBe(true);
+    expect(model.written).toBe(true);
     const ends = model.columns.filter((c) => c.kind === "anchor");
     expect(ends.map((c) => c.shown)).toEqual([92, 61]);
     expect(model.columns[1]).toMatchObject({
@@ -344,7 +344,7 @@ describe("waterfallModel", () => {
     expect(wholePoints(25, 4, "%")).toBeNull();
     expect(wholePoints(1200, 880, "ms")).toBeNull();
     expect(wholePoints(null, 61, "%")).toBeNull();
-    expect(waterfallModel(scoreWith({})).whole).toBe(false);
+    expect(waterfallModel(scoreWith({})).written).toBe(false);
   });
 
   it("gives no rollout without a cause, or to a cause with neither ramp nor share", () => {
@@ -426,7 +426,7 @@ describe("waterfallModel", () => {
     // The change needs two decimals (9.80), the cause one (10.4): both
     // are written with two, not "−10.45" beside "−9.8".
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           82.2,
@@ -520,10 +520,47 @@ describe("waterfallModel", () => {
     expect(formatLevel(70, "%", model.digits, true)).toBe("70.0%");
   });
 
+  it("writes a small move of a rate with a cause as its title does", () => {
+    const modelOf = (before, after, d, rest) =>
+      waterfallModel(
+        resultWith({
+          waterfall: waterfall(
+            before,
+            after,
+            [step("Prompt v2.4", d, PROMPT_EVENT, "prompt")],
+            rest,
+          ),
+        }),
+      );
+    const shownOf = (model) => model.columns.map((column) => column.shown);
+    // The title reads "70.0% ↓5.2": 5.13 points nowhere on its page.
+    const model = modelOf(75.158, 70.03, -4, -1.128);
+    expect(shownOf(model)).toEqual([75.2, -4, -1.2, 70]);
+    expect(model.total).toBe(-5.2);
+    expect(model.fixedLevels).toBe(true);
+    expect(causeHeadline("Prompt v2.4 · 4 of 5.13 points", model)).toBe(
+      "Prompt v2.4 · 4.0 of 5.2 points",
+    );
+    // A cause of all of it leaves nothing not explained.
+    const all = modelOf(75.158, 70.03, -5.128, 0);
+    expect(shownOf(all)).toEqual([75.2, -5.2, 70]);
+    // Two whole levels have no tenth, as in the title: "92%" and "85%".
+    const whole = modelOf(92, 85, -6, -1);
+    expect(shownOf(whole)).toEqual([92, -6, -1, 85]);
+    expect(whole.fixedLevels).toBe(false);
+    // A tenth would write 0.04% as 0: all of the page keeps more decimals.
+    expect(writtenPoints(0.04, 0.351, "%")).toBeNull();
+    const low = { before: 0.04, after: 0.351, delta: 0.311 };
+    expect(changeChip(low, "%")).toBe("↑0.3");
+    expect(shownOf(modelOf(0.04, 0.31, 0.2, 0.07))).toEqual([
+      0.04, 0.2, 0.07, 0.31,
+    ]);
+  });
+
   it("pads a part to the decimals another part needs", () => {
     // −10.4 beside +0.65: "−10.40", not "−10.4".
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           82.25,

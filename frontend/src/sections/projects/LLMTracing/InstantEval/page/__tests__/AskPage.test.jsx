@@ -864,6 +864,73 @@ describe("the Insights hub's confirm of a held new question", () => {
   });
 });
 
+describe("a question handed over with its bad answer, in the hub", () => {
+  const HANDED = "Did the user get “Cancel subscription” done?";
+  const OTHER = "Did the agent hallucinate?";
+  const seed = {
+    unit: "sessions",
+    questions: [{ question: HANDED, answerType: "yes_no" }],
+    writtenFrom: "resolution",
+    problem: "No",
+  };
+  const type = (name, value) =>
+    fireEvent.change(screen.getByRole("textbox", { name }), {
+      target: { value },
+    });
+  // Opens the composer on the hand-over, edits it, and gives the start's
+  // questions and origin.
+  async function start(edit) {
+    fakes.estimate.mockResolvedValue(smallEstimate(4000));
+    fakes.startAskRun.mockResolvedValue({
+      taskId: "task-new",
+      questions: QUESTIONS,
+    });
+    renderAt(askLink(PROJECT, seed).replace("/observe/", "/insights/"));
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toHaveValue(HANDED);
+    edit();
+    await screen.findByRole("radio", { name: "Every one of the 4,000" });
+    const ask = await screen.findByRole("button", { name: "Ask" });
+    await waitFor(() => expect(ask).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(ask);
+    });
+    expect(fakes.startAskRun).toHaveBeenCalledTimes(1);
+    const [{ questions, origin }] = fakes.startAskRun.mock.calls[0];
+    return {
+      asked: questions.map((item) => [item.question, item.problemAnswer]),
+      origin,
+    };
+  }
+
+  it("saves the answer with the question it was handed over with", async () => {
+    const { asked, origin } = await start(() => {});
+    expect(asked).toEqual([[HANDED, "No"]]);
+    expect(origin.problem).toBe("No");
+  });
+
+  it("leaves a question added to it to its own words", async () => {
+    const { asked, origin } = await start(() => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Add another question" }),
+      );
+      type("Question 2", OTHER);
+    });
+    expect(asked).toEqual([
+      [HANDED, "No"],
+      [OTHER, undefined],
+    ]);
+    expect(origin).not.toHaveProperty("problem");
+  });
+
+  it("drops the answer once the question is reworded", async () => {
+    const { asked, origin } = await start(() => type("Question 1", OTHER));
+    expect(asked).toEqual([[OTHER, undefined]]);
+    expect(origin).not.toHaveProperty("problem");
+  });
+});
+
 // The labels of the contained primary buttons on the page.
 const primaryButtons = () =>
   screen

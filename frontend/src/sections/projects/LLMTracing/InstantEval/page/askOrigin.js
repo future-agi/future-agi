@@ -1,3 +1,5 @@
+import { answerLabels } from "../instantEvalPayloads";
+
 // Where a question came from, kept with its run (the start's `origin`, the
 // summary's `scope.origin`): its way back, the split by version a change
 // explanation asks for, what it checks (a "did it resolve?" question is
@@ -52,6 +54,40 @@ export function seedSplit(seed) {
   return undefined;
 }
 
+// The hand-over's own question that `question` still is, word for word.
+function handedQuestion(seed, question) {
+  const asks = text(question?.question, 2000);
+  if (!asks) return undefined;
+  return seed?.questions?.find((item) => text(item?.question, 2000) === asks);
+}
+
+/**
+ * The answer you want less of that a hand-over names for `question` (its own,
+ * else the hand-over's `problem`, or `bad` from a change explanation), while
+ * the question is still one it was handed over with. Undefined for an edited
+ * or added question, which is read by its own words.
+ */
+function handedProblem(seed, question) {
+  const handed = handedQuestion(seed, question);
+  if (!handed) return undefined;
+  const problem =
+    text(handed.problemAnswer, 100) ||
+    text(seed.problem, 100) ||
+    text(seed.bad, 100);
+  return answerLabels(question).includes(problem) ? problem : undefined;
+}
+
+/**
+ * The questions as they are started: each one asked as it was handed over
+ * carries the answer the hand-over names, so it is saved with the question
+ * and the run's page, its card and Track as topic all read it there.
+ */
+export const withHandedProblem = (seed, asked) =>
+  asked.map((question) => {
+    const problem = handedProblem(seed, question);
+    return problem ? { ...question, problemAnswer: problem } : question;
+  });
+
 /**
  * A topic's names for its question's Yes and No conversations (Track as
  * topic's), while the one question asked is still the one it was handed
@@ -63,17 +99,15 @@ function trackNames(seed, asked) {
   if (!Array.isArray(names) || names.length !== 2) return undefined;
   const kept = names.map((name) => text(name, 60));
   if (!kept.every(Boolean) || asked?.length !== 1) return undefined;
-  const handed = text(seed.questions?.[0]?.question, 2000);
-  const same = handed && text(asked[0]?.question, 2000) === handed;
-  return same ? kept : undefined;
+  return handedQuestion(seed, asked[0]) ? kept : undefined;
 }
 
 /**
  * The origin a start keeps, from the hand-over the composer opened with:
  * a topic, a change explanation or an Observe view (its way back, as
  * `seed.back` names it), what it checks and its split. Null when the
- * question started here. `asked`: the questions started, so a topic's
- * Track names go only with the question they name.
+ * question started here. `asked`: the questions started, so the problem
+ * answer and a topic's Track names go only with the question they name.
  */
 export function originFromSeed(seed, asked = []) {
   if (!seed) return null;
@@ -100,7 +134,8 @@ export function originFromSeed(seed, asked = []) {
       ? "resolution"
       : undefined;
   const split = seedSplit(seed);
-  const problem = text(seed.problem, 100);
+  const problem =
+    asked.length === 1 ? handedProblem(seed, asked[0]) : undefined;
   const track = topic ? trackNames(seed, asked) : undefined;
   const href = back?.href || (inApp(seed.origin?.href) && seed.origin.href);
   if (!kind && !check && !split) return null;
@@ -147,9 +182,6 @@ export function runBack(origin, topic, topicHref) {
   const href = topicHref(topic.lens, String(topic.topic_id));
   return inApp(href) ? { label: name, href } : null;
 }
-
-/** The answer that means something went wrong: "No" unless it says. */
-export const originProblem = (origin) => text(origin?.problem, 100) || "No";
 
 /** How a split's two sides are named: "Prompt v2.4" against the rest. */
 export function splitSides(split, noun) {

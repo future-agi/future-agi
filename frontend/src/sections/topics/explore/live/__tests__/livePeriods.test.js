@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { periodOfWindow } from "src/sections/insights-hub/insightsHubLinks";
 import {
+  PERIODS,
   addressedPeriod,
   currentWindow,
   periodChoices,
   periodDays,
-  periodOfWindow,
   reportWindow,
   shortenedNote,
 } from "../liveModel";
@@ -160,14 +161,34 @@ describe("a preset's window", () => {
     });
   });
 
+  const periodAt = ({ start, end }, now) => periodOfWindow(start, end, now);
+
   it("names a window by its preset, Yesterday before Past 24h", () => {
-    const yesterday = reportWindow("yesterday", NOW);
-    expect(periodOfWindow(yesterday.start, yesterday.end)).toBe("yesterday");
-    const today = reportWindow("today", NOW);
-    expect(periodOfWindow(today.start, today.end)).toBe("today");
-    const past = reportWindow("14", NOW);
-    expect(periodOfWindow(past.start, past.end)).toBe("14");
-    expect(periodOfWindow("2026-11-20T00:00:00Z", past.end)).toBeNull();
+    for (const { id } of PERIODS)
+      expect(periodAt(reportWindow(id, NOW), NOW)).toBe(id);
+    const { end } = reportWindow("14", NOW);
+    expect(periodAt({ start: "2026-11-20T00:00:00Z", end }, NOW)).toBeNull();
+    expect(periodAt({ start: null, end }, NOW)).toBeNull();
+  });
+
+  it("names no window that has ended since", () => {
+    const later = NOW + 2 * 86400000;
+    for (const { id } of PERIODS)
+      expect(periodAt(reportWindow(id, NOW), later)).toBeNull();
+  });
+
+  it("still names the window of a page left open: a day for days, an hour for Past 24h", () => {
+    const end = Date.parse("2026-12-17T10:00:00Z");
+    for (const id of ["7", "14", "30", "90"]) {
+      const days = reportWindow(id, end);
+      expect(periodAt(days, NOW)).toBe(id);
+      expect(periodAt(days, Date.parse("2026-12-17T11:05:00Z"))).toBe(id);
+      expect(periodAt(days, Date.parse("2026-12-18T09:59:00Z"))).toBe(id);
+      expect(periodAt(days, Date.parse("2026-12-18T10:00:00Z"))).toBeNull();
+    }
+    const day = reportWindow("1", end);
+    expect(periodAt(day, Date.parse("2026-12-17T10:59:00Z"))).toBe("1");
+    expect(periodAt(day, Date.parse("2026-12-17T11:00:00Z"))).toBeNull();
   });
 
   it("counts a calendar day as one day of bars", () => {

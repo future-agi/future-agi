@@ -64,7 +64,7 @@ import {
   useAskRun,
 } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
-import { originFromSeed } from "./askOrigin";
+import { originFromSeed, withHandedProblem } from "./askOrigin";
 import { MAX_HANDOVER } from "./askPopulation";
 import { fetchRowIds } from "./useAskRows";
 import {
@@ -556,6 +556,7 @@ function ProjectAskPage() {
           question: q.question.trim(),
           answerType: q.answerType,
           labels: answerLabels(q),
+          ...(q.problemAnswer ? { problemAnswer: q.problemAnswer } : {}),
         })),
       startedAt,
       window,
@@ -648,10 +649,12 @@ function ProjectAskPage() {
     }
   };
 
-  // A question handed over keeps where it came from with its run.
+  // A question handed over keeps where it came from with its run, and the
+  // answer its hand-over names with itself.
   const askFromComposer = (args) =>
     launchRun({
       ...args,
+      questions: withHandedProblem(handedOff, args.questions),
       origin: originFromSeed(handedOff, args.questions),
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),

@@ -12,6 +12,8 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
+  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -467,13 +469,77 @@ describe.each([
   );
 
   it(
-    "offers no Stop beside runs that all finished, though the experiment still reads Running",
+    "offers no Stop just after the last run finished, and offers it again when the experiment runs on",
     async () => {
       server.runControl = false;
-      server.detail = { ...newExperiment(), runs: [run("Completed")] };
+      server.detail = newExperiment();
       await openPage({ shown });
+      expect(screen.getByTestId("exp-stop")).toBeInTheDocument();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        server.detail = { ...newExperiment(), runs: [run("Completed")] };
+        act(() => server.emit());
+        expect(screen.getByText("Ticket triage")).toBeInTheDocument();
+        expect(screen.queryByTestId("exp-stop")).toBeNull();
+        act(() => vi.advanceTimersByTime(9_000));
+        expect(screen.queryByTestId("exp-stop")).toBeNull();
+        // Evaluations beside the runs can take longer than the runs.
+        act(() => vi.advanceTimersByTime(2_000));
+        expect(screen.getByTestId("exp-stop")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+    SLOW,
+  );
+
+  it(
+    "stops an evaluation that was added once every run had finished",
+    async () => {
+      server.runControl = false;
+      server.detail = newExperiment();
+      await openPage({ shown });
+      server.detail = newExperiment("Completed");
+      act(() => server.emit());
+      expect(screen.queryByTestId("exp-stop")).toBeNull();
+      // The evaluation sets the experiment running; its runs stay finished.
+      server.detail = { ...newExperiment(), runs: [run("Completed")] };
+      act(() => server.emit());
+      await confirmStop("Stop experiment");
+      await waitFor(() =>
+        expect(server.requests).toEqual([
+          { method: "post", url: stopUrl, body: {} },
+        ]),
+      );
+      expect(lastToast("exp-stop").message).toBe("Stopped Ticket triage");
+    },
+    SLOW,
+  );
+
+  it(
+    "a page opened beside finished runs offers no Stop only when the last one just ended",
+    async () => {
+      const endedAgo = (ms) => ({
+        ...newExperiment(),
+        runs: [
+          {
+            ...run("Completed"),
+            completed_at: new Date(Date.now() - ms).toISOString(),
+          },
+        ],
+      });
+      server.runControl = false;
+      server.detail = null;
+      await openPage({ shown });
+      server.detail = endedAgo(0);
+      act(() => server.emit());
       expect(screen.getByText("Ticket triage")).toBeInTheDocument();
       expect(screen.queryByTestId("exp-stop")).toBeNull();
+      cleanup();
+      // Its runs ended long ago: an evaluation of them is going on.
+      server.detail = endedAgo(3_600_000);
+      await openPage({ shown });
+      expect(screen.getByTestId("exp-stop")).toBeInTheDocument();
     },
     SLOW,
   );

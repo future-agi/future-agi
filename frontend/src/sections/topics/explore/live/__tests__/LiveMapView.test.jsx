@@ -1733,6 +1733,51 @@ describe("a group's panel and a selection", () => {
     expect(onNavigate.mock.calls[0][0]).toContain("observeLinkFilter");
   });
 
+  it("opens a topic's list on the week drawn, not the two weeks read", () => {
+    const topic_id = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+    const clusters = payload.clusters.map((c) =>
+      c.id === "Refunds" ? { ...c, topic_id } : c,
+    );
+    const listed = semanticCloud({ ...payload, clusters }, 7);
+    const datesOf = (move) => {
+      const onNavigate = vi.fn();
+      const { panel, shown } = openRefunds({
+        model: listed,
+        shown: listed.groups.map((g) => g.topic),
+        range: {
+          start: "2026-12-01T00:00:00.000Z",
+          end: "2026-12-15T00:00:00.000Z",
+          filters: [],
+        },
+        onNavigate,
+      });
+      if (move)
+        fireEvent.keyDown(screen.getByRole("slider", { name: "Week shown" }), {
+          key: move,
+        });
+      fireEvent.click(
+        within(panel).getByRole("button", { name: "More actions" }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Open in Sessions" }),
+      );
+      const url = new URL(onNavigate.mock.calls[0][0], "https://x.invalid");
+      shown.unmount();
+      expect(url.searchParams.get("topic")).toBe(`want:${topic_id}`);
+      const dates = JSON.parse(url.searchParams.get("sessionDateFilter"));
+      return dates.dateFilter.map((at) => new Date(at).toISOString());
+    };
+    expect(datesOf()).toEqual([
+      "2026-12-08T00:00:00.000Z",
+      "2026-12-15T00:00:00.000Z",
+    ]);
+    // The week moved a day back.
+    expect(datesOf("ArrowLeft")).toEqual([
+      "2026-12-07T00:00:00.000Z",
+      "2026-12-14T00:00:00.000Z",
+    ]);
+  });
+
   it("asks about a selection, scoped to the units handed over", () => {
     const onNavigate = vi.fn();
     explained.data = null;

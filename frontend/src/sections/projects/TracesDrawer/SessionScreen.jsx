@@ -31,7 +31,7 @@ import { readerSx } from "./reader/readerStyles";
 import { light } from "./reader/useReaderPlace";
 import { grouped } from "./reader/readerText";
 import { cap } from "./reader/words";
-import { AnnotationForm } from "./SessionAnnotations";
+import { AnnotationForm, isSecondClick } from "./SessionAnnotations";
 import SessionBar from "./SessionBar";
 import SessionBody from "./SessionBody";
 import { NoWords } from "./SessionConversation";
@@ -456,7 +456,11 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     wanted: labelling,
   });
   const { labels } = answers;
+  // When the form was last asked for with a press. The form itself is made
+  // anew in every session.
+  const openedAt = useRef(0);
   const label = (on) => {
+    if (on) openedAt.current = Date.now();
     const change = () => {
       setLabelling(on);
       if (isObserve) setAnnotating(on);
@@ -576,7 +580,12 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             text: "Annotate",
             tip: "Answer this project's labels (A)",
             count: answers.given.filter((one) => one.who === "you").length,
-            onClick: () => label(!labelling),
+            // The button stands there until the project's labels are known. From
+            // the menu there is no event.
+            onClick: (event) => {
+              if (labelling && isSecondClick(event, openedAt)) return;
+              label(!labelling);
+            },
           },
         ]
       : []),
@@ -1059,6 +1068,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
                       hasNext={Boolean(
                         near?.nextId || near?.waiting || near?.failed,
                       )}
+                      openedAt={openedAt}
                       onNext={() => step(1)}
                       onClose={() => label(false)}
                       onAddLabel={() => setAdding(true)}
@@ -1109,7 +1119,10 @@ const SessionScreen = React.forwardRef(function SessionScreen(
           root.current?.querySelector("[data-action='annotate']") ??
           moreRef.current
         }
-        onClose={closeNoLabels}
+        // What it lies on covers the button, and takes its second click.
+        onClose={(event) => {
+          if (!isSecondClick(event, openedAt)) closeNoLabels();
+        }}
         // Over the button at the foot of the column, or under the menu.
         anchorOrigin={{
           vertical: wide ? "top" : "bottom",

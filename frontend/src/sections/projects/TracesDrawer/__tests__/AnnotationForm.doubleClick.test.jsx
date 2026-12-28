@@ -1,33 +1,160 @@
 import React from "react";
-import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  label,
+  LIST,
+  PROJECT,
+  resetApp,
+  serve,
+  SESSION,
+  showsSession,
+  showsTurns,
+  traceRows,
+} from "./session.fixture";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { useScreenChoices } from "../screenChoices";
 import { AnnotationForm } from "../SessionAnnotations";
+import TracesDrawer from "../TracesDrawer";
 
-afterEach(() => vi.restoreAllMocks());
+const wide = window.innerWidth;
+beforeEach(() => {
+  resetApp();
+  window.innerWidth = 1440;
+  useScreenChoices.setState({ width: null, figure: null, annotating: false });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.innerWidth = wide;
+});
 
-it("stays in the session after a double click on Annotate", () => {
-  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+const button = (name) => screen.getByRole("button", { name });
+/** Waits until it is known which session comes next. */
+const knowsNext = () =>
+  waitFor(() => expect(button("Next")).not.toHaveAttribute("aria-busy"));
+
+// Next session or Done stands where Annotate did.
+it.each([
+  ["Next session", true],
+  ["Done", false],
+])("a double click on Annotate does not press %s", (name, hasNext) => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(1200);
   const onNext = vi.fn();
+  const onClose = vi.fn();
   render(
     <AnnotationForm
       sessionId="session-1"
       labels={[]}
       answers={{ state: "ready", answerOf: () => null }}
-      hasNext
+      hasNext={hasNext}
+      openedAt={{ current: 1000 }}
       onNext={onNext}
-      onClose={() => {}}
+      onClose={onClose}
       onAddLabel={() => {}}
     />,
   );
-  // Next session stands where Annotate did.
-  const next = screen.getByRole("button", { name: "Next session" });
-  now.mockReturnValue(1200);
-  fireEvent.click(next, { detail: 2 });
-  expect(onNext).not.toHaveBeenCalled();
-  fireEvent.click(next, { detail: 1 });
-  expect(onNext).toHaveBeenCalledTimes(1);
-  // Later on two quick presses go on by two.
+  const [on, other] = hasNext ? [onNext, onClose] : [onClose, onNext];
+  fireEvent.click(button(name), { detail: 2 });
+  expect(on).not.toHaveBeenCalled();
+  fireEvent.click(button(name), { detail: 1 });
+  expect(on).toHaveBeenCalledTimes(1);
   now.mockReturnValue(5000);
-  fireEvent.click(next, { detail: 2 });
-  expect(onNext).toHaveBeenCalledTimes(2);
+  fireEvent.click(button(name), { detail: 2 });
+  expect(on).toHaveBeenCalledTimes(2);
+  expect(other).not.toHaveBeenCalled();
+});
+
+const [A, B, C] = [1, 2, 3].map(SESSION);
+/** The first of three sessions, on the screen. */
+const open = async (
+  labels = [label(1, "Rating", "star", { no_of_stars: 5 })],
+) => {
+  const server = serve({
+    sessions: { [A]: traceRows(2), [B]: traceRows(3), [C]: traceRows(4) },
+    labels,
+  });
+  render(
+    <TracesDrawer
+      open
+      onClose={() => {}}
+      projectId={PROJECT}
+      rowData={{ session_id: A }}
+      navigationContext={LIST}
+    />,
+  );
+  await showsTurns([1, 2]);
+  await knowsNext();
+  return server;
+};
+
+const asksLabels = ({ path }) => path.endsWith("/get-or-create-default/");
+/** Presses Annotate once; the project's labels are on their way until they
+ * are let go. */
+const annotateFirst = async () => {
+  const server = await open();
+  const letGo = server.hold(asksLabels);
+  const start = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(start);
+  fireEvent.click(button(/^Annotate/), { detail: 1 });
+  await waitFor(() => expect(server.asked.some(asksLabels)).toBe(true));
+  expect(useScreenChoices.getState().annotating).toBe(true);
+  return { letGo, after: (ms) => now.mockReturnValue(start + ms) };
+};
+
+it("opens the form when the labels come after a double click on Annotate", async () => {
+  const { letGo, after } = await annotateFirst();
+  after(200);
+  fireEvent.click(button(/^Annotate/), { detail: 2 });
+  expect(useScreenChoices.getState().annotating).toBe(true);
+  await letGo();
+  expect(
+    await screen.findByTestId("session-annotate-form"),
+  ).toBeInTheDocument();
+});
+
+it("takes Annotate back with a press of its own while the labels are on their way", async () => {
+  const { letGo, after } = await annotateFirst();
+  after(5000);
+  fireEvent.click(button(/^Annotate/), { detail: 1 });
+  expect(useScreenChoices.getState().annotating).toBe(false);
+  await letGo();
+  expect(screen.queryByTestId("session-annotate-form")).toBeNull();
+});
+
+it("keeps the box of a project without labels open after a double click on Annotate", async () => {
+  await open([]);
+  const start = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(start);
+  fireEvent.click(button(/^Annotate/), { detail: 1 });
+  const box = await screen.findByRole("dialog", { name: "Annotations" });
+  // It lies over the button now.
+  const layer = box.closest(".MuiPopover-root");
+  const behind = layer.querySelector(".MuiBackdrop-root");
+  now.mockReturnValue(start + 200);
+  fireEvent.click(behind, { detail: 2 });
+  expect(useScreenChoices.getState().annotating).toBe(true);
+  now.mockReturnValue(start + 5000);
+  fireEvent.click(behind, { detail: 1 });
+  expect(useScreenChoices.getState().annotating).toBe(false);
+  await waitFor(() => expect(box).not.toBeInTheDocument());
+});
+
+it("goes on by two sessions with two quick presses", async () => {
+  await open();
+  const start = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(start);
+  fireEvent.click(button(/^Annotate/));
+  await screen.findByRole("button", { name: "Next session" });
+  // The press that opened the form counts, on the screen as well.
+  now.mockReturnValue(start + 200);
+  fireEvent.click(button("Next session"), { detail: 2 });
+  await showsSession(A);
+
+  now.mockReturnValue(start + 5000);
+  fireEvent.click(button("Next session"), { detail: 1 });
+  await showsSession(B);
+  await showsTurns([1, 2, 3]);
+  await knowsNext();
+  now.mockReturnValue(start + 5300);
+  fireEvent.click(button("Next session"), { detail: 2 });
+  await showsSession(C);
 });

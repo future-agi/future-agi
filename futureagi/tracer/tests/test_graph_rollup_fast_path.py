@@ -185,9 +185,20 @@ def test_trace_primary_date_only_uses_one_interactive_rollup_query(
 
     exact_read.assert_not_called()
     # The look for hours that hold deleted spans, the one rollup query, and the
-    # traces that began, which the hourly states cannot count.
-    look, call, traces = analytics.execute_ch_query.call_args_list
+    # traces that began, which the hourly states cannot count: costed, then read.
+    look, call, cost, traces = analytics.execute_ch_query.call_args_list
+    assert "EXPLAIN ESTIMATE" in cost.args[0]
+    assert "SELECT trace_id, start_time" in cost.args[0]
     assert "uniqExact(trace_id) AS traffic_count" in traces.args[0]
+    for bound in ("start", "end"):
+        costed = cost.args[1][f"graph_cost_scan_{bound}"]
+        assert costed == traces.args[1][f"{bound}_date"]
+    assert (
+        0
+        < traces.kwargs["server_execution_cap_ms"]
+        <= graph_dispatch._TRACE_COUNT_QUERY_MS
+        < django_settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+    )
     assert "is_deleted = 1" in look.args[0]
     assert (
         0
@@ -230,6 +241,46 @@ def test_trace_primary_date_only_uses_one_interactive_rollup_query(
 
 
 _ROLLUP_COLUMNS = sorted(graph_dispatch._TRACE_ROLLUP_RESULT_COLUMNS)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("estimated_rows", [None, 100_000_000])
+def test_the_line_does_not_wait_for_traces_that_take_long_to_count(
+    monkeypatch, estimated_rows
+):
+    """A project with more traces than the small wall of the bars counts, or an
+    unknown number: the line is drawn, and the bars have no value."""
+    monkeypatch.setattr(
+        graph_dispatch, "estimate_raw_graph_scan_rows", lambda **_: estimated_rows
+    )
+    analytics = mock.Mock()
+    analytics.execute_ch_query.return_value = mock.Mock(
+        data=[
+            {
+                **dict.fromkeys(_ROLLUP_COLUMNS, 0),
+                "time_bucket": datetime(2026, 8, 5),
+                "total_tokens": 100,
+                "traffic_count": 4,
+            }
+        ],
+        columns=_ROLLUP_COLUMNS,
+    )
+
+    response = graph_dispatch.fetch_system_metric_graph_ch(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=[_date_filter("2026-08-01T00:00:00Z", "2026-08-12T00:00:00Z")],
+        interval="day",
+        metric_id="tokens",
+        observe_type="trace",
+    )
+
+    statements = [call.args[0] for call in analytics.execute_ch_query.call_args_list]
+    assert len(statements) == response["query_count"] == 2
+    assert not any("uniqExact(trace_id)" in sql for sql in statements)
+    assert response["query_status"] == "complete"
+    assert sum(point["value"] for point in response["data"]) == 100
+    assert {point["primary_traffic"] for point in response["data"]} == {None}
 
 
 def _unfiltered_tokens_graph(analytics):

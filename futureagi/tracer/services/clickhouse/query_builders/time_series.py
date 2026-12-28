@@ -1615,10 +1615,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             scan_start_param="start_date",
             scan_end_param="end_date",
         )
-        # A contribution predicate names the root of each trace already.
+        # The averages divide by spans; the bars of a trace graph count the traces
+        # that began in the bucket. A contribution predicate here leaves out
+        # dates, not child spans.
         traffic_count = (
             f"uniqExactIf(trace_id, {_IS_TRACE_ROOT})"
-            if self.observe_type == "trace" and not contribution_predicates
+            if self.observe_type == "trace"
             else "count()"
         )
         query = f"""

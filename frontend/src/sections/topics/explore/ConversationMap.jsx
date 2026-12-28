@@ -92,6 +92,7 @@ import {
   lateDouble,
   nextWindow,
   windowDates,
+  windowRange,
   withAdded,
   withoutIslands,
 } from "./live/mapLayers";
@@ -1520,6 +1521,7 @@ export function MapView({
     lens,
     meta,
     range,
+    drawn: windowRange(days.length, win.start, win.len, range?.end),
     canWrite,
     onNavigate,
     onOpenTopic,

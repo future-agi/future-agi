@@ -280,6 +280,36 @@ describe("a run seeded from a change explanation, in the hub", () => {
     );
     expect(screen.queryByRole("region", { name: "Split" })).toBeNull();
   });
+
+  // A question typed under the explanation: its origin names no bad answer.
+  it.each([
+    ["has less of what went wrong", "Did the agent hallucinate?", 40, null],
+    ["has more of it", "Did the agent hallucinate?", 200, "newer"],
+    ["answers a neutral question", "Is this a repeat customer?", 40, null],
+  ])(
+    "marks the newer side worse by the question itself: it %s",
+    async (_why, question, yes, worse) => {
+      serve({
+        split: {
+          by: "prompt_version",
+          value: "v-24",
+          available: true,
+          with: { n: 400, answers: { [CONFIG]: { Yes: yes, No: 400 - yes } } },
+          without: { n: 600, answers: { [CONFIG]: { Yes: 150, No: 450 } } },
+        },
+      });
+      renderRun(
+        runOf({
+          origin: { ...origin, problem: undefined },
+          questions: [{ ...QUESTION, question }],
+        }),
+      );
+      const card = await screen.findByRole("region", { name: "Split" });
+      expect(
+        card.querySelector("[data-worse]")?.getAttribute("data-worse") ?? null,
+      ).toBe(worse);
+    },
+  );
 });
 
 describe("a question whose bad answer is Yes", () => {
@@ -302,6 +332,30 @@ describe("a question whose bad answer is Yes", () => {
     );
     expect(screen.getByText(/^≈ 35% Yes/)).toBeInTheDocument();
     expect(screen.queryByText(/^≈ 65% No/)).toBeNull();
+    expect(swatch(/^Yes/)).toHaveStyle({
+      backgroundColor: theme.palette.status.danger.solid,
+    });
+    expect(swatch(/^No/)).toHaveStyle({
+      backgroundColor: theme.palette.text.disabled,
+    });
+  });
+
+  // The origin's "No" is about the question it was handed over with.
+  it.each([
+    [
+      "asked beside the one handed over",
+      { kind: "topic", check: "resolution", problem: "No" },
+      [{ ...QUESTION, configId: "q2" }],
+    ],
+    ["reworded from it", { kind: "topic", check: "resolution" }, []],
+  ])("keeps it when %s", (_why, origin, others) => {
+    serve();
+    const asked = { ...QUESTION, question: "Did the agent hallucinate?" };
+    const run = runOf({ origin, questions: [asked, ...others] });
+    others.forEach((item) => {
+      run.summary.counts[item.configId] = { Yes: 700, No: 300 };
+    });
+    renderRun(run);
     expect(swatch(/^Yes/)).toHaveStyle({
       backgroundColor: theme.palette.status.danger.solid,
     });
@@ -664,6 +718,8 @@ describe("the run's ⋯ menu in the hub", () => {
       filters: [],
       sampleNotice: 1000,
       origin: { kind: "ask", label: "The run on 1,000 sessions" },
+      // The answer this run marks goes with its question.
+      questions: [{ question: QUESTION.question, problemAnswer: "No" }],
     });
     expect(enqueueSnackbar).not.toHaveBeenCalledWith(
       expect.stringMatching(/^Same question, on a random 1,000/),

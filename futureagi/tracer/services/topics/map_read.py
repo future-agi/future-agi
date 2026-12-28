@@ -193,7 +193,7 @@ SUMMARY_CHARS = 160
 # SENTENCE_MIN. A full stop within a number or a name ends none.
 SENTENCES_CHARS = 240
 SENTENCE_MIN = 40
-SENTENCE_END = re.compile(r"[.!?][\"'”’)]*(?=\s)|[。！？]")
+SENTENCE_END = re.compile(r"[.!?][\"'”’)]*(?=\s|$)|[。！？]")
 EDGE_RMS = 1.6
 RADIUS_RMS = 1.25
 RADIUS_MIN, RADIUS_MAX = 0.6, 4.0
@@ -299,7 +299,7 @@ def dot_summary(text: str | None) -> str:
         return text
     ends = [
         found.end()
-        for found in SENTENCE_END.finditer(text[: SENTENCES_CHARS + 1])
+        for found in SENTENCE_END.finditer(text)
         if found.end() <= SENTENCES_CHARS
     ]
     if ends and ends[-1] >= SENTENCE_MIN:

@@ -272,12 +272,13 @@ def score_where(
     start = base.latest_rows_begin(live, label) or start
     answers = details.answers_of(label, base._label_rows(scores(start, end), label))
     before_start, before_end = details.period_before(start, end)
+    before_left_out = False
     try:
         before = details.answers_of(
             label, base._label_rows(scores(before_start, before_end), label)
         )
     except base.ScoreAnalyticsReadBoundExceeded:
-        before = []
+        before, before_left_out = [], True
     if label.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
         category = "up"
     elif label.type == AnnotationTypeChoices.CATEGORICAL.value and category is None:
@@ -289,9 +290,9 @@ def score_where(
     if len(now_numbers) < 2 * MIN_ANSWERS_TO_COMPARE:
         return {**report, "status": "too_few"}
     report["scored_traces"] = len(now_numbers)
-    report["before_left_out"] = False
+    report["before_left_out"] = before_left_out
     if len(now_numbers.keys() | before_numbers.keys()) > MAX_TRACES:
-        report["before_left_out"] = bool(before_numbers)
+        report["before_left_out"] = before_left_out or bool(before_numbers)
         before, before_numbers = [], {}
         counted_from = _newest_begin(answers)
         if counted_from is not None:

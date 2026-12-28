@@ -1097,9 +1097,14 @@ class _Change:
         version = self.current_version()
         note = store.took_note(payload)
         if note is not None:
-            store.give_back(
-                self.project, self.lens, payload.get("into"), note, version, self.now
-            )
+            into = payload.get("into")
+            if into:
+                # A session moved into a topic whose night has not ended waits
+                # for it (``night.spot``): put in it, it is given back as well.
+                rows = store.assignments(self.project, self.lens, unit_ids=set(before))
+                waiting = rows.filter(topic=None, sub_topic_id=into)
+                waiting.update(topic_id=into, sub_topic_id=None)
+            store.give_back(self.project, self.lens, into, note, version, self.now)
         else:
             # A move from before the whole place was noted knows the topic
             # alone, so it is given back as a person's.

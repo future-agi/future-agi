@@ -94,9 +94,10 @@ export function problemAnswer(question) {
 
 /**
  * The answer you want less of, as the hub marks it on the run's page and on
- * its card alike: the one the run's origin names (`named`), else the one the
- * question names, else, for a Yes/No question, the one its words leave no
- * doubt about. Null for a neutral question ("Is this a repeat customer?").
+ * its card alike: the one the run's origin names for it (`named`), else the
+ * one the question names, else, for a Yes/No question, the one its words
+ * leave no doubt about. Null for a neutral question ("Is this a repeat
+ * customer?").
  */
 export function unwantedAnswer(question, named = null) {
   if (!question) return null;

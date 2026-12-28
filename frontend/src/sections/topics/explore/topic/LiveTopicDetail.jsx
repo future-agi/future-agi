@@ -11,7 +11,10 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
-import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
+import {
+  SIMULATOR_SOURCE,
+  periodOfWindow,
+} from "src/sections/insights-hub/insightsHubLinks";
 import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
   Alert,
@@ -66,7 +69,6 @@ import {
   DEFAULT_PERIOD,
   PERIODS,
   liveTopicPath,
-  periodOfWindow,
   readingsOf,
   reportWindow,
   settledDays,
@@ -592,8 +594,8 @@ export default function LiveTopicDetail() {
     filters,
     ...(compare && { compare }),
   };
-  // The preset whose window this is (Yesterday, not Past 24h, for a whole
-  // day before today).
+  // The preset whose window this is (Yesterday, not Past 24h, for the whole
+  // day before today); a window that has ended since shows its dates.
   const shownPeriod = periodOfWindow(start, end);
   const current = PERIODS.find((period) => period.id === shownPeriod);
   const periods = current

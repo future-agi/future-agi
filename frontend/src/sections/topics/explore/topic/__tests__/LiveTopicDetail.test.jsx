@@ -621,6 +621,7 @@ describe("live topic page header", () => {
   });
 
   it("shows the Topics / lens / topic crumb with both levels linked", () => {
+    clockAt(range.end);
     mount();
     const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
     const topics = within(crumb).getByRole("link", { name: "Topics" });
@@ -3444,6 +3445,7 @@ describe("live topic conversations", () => {
 
 describe("live topic scope controls", () => {
   it("shows the window as a time range and moves it", () => {
+    clockAt(range.end);
     mount();
     fireEvent.click(
       screen.getByRole("button", { name: "Time range: Past 14D" }),
@@ -3466,8 +3468,9 @@ describe("live topic scope controls", () => {
   it("ends a new window on the next whole hour, so a repeat read is the server's copy", () => {
     clockAt("2026-12-17T10:20:31.250Z");
     mount();
+    // Two weeks that ended on Dec 2 are not the past 14 days any more.
     fireEvent.click(
-      screen.getByRole("button", { name: "Time range: Past 14D" }),
+      screen.getByRole("button", { name: "Time range: Nov 18 – Dec 1" }),
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 7D" }));
     const next = search();
@@ -3476,6 +3479,7 @@ describe("live topic scope controls", () => {
   });
 
   it("drops the list's goal when the window moves, as it was set for the old one", () => {
+    clockAt(range.end);
     mount({ goal: 0.9 });
     expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.9);
     fireEvent.click(
@@ -3547,6 +3551,7 @@ describe("live topic scope controls", () => {
   });
 
   it("keeps the server's goal when the window moves", () => {
+    clockAt(range.end);
     h.detail.mockReturnValue({ data: detail({ goal: 0.85 }) });
     mount({ goal: 0.9 });
     fireEvent.click(
@@ -3568,6 +3573,30 @@ describe("live topic scope controls", () => {
     const back = within(crumb).getByRole("link", { name: "Topics" });
     const to = new URL(back.getAttribute("href"), "https://x.invalid");
     expect(to.searchParams.get("start")).toBe("2026-11-20T00:00:00.000Z");
+    expect(to.searchParams.get("end")).toBe(range.end);
+    expect(to.searchParams.has("days")).toBe(false);
+  });
+
+  it("keeps its preset, and the way back to it, on a page left open past the hour", () => {
+    clockAt("2026-12-02T01:05:00.000Z");
+    mount();
+    expect(
+      screen.getByRole("button", { name: "Time range: Past 14D" }),
+    ).toBeVisible();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("days")).toBe("14");
+    expect(to.searchParams.has("start")).toBe(false);
+  });
+
+  it("goes back by its dates from two weeks that ended since", () => {
+    clockAt("2026-12-28T10:00:00.000Z");
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("start")).toBe(range.start);
     expect(to.searchParams.get("end")).toBe(range.end);
     expect(to.searchParams.has("days")).toBe(false);
   });
@@ -3611,6 +3640,7 @@ describe("live topic scope controls", () => {
   });
 
   it("keeps the scope controls while the topic loads", () => {
+    clockAt(range.end);
     h.detail.mockReturnValue({ isLoading: true });
     mount();
     expect(

@@ -20,6 +20,8 @@ import {
   groupName,
   labelCandidates,
   lobeRings,
+  withAdded,
+  withoutIslands,
 } from "../mapLayers";
 import { mapColors, mapScale } from "../mapScale";
 
@@ -177,6 +179,31 @@ describe("what the colours of the map say", () => {
     ]);
     expect(model.groups[0].topic.words).toBe("method · making");
   });
+
+  it("calls it by its own name once it is a topic, and Other once ignored", () => {
+    const { groups } = cloud(
+      [point("1", "s")],
+      [{ id: "s", kind: "emerging", name: "method · making" }],
+    );
+    const labelOf = ([group]) => [groupName(group.topic), group.topic.words];
+    const added = new Map([["s", "t1"]]);
+    expect(labelOf(withAdded(groups, added))).toEqual([
+      "method · making",
+      null,
+    ]);
+    // Renamed since, it reads its new name.
+    const [group] = groups;
+    const topic = { ...group.topic, name: "Security questions" };
+    expect(labelOf(withAdded([{ ...group, topic }], added))).toEqual([
+      "Security questions",
+      null,
+    ]);
+    // No Other is drawn for its dots to join.
+    expect(labelOf(withoutIslands(groups, new Set(["s"])))).toEqual([
+      "Other",
+      null,
+    ]);
+  });
 });
 
 describe("a group's halo", () => {
@@ -324,6 +351,34 @@ describe("where the labels go", () => {
       expect(onEdge(label)).toBe(true);
     }
     expect(leadersCross(labels[0].lead, labels[1].lead)).toBe(false);
+  });
+
+  it("leaves out a subtopic whose dots are out of the frame", () => {
+    const dots = (id, x) =>
+      Array.from({ length: 6 }, (_, i) => ({
+        id: `${id}${i}`,
+        x: x + (i % 3) * 4,
+        y: 200 + (i % 2) * 4,
+        subtopic: { id, name: `Sub ${id}`, sessions: 50 },
+      }));
+    const group = {
+      topic: { id: "topic", name: "Code", kind: "topic", size: 100 },
+      x: 300,
+      y: 200,
+      radius: 70,
+      points: [...dots("in", 300), ...dots("out", -400)],
+    };
+    const candidates = labelCandidates({
+      projected: [group],
+      mode: "topic",
+      zoom: 4,
+      focusTopic: "topic",
+      width: 600,
+      height: 400,
+      exact: true,
+    });
+    const labels = place(candidates, [{ id: "topic", x: 300, y: 200, r: 70 }]);
+    expect(labels.map((l) => l.name)).toEqual(["Sub in"]);
   });
 
   it("says which name is the failing part's, with a line to one of its dots", () => {

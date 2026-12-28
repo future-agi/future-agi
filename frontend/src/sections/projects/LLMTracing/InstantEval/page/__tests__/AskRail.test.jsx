@@ -546,6 +546,40 @@ describe("the rail's cards inside the hub", () => {
     expect(matched).toHaveStyle(grey);
   });
 
+  // The answer a topic's hand-over names is saved with its question, and "Did
+  // the user get “…” done?" says it itself.
+  it.each([
+    ["Did the user get “Cancel subscription” done?", undefined, "24 No", "No"],
+    ["Does this session show “Tool failed”?", "Yes", "25 Yes", "Yes"],
+  ])(
+    "marks the bad answer of a topic's question: %s",
+    (question, named, count, bad) => {
+      history.runs = [
+        done({
+          items: [
+            {
+              configId: "q1",
+              question,
+              labels: ["Yes", "No"],
+              answerType: "yes_no",
+              ...(named ? { problemAnswer: named } : {}),
+            },
+          ],
+          counts: { q1: { Yes: 25, No: 24 } },
+        }),
+      ];
+      renderRail(vi.fn(), {}, true);
+      expect(screen.getByText(count)).toBeInTheDocument();
+      const [yes, no] = screen.getByRole("img", { name: /^Answers:/ }).children;
+      expect(bad === "Yes" ? yes : no).toHaveStyle({
+        backgroundColor: theme.palette.status.danger.solid,
+      });
+      expect(bad === "Yes" ? no : yes).toHaveStyle({
+        backgroundColor: theme.palette.text.disabled,
+      });
+    },
+  );
+
   it("counts a whole view's rows by their noun", () => {
     history.runs = [done({ rows: 49, counts: { q1: { Yes: 25, No: 24 } } })];
     renderRail(vi.fn(), {}, true);

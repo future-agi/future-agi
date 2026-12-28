@@ -1114,6 +1114,34 @@ describe("Track as topic on a run in the hub", () => {
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
+  // The origin names its answer for the question it was handed over with: of
+  // two questions each is tracked by its own words.
+  it("tracks the answer the question shown has as its bad one, not the origin's", async () => {
+    const wrong = { ...QUESTION, question: "Did the agent hallucinate?" };
+    const run = done({
+      questions: [wrong, { ...QUESTION, configId: "q2" }],
+    });
+    run.summary = {
+      ...run.summary,
+      counts: { [CONFIG]: { Yes: 50, No: 3 }, q2: { Yes: 50, No: 3 } },
+      scope: {
+        filters: [],
+        ids: null,
+        origin: { kind: "topic", check: "resolution", problem: "No" },
+      },
+    };
+    renderRun(run, {}, { hub: true });
+    fireEvent.click(trackButton());
+    const item = await screen.findByRole("menuitem", {
+      name: "Track as topic",
+    });
+    await expectTip(
+      item,
+      "Adds the “Yes” sessions (the problem answer) as “Yes: Did the agent hallucinate” in Where AI falls short.",
+    );
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
   it("isn't offered on Observe, nor with Topics off or not live", async () => {
     renderRun(done());
     expect(trackButton()).toBeNull();

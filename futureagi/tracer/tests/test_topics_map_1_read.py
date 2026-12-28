@@ -130,8 +130,19 @@ def test_a_dots_summary_ends_with_a_sentence():
     second = "The agent wrote one and said it had run it, which it cannot do."
     third = "The user thanked it and left without trying the script."
     told = f"{first} {second} {third}"
-    assert len(first) < map_read.SUMMARY_CHARS < len(f"{first} {second}")
-    assert map_read.dot_summary(told) == f"{first} {second}"
+    assert map_read.SUMMARY_CHARS < len(told) <= map_read.SENTENCES_CHARS
+    # One that fits is whole, its last sentence with it, also when it is one.
+    assert map_read.dot_summary(told) == told
+    alone = (
+        "The user asked the agent to cancel a premium subscription and refund the "
+        "last invoice, and the agent said it was done although the refund tool had "
+        "returned a pending status for the request."
+    )
+    assert map_read.SUMMARY_CHARS < len(alone) <= map_read.SENTENCES_CHARS
+    assert map_read.dot_summary(alone) == alone
+    # A sentence that ends too late is left out.
+    late = "The same user came back a day later with the same question."
+    assert map_read.dot_summary(f"{told} {late}") == told
     # A short one is whole, and one that ends no sentence in time is cut.
     assert map_read.dot_summary(first) == first
     endless = "The user asked for one thing and then for another, and " * 6

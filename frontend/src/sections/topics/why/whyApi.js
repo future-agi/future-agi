@@ -942,13 +942,15 @@ export function wholePoints(before, after, unit) {
  * A rate's change as its two levels are written: in whole points where
  * `wholePoints` is, else to the tenth. 75.16% to 70.03% reads "75.2%" and
  * "70.0%", so its change is 5.2 points, not the 5.1 between the two. Null for
- * any other unit, and where the two levels are the same at a tenth.
+ * any other unit, and where a tenth can't show the two levels: they are the
+ * same at it, or one that is not 0 reads 0.
  */
 export function writtenPoints(before, after, unit) {
   const whole = wholePoints(before, after, unit);
   if (whole !== null) return whole;
   if (unit !== "%" || !isNumber(before) || !isNumber(after)) return null;
   const [was, now] = [before, after].map((level) => Number(level.toFixed(1)));
+  if ((before && !was) || (after && !now)) return null;
   return Number((now - was).toFixed(1)) || null;
 }
 
@@ -963,10 +965,7 @@ export function changePair(before, after, unit) {
   if (wholePoints(before, after, unit) !== null) return pair;
   if (writtenPoints(before, after, unit) === null) return pair;
   const tenths = [before, after].map((level) => level.toFixed(1));
-  const isShown = tenths.every(
-    (text, i) => Number(text) || ![before, after][i],
-  );
-  if (!isShown || tenths.every((text) => text.endsWith(".0"))) return pair;
+  if (tenths.every((text) => text.endsWith(".0"))) return pair;
   return tenths.map((text) => inUnit(Number(text), unit, () => text));
 }
 
@@ -2292,21 +2291,26 @@ export function formatPart(value, unit, digits, fixed = false) {
 }
 
 const STEP_KINDS = ["step", "joint"];
-// The decimals a rate split by kind of request is written with, as its
-// title writes a move under 10 points.
-const MIX_DECIMALS = 1;
+// The decimals a rate's waterfall is written with, as its title writes a
+// move under 10 points.
+const RATE_DECIMALS = 1;
 
 /**
  * The decimals a rate split by kind of request writes its levels with, so
  * the what-if ("Same requests 73.2%") reads as its waterfall does ("75.2%
  * → 70.1%"): one, or none when the rate moved 10 points or more and the
- * page writes whole points. Null for any other unit, which keeps its own.
+ * page writes whole points. A change a tenth can't show (0.04% to 0.31%)
+ * takes the waterfall's own decimals. Null for any other unit, which keeps
+ * its own.
  */
 export function mixLevelDigits(result) {
   if (unitOf(result) !== "%") return null;
   const change = changeOf(result);
-  const whole = change ? wholePoints(change.before, change.after, "%") : null;
-  return whole !== null ? 0 : MIX_DECIMALS;
+  if (!change) return RATE_DECIMALS;
+  const { before, after, delta } = change;
+  if (wholePoints(before, after, "%") !== null) return 0;
+  if (writtenPoints(before, after, "%") !== null) return RATE_DECIMALS;
+  return waterfallModel(result)?.digits ?? waterfallDigits(delta, null);
 }
 const LEAD_STATES = [STATE.NOT_TESTED, STATE.AFTER];
 const isRow = (row) => Boolean(row) && typeof row === "object";
@@ -2339,12 +2343,13 @@ function roundParts(values, causeIndex, total, digits) {
 
 /**
  * The waterfall from `result.waterfall`: `{ columns, delta, total, digits,
- * partDecimals, unit }`, or null with no measured part (a verdict on
- * timing alone, or nothing that moved) or no Before. The columns are Before, one per
- * measured part (changes that landed together share one), what is not
- * explained, and After: `{ key, kind, label, value | d, shown, eventIds,
- * lanes, cause, head, rollout, leads }`. `rollout` is the cause's peak
- * share as the fork chart reads it, null on every other column.
+ * partDecimals, fixedLevels, unit, written }`, or null with no measured part
+ * (a verdict on timing alone, or nothing that moved) or no Before. The
+ * columns are Before, one per measured part (changes that landed together
+ * share one), what is not explained, and After: `{ key, kind, label,
+ * value | d, shown, eventIds, lanes, cause, head, rollout, leads }`.
+ * `rollout` is the cause's peak share as the fork chart reads it, null on
+ * every other column.
  *
  * Numbers agree with the headline, which writes three significant digits:
  * `digits` are the decimals it writes the change and the points it counts
@@ -2355,11 +2360,11 @@ function roundParts(values, causeIndex, total, digits) {
  * the same decimals and After is that plus `total`, so the end bars agree
  * with the parts. `partDecimals` are the most decimals a printed part
  * needs, which every part is written with. The rest's column is left out
- * when it rounds to nothing. A rate that moved 10 points or more is written
- * in whole points instead (`whole`), as the title writes it: its ends are
- * the levels' whole percents and every part shares the rounding.
- * `head` marks the one column that carries colour: the cause, else the
- * changes that landed together, else the largest part.
+ * when it rounds to nothing. A rate is written as the title writes it
+ * instead (`written`), in whole points or in tenths (`writtenPoints`): its
+ * ends are the title's levels, `total` is their gap and every part shares
+ * the rounding. `head` marks the one column that carries colour: the
+ * cause, else the changes that landed together, else the largest part.
  */
 export function waterfallModel(result) {
   const rows = listOf(result?.waterfall).filter(isRow);
@@ -2396,25 +2401,21 @@ export function waterfallModel(result) {
   let explained = null;
   if (causeIndex !== -1) explained = steps[causeIndex].d;
   else if (!joint) explained = steps.reduce((sum, step) => sum + step.d, 0);
-  // A rate that moved 10 points or more reads in whole points, its ends
-  // the whole percents the title writes, as the design's waterfall does
-  // ("92% → −30 → −1 → 61%").
-  const whole = wholePoints(before, after, unit);
-  // A rate split by kind of request counts no points in its headline
-  // ("explains 58%"), so its bars take the title's tenth ("↓5.1"): "75.2%
-  // −3.0 −2.2 +0.1 70.1%", as the design writes "−2.5" and "−1.9".
-  const mix = result?.verdict?.kind === "mix" && unit === "%";
-  const digits =
-    whole !== null ? 0 : mix ? MIX_DECIMALS : waterfallDigits(delta, explained);
-  const total =
-    (mix ? writtenPoints(before, after, unit) : whole) ??
-    roundLikeHeadline(delta, digits);
-  // In whole points every part, the cause too, shares the rounding, so a
-  // cause of −31.5 in a 31-point change reads −31, not −32 beside a "+1"
-  // not explained; the headline's points follow the bar (causeHeadline).
+  // A rate reads as its title does, its ends the levels the title writes:
+  // in whole points when it moved 10 or more ("92% → −30 → −1 → 61%"), else
+  // in the title's tenths ("75.2% −3.0 −2.2 +0.1 70.1%" beside "↓5.1").
+  const points = writtenPoints(before, after, unit);
+  let digits = waterfallDigits(delta, explained);
+  if (points !== null) {
+    digits = wholePoints(before, after, unit) !== null ? 0 : RATE_DECIMALS;
+  }
+  const total = points ?? roundLikeHeadline(delta, digits);
+  // There every part, the cause too, shares the rounding, so a cause of
+  // −31.5 in a 31-point change reads −31, not −32 beside a "+1" not
+  // explained; the headline's points follow the bar (causeHeadline).
   const shown = roundParts(
     [...steps.map((step) => step.d), restD],
-    whole === null ? causeIndex : -1,
+    points === null ? causeIndex : -1,
     total,
     digits,
   );
@@ -2488,10 +2489,13 @@ export function waterfallModel(result) {
     total,
     digits,
     partDecimals,
-    // In tenths both levels keep theirs: "75.2%" beside "70.0%", not "70%".
-    fixedLevels: mix,
+    // In tenths both levels keep theirs, "75.2%" beside "70.0%", unless
+    // neither has one: "92%" beside "85%" (`changePair`).
+    fixedLevels:
+      points !== null &&
+      !(Number.isInteger(beforeShown) && Number.isInteger(afterShown)),
     unit,
-    whole: whole !== null,
+    written: points !== null,
   };
 }
 
@@ -2505,8 +2509,9 @@ const HEADLINE_SEPARATOR = " · ";
  * The saved headline with the cause's points written as the waterfall's
  * bar and the cause row write them (`formatPartSize` at the model's
  * `partDecimals`), so the three read the same string: "10.40 of 9.75
- * points" beside "−10.40", not "10.4". Only that number changes; any "$"
- * in front of it, the total and the words stay as saved. The headline is
+ * points" beside "−10.40", not "10.4". Only that number changes, and of a
+ * rate the total, to the change its title writes; any "$" in front of it
+ * and the words stay as saved. The headline is
  * kept as saved with no cause in the waterfall, or when its number is not
  * the cause's points (more than about 1% off).
  */
@@ -2531,9 +2536,9 @@ export function causeHeadline(headline, model) {
   }
   const points = formatPartSize(cause.shown, model.partDecimals);
   let rest = tail.slice(whole.length);
-  // In whole points the change it is out of is whole too: "30 of 31
-  // points", as the title and the waterfall write it, not "30 of 31.5".
-  if (model.whole && isNumber(model.total)) {
+  // The change it is out of is a rate's as the title and the waterfall
+  // write it: "30 of 31 points", not "30 of 31.5", and "4.0 of 5.2 points".
+  if (model.written && isNumber(model.total)) {
     rest = rest.replace(
       /^( of )[\d.,]+/,
       `$1${formatPartSize(model.total, model.partDecimals)}`,

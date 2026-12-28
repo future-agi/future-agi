@@ -1,6 +1,12 @@
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, userEvent, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  within,
+} from "src/utils/test-utils";
 import QueueDetailView from "../queue-detail-view";
 
 const mocks = vi.hoisted(() => ({
@@ -588,8 +594,13 @@ describe("QueueDetailView bulk assignment", () => {
       "3 answers given in this queue are deleted with the item.",
     );
     expect(mocks.bulkRemove).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    const remove = within(dialog).getByRole("button", { name: "Remove" });
+    fireEvent.click(remove);
+    // The second click of a double click, while the dialog fades out.
+    expect(remove).toBeInTheDocument();
+    fireEvent.click(remove);
 
+    expect(mocks.bulkRemove).toHaveBeenCalledTimes(1);
     expect(mocks.bulkRemove).toHaveBeenCalledWith(
       { queueId: "queue-1", itemIds: ["item-1"] },
       expect.any(Object),

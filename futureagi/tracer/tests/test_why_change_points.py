@@ -505,6 +505,24 @@ def test_a_rates_levels_count_every_row_and_not_every_day_alike():
     assert was["mean"] == pytest.approx((80 * 5 + 60 * 2) / 7)
 
 
+def test_a_day_of_a_few_rows_right_after_a_named_split_is_of_the_time_after():
+    """The first day after it can't be read alone, so the later segment starts
+    a day on; its rows still belong to the days after the split."""
+    at = T0 + timedelta(days=7)
+    down = [(56, 40), (55, 40), (58, 40), (54, 40), (57, 40)]
+    result = change_points.split_at(counted(*STEADY, (20, 4), *down), at, fewest=FEW)
+    was, now = (segment["mean"] for segment in result["segments"])
+    assert result["onset"]["t"] == at
+    assert was == pytest.approx(90)
+    assert now == pytest.approx((56 * 200 + 20 * 4) / 204)
+    assert result["onset"]["delta"] == pytest.approx(now - was)
+    # Also where nothing changed.
+    held = change_points.split_at(counted(*STEADY, (20, 4), *STEADY), at, fewest=FEW)
+    was, now = (segment["mean"] for segment in held["segments"])
+    assert held["is_noise"] is True and was == pytest.approx(90)
+    assert now == pytest.approx((90 * 280 + 20 * 4) / 284)
+
+
 def test_a_rate_of_a_few_rows_every_day_moves_by_all_its_rows():
     """Three sessions a day hold no settled day. Fifteen days of them on each
     side are 45 sessions a side, which can tell a drop, and the levels are the

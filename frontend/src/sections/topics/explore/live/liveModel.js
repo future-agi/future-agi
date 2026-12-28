@@ -62,21 +62,6 @@ export function shortenedNote(shortened, chosen) {
   return `This view shows ${chosen.label} at most. ${shortened.label} stays chosen for the other views.`;
 }
 
-/** The preset whose window is exactly `start` to `end`, else null. */
-export function periodOfWindow(start, end) {
-  const from = Date.parse(start);
-  const to = Date.parse(end);
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
-  const match = PERIODS.find((period) => {
-    const window = reportWindow(period.id, to);
-    return Date.parse(window.start) === from && Date.parse(window.end) === to;
-  });
-  // A whole day is Today in its last hour, and Yesterday once it is over.
-  if (match?.id === "today" && to - from === DAY_MS && Date.now() >= to)
-    return "yesterday";
-  return match?.id ?? null;
-}
-
 // The longest window the server reads, and the longest a short view draws.
 const LONGEST_MS = 92 * DAY_MS;
 const SHORT_VIEW_MS = 14 * DAY_MS;

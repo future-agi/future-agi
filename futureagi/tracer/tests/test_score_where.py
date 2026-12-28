@@ -245,6 +245,23 @@ class TestWhere:
         assert (low["now"]["n"], high["now"]["n"]) == (30, 30)
         assert low["items"] == {"traces": 30, "of_spans": 0}
 
+    def test_it_says_that_a_period_before_with_too_many_scores_is_left_out(
+        self, auth_client, project, thumbs_label, world, monkeypatch
+    ):
+        for topic, given in (("a", UP), ("b", DOWN)):
+            world.scored(thumbs_label, topic, (given, 20), at=DAY + timedelta(hours=1))
+            world.scored(thumbs_label, topic, (given, 1), at=DAY)
+            world.scored(thumbs_label, topic, (given, 25), at=BEFORE)
+        # The 42 of the range can be read, the 50 before it can't.
+        monkeypatch.setattr(score_where.base, "SCORE_ANALYTICS_MAX_ROWS", 45)
+        # All of the range is sorted, then its newest only.
+        for most, traces in ((score_where.MAX_TRACES, 42), (40, 40)):
+            monkeypatch.setattr(score_where, "MAX_TRACES", most)
+            found = _result(_where(auth_client, project, thumbs_label))
+            assert (found["status"], found["traces"]) == ("ok", traces)
+            assert found["before_left_out"] is True
+            assert found["keys"][0]["values"][0]["before"] is None
+
     def test_who_may_ask(self, auth_client, api_client, project, thumbs_label):
         assert _where(api_client, project, thumbs_label).status_code in (401, 403)
         response = auth_client.get(

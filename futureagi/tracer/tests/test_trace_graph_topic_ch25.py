@@ -191,6 +191,11 @@ def _drawn(chart):
 TOPIC_STARTS = [_started(index) for index in IN_TOPIC] + [
     _call_start(index) for index in CALLS_IN_TOPIC
 ]
+EVERY_START = [
+    _started(session) + timedelta(minutes=trace)
+    for session in range(300)
+    for trace in range(3)
+] + [_call_start(index) for index in CALLS]
 
 
 @pytest.mark.parametrize("metric_id", ["traffic", "latency", "cost", "tokens"])
@@ -216,18 +221,41 @@ def test_the_bars_count_traces_whatever_the_line_shows(
         )
 
     assert chart["query_status"] == "complete", chart
-    traces = [
-        _started(session) + timedelta(minutes=trace)
-        for session in range(300)
-        for trace in range(3)
-    ]
-    calls = [_call_start(index) for index in CALLS]
-    assert _drawn(chart) == _an_hour(traces + calls)
+    assert _drawn(chart) == _an_hour(EVERY_START)
     # The window ends at the midnight that begins the next day.
     assert len(chart["data"]) == 48
     quiet = [one["value"] for one in chart["data"] if not one["primary_traffic"]]
     is_average = metric_id in {"latency", "cost"}
     assert quiet and set(quiet) == {None if is_average else 0}
+
+
+@pytest.mark.parametrize("metric_id", ["traffic", "latency", "cost", "tokens"])
+def test_the_bars_beside_dates_left_out_count_traces(
+    store, worker, monkeypatch, metric_id
+):
+    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+    out, back = LO + timedelta(hours=10), LO + timedelta(hours=12)
+    left_out = _window(HI)
+    left_out["filter_config"].update(
+        filter_op="not_between", filter_value=[out.isoformat(), back.isoformat()]
+    )
+
+    with _inline._request_analytics(store.database) as analytics:
+        chart = fetch_system_metric_graph_ch(
+            analytics=analytics,
+            project_id=PROJECT_ID,
+            filters=[_window(HI), left_out],
+            interval="hour",
+            metric_id=metric_id,
+            observe_type="trace",
+            organization_id=ORGANIZATION_ID,
+            workspace_id=_inline.WORKSPACE_ID,
+        )
+
+    assert chart["query_status"] == "complete", chart
+    assert _drawn(chart) == _an_hour(
+        start for start in EVERY_START if not out <= start < back
+    )
 
 
 @pytest.mark.parametrize("metric_id", ["traffic", "latency", "cost", "tokens"])

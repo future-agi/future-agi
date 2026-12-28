@@ -19,7 +19,7 @@ import Iconify from "src/components/iconify";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { unitMeta } from "../instantEvalUnits";
 import { problemAnswerColor } from "../results/answerColors";
-import { originProblem, splitSides, splitTitle } from "./askOrigin";
+import { splitSides, splitTitle } from "./askOrigin";
 import { windowLabel } from "./askFormat";
 import { VizCard } from "./viz/vizParts";
 
@@ -52,8 +52,11 @@ export function SplitCard({ split: read, question, origin, unit, runWindow }) {
   });
   if (sides.some((side) => !side.answered)) return null;
   const [newer, rest] = sides;
-  const problem = originProblem(origin);
-  const worse = problem === "Yes" ? newer.yes > rest.yes : newer.yes < rest.yes;
+  // The answer the bars' colours mark. A neutral question has no worse side.
+  const problem = question.problemAnswer;
+  const worse =
+    (problem === "Yes" && newer.yes > rest.yes) ||
+    (problem === "No" && newer.yes < rest.yes);
   const meta = unitMeta(unit);
   const names = splitSides(split, meta.plural);
   const total = (split.with?.n || 0) + (split.without?.n || 0);
