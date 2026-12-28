@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 import structlog
 import structlog.testing
+from django.utils import timezone
 
+from simulate.services.agent_reading_sandbox import _run_async_reading
 from simulate.services.hosted_harness_diagnostics import redact_log_text
 from simulate.services.hosted_sandbox import (
     DaytonaSandboxRuntimeProvider,
@@ -783,6 +785,63 @@ def test_e2b_process_fails_when_command_disappears_without_exit_marker(monkeypat
         SandboxProviderError, match="disappeared without an exit marker"
     ):
         process.get_session_command("alk-harness", "99:missing")
+
+
+def _ends_between_the_status_checks(raw, *, log: str):
+    """``commands.list`` for a command whose wrapper writes its files and ends
+    after the exit file was looked for and before the processes are listed."""
+
+    def list_processes(**_kwargs):
+        for command, options in raw.commands.calls:
+            if not options.get("background"):
+                continue
+            exit_path = re.search(r"[^'\s]+/[0-9a-f]{32}\.exit", command).group(0)
+            raw.files.write(exit_path, "0")
+            raw.files.write(exit_path.removesuffix(".exit") + ".log", log)
+        return []
+
+    return list_processes
+
+
+def test_e2b_reads_a_command_that_ends_between_the_two_status_checks(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    process = E2BProcess(raw, "svc-control")
+    started = process.execute_session_command(
+        "entry", SandboxCommandRequest(command="true", run_async=True)
+    )
+    monkeypatch.setattr(
+        raw.commands, "list", _ends_between_the_status_checks(raw, log="done")
+    )
+
+    command = process.get_session_command("entry", started.cmd_id)
+
+    assert (command.exit_code, command.status) == (0, "finished")
+
+
+def test_e2b_keeps_a_reading_that_ends_between_the_two_status_checks(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    monkeypatch.setattr(
+        raw.commands,
+        "list",
+        _ends_between_the_status_checks(raw, log="outcome=success"),
+    )
+    sandbox = SimpleNamespace(
+        id=raw.sandbox_id, process=E2BProcess(raw, "svc-control")
+    )
+
+    exit_code, output, _finished_at = _run_async_reading(
+        sandbox,
+        command="true",
+        env={},
+        timeout=60,
+        started_at=timezone.now(),
+        secret_values=(),
+        on_progress=None,
+    )
+
+    assert (exit_code, output) == (0, "outcome=success")
 
 
 def test_e2b_reports_a_missing_file_apart_from_a_missing_sandbox(monkeypatch):
