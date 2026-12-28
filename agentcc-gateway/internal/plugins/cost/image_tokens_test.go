@@ -80,6 +80,48 @@ func TestAPictureIsRecordedAtItsTokens(t *testing.T) {
 	}
 }
 
+// An svg is recorded at the tokens of its picture and those of the model that wrote it, on
+// the organization's own key only.
+func TestAnSVGIsRecordedWithTheModelThatWroteIt(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	const picture = 30*5e-6 + 20*8e-6 + 1056*3e-5 // pictureUsage on gpt-image-2
+	table, ok := db.ImagePrice("gpt-image-1", "1024x1024", "medium")
+	author, known := db.ProviderPricingAt("gpt-5.5", "openai", "", modeldb.Now())
+	if !ok || !known {
+		t.Fatal("the bundled list has no price")
+	}
+	written := 2000*author.InputPerToken + 3000*author.OutputPerToken
+	if written <= 0 {
+		t.Fatal("the author costs nothing")
+	}
+	for name, tc := range map[string]struct {
+		model, usage, svg, keyType string
+		want                       float64
+	}{
+		"both":                        {"gpt-image-2", pictureUsage, `{"model":"gpt-5.5","input_tokens":2000,"output_tokens":3000,"reasoning_tokens":1000,"total_tokens":5000}`, "byok", picture + written},
+		"counts in another form":      {"gpt-image-2", pictureUsage, `{"model":"gpt-5.5","input_tokens":"2000","output_tokens":3000.0}`, "byok", picture + written},
+		"a picture of the table":      {"gpt-image-1", "", `{"model":"gpt-5.5","input_tokens":2000,"output_tokens":3000}`, "byok", 2*table + written},
+		"no author":                   {"gpt-image-2", pictureUsage, `{"input_tokens":2000,"output_tokens":3000}`, "byok", picture},
+		"an author without a price":   {"gpt-image-2", pictureUsage, `{"model":"in-house","input_tokens":2000,"output_tokens":3000}`, "byok", picture},
+		"counts below zero":           {"gpt-image-2", pictureUsage, `{"model":"gpt-5.5","input_tokens":-2000,"output_tokens":-3000}`, "byok", picture},
+		"of no form":                  {"gpt-image-2", pictureUsage, `"none"`, "byok", picture},
+		"none":                        {"gpt-image-2", pictureUsage, ``, "byok", picture},
+		"a key that is paid to us":    {"gpt-image-1", "", `{"model":"gpt-5.5","input_tokens":2000,"output_tokens":3000}`, "managed", 2 * table},
+		"a key of the platform's own": {"gpt-image-1", "", `{"model":"gpt-5.5","input_tokens":2000,"output_tokens":3000}`, "internal", 2 * table},
+	} {
+		cost, _ := pictureCost(t, bundledPlugin(), tc.model, tc.usage, func(rc *models.RequestContext) {
+			rc.Metadata["key_type"], rc.Metadata["auth_key_id"] = tc.keyType, "k"
+			rc.ImageRequest.Size, rc.ImageRequest.Quality = "1024x1024", "medium"
+			if tc.svg != "" {
+				rc.ImageResponse.Extra = map[string]json.RawMessage{"svg_usage": json.RawMessage(tc.svg)}
+			}
+		})
+		if cost != inUSD(tc.want) {
+			t.Errorf("%s: recorded at %s, want %s", name, cost, inUSD(tc.want))
+		}
+	}
+}
+
 // Without tokens that can be right the table counts, as before, and so it does for a model
 // with a price per picture.
 func TestAPictureWithoutTokensIsRecordedByTheTable(t *testing.T) {
