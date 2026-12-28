@@ -119,6 +119,9 @@ func stripModelVariantSuffix(model string) (base, variant string, ok bool) {
 // through; provider unavailability, model-not-found (404), upstream 403,
 // rate limits (429), 5xx, and timeouts do.
 func callerFallbackEligible(err error) bool {
+	if routing.LacksTool(err) {
+		return true
+	}
 	if err == nil || routing.DispatchRejection(err) != nil || isGatewayToolRequestError(err) {
 		return false
 	}
@@ -215,8 +218,14 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 // parentCtx is still live) into a 504 gateway_timeout APIError so failover and
 // model fallbacks treat it as a timeout without seeing a dead parent context.
 func wrapAttemptTimeout(parentCtx, attemptCtx context.Context, err error) error {
+	if routing.DispatchRejection(err) != nil {
+		return err
+	}
 	if err != nil && parentCtx.Err() == nil && attemptCtx.Err() == context.DeadlineExceeded {
-		return models.ErrGatewayTimeout("upstream provider request timed out")
+		timeout := models.ErrGatewayTimeout("upstream provider request timed out")
+		timeout.NotSent = models.NotSent(err)
+		timeout.WaitedForMemory = !timeout.NotSent && models.NotTheProviders(err)
+		return timeout
 	}
 	return err
 }

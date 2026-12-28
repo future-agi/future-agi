@@ -12,7 +12,7 @@ from omega_hub import conf, reserved
 from omega_hub.errors import HubError
 from omega_hub.models import CheckJob, Entry, Publisher, Submission
 from omega_hub.services import audit, refs, storage, storage_provision
-from omega_hub.services.states import REPLACEABLE, move
+from omega_hub.services.states import ANSWERED, REPLACEABLE, move
 
 MAX_RAW_BYTES = 2 * 1024 * 1024
 MAX_OPEN_CHECKS = 3
@@ -28,7 +28,7 @@ def _check_upload(data: bytes) -> None:
         raise HubError("OMEGA_HUB_BUNDLE_TYPE", 400)
 
 
-def _check_hints(publisher: Publisher, name, version) -> tuple[str | None, str | None]:
+def check_hints(publisher: Publisher, name, version) -> tuple[str | None, str | None]:
     if name not in (None, ""):
         if not isinstance(name, str) or not reserved.NAME.match(name):
             raise HubError(
@@ -161,7 +161,7 @@ def receive(
     if not isinstance(notes, str) or len(notes) > 500:
         raise HubError("OMEGA_HUB_INVALID", 400, "notes are at most 500 characters")
     _check_upload(data)
-    name, version = _check_hints(publisher, name, version)
+    name, version = check_hints(publisher, name, version)
     with transaction.atomic():
         # FOR NO KEY UPDATE serialises uploads per publisher without blocking the FK checks (FOR KEY
         # SHARE) that a concurrent claim's audit insert takes on the same row; FOR UPDATE deadlocked
@@ -205,13 +205,28 @@ def receive(
 
 
 @transaction.atomic
-def withdraw(user, submission: Submission) -> Submission:
+def withdraw(user, submission: Submission, seen: object = None) -> Submission:
+    """`seen` is the state on the page that the person decided on. An answer that came since then is
+    not withdrawn unread: its reason and its notes leave the page with the upload."""
     from omega_hub.permissions import can_act_for_publisher
 
+    # Read again and held, as a decision does it, so that only one of the two goes through.
+    submission = (
+        Submission.objects.select_for_update(of=("self",))
+        .select_related("publisher", "submitted_by")
+        .get(pk=submission.pk)
+    )
     if submission.submitted_by_id != user.pk and not can_act_for_publisher(
         user, submission.publisher
     ):
         raise HubError("OMEGA_HUB_NOT_PUBLISHER_OWNER", 403)
+    if seen and seen != submission.status and submission.status in ANSWERED:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This upload has an answer that you have not seen yet. "
+            "Read what the page says now before you withdraw it.",
+        )
     move(submission, Submission.Status.WITHDRAWN, reason="Withdrawn.")
     submission.check_jobs.filter(
         status__in=(CheckJob.Status.QUEUED, CheckJob.Status.RUNNING)

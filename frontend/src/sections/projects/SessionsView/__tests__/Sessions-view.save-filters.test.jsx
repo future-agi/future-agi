@@ -1,7 +1,8 @@
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
 
 // The Sessions page's filter chips save, as the Trace page's do: Save keeps
@@ -9,6 +10,7 @@ import SessionsView from "../Sessions-view";
 // hides the strip until they change, and they come back on the next visit.
 
 const harness = vi.hoisted(() => ({
+  user: { id: "user-a" },
   toolbar: [],
   chips: [],
   compareGraph: [],
@@ -29,7 +31,7 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: harness.toast,
 }));
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Admin", user: {} }),
+  useAuthContext: () => ({ role: "Admin", user: harness.user }),
 }));
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 vi.mock("react-router", async (importOriginal) => ({
@@ -134,7 +136,7 @@ vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   useGetSavedViews: () => ({ data: { custom_views: [] } }),
 }));
 
-const KEY = "observe-sessions-filters-project-1";
+const KEY = "observe-sessions-filters-user-a-workspace-1-project-1";
 const COST = {
   column_id: "total_cost",
   filter_config: {
@@ -171,6 +173,34 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+describe("the chart over the Sessions list", () => {
+  const TOPIC = "want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+
+  it("is of the topic the list is opened on", async () => {
+    window.history.replaceState({}, "", `/?topic=${TOPIC}`);
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter initialEntries={[`/?topic=${TOPIC}`]}>
+            <React.Suspense fallback={null}>
+              <SessionsView />
+            </React.Suspense>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(lastCompareGraph()?.topic).toBe(TOPIC));
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it("is of every session without one", async () => {
+    renderView();
+    await waitFor(() => expect(lastCompareGraph()).toBeDefined());
+    expect(lastCompareGraph().topic).toBeUndefined();
+  });
+});
+
 describe("Sessions filter chips", () => {
   it("save the filters for this project and hide until they change", async () => {
     renderView();
@@ -203,6 +233,47 @@ describe("Sessions filter chips", () => {
     act(() => lastChips().onClearAll());
     expect(localStorage.getItem(KEY)).toBeNull();
     await waitFor(() => expect(lastToolbar().hasActiveFilter).toBe(false));
+  });
+});
+
+describe("Sessions opened from a link", () => {
+  const SCORED = {
+    column_id: "label-1",
+    display_name: "Resolved",
+    filter_config: {
+      filter_type: "score",
+      filter_op: "equals",
+      filter_value: { source_type: "trace_session" },
+      col_type: "ANNOTATION",
+    },
+  };
+  const openWith = (value) =>
+    window.history.replaceState(
+      {},
+      "",
+      `/dashboard/observe/project-1/sessions?observeLinkFilter=${encodeURIComponent(value)}`,
+    );
+  afterEach(() => window.history.replaceState({}, "", "/"));
+
+  it("lists what the link asks for from the first request on, shown as a chip", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ extra_filters: [COST] }));
+    openWith(JSON.stringify([SCORED]));
+    renderView();
+    await waitFor(() => expect(lastToolbar()).toBeDefined());
+    expect(harness.toolbar.every((props) => props.hasActiveFilter)).toBe(true);
+    expect(lastChips().extraFilters).toEqual([
+      { ...SCORED, id: "observe-link-0" },
+    ]);
+    // What this browser saved for the project is still there next time.
+    expect(JSON.parse(localStorage.getItem(KEY)).extra_filters).toEqual([COST]);
+  });
+
+  it("keeps the saved filters when the link cannot be read", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ extra_filters: [COST] }));
+    openWith("[not json");
+    renderView();
+    await waitFor(() => expect(lastToolbar()?.hasActiveFilter).toBe(true));
+    expect(lastChips().extraFilters).toHaveLength(0);
   });
 });
 
@@ -314,5 +385,63 @@ describe("Sessions saved-view compare persistence", () => {
       expect(lastCompareGraph().compareExtraFilters).toEqual([]),
     );
     expect(lastCompareGraph().compareDateFilter.dateOption).not.toBe("Custom");
+  });
+
+  it("isolates saved filters and display layout across users and ignores ownerless legacy keys", async () => {
+    localStorage.setItem(
+      "observe-sessions-filters-project-1",
+      JSON.stringify({ extra_filters: [COST] }),
+    );
+    localStorage.setItem(
+      "observe-sessions-filters-user-a-workspace-1-project-1",
+      JSON.stringify({ extra_filters: [COST] }),
+    );
+    localStorage.setItem(
+      "observe-sessions-display-project-1",
+      JSON.stringify({ visibleColumns: { first_message: false } }),
+    );
+    localStorage.setItem(
+      "observe-sessions-display-user-a-workspace-1-project-1",
+      JSON.stringify({ visibleColumns: { first_message: false } }),
+    );
+
+    harness.user = { id: "user-b" };
+    try {
+      renderView();
+      await waitFor(() => expect(harness.chips.length).toBeGreaterThan(0));
+      expect(harness.chips.at(-1).extraFilters).toEqual([]);
+
+      act(() => lastToolbar().onApplyExtraFilters([COST]));
+      await waitFor(() => expect(harness.chips.at(-1).extraFilters).toHaveLength(1));
+      expect(harness.chips.at(-1).onSave).toBeDefined();
+      act(() => harness.chips.at(-1).onSave());
+
+      expect(
+        JSON.parse(
+          localStorage.getItem(
+            "observe-sessions-filters-user-b-workspace-1-project-1",
+          ),
+        ),
+      ).toEqual({ extra_filters: [COST] });
+      expect(
+        localStorage.getItem(
+          "observe-sessions-display-user-b-workspace-1-project-1",
+        ),
+      ).not.toBeNull();
+    } finally {
+      harness.user = { id: "user-a" };
+    }
+  });
+
+  it("does not write a literal null storage key before user identity resolves", async () => {
+    harness.user = {};
+    try {
+      renderView();
+      await waitFor(() => expect(harness.chips.length).toBeGreaterThan(0));
+      expect(harness.chips.at(-1).onSave).toBeUndefined();
+      expect(localStorage.getItem("null")).toBeNull();
+    } finally {
+      harness.user = { id: "user-a" };
+    }
   });
 });

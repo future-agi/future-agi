@@ -72,25 +72,95 @@ func TestParsedContentCachedAcrossValueCopies(t *testing.T) {
 	}
 }
 
-// A cached summary of text would hold the prompt twice for the whole request.
+// A cached summary of text would hold the prompt twice for the whole request, and
+// an entry without a summary only takes memory.
 func TestParsedContentKeepsNoCopyOfText(t *testing.T) {
-	for _, content := range []string{`"a long prompt"`, `[{"type":"text","text":"a long prompt"}]`} {
+	for _, tc := range []struct {
+		content, text string
+		entry         bool
+	}{
+		{`"a long prompt"`, "a long prompt", false},
+		{`"image of a cat"`, "image of a cat", false},
+		{`[{"type":"text","text":"a long prompt"}]`, "a long prompt", false},
+		{`[{"type":"text","text":"describe the image"}]`, "describe the image", false},
+		{`[{"type":"text","text":"image of a cat"}]`, "image of a cat", true},
+	} {
 		var req ChatCompletionRequest
-		if err := json.Unmarshal([]byte(`{"messages":[{"role":"user","content":`+content+`}]}`), &req); err != nil {
+		if err := json.Unmarshal([]byte(`{"messages":[{"role":"user","content":`+tc.content+`}]}`), &req); err != nil {
 			t.Fatal(err)
 		}
 		raw := req.Messages[0].Content
-		if p := req.Messages[0].ParsedContent(); p.StrictTextJoined != "a long prompt" {
-			t.Fatalf("%s: parsed as %+v", content, p)
+		if p := req.Messages[0].ParsedContent(); p.StrictTextJoined != tc.text {
+			t.Fatalf("%s: parsed as %+v", tc.content, p)
 		}
 		c, ok := contentCacheRegistry.Load(contentCacheKey{base: weak.Make(&raw[0]), len: len(raw)})
-		if !ok {
-			t.Fatalf("%s: not registered", content)
+		if ok != tc.entry {
+			t.Errorf("%s: has an entry %v, want %v", tc.content, ok, tc.entry)
 		}
-		if c.(*parsedContentCache).parsed != nil {
-			t.Errorf("%s: the text is kept", content)
+		if ok && c.(*parsedContentCache).parsed != nil {
+			t.Errorf("%s: the text is kept", tc.content)
 		}
 		runtime.KeepAlive(raw)
+	}
+}
+
+// A chat that was decoded and read holds its messages and little else, however
+// short they are and whatever they hold.
+func TestShortMessagesTakeLittleMemory(t *testing.T) {
+	const messages, most = 20_000, 120
+	inUse := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	for _, content := range []string{
+		`"a short message"`,
+		`[{"type":"text","text":"a short message"}]`,
+		`[{"type":"text","text":"image"}]`,
+		`[{"type":"image_url","image_url":{"url":"a"}}]`,
+	} {
+		body := []byte(`{"messages":[` + strings.Repeat(`{"role":"user","content":`+content+`},`, messages-1) + `{"role":"user","content":` + content + `}]}`)
+		before := inUse()
+		var req ChatCompletionRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range req.Messages {
+			m.ParsedContent()
+		}
+		list := int64(cap(req.Messages)) * int64(unsafe.Sizeof(Message{}))
+		if beside := (inUse() - before - list) / messages; beside > most {
+			t.Errorf("%s: %d bytes for each message beside the list, want at most %d", content, beside, most)
+		} else {
+			t.Logf("%s: %d bytes for each message beside the list", content, beside)
+		}
+		runtime.KeepAlive(body)
+		runtime.KeepAlive(&req)
+	}
+}
+
+// The first messages with an image are read once, also in a very long chat, and
+// every later one still gets a right summary.
+func TestOnlyTheFirstMessagesOfARequestHaveAnEntry(t *testing.T) {
+	image := `{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x.invalid/a.png"}}]}`
+	text := `{"role":"user","content":"a short message"}`
+	file := `{"role":"user","content":[{"type":"file","file":{"file_data":"data:application/pdf;base64,` + strings.Repeat("A", 200_000) + `"}}]}`
+	body := `{"messages":[` + strings.Repeat(text+","+image+",", maxRequestEntries+1) + file + `]}`
+	var req ChatCompletionRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range req.Messages {
+		first := m.ParsedContent()
+		last := i == len(req.Messages)-1
+		if want := i%2 == 1; first.HasImage != want {
+			t.Fatalf("message %d: HasImage = %v, want %v", i, first.HasImage, want)
+		}
+		if kept, want := first == m.ParsedContent(), last || i%2 == 1 && i < 2*maxRequestEntries; kept != want {
+			t.Fatalf("message %d: kept %v, want %v", i, kept, want)
+		}
 	}
 }
 
@@ -260,6 +330,36 @@ func TestParsedContentStrictTextAndDuplicateKeys(t *testing.T) {
 		var req ChatCompletionRequest
 		if err := json.Unmarshal([]byte(bad), &req); err == nil {
 			t.Errorf("%s: expected error, got nil", bad)
+		}
+	}
+}
+
+// The summary says where in the content the base64 of each PDF is.
+func TestParsedContentSaysWhereAPDFIs(t *testing.T) {
+	first, second := "JVBERi0x"+strings.Repeat("A", 40), "JVBERi0x\\/"+strings.Repeat("B", 100_000)
+	for name, tc := range map[string]struct {
+		content string
+		want    []string // of each part, "" for one that is no PDF inside the request
+	}{
+		"spaces, and two files after a long text": {
+			" \n[ {\"type\":\"text\",\"text\":\"" + strings.Repeat("é, ] JVBERi", 1_000) + "\"} ,\t{\"type\": \"file\", \"file\": {\"filename\":\"JVBERi\", \"file_data\": \"data:application/pdf;base64," + first + "\"}}\n," +
+				`{"type":"file","file":{"file_data":"` + second + `","filename":"b.pdf"}} ] `,
+			[]string{"", first, second},
+		},
+		"the same file twice": {`[{"type":"file","file":{"file_data":"` + first + `"}},{"type":"file","file":{"file_data":"` + first + `"}}]`, []string{first, first}},
+		"a source":            {`["no part",{"source":{"type":"base64","media_type":"application/pdf","data":"` + first + `"},"type":"document"}]`, []string{"", first}},
+		"an image_url":        {`[{"type":"image_url","image_url":{"url":"data:application/pdf;base64,` + first + `"}}]`, []string{first}},
+		"a link":              {`[{"type":"file","file":{"file_data":"https://a.test/a.pdf"}}]`, []string{""}},
+	} {
+		parts, end := (Message{Content: json.RawMessage(tc.content)}).ParsedContent().Parts, 0
+		if len(parts) != len(tc.want) {
+			t.Fatalf("%s: %d parts, want %d", name, len(parts), len(tc.want))
+		}
+		for i, part := range parts {
+			if got := tc.content[part.PDFStart:part.PDFEnd]; got != tc.want[i] || (part.InlinePDF > 0) != (got != "") || got != "" && part.PDFStart < end {
+				t.Errorf("%s, part %d: %.40q at %d, want %.40q", name, i, got, part.PDFStart, tc.want[i])
+			}
+			end = max(end, part.PDFEnd)
 		}
 	}
 }

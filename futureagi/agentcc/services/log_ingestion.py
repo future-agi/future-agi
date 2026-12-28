@@ -18,14 +18,26 @@ from agentcc.models import (
     AgentccRequestOutcome,
     AgentccSession,
 )
-from agentcc.services.cost_pricing import is_unpriced
+from agentcc.services.cost_pricing import COST_PENDING, is_unpriced, waits_for_cost
 from agentcc.services.key_metadata import (
-    KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
     RL_SESSION_METERING_PURPOSE,
 )
+from agentcc.services.metered_requests import (
+    CACHE_MISS,
+    CONDITIONAL_HITS,
+    EXACT_HITS,
+    KEY_BILLING_LOG_METADATA,
+    SEMANTIC_HITS,
+    USAGE_REFUSAL_CODES,
+)
+from agentcc.services.metered_requests import COST_CAME_FIRST as _COST_CAME_FIRST
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
-from agentcc.services.request_metrics import settles_request
+from agentcc.services.request_metrics import request_id_of, settles_request
+from model_hub.services.credit_ledger_port import (
+    CODE_CREDITS_INSUFFICIENT,
+    CREDIT_REPEAT_TAG,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -45,12 +57,11 @@ MAX_UNPRICED_MODELS_LOGGED = 20
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
 
-# Marks a row that holds the late cost of a request whose own entry has not
-# come yet. Only ingestion writes it.
-_COST_CAME_FIRST = "cost_came_first"
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
-RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode", _COST_CAME_FIRST})
+RESERVED_LOG_METADATA_KEYS = frozenset(
+    {"gateway_log_storage_mode", _COST_CAME_FIRST, COST_PENDING}
+)
 # What the late cost of a request sets on the request's row, with its metadata.
 _LATE_COST_FIELDS = (
     "resolved_model",
@@ -212,6 +223,8 @@ def _event_types(entry):
         events.append("guardrail.triggered")
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         events.append("budget.exceeded")
+    if _budget_warnings(entry):
+        events.append("budget.warning")
     return events
 
 
@@ -277,20 +290,15 @@ def _budget_dedupe_key(entry):
     )
 
 
-def _budget_key_expiry(entry):
-    """When the key's budget period is over (None: it never ends)."""
-    refusal = _budget_refusal(entry)
-    if refusal is None:
-        day = _entry_time(entry).replace(hour=0, minute=0, second=0, microsecond=0)
-        return day + timedelta(days=1)
-    start = refusal["period_start"]
-    if refusal["period"] == "total":
+def _budget_period_expiry(period, start):
+    """When a budget period starting at ``start`` (UTC) ends (None: never)."""
+    if period == "total":
         return None
-    if refusal["period"] == "daily":
+    if period == "daily":
         return start + timedelta(days=1)
-    if refusal["period"] == "weekly":
+    if period == "weekly":
         return start + timedelta(days=7)
-    if refusal["period"] == "monthly":
+    if period == "monthly":
         year, month = divmod(start.month, 12)
         year, month = start.year + year, month + 1
         return start.replace(
@@ -302,14 +310,146 @@ def _budget_key_expiry(entry):
     return start + timedelta(days=31)
 
 
-def _claim_webhook_budget_keys(candidates):
-    """The ids (``id()``) of the budget.exceeded events to write.
+def _budget_key_expiry(entry):
+    """When the key's budget period is over (None: it never ends)."""
+    refusal = _budget_refusal(entry)
+    if refusal is None:
+        day = _entry_time(entry).replace(hour=0, minute=0, second=0, microsecond=0)
+        return day + timedelta(days=1)
+    return _budget_period_expiry(refusal["period"], refusal["period_start"])
 
-    ``candidates``: (webhook, entry, event) for each budget refusal a
-    webhook's filters route to it, in batch order. Each webhook receives one
-    budget.exceeded per budget level and period; the keys it already received
-    are kept on its row (budget_event_keys) until their period is over, so a
-    burst of refused requests, in one batch or across batches, sends one
+
+def _budget_warnings(entry):
+    """Validated budget threshold crossings stamped by the gateway on ``entry``.
+
+    Returns a list of dicts with ``level``, ``period``, ``period_start`` (UTC
+    datetime), ``threshold`` (float in (0, 1]), ``threshold_percent`` (float),
+    ``spend`` (float | None), and ``limit`` (float | None). Malformed items are
+    ignored so untrusted or partial metadata never breaks ingestion.
+    """
+    metadata = entry.get("metadata")
+    if not isinstance(metadata, dict):
+        return []
+    raw = metadata.get("budget_warnings")
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(raw, list):
+        return []
+
+    entry_time = _entry_time(entry)
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        level = _metadata_text(item, "level")
+        if not level or len(level) > MAX_BUDGET_LEVEL_LEN:
+            continue
+        if level != "org" and not (
+            level.startswith(_BUDGET_LEVEL_PREFIXES) and level.split(":", 1)[1]
+        ):
+            continue
+        start = _parse_datetime(_metadata_text(item, "period_start"))
+        if not isinstance(start, datetime):
+            continue
+        start = (start if start.tzinfo else start.replace(tzinfo=UTC)).astimezone(UTC)
+        if start > entry_time + _BUDGET_PERIOD_SKEW:
+            continue
+        raw_threshold = item.get("threshold")
+        if isinstance(raw_threshold, bool) or raw_threshold is None:
+            continue
+        try:
+            threshold = float(raw_threshold)
+        except (TypeError, ValueError):
+            continue
+        if not (0 < threshold <= 1):
+            continue
+        period = _metadata_text(item, "period")
+        period = period if period in _BUDGET_PERIODS else None
+        spend = _optional_non_negative_float(item.get("spend"))
+        limit = _optional_non_negative_float(item.get("limit"))
+        out.append(
+            {
+                "level": level,
+                "period": period,
+                "period_start": start,
+                "threshold": threshold,
+                "threshold_percent": round(threshold * 100, 2),
+                "spend": spend,
+                "limit": limit,
+            }
+        )
+    return out
+
+
+def _optional_non_negative_float(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _budget_warning_dedupe_key(warning):
+    """What a budget.warning is sent once per, within a subscriber."""
+    threshold_tag = f"{warning['threshold']:.6f}".rstrip("0").rstrip(".")
+    return "|".join(
+        (
+            "warn",
+            warning["level"],
+            _utc_text(warning["period_start"]),
+            threshold_tag,
+        )
+    )
+
+
+def _budget_warning_key_expiry(warning):
+    return _budget_period_expiry(warning["period"], warning["period_start"])
+
+
+def _budget_warning_message(warning):
+    pct = f"{warning['threshold_percent']:g}%"
+    level = warning["level"]
+    period = f" {warning['period']}" if warning.get("period") else ""
+    if warning.get("spend") is not None and warning.get("limit") is not None:
+        return (
+            f"{level} budget reached {pct} "
+            f"(${warning['spend']:.2f} of ${warning['limit']:.2f}{period} limit)"
+        )
+    return f"{level} budget reached {pct} of{period} limit"
+
+
+def _budget_warning_fields(warning):
+    fields = {
+        "budget_level": warning["level"],
+        "budget_period": warning["period"],
+        "budget_period_start": _utc_text(warning["period_start"]),
+        "threshold": warning["threshold"],
+        "threshold_percent": warning["threshold_percent"],
+        "warning_message": _budget_warning_message(warning),
+    }
+    if warning.get("spend") is not None:
+        fields["spend"] = warning["spend"]
+    if warning.get("limit") is not None:
+        fields["limit"] = warning["limit"]
+    return {k: v for k, v in fields.items() if v is not None}
+
+
+def _claim_webhook_budget_keys(candidates):
+    """The ids (``id()``) of the budget events to write.
+
+    ``candidates``: (webhook, dedupe_key, expires, event) for each budget
+    exceeded/warning event a webhook's filters route to it, in batch order.
+    Each webhook receives one budget.exceeded per budget level and period, and
+    one budget.warning per budget level, period, and threshold; the keys it
+    already received are kept on its row (budget_event_keys) until their period
+    is over, so a burst of requests, in one batch or across batches, sends one
     event, not one per request. Runs inside the caller's transaction: the
     webhook rows stay locked until the events are written, so concurrent
     ingests of one org never both claim a key.
@@ -323,8 +463,14 @@ def _claim_webhook_budget_keys(candidates):
     from agentcc.services.alert_dispatcher import claim_budget_key
 
     by_webhook: dict = {}
-    for webhook, entry, event in candidates:
-        by_webhook.setdefault(webhook.id, []).append((entry, event))
+    for candidate in candidates:
+        if len(candidate) == 3:
+            webhook, entry, event = candidate
+            dedupe_key = _budget_dedupe_key(entry)
+            expires = _budget_key_expiry(entry)
+        else:
+            webhook, dedupe_key, expires, event = candidate
+        by_webhook.setdefault(webhook.id, []).append((dedupe_key, expires, event))
 
     now = timezone.now()
     claimed: set[int] = set()
@@ -336,11 +482,11 @@ def _claim_webhook_budget_keys(candidates):
     for webhook in locked:
         budget_keys = webhook.budget_event_keys
         changed = False
-        for entry, event in by_webhook[webhook.id]:
+        for dedupe_key, expires, event in by_webhook[webhook.id]:
             budget_keys, new = claim_budget_key(
                 budget_keys,
-                _budget_dedupe_key(entry),
-                _budget_key_expiry(entry),
+                dedupe_key,
+                expires,
                 now,
             )
             if new:
@@ -469,6 +615,30 @@ def _dispatch_webhook_events(org, logs, keys=None):
                 # request it was.
                 if not matches(webhook.filters, entry, event_type, key):
                     continue
+                if event_type == "budget.warning":
+                    for warning in _budget_warnings(entry):
+                        event = AgentccWebhookEvent(
+                            organization=org,
+                            webhook=webhook,
+                            event_type=event_type,
+                            payload={
+                                **base_payload,
+                                **route_fields(entry, webhook.filters, *key),
+                                **_budget_warning_fields(warning),
+                                "event": event_type,
+                            },
+                            status=AgentccWebhookEvent.PENDING,
+                        )
+                        events_to_create.append(event)
+                        budget_candidates.append(
+                            (
+                                webhook,
+                                _budget_warning_dedupe_key(warning),
+                                _budget_warning_key_expiry(warning),
+                                event,
+                            )
+                        )
+                    continue
                 events_to_create.append(
                     AgentccWebhookEvent(
                         organization=org,
@@ -483,7 +653,14 @@ def _dispatch_webhook_events(org, logs, keys=None):
                     )
                 )
                 if event_type == "budget.exceeded":
-                    budget_candidates.append((webhook, entry, events_to_create[-1]))
+                    budget_candidates.append(
+                        (
+                            webhook,
+                            _budget_dedupe_key(entry),
+                            _budget_key_expiry(entry),
+                            events_to_create[-1],
+                        )
+                    )
 
     # A webhook's budget keys are claimed and its events written in one
     # transaction, so a failed write never spends a key without an event.
@@ -495,7 +672,8 @@ def _dispatch_webhook_events(org, logs, keys=None):
                 events_to_create = [
                     event
                     for event in events_to_create
-                    if event.event_type != "budget.exceeded" or id(event) in claimed
+                    if event.event_type not in ("budget.exceeded", "budget.warning")
+                    or id(event) in claimed
                 ]
             if events_to_create:
                 AgentccWebhookEvent.no_workspace_objects.bulk_create(
@@ -521,106 +699,103 @@ def _dispatch_webhook_events(org, logs, keys=None):
 
 
 def _send_email_alerts(org, logs, keys=None):
-    """Start an email for each active alert of the org whose events a log
-    entry raises, at most once per the alert's cooldown.
+    """Record the events that the entries raise on each active alert of the org whose
+    filters let them through (alert_dispatcher).
 
-    The cooldown starts here, when the alert fires: a conditional update claims
-    it, so two ingests cannot both send, and a provider that keeps failing is
-    not retried on every batch. The send runs as a background activity, so
-    ingestion never waits on a mail provider. If that activity cannot be
-    started (no Temporal), the claim is handed back so the cooldown is not
-    spent on an email that was never sent, and the failure is kept on the
-    alert as its last delivery error.
-
-    The events that need a threshold (error.rate_spike, latency.spike,
-    cost.threshold) are not sent: an alert has no threshold to compare with.
+    The dispatcher sends them off the request path, at most once per cooldown. What
+    comes during the cooldown waits for the next email. The events that need a
+    threshold (error.rate_spike, latency.spike, cost.threshold) are not raised by an
+    entry: the every-minute evaluator records them.
     """
-    from django.db.models import Q
-
     from agentcc.models import AgentccEmailAlert
-    from agentcc.services.email_sender import (
-        dispatch_error_message,
-        record_delivery_error,
-        send_alert_email_activity,
+    from agentcc.services.alert_dispatcher import (
+        REQUEST_EVENTS,
+        record_request_events,
     )
-    from agentcc.services.notification_filters import matches, route_fields
+    from agentcc.services.notification_filters import matches
 
-    now = datetime.now(UTC)
     alerts = list(
         AgentccEmailAlert.no_workspace_objects.filter(
             organization=org, is_active=True, deleted=False
         )
     )
     keys = keys or _EntryKeys(org, logs)
+    events_by_alert = {}
     for alert in alerts:
-        wanted = set(alert.events or [])
+        wanted = set(alert.events or []).intersection(REQUEST_EVENTS)
+        if not wanted:
+            continue
         # An alert emails only about the keys, metadata and status
         # classes its filters name.
-        fired = next(
-            (
-                (event_type, entry)
-                for entry in logs
-                if isinstance(entry, dict)
-                for event_type in _event_types(entry)
-                if event_type in wanted
-                and matches(alert.filters, entry, event_type, keys.of(entry))
-            ),
-            None,
-        )
-        if fired is None:
-            continue
-        event_type, entry = fired
-        cooled = Q(last_triggered_at__isnull=True) | Q(
-            last_triggered_at__lte=now - timedelta(minutes=alert.cooldown_minutes)
-        )
-        claimed = (
-            AgentccEmailAlert.no_workspace_objects.filter(id=alert.id)
-            .filter(cooled)
-            .update(last_triggered_at=now)
-        )
-        if not claimed:
-            continue
-        routed = route_fields(entry, alert.filters, *keys.of(entry))
-        try:
-            send_alert_email_activity.apply_async(
-                args=(
-                    str(alert.id),
-                    event_type,
-                    {
-                        "request_id": entry.get("request_id", ""),
-                        "model": entry.get("model", ""),
-                        "provider": entry.get("provider", ""),
-                        "status_code": entry.get("status_code", ""),
-                        "error_code": entry.get("error_code", ""),
-                        "error_message": entry.get("error_message", ""),
-                        # Whose request it was, where known.
-                        **{
-                            field: routed[field]
-                            for field in (
-                                "api_key_id",
-                                "api_key_name",
-                                "application",
-                                "service",
-                                "status_class",
+        events = []
+        for entry in logs:
+            if not isinstance(entry, dict):
+                continue
+            key = keys.of(entry)
+            for event_type in _event_types(entry):
+                if event_type not in wanted or not matches(
+                    alert.filters, entry, event_type, key
+                ):
+                    continue
+                if event_type == "budget.warning":
+                    for warning in _budget_warnings(entry):
+                        events.append(
+                            _alert_event(
+                                event_type,
+                                entry,
+                                alert.filters,
+                                key,
+                                budget_warning=warning,
                             )
-                            if routed[field]
-                        },
-                    },
-                ),
-                dispatch_timeout_seconds=5,
-            )
-        except Exception as exc:
-            logger.exception(
-                "email_alert_dispatch_failed",
-                alert_id=str(alert.id),
-                event_type=event_type,
-            )
-            # Only while the claim is still ours: a later ingest that claimed
-            # the alert again keeps its own timestamp.
-            AgentccEmailAlert.no_workspace_objects.filter(
-                id=alert.id, last_triggered_at=now
-            ).update(last_triggered_at=alert.last_triggered_at)
-            record_delivery_error(alert.id, dispatch_error_message(exc))
+                        )
+                else:
+                    events.append(_alert_event(event_type, entry, alert.filters, key))
+        if events:
+            events_by_alert[alert.id] = events
+    if events_by_alert:
+        record_request_events(org, events_by_alert)
+
+
+def _alert_event(event_type, entry, filters, key, *, budget_warning=None):
+    """One event as alert_dispatcher records it: what the email says about it."""
+    from agentcc.services.notification_filters import route_fields
+
+    routed = route_fields(entry, filters, *key)
+    context = {
+        field: entry.get(field)
+        for field in (
+            "request_id",
+            "model",
+            "provider",
+            "status_code",
+            "error_code",
+            "error_message",
+        )
+    } | {
+        # Whose request it was, where known.
+        field: routed[field]
+        for field in (
+            "api_key_id",
+            "api_key_name",
+            "application",
+            "service",
+            "status_class",
+        )
+    }
+    if budget_warning is not None:
+        context |= _budget_warning_fields(budget_warning)
+    event = {
+        "event": event_type,
+        "at": _entry_time(entry).isoformat(),
+        "context": {field: value for field, value in context.items() if value},
+    }
+    if event_type == "budget.exceeded":
+        event["budget_key"] = _budget_dedupe_key(entry)
+        event["budget_key_expires"] = _budget_key_expiry(entry)
+    elif event_type == "budget.warning" and budget_warning is not None:
+        event["budget_key"] = _budget_warning_dedupe_key(budget_warning)
+        event["budget_key_expires"] = _budget_warning_key_expiry(budget_warning)
+    return event
 
 
 MAX_BODY_SIZE = 65536  # 64KB
@@ -702,8 +877,11 @@ def _warn_unpriced_models(org, models: set[str]) -> None:
 def _compute_cost(entry, unpriced_models: set[str] | None = None):
     """Return the cost of one request, 0 when nothing prices it.
 
-    A model without a known price is added to ``unpriced_models``.
+    A model without a known price is added to ``unpriced_models``. A request
+    that waits for its cost is not priced here.
     """
+    if waits_for_cost(entry):
+        return 0
     gateway_cost = entry.get("cost", 0)
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -969,11 +1147,25 @@ def _normalize_storage_mode(mode: Any) -> str:
     return "off"
 
 
-def _default_log_storage_mode() -> str:
+def stored_logs_before_the_price(org_id: Any) -> bool:
+    """Whether this organization was there before stored logs had a price, and has
+    bought no plan since on which they have one."""
+    if not org_id:
+        return False
+    try:
+        from ee.cloud.billing.existing_companies import stores_logs_as_before
+    except ImportError:
+        return False
+    return bool(stores_logs_as_before(str(org_id)))
+
+
+def _default_log_storage_mode(org_id: Any = None) -> str:
     """The mode for an organization that never chose one.
 
     On Future AGI Cloud, stored gateway logs are billed per GB, so an
-    organization stores nothing until it turns storage on: ``"off"``. A
+    organization stores nothing until it turns storage on: ``"off"``. One that
+    was there before storage had a price goes on storing: the storage price goes
+    by the saved mode, and it has saved none, so it still pays nothing. A
     self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
     never bills storage, keeps the logs on the operator's own database and has
     no screen to change the mode, so it keeps storing them as it did before
@@ -984,13 +1176,15 @@ def _default_log_storage_mode() -> str:
     except ImportError:
         return "raw_050"
     try:
-        return "off" if DeploymentMode.is_cloud() else "raw_050"
+        if DeploymentMode.is_cloud() and not stored_logs_before_the_price(org_id):
+            return "off"
+        return "raw_050"
     except Exception:
         logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
         return "off"
 
 
-def _gateway_log_storage_mode(org) -> str:
+def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
     """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
 
     Resolution order:
@@ -999,9 +1193,13 @@ def _gateway_log_storage_mode(org) -> str:
        (``gateway_log_storage_mode``: 0 = off, 1 = raw_050, 2 = observe_100;
        or boolean ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud).
+    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud,
+       unless the organization was there before stored logs had a price and has
+       bought no plan since).
     5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
        fault never persists ZDR payloads.
+
+    ``not_chosen`` is returned in place of step 4.
     """
     if org is None:
         return "off"
@@ -1084,13 +1282,28 @@ def _gateway_log_storage_mode(org) -> str:
             if raw_mode is not None:
                 return _normalize_storage_mode(raw_mode)
 
-        return _default_log_storage_mode()
+        if not_chosen is not None:
+            return not_chosen
+        return _default_log_storage_mode(org.id)
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed on lookup fault
         logger.exception(
             "gateway_log_storage_mode_lookup_failed",
             org_id=str(getattr(org, "id", "")),
         )
         return "off"
+
+
+def _stores_without_a_choice(org) -> bool:
+    """Whether the logs of this organization, which are stored, are so only because they
+    were before storage had a price. Then they are no paid storage, also when it chooses
+    a mode later in the month. When that cannot be read they are not reported either."""
+    try:
+        return stored_logs_before_the_price(org.id) and (
+            _gateway_log_storage_mode(org, not_chosen="nothing") in ("nothing", "off")
+        )
+    except Exception:  # noqa: BLE001 - nobody pays for a choice that could not be read
+        logger.exception("gateway_log_storage_choice_unread", org_id=str(org.id))
+        return True
 
 
 def _entry_marked_zdr_off(entry) -> bool:
@@ -1119,13 +1332,13 @@ def _classify_cache_hit(entry) -> str:
         .strip()
         .lower()
     )
-    if cache_status in ("hit_semantic", "semantic", "l2", "vector", "semantic_vector"):
+    if cache_status in SEMANTIC_HITS:
         return "hit_semantic"
-    if cache_status in ("hit_conditional", "conditional", "304"):
+    if cache_status in CONDITIONAL_HITS:
         return "hit_conditional"
-    if cache_status in ("hit_exact", "exact", "l1", "prompt", "provider_prompt"):
+    if cache_status in EXACT_HITS:
         return "hit_exact"
-    if cache_status == "miss":
+    if cache_status == CACHE_MISS:
         return "miss"
 
     if not entry.get("cache_hit"):
@@ -1146,7 +1359,7 @@ def _classify_cache_hit(entry) -> str:
         .strip()
         .lower()
     )
-    if cache_kind in ("semantic", "l2", "vector", "semantic_vector"):
+    if cache_kind in SEMANTIC_HITS:
         return "hit_semantic"
     if cache_kind in ("conditional", "304"):
         return "hit_conditional"
@@ -1231,15 +1444,12 @@ def _rl_metering_key_ids(key_ids) -> set[str]:
     )
 
 
-_KEY_BILLING_LOG_METADATA = f"key_{KEY_BILLING_METADATA}"
-
-
 def _is_platform_funded_entry(entry: Any) -> bool:
     """True when the gateway stamped ``key_billing=platform_funded`` from a key."""
     metadata = entry.get("metadata") if isinstance(entry, dict) else None
     if not isinstance(metadata, dict):
         return False
-    return metadata.get(_KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
+    return metadata.get(KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
 
 
 def emit_gateway_log_bytes(
@@ -1284,6 +1494,9 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
     # reader counts refusals by metadata.error_code.
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         metadata["error_code"] = entry["error_code"]
+    stored_metadata = _sanitize_entry_metadata(metadata)
+    if waits_for_cost(entry):
+        stored_metadata[COST_PENDING] = True
 
     row = AgentccRequestLog(
         organization=org,
@@ -1313,7 +1526,7 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
         user_id=entry.get("user_id", ""),
         session_id=_sanitize_session_id(entry.get("session_id", "")),
         routing_strategy=entry.get("routing_strategy", ""),
-        metadata=_sanitize_entry_metadata(metadata),
+        metadata=stored_metadata,
         request_body=_truncate_json(entry.get("request_body")),
         response_body=_truncate_json(entry.get("response_body")),
         request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -1380,16 +1593,18 @@ def _ingest_org_logs(org, logs):
                     log_count=len(objects),
                 )
 
-    if entries:
+    # A call that waits for held credit is reported once, by its first refusal.
+    reported = [e for e in entries if not _is_refused_credit_repeat(e)]
+    if reported:
         # One read of the batch's key names, shared by webhooks and alerts.
-        keys = _EntryKeys(org, entries)
+        keys = _EntryKeys(org, reported)
         try:
-            _dispatch_webhook_events(org, entries, keys)
+            _dispatch_webhook_events(org, reported, keys)
         except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
             logger.exception("webhook_dispatch_failed", org_id=str(org.id))
 
         try:
-            _send_email_alerts(org, entries, keys)
+            _send_email_alerts(org, reported, keys)
         except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
             logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
@@ -1402,16 +1617,21 @@ def _ingest_org_logs(org, logs):
         for o, e in zip(objects, entries, strict=True)
         if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
-    billed_objects = [o for o, _ in billed_pairs]
     billed_entries = [e for _, e in billed_pairs]
+    # The row of a refused try stays in the log, but its text is not paid storage.
     stored_bytes = (
-        sum(_stored_payload_bytes(o) for o in billed_objects)
-        if storage_mode in STORED_LOG_MODES
+        sum(
+            _stored_payload_bytes(o)
+            for o, e in billed_pairs
+            if not _refused_by_usage_limit(e) and not _is_refused_credit_repeat(e)
+        )
+        if storage_mode in STORED_LOG_MODES and not _stores_without_a_choice(org)
         else 0
     )
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=stored_bytes,
         storage_mode=storage_mode,
     )
@@ -1490,7 +1710,8 @@ def _save_late_costs(org, entries) -> None:
 
 
 def _set_late_cost(org, late: AgentccRequestLog) -> bool:
-    """Set the values of ``late`` on its request's row; whether there is one."""
+    """Set the values of ``late`` on its request's row, which waits no longer;
+    whether there is one."""
     with transaction.atomic():
         return bool(
             AgentccRequestLog.no_workspace_objects.filter(
@@ -1500,7 +1721,7 @@ def _set_late_cost(org, late: AgentccRequestLog) -> bool:
                 metadata=models.Func(
                     models.F("metadata"),
                     models.Value(late.metadata, output_field=models.JSONField()),
-                    template="%(expressions)s",
+                    template=f"(%(expressions)s) - '{COST_PENDING}'::text",
                     arg_joiner=" || ",
                 ),
                 updated_at=timezone.now(),
@@ -1530,6 +1751,7 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
                 setattr(obj, field, getattr(row, field))
             obj.metadata = {**obj.metadata, **row.metadata}
             del obj.metadata[_COST_CAME_FIRST]
+            obj.metadata.pop(COST_PENDING, None)
             obj.save(force_update=True)
             completed.add(obj.id)
     return completed
@@ -1570,6 +1792,7 @@ def _ingest_unstored_logs(org, logs):
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=0,
         storage_mode="off",
     )
@@ -1587,10 +1810,8 @@ def _ingest_unstored_logs(org, logs):
     return 0
 
 
-# The codes the gateway refuses a request with when the plan's own request
-# allowance is used up or a usage budget has paused requests
-# (plugins/quota/quota.go). It checks both before it calls a provider.
-_USAGE_REFUSAL_CODES = frozenset({"quota_exceeded", "usage_paused"})
+# The origin the gateway stamps on a request that the platform itself sent.
+_INTERNAL_SERVICE_ORIGIN = "fa_internal_service"
 
 
 def _refused_by_usage_limit(entry) -> bool:
@@ -1600,20 +1821,41 @@ def _refused_by_usage_limit(entry) -> bool:
     the error has to be the gateway's own.
     """
     return (
-        _text(entry.get("error_code")) in _USAGE_REFUSAL_CODES
+        _text(entry.get("error_code")) in USAGE_REFUSAL_CODES
         and _error_source(entry) == "gateway"
         and _error_category(entry) != "provider"
     )
 
 
-def _meter_requests(org, *, entries, stored_bytes, storage_mode):
+def _is_credit_repeat(entry) -> bool:
+    """The platform sent this call before and waited for held credit.
+
+    One call is one use, however often it is sent. Only the gateway writes the
+    origin, so the same tag on a customer's request changes nothing.
+    """
+    if _text(entry.get("request_origin")) != _INTERNAL_SERVICE_ORIGIN:
+        return False
+    return CREDIT_REPEAT_TAG in (_tags(entry.get("tags")) or ())
+
+
+def _is_refused_credit_repeat(entry) -> bool:
+    return (
+        _is_credit_repeat(entry)
+        and str(entry.get("error_code")) == CODE_CREDITS_INSUFFICIENT
+    )
+
+
+def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
     """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes.
+
+    ``logged`` are all new entries of the batch, also those of the platform's own
+    keys: the gateway can keep a place for each (``held_requests``).
 
     The entries were not seen before, by request id. Their events get an id of
     their own, so they are kept while Redis is away (see ``emit``). An entry
     without a request id can come again, and nothing tells.
     """
-    if not entries and stored_bytes <= 0:
+    if not logged and stored_bytes <= 0:
         return
     try:
         try:
@@ -1626,28 +1868,37 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
 
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services import held_requests
         from ee.usage.services.emitter import emit
 
         def own_id() -> dict[str, Any]:
             named = all(str(e.get("request_id") or "").strip() for e in entries)
             return {"event_id": str(uuid.uuid4())} if named else {}
 
-        semantic_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
+        calls = [e for e in entries if not _is_credit_repeat(e)]
+        semantic_hits = sum(1 for e in calls if _is_semantic_cache_hit(e))
         exact_or_cond_hits = sum(
             1
-            for e in entries
+            for e in calls
             if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
         )
         # A refused try is not a use. Counted, it would push the usage further
         # over the very limit that refused it.
-        regular_requests = sum(
-            1
-            for e in entries
+        counted = [
+            e
+            for e in calls
             if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
+        ]
+        held = held_requests.settle(
+            str(org.id),
+            logged=map(request_id_of, logged),
+            counted=map(request_id_of, counted),
         )
 
-        if regular_requests > 0:
+        if counted:
             props: dict[str, Any] = {"batch_size": len(entries)}
+            if held:
+                props[held_requests.EVENT_PROPERTY] = held
             if exact_or_cond_hits > 0:
                 props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
             if stored_bytes > 0:
@@ -1656,7 +1907,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                 UsageEvent(
                     org_id=str(org.id),
                     event_type=BillingEventType.GATEWAY_REQUEST,
-                    amount=regular_requests,
+                    amount=len(counted),
                     properties=props,
                     **own_id(),
                 )
@@ -1675,7 +1926,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             org_id=str(org.id),
             stored_bytes=stored_bytes,
             storage_mode=storage_mode,
-            rows=len(entries),
+            rows=sum(1 for e in entries if not _refused_by_usage_limit(e)),
             **own_id(),
         )
         if any(_refused_by_usage_limit(e) for e in entries):
@@ -1876,6 +2127,7 @@ _SHORTENED_COLUMNS = frozenset(
 def _retention_cutoff(org, now=None):
     """Return the request-log retention cutoff for ``org``, or ``None``."""
     from agentcc.models.org_config import AgentccOrgConfig
+    from agentcc.services.retention import deleting_log_days
 
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -1884,17 +2136,8 @@ def _retention_cutoff(org, now=None):
         .only("privacy")
         .first()
     )
-    if config is None or not isinstance(config.privacy, dict):
-        return None
-    retention = config.privacy.get("retention")
-    if not isinstance(retention, dict):
-        return None
-    days = retention.get("request_log_days")
-    if isinstance(days, float) and days.is_integer():
-        days = int(days)
-    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
-        return None
-    return (now or timezone.now()) - timedelta(days=days)
+    days = deleting_log_days(org.pk, config.privacy) if config else None
+    return (now or timezone.now()) - timedelta(days=days) if days else None
 
 
 def _fit_to_columns(row, names=None):

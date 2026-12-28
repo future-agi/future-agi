@@ -68,6 +68,16 @@ func SelectResult(raw []byte, inherited int64) (map[string]json.RawMessage, erro
 	if err := Object(raw, inherited); err != nil {
 		return nil, err
 	}
+	return selectScanned(raw, inherited)
+}
+
+// selectScanned is SelectResult for an object that a scan with the same limits accepted,
+// alone or as a part of a larger text. Its arrays and items are parts of that text, so
+// their bytes, depth and nodes are within the limits, each and all together. What is left
+// to check is that each array is one, that its items are objects, and how many there are.
+// A part that is refused is scanned for the reason: MaxItems counts from the root of a
+// scan, so an array in the place of an object can have too many items itself.
+func selectScanned(raw []byte, inherited int64) (map[string]json.RawMessage, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return nil, ErrShape
@@ -76,10 +86,7 @@ func SelectResult(raw []byte, inherited int64) (map[string]json.RawMessage, erro
 		return nil, err
 	}
 	limits := Limits(inherited)
-	acc, err := contentbounds.NewAccumulator(limits)
-	if err != nil {
-		return nil, err
-	}
+	var total int64
 	selected := make(map[string]json.RawMessage)
 	for _, key := range resultArrayKeys {
 		value, present := object[key]
@@ -99,14 +106,22 @@ func SelectResult(raw []byte, inherited int64) (map[string]json.RawMessage, erro
 		if summary.Kind() != contentbounds.KindArray {
 			return nil, ErrShape
 		}
-		var items []json.RawMessage
-		if err := json.Unmarshal(value, &items); err != nil {
-			return nil, ErrShape
-		}
-		for _, item := range items {
-			if err := AddItem(acc, item, limits); err != nil {
+		// In the order of the items: one that is no object is refused as such, unless an
+		// item before it was already one too many.
+		count, objects := summary.Counts().RootArrayItems, summary.LeadingObjects()
+		if objects < count && total+objects <= limits.MaxItems {
+			var items []json.RawMessage
+			if err := json.Unmarshal(value, &items); err != nil {
+				return nil, ErrShape
+			}
+			if err := Object(items[objects], inherited); err != nil {
 				return nil, err
 			}
+			return nil, ErrShape
+		}
+		total += count
+		if total > limits.MaxItems {
+			return nil, contentbounds.TooManyItems()
 		}
 		selected[key] = value
 	}
@@ -131,6 +146,12 @@ func Envelope(raw []byte, inherited int64) error {
 	if err := Object(raw, inherited); err != nil {
 		return err
 	}
+	return ScannedEnvelope(raw, inherited)
+}
+
+// ScannedEnvelope is Envelope for a text that Object or ReadObject just accepted with the
+// same limit. Any other text needs Envelope.
+func ScannedEnvelope(raw []byte, inherited int64) error {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return ErrShape
@@ -138,8 +159,15 @@ func Envelope(raw []byte, inherited int64) error {
 	if err := rejectAmbiguousKeys(object, []string{"result"}); err != nil {
 		return err
 	}
-	if result, ok := object["result"]; ok {
-		return Result(result, inherited)
+	result, ok := object["result"]
+	if !ok {
+		return nil
 	}
-	return nil
+	if !bytes.HasPrefix(result, []byte("{")) {
+		if err := Object(result, inherited); err != nil {
+			return err
+		}
+	}
+	_, err := selectScanned(result, inherited)
+	return err
 }

@@ -1052,7 +1052,7 @@ export function createDeploymentSettingsApi({
     getActivityEvents: (id) =>
       omegaJson(deploymentSettingsRoutes.events(id)).then((body) => ({
         events: Array.isArray(body?.events) ? body.events : [],
-        verified: body?.verified ?? null,
+        verified: body?.integrity?.verified ?? body?.verified ?? null,
       })),
 
     getUsage: (id, { from, to } = {}) =>

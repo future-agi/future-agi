@@ -6,8 +6,10 @@ from unittest import mock
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
@@ -22,6 +24,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -871,8 +874,8 @@ class TestTraceAnnotationAPI:
         assert result["errors"][0]["error"] == "Span not found"
         assert not Score.objects.filter(observation_span=other_span).exists()
 
-    def test_bulk_annotation_collector_only_span_saves_score_not_note(
-        self, auth_client, user, workspace, project, star_label
+    def test_bulk_annotation_collector_only_span_saves_score_and_note(
+        self, auth_client, user, organization, workspace, project, star_label
     ):
         span = _make_collector_span(project)
 
@@ -885,19 +888,8 @@ class TestTraceAnnotationAPI:
 
         assert response.status_code == status.HTTP_200_OK, response.data
         result = response.data["result"]
-        assert (result["annotations_created"], result["notes_created"]) == (1, 0)
-        # The note part of the record is reported as not saved.
-        assert result["errors_count"] == 1
-        assert result["errors"] == [
-            {
-                "record_index": 1,
-                "span_id": span.id,
-                "note_error": (
-                    "Note not saved: notes are not supported yet on spans"
-                    " recorded only by the collector"
-                ),
-            }
-        ]
+        assert (result["annotations_created"], result["notes_created"]) == (1, 1)
+        assert result["errors_count"] == 0, result["errors"]
         assert not ObservationSpan.all_objects.filter(id=span.id).exists()
         score = Score.no_workspace_objects.get(
             observation_span_id=span.id,
@@ -909,27 +901,120 @@ class TestTraceAnnotationAPI:
         assert score.tracer_project_id == project.id
         assert score.workspace == workspace
         assert str(score.trace_id) == str(uuid.UUID(span.trace_id))
-        assert not SpanNotes.objects.filter(span_id=span.id).exists()
+        note = SpanNotes.objects.get(span_id=span.id, created_by_user=user)
+        assert note.notes == "reviewed"
+        assert note.organization_id == organization.id
+        assert note.project_id == project.id
 
-    def test_bulk_annotation_note_only_on_collector_only_span_is_not_saved(
-        self, auth_client, user, project
+    def test_bulk_annotation_note_only_on_collector_only_span_is_saved_and_deduped(
+        self, auth_client, user, organization, project
     ):
         span = _make_collector_span(project)
+        payload = {"records": [_collector_record(span, note="reviewed")]}
 
         with mock.patch(CH_READER_PATH, return_value=_CollectorReader(span)):
-            response = auth_client.post(
+            first = auth_client.post(BULK_ANNOTATION_URL, payload, format="json")
+            second = auth_client.post(BULK_ANNOTATION_URL, payload, format="json")
+
+        assert first.status_code == status.HTTP_200_OK, first.data
+        assert second.status_code == status.HTTP_200_OK, second.data
+        first_result = first.data["result"]
+        second_result = second.data["result"]
+        assert (first_result["annotations_created"], first_result["notes_created"]) == (
+            0,
+            1,
+        )
+        assert first_result["errors_count"] == 0, first_result["errors"]
+        assert second_result["notes_created"] == 0
+        assert second_result["errors_count"] == 0, second_result["errors"]
+        notes = list(SpanNotes.objects.filter(span_id=span.id, created_by_user=user))
+        assert len(notes) == 1
+        assert notes[0].organization_id == organization.id
+        assert notes[0].project_id == project.id
+
+    def test_bulk_annotation_collector_span_notes_isolated_across_organizations(
+        self, auth_client, user, organization, project
+    ):
+        other_org = Organization.objects.create(
+            name=f"Other Note Org {uuid.uuid4().hex[:8]}"
+        )
+        other_user = User.objects.create_user(
+            email=f"other-note-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Other Org User",
+            organization=other_org,
+            organization_role=OrganizationRoles.ADMIN,
+        )
+        OrganizationMembership.objects.create(
+            organization=other_org,
+            user=other_user,
+            level=Level.ADMIN,
+        )
+        other_ws = Workspace.no_workspace_objects.create(
+            name=f"Other Note Workspace {uuid.uuid4().hex[:8]}",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=other_user,
+        )
+        other_project = Project.no_workspace_objects.create(
+            name=f"Other Collector Project {uuid.uuid4().hex[:8]}",
+            organization=other_org,
+            workspace=other_ws,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="experiment",
+            metadata={},
+            config=[],
+        )
+        other_client = APIClient()
+        other_client.force_authenticate(user=other_user)
+
+        shared_span_id = str(uuid.uuid4())
+        span_a = _make_collector_span(project, span_id=shared_span_id)
+        span_b = _make_collector_span(other_project, span_id=shared_span_id)
+
+        with mock.patch(CH_READER_PATH, return_value=_CollectorReader(span_a)):
+            resp_a = auth_client.post(
                 BULK_ANNOTATION_URL,
-                {"records": [_collector_record(span, note="reviewed")]},
+                {"records": [_collector_record(span_a, note="org-a collector note")]},
+                format="json",
+            )
+        with mock.patch(CH_READER_PATH, return_value=_CollectorReader(span_b)):
+            resp_b = other_client.post(
+                BULK_ANNOTATION_URL,
+                {"records": [_collector_record(span_b, note="org-b collector note")]},
                 format="json",
             )
 
-        assert response.status_code == status.HTTP_200_OK, response.data
-        result = response.data["result"]
-        assert (result["annotations_created"], result["notes_created"]) == (0, 0)
-        assert result["errors_count"] == 1
-        assert result["errors"][0]["span_id"] == span.id
-        assert result["errors"][0]["note_error"].startswith("Note not saved")
-        assert not SpanNotes.objects.filter(span_id=span.id).exists()
+        assert resp_a.status_code == status.HTTP_200_OK, resp_a.data
+        assert resp_b.status_code == status.HTTP_200_OK, resp_b.data
+        assert resp_a.data["result"]["notes_created"] == 1
+        assert resp_b.data["result"]["notes_created"] == 1
+
+        import json
+
+        read_a = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": shared_span_id,
+                "annotators": json.dumps([str(user.id)]),
+            },
+        )
+        read_b = other_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": shared_span_id,
+                "annotators": json.dumps([str(other_user.id)]),
+            },
+        )
+        assert read_a.status_code == status.HTTP_200_OK, read_a.data
+        assert read_b.status_code == status.HTTP_200_OK, read_b.data
+        assert [n["notes"] for n in read_a.data["result"]["notes"]] == [
+            "org-a collector note"
+        ]
+        assert [n["notes"] for n in read_b.data["result"]["notes"]] == [
+            "org-b collector note"
+        ]
 
     def test_bulk_annotation_repeat_on_collector_only_span_updates(
         self, auth_client, user, project, star_label
@@ -1668,3 +1753,479 @@ class TestTraceAnnotationAPI:
         assert response.status_code == status.HTTP_200_OK, response.data
         assert response.data["result"]["success_labels"] == [str(label.id)]
         self._assert_only_own_score_attached(user, span, queue, other_copy_score)
+
+    def test_add_annotations_empty_notes_deletes_span_note(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+
+        first = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 4},
+                "notes": "hello",
+            },
+            format="json",
+        )
+        assert first.status_code == status.HTTP_200_OK, first.data
+
+        cleared = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 4},
+                "notes": "",
+            },
+            format="json",
+        )
+        assert cleared.status_code == status.HTTP_200_OK, cleared.data
+
+        read = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": span.id,
+                "annotators": json.dumps([str(user.id)]),
+                "exclude_annotators": "[]",
+            },
+        )
+        assert read.status_code == status.HTTP_200_OK, read.data
+        assert read.data["result"]["notes"] == []
+
+    def test_get_annotation_values_filters_notes_by_annotators(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+        import uuid
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        created = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 5},
+                "notes": "A private note",
+            },
+            format="json",
+        )
+        assert created.status_code == status.HTTP_200_OK, created.data
+
+        other_annotator_id = str(uuid.uuid4())
+        other_read = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": span.id,
+                "annotators": json.dumps([other_annotator_id]),
+                "exclude_annotators": "[]",
+            },
+        )
+        assert other_read.status_code == status.HTTP_200_OK, other_read.data
+        assert other_read.data["result"]["notes"] == []
+
+        own_read = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": span.id,
+                "annotators": json.dumps([str(user.id)]),
+                "exclude_annotators": "[]",
+            },
+        )
+        assert own_read.status_code == status.HTTP_200_OK, own_read.data
+        assert len(own_read.data["result"]["notes"]) == 1
+        assert own_read.data["result"]["notes"][0]["notes"] == "A private note"
+
+    def test_current_per_label_annotator_keeps_newest_and_preserves_anonymous(self):
+        from tracer.views.annotation import _current_per_label_annotator
+
+        rows = [
+            {
+                "id": "newest",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": "user-1",
+                "annotation_value": 7,
+            },
+            {
+                "id": "older",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": "user-1",
+                "annotation_value": 2,
+            },
+            {
+                "id": "anon-1",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": None,
+                "annotation_value": 3,
+            },
+            {
+                "id": "anon-2",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": None,
+                "annotation_value": 4,
+            },
+        ]
+        result = _current_per_label_annotator(rows)
+        assert [row["id"] for row in result] == ["newest", "anon-1", "anon-2"]
+
+    def test_get_annotation_values_deduplicates_by_updated_at_per_label_annotator(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        from model_hub.models.choices import QueueItemStatus
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        queue_a = AnnotationQueue.objects.create(
+            name=f"Queue A {uuid.uuid4().hex[:6]}",
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            created_by=user,
+        )
+        queue_b = AnnotationQueue.objects.create(
+            name=f"Queue B {uuid.uuid4().hex[:6]}",
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            created_by=user,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue_a, label=label, order=0, required=False
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue_b, label=label, order=0, required=False
+        )
+        item_a = QueueItem.objects.create(
+            queue=queue_a,
+            source_type="observation_span",
+            observation_span=span,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            status=QueueItemStatus.PENDING.value,
+        )
+        item_b = QueueItem.objects.create(
+            queue=queue_b,
+            source_type="observation_span",
+            observation_span=span,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            status=QueueItemStatus.PENDING.value,
+        )
+        now = timezone.now()
+        score_a = Score.objects.create(
+            organization=organization,
+            workspace=workspace,
+            observation_span=span,
+            tracer_project_id=span.project_id,
+            label=label,
+            annotator=user,
+            source_type="observation_span",
+            score_source="human",
+            queue_item=item_a,
+            value={"rating": 7},
+        )
+        score_b = Score.objects.create(
+            organization=organization,
+            workspace=workspace,
+            observation_span=span,
+            tracer_project_id=span.project_id,
+            label=label,
+            annotator=user,
+            source_type="observation_span",
+            score_source="human",
+            queue_item=item_b,
+            value={"rating": 5},
+        )
+        # score_a was created earlier than score_b, but updated more recently.
+        Score.objects.filter(pk=score_a.pk).update(
+            created_at=now - timedelta(minutes=10),
+            updated_at=now,
+        )
+        Score.objects.filter(pk=score_b.pk).update(
+            created_at=now - timedelta(minutes=5),
+            updated_at=now - timedelta(minutes=2),
+        )
+
+        with mock.patch(
+            "tracer.views.annotation.TraceAnnotationView."
+            "_get_annotations_from_clickhouse",
+            return_value=[],
+        ):
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": json.dumps([str(user.id)]),
+                    "exclude_annotators": "[]",
+                },
+            )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        anns = response.data["result"]["annotations"]
+        assert len(anns) == 1
+        assert anns[0]["id"] == str(score_a.id)
+        assert anns[0]["annotation_value"] == 7
+
+    def test_get_annotation_values_reads_own_span_answers_from_postgres(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        saved = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 5},
+                "notes": "Fresh note",
+            },
+            format="json",
+        )
+        assert saved.status_code == status.HTTP_200_OK, saved.data
+
+        stale_ch = [
+            {
+                "id": "stale",
+                "annotation_label_id": str(label.id),
+                "annotation_label_name": label.name,
+                "annotation_value": 1,
+                "annotator": user.email,
+                "annotator_id": str(user.id),
+                "updated_at": None,
+                "annotation_type": label.type,
+                "settings": label.settings,
+            }
+        ]
+        with mock.patch(
+            "tracer.views.annotation.TraceAnnotationView."
+            "_get_annotations_from_clickhouse",
+            return_value=stale_ch,
+        ) as ch_mock:
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": json.dumps([str(user.id)]),
+                    "exclude_annotators": "[]",
+                },
+            )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        ch_mock.assert_not_called()
+        anns = response.data["result"]["annotations"]
+        assert len(anns) == 1
+        assert anns[0]["annotation_value"] == 5
+
+    def test_get_annotation_values_keeps_clickhouse_for_other_annotators_and_traces(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        ch_rows = [
+            {
+                "id": "ch-row",
+                "annotation_label_id": str(label.id),
+                "annotation_label_name": label.name,
+                "annotation_value": 4,
+                "annotator": user.email,
+                "annotator_id": str(user.id),
+                "updated_at": None,
+                "annotation_type": label.type,
+                "settings": label.settings,
+            }
+        ]
+        with mock.patch(
+            "tracer.views.annotation.TraceAnnotationView."
+            "_get_annotations_from_clickhouse",
+            return_value=ch_rows,
+        ) as ch_mock:
+            other_resp = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": json.dumps([str(uuid.uuid4())]),
+                    "exclude_annotators": "[]",
+                },
+            )
+            assert other_resp.status_code == status.HTTP_200_OK
+            assert ch_mock.call_count == 1
+
+            trace_resp = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "trace_id": str(span.trace_id),
+                    "annotators": json.dumps([str(user.id)]),
+                    "exclude_annotators": "[]",
+                },
+            )
+            assert trace_resp.status_code == status.HTTP_200_OK
+            assert ch_mock.call_count == 2
+
+    def test_build_annotation_score_query_uses_indexed_span_predicates(
+        self, organization, workspace
+    ):
+        from tracer.views.annotation import _build_annotation_score_query
+
+        span_built = _build_annotation_score_query(
+            organization_id=str(organization.id),
+            workspace=workspace,
+            observation_span_id="span-123",
+        )
+        assert span_built is not None
+        span_sql, span_params = span_built
+        assert "FROM model_hub_score FINAL" in span_sql
+        assert "observation_span_id = %(span_id)s" in span_sql
+        assert "ORDER BY updated_at DESC, created_at DESC" in span_sql
+        assert span_params["span_id"] == "span-123"
+
+        trace_built = _build_annotation_score_query(
+            organization_id=str(organization.id),
+            workspace=workspace,
+            observation_span_id=None,
+            root_span_ids=("root-1", "root-2"),
+        )
+        assert trace_built is not None
+        trace_sql, trace_params = trace_built
+        assert "observation_span_id IN %(root_span_ids)s" in trace_sql
+        assert trace_params["root_span_ids"] == ("root-1", "root-2")
+
+        empty_built = _build_annotation_score_query(
+            organization_id=str(organization.id),
+            workspace=workspace,
+            observation_span_id=None,
+        )
+        assert empty_built is None
+
+    def test_get_annotation_values_ch_read_uses_skip_indexes_and_cap(
+        self, auth_client, user, organization, workspace
+    ):
+        from tracer.services.clickhouse.query_service import AnalyticsQueryService
+        from tracer.views.annotation import (
+            _ANNOTATION_POINT_READ_SETTINGS,
+            _ANNOTATION_READ_CAP_MS,
+        )
+
+        span, _label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        with mock.patch.object(
+            AnalyticsQueryService,
+            "execute_ch_query",
+            return_value=mock.Mock(data=[]),
+        ) as exec_mock:
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": "[]",
+                    "exclude_annotators": "[]",
+                },
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert exec_mock.call_count == 1
+        kwargs = exec_mock.call_args.kwargs
+        assert kwargs["timeout_ms"] is None
+        assert kwargs["settings"] == _ANNOTATION_POINT_READ_SETTINGS
+        assert kwargs["settings"]["use_skip_indexes_if_final"] == 1
+        assert kwargs["settings"]["optimize_move_to_prewhere_if_final"] == 0
+        assert kwargs["server_execution_cap_ms"] == _ANNOTATION_READ_CAP_MS
+
+    @pytest.mark.parametrize(
+        "exc_kind",
+        ["read_deadline", "network_error", "socket_timeout"],
+    )
+    def test_get_annotation_values_falls_back_to_pg_on_transient_ch_error(
+        self, auth_client, user, organization, workspace, exc_kind
+    ):
+        from clickhouse_driver.errors import NetworkError, SocketTimeoutError
+
+        from tracer.services.clickhouse.query_service import AnalyticsQueryService
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+        exc_map = {
+            "read_deadline": ReadDeadlineExceeded("cap exceeded"),
+            "network_error": NetworkError("connection lost"),
+            "socket_timeout": SocketTimeoutError("socket timeout"),
+        }
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        saved = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 5},
+                "notes": "Fallback note",
+            },
+            format="json",
+        )
+        assert saved.status_code == status.HTTP_200_OK, saved.data
+
+        with mock.patch.object(
+            AnalyticsQueryService,
+            "execute_ch_query",
+            side_effect=exc_map[exc_kind],
+        ):
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": "[]",
+                    "exclude_annotators": "[]",
+                },
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        anns = response.data["result"]["annotations"]
+        assert len(anns) == 1
+        assert anns[0]["annotation_value"] == 5
+
+    def test_get_annotation_values_ch_server_error_is_not_masked(
+        self, auth_client, user, organization, workspace
+    ):
+        from clickhouse_driver.errors import ErrorCodes, ServerException
+
+        from tracer.services.clickhouse.query_service import AnalyticsQueryService
+
+        span, _label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        with (
+            mock.patch.object(
+                AnalyticsQueryService,
+                "execute_ch_query",
+                side_effect=ServerException(
+                    "missing table", code=ErrorCodes.UNKNOWN_TABLE
+                ),
+            ),
+            mock.patch(
+                "tracer.views.annotation.TraceAnnotationView."
+                "_get_annotations_from_postgres",
+            ) as pg_mock,
+        ):
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": "[]",
+                    "exclude_annotators": "[]",
+                },
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        pg_mock.assert_not_called()

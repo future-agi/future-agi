@@ -364,6 +364,21 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
                         : ""}
                     </Typography>
                   )}
+                  {/* Nor does a guardrail policy that changes the one in use. */}
+                  {cfg.last_guardrail_change && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ mt: 0.25 }}
+                    >
+                      Guardrails changed{" "}
+                      <EventTime
+                        value={cfg.last_guardrail_change.at}
+                        fallback=""
+                      />
+                      {` by ${cfg.last_guardrail_change.by || UNNAMED_PERSON}`}
+                    </Typography>
+                  )}
                   <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
                     <Button
                       size="small"

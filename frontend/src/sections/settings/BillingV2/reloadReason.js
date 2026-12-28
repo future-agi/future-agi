@@ -71,6 +71,12 @@ const ON_BUT_IDLE = {
     next: "Contact support.",
     heldUp: true,
   },
+  // The same card gets the same answer for a day, whoever saves meanwhile.
+  card_declined: {
+    why: "your card was declined",
+    next: "Choose another default card, then accept the authorization below and save.",
+    heldUp: true,
+  },
   daily_limit_reached: {
     why: "the limit for today is used. It goes on after midnight UTC",
     next: "If you need credits before, add them yourself.",

@@ -7,12 +7,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -60,6 +63,7 @@ type costUpstream struct {
 	answer string
 	onPoll func()
 	omit   string // left out of every answer
+	atOnce bool   // has no work in the background: such a request gets its answer
 }
 
 func newCostUpstream(t *testing.T) *costUpstream {
@@ -69,7 +73,7 @@ func newCostUpstream(t *testing.T) *costUpstream {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		u.mu.Lock()
-		omit := u.omit
+		omit, atOnce := u.omit, u.atOnce
 		u.mu.Unlock()
 		write := func(s string) { _, _ = io.WriteString(w, strings.ReplaceAll(s, omit, "")) }
 		switch has := func(s string) bool { return strings.Contains(string(body), s) }; {
@@ -87,6 +91,8 @@ func newCostUpstream(t *testing.T) *costUpstream {
 			w.Header().Set("Content-Type", "text/event-stream")
 			write("event: response.created\ndata: {\"type\":\"response.created\",\"response\":" + costAnswer("resp_bg", "queued", "", "") + "}\n\n" +
 				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" + costAnswer("resp_bg", "completed", "the answer", costUsage) + "}\n\n")
+		case has(`"background":true`) && atOnce:
+			write(costAnswer("resp_bg", "completed", "the answer", costUsage))
 		case has(`"background":true`):
 			write(costAnswer("resp_bg", "queued", "", ""))
 		default:
@@ -119,6 +125,7 @@ type costGateways struct {
 	logs     *capcoreLogSink
 	flusher  *loggingplugin.LogFlusher
 	redis    redis.UniversalClient
+	prefix   string // of all they store in redis
 }
 
 var costHeaders = map[string]string{"Content-Type": "application/json", "X-AgentCC-Metadata": `{"tag:env":"prod"}`}
@@ -145,7 +152,7 @@ func newCostGateways(t *testing.T, store string, org *tenant.OrgConfig) *costGat
 			t.Skip("TEST_REDIS_ADDR not set")
 		}
 		client, prefix = batchtest.RedisNamespace(t, addr)
-		g.redis = client.Redis()
+		g.redis, g.prefix = client.Redis(), prefix
 	}
 	gateway := func() *Server {
 		s, _ := newSharedStoreReplica(t, g.up.URL, client, prefix)
@@ -470,7 +477,7 @@ func (p failingBooking) ProcessResponse(ctx context.Context, rc *models.RequestC
 func TestBackgroundCost_OnlyTheTakeCanHoldBackTheAnswer(t *testing.T) {
 	g := newCostGateways(t, "redis", ownProvider(backgroundOrgKey, nil))
 	created := g.create(g.a, `,"background":true`)
-	keys, err := g.redis.Keys(t.Context(), "*{alpha:resp_bg}:resp").Result()
+	keys, err := g.redis.Keys(t.Context(), g.prefix+"*{alpha:resp_bg}:resp").Result()
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("records: %v, err=%v", keys, err)
 	}
@@ -526,6 +533,31 @@ func TestBackgroundCost_BookingKnowsWhoseProviderServed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A provider without work in the background answers at once. That is booked then, and
+// not again by a client that polls.
+func TestBackgroundCost_AnAnswerAtOnceIsBookedOnce(t *testing.T) {
+	forEachCostStore(t, func(t *testing.T, store string) {
+		g := newCostGateways(t, store, ownProvider(backgroundOrgKey, nil))
+		g.up.mu.Lock()
+		g.up.atOnce = true
+		g.up.mu.Unlock()
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(costRequest+`,"background":true}`))
+		req.Header.Set("Authorization", "Bearer "+g.payer[g.a])
+		for k, v := range costHeaders {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		g.a.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("X-AgentCC-Background-Fallback") != "synchronous" {
+			t.Fatalf("answer = %d, headers %v", w.Code, w.Header())
+		}
+		g.wantBooked("after the answer", 1)
+		g.get(g.b, 200, "resp_bg")
+		g.get(g.b, 200, "resp_bg")
+		g.wantBooked("after two GETs", 1)
+	})
 }
 
 // A stream is priced from its own last event.
@@ -614,7 +646,7 @@ func TestBackgroundCost_PayerHoldsNoSecretAndNoPrompt(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	keys, err := g.redis.Keys(t.Context(), "*{alpha:resp_bg}:resp").Result()
+	keys, err := g.redis.Keys(t.Context(), g.prefix+"*{alpha:resp_bg}:resp").Result()
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("records: %v, err=%v", keys, err)
 	}
@@ -642,5 +674,54 @@ func TestBackgroundCost_CountsAgainstTheOrgsBudget(t *testing.T) {
 	w := doReplicaHTTP(g.a, "POST", "/v1/responses", g.payer[g.a], strings.NewReader(costRequest+`,"background":true}`), costHeaders)
 	if w.Code == 200 || !strings.Contains(w.Body.String(), "budget") {
 		t.Errorf("a request after the budget is used up: %d %s", w.Code, w.Body)
+	}
+}
+
+// maximumProbe sees the requests that the cost plugin sees.
+type maximumProbe struct {
+	late    atomic.Int32
+	maximum atomic.Bool
+}
+
+func (*maximumProbe) Name() string  { return "cost" }
+func (*maximumProbe) Priority() int { return 900 }
+func (*maximumProbe) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (p *maximumProbe) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if rc.Flags.SettlesRequest {
+		p.late.Add(1)
+	}
+	if rc.Billing.Maximum != nil {
+		p.maximum.Store(true)
+	}
+	return pipeline.ResultContinue()
+}
+
+// The cost that is booked later has no maximum and takes nothing of a run: only
+// chat calls count in one.
+func TestBackgroundCost_TakesNothingOfARun(t *testing.T) {
+	g := newCostGateways(t, "redis", ownProvider(backgroundOrgKey, nil))
+	prefix := "test:cost-run:" + t.Name() + ":"
+	store := redisstate.NewAgentBudgetStore(r7AgentRedis(t, prefix), prefix)
+	caps := agentbudget.New(agentbudget.Deps{Store: store, Settings: agentbudget.Settings{HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096}})
+	seen := &maximumProbe{}
+	for _, s := range []*Server{g.a, g.b} {
+		g.plugins(s, caps, seen)
+	}
+	headers := maps.Clone(costHeaders)
+	headers["x-agentcc-run-id"] = "bg"
+	w := doReplicaHTTP(g.a, "POST", "/v1/responses", g.payer[g.a], strings.NewReader(costRequest+`,"background":true}`), headers)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	g.get(g.b, 200, "the answer")
+	g.wantBooked("after the GET", 1)
+	st, err := store.Peek(context.Background(), "alpha", "bg")
+	if err != nil || st.HeldMicros != 0 || st.SpentMicros != 0 {
+		t.Errorf("run %+v (%v), want nothing held or spent", st, err)
+	}
+	if seen.late.Load() != 1 || seen.maximum.Load() {
+		t.Errorf("the late cost was seen %d times, with a maximum: %v; want once and none", seen.late.Load(), seen.maximum.Load())
 	}
 }

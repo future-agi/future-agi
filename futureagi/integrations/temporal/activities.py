@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 from datetime import UTC, datetime, timedelta
@@ -9,6 +10,8 @@ from django.db.models.expressions import RawSQL
 
 from integrations.models.integration_connection import EXPORT_PLATFORMS
 from integrations.services.export_failures import (
+    NOT_FOUND,
+    REQUEST_REFUSED,
     UNSUPPORTED_SINCE,
     UNSUPPORTED_VERSION,
     describe_export_failure,
@@ -89,6 +92,9 @@ _DATADOG_RESCAN_SEEN_IDS = "datadog_rescan_seen_ids"
 # advancing last_synced_at past unread history.
 IMPORT_RESUME_KEY = "import_resume"
 IMPORT_RUN_TIME_BUDGET_SECONDS = 2400
+# A run that stopped at its time budget tries its failed traces again until this
+# time, and leaves the rest to the next run.
+IMPORT_RETRY_TIME_BUDGET_SECONDS = 3000
 
 
 def _serialize_import_page(page):
@@ -124,10 +130,19 @@ def _deserialize_import_page(data):
     return page_num if page_num >= 1 else 1
 
 
+def _import_source(connection) -> str:
+    """Names the listing a saved page belongs to: its host and its keys."""
+    return hashlib.sha256(
+        f"{connection.host_url}\n".encode() + bytes(connection.encrypted_credentials)
+    ).hexdigest()
+
+
 def _load_import_resume(connection):
     cursor = connection.sync_cursor if isinstance(connection.sync_cursor, dict) else {}
     state = cursor.get(IMPORT_RESUME_KEY)
-    if not isinstance(state, dict):
+    # A page saved for another host or other keys is not used: the import starts
+    # at the first page of its window.
+    if not isinstance(state, dict) or state.get("source") != _import_source(connection):
         return None
     raw_from = state.get("sync_from")
     raw_to = state.get("sync_to")
@@ -147,16 +162,19 @@ def _load_import_resume(connection):
 
 
 def _save_import_resume(
-    connection, *, sync_from, sync_to, next_page, pages_completed
+    connection, *, sync_from, sync_to, next_page, pages_completed, failed_trace_ids
 ) -> None:
     cursor = connection.sync_cursor if isinstance(connection.sync_cursor, dict) else {}
     connection.sync_cursor = {
         **cursor,
         IMPORT_RESUME_KEY: {
+            "source": _import_source(connection),
             "sync_from": sync_from.isoformat(),
             "sync_to": sync_to.isoformat(),
             "next_page": _serialize_import_page(next_page),
             "pages_completed": pages_completed,
+            # Traces of the completed pages that are still to be tried again.
+            "failed_trace_ids": list(failed_trace_ids),
         },
     }
     connection.backfill_progress = {
@@ -522,13 +540,22 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
     # Rows the upsert did not store because their ids are already stored in
     # another project; the sync log records how many.
     total_refused = 0
-    failed_trace_ids: list = []  # Track rate-limited traces for retry
+    # Traces to try again after the last page this run reads: its own, and those
+    # that an interrupted run left behind its saved page.
+    failed_trace_ids: list = []
+    if resumed is not None:
+        failed_trace_ids.extend(
+            connection.sync_cursor[IMPORT_RESUME_KEY].get("failed_trace_ids") or ()
+        )
     # Traces not stored because a value in them could not be redacted. Redaction
     # masks the values it knows to be unscannable; any other error raises, and a
     # later attempt may or may not hit it again. A run with such a trace keeps
     # the sync time and the backfill flag so the next run pulls the window again,
     # until _REDACTION_MAX_RUNS runs in a row have tried (see _hold_for_redaction).
     redaction_failed = 0
+    # Their ids go with the saved page, so a run that goes on behind them tries
+    # them again.
+    unredacted_trace_ids: list = []
     # The same for traces the backfill pass fetched again. Such a trace stays
     # without spans, so the next backfill pass fetches it again whatever the
     # window: it neither holds the window nor decides the status.
@@ -696,6 +723,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 except PIIScrubError as e:
                     # Not stored and not queued for the rate-limit retry below.
                     redaction_failed += 1
+                    unredacted_trace_ids.append(trace_summary["id"])
                     _log_redaction_failure(
                         connection_id, trace_summary.get("id"), e, stage="sync"
                     )
@@ -728,6 +756,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     sync_to=sync_to,
                     next_page=next_page,
                     pages_completed=pages_completed,
+                    failed_trace_ids=[*failed_trace_ids, *unredacted_trace_ids],
                 )
                 if time.monotonic() - run_started >= IMPORT_RUN_TIME_BUDGET_SECONDS:
                     budget_reached = True
@@ -736,6 +765,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 time.sleep(1)
 
         # Retry failed traces with longer backoff (rate limits should have reset)
+        left_behind: list = []
         if failed_trace_ids:
             logger.info(
                 "retrying_failed_traces",
@@ -743,7 +773,14 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 count=len(failed_trace_ids),
             )
             time.sleep(5)  # Wait for rate limit window to reset
-            for trace_id in failed_trace_ids:
+            for position, trace_id in enumerate(failed_trace_ids):
+                if (
+                    budget_reached
+                    and time.monotonic() - run_started
+                    >= IMPORT_RETRY_TIME_BUDGET_SECONDS
+                ):
+                    left_behind = failed_trace_ids[position:]
+                    break
                 try:
                     full_trace = _retry_on_429(
                         service.fetch_trace_detail,
@@ -791,6 +828,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     id_refusals += 1
                 except PIIScrubError as e:
                     redaction_failed += 1
+                    unredacted_trace_ids.append(trace_id)
                     _log_redaction_failure(connection_id, trace_id, e, stage="retry")
                 except SpanIdCheckUnavailable:
                     # Stops the sync, as above.
@@ -816,11 +854,17 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
         )
         # Read the repairs above on primary; the unevaluated span subquery
         # inherits this connection as part of the same SQL statement.
-        incomplete_traces = list(
-            Trace.no_workspace_objects.using("default")
-            .filter(project_id=_project_id, external_id__isnull=False)
-            .exclude(external_id="")
-            .exclude(id__in=traces_with_spans)
+        # A run that stopped at its time budget leaves them to the run that
+        # reads the last page.
+        incomplete_traces = (
+            []
+            if budget_reached
+            else list(
+                Trace.no_workspace_objects.using("default")
+                .filter(project_id=_project_id, external_id__isnull=False)
+                .exclude(external_id="")
+                .exclude(id__in=traces_with_spans)
+            )
         )
         if incomplete_traces:
             logger.info(
@@ -893,6 +937,10 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 heartbeat.beat_if_due()
 
         if budget_reached:
+            connection.sync_cursor[IMPORT_RESUME_KEY]["failed_trace_ids"] = [
+                *left_behind,
+                *unredacted_trace_ids,
+            ]
             connection.status = ConnectionStatus.ACTIVE
             connection.status_message = (
                 f"Backfill in progress: {pages_completed} page(s) completed, "
@@ -1078,6 +1126,20 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             "sync_cursor",
             "updated_at",
         ]
+        # A saved page that the source refuses is dropped, so the next sync lists
+        # the window from its first page. One that only could not be read stays.
+        if (
+            resumed is not None
+            and pages_completed == resumed[3]
+            and failure.kind in (UNSUPPORTED_VERSION, NOT_FOUND, REQUEST_REFUSED)
+        ):
+            connection.sync_cursor = {
+                key: value
+                for key, value in connection.sync_cursor.items()
+                if key != IMPORT_RESUME_KEY
+            }
+            connection.backfill_progress = {}
+            update_fields.append("backfill_progress")
         # The connection's page and row say since when its Langfuse stopped
         # serving the list API: keep the first such failure until a sync
         # succeeds.

@@ -6,11 +6,11 @@ import Typography from "@mui/material/Typography";
 
 import OmegaEmptyState from "src/sections/omega/shell/OmegaEmptyState";
 
-import { NO_WORKSPACE_COPY, VIEWER_COPY } from "./console-copy";
+import { NO_WORKSPACE_COPY, OPERATOR_COPY, VIEWER_COPY } from "./console-copy";
 import { MINT_STATE } from "./session-assertion";
 
-// What a viewer (or member without a workspace seat) sees at /dashboard/console/*
-// instead of the frame (CP P10):
+// What a viewer, an operator or a member without a workspace seat sees at
+// /dashboard/console/* instead of the frame (CP P10):
 // no frame is created, so no key is minted and nothing loads from the Console.
 // "Check again" asks the session exchange once (a role or workspace seat may
 // have changed since the page loaded); the key it returns is never used and
@@ -18,21 +18,28 @@ import { MINT_STATE } from "./session-assertion";
 // is "couldn't check".
 const NOT_ADMITTED = new Set([
   MINT_STATE.VIEWER,
+  MINT_STATE.OPERATOR,
   MINT_STATE.NO_WORKSPACE,
   MINT_STATE.REFUSED,
 ]);
 
+const VARIANTS = {
+  viewer: { copy: VIEWER_COPY, testId: "omega-console-viewer" },
+  operator: { copy: OPERATOR_COPY, testId: "omega-console-operator" },
+  "no-workspace": {
+    copy: NO_WORKSPACE_COPY,
+    testId: "omega-console-no-workspace",
+  },
+};
+
 export default function ConsoleViewerPanel({
   checkAccess,
   onAllowed,
+  onRefused,
   variant = "viewer",
 }) {
   const [state, setState] = useState("idle");
-  const copy = variant === "no-workspace" ? NO_WORKSPACE_COPY : VIEWER_COPY;
-  const testId =
-    variant === "no-workspace"
-      ? "omega-console-no-workspace"
-      : "omega-console-viewer";
+  const { copy, testId } = VARIANTS[variant];
 
   const check = async () => {
     setState("checking");
@@ -42,15 +49,12 @@ export default function ConsoleViewerPanel({
       onAllowed();
     } catch (error) {
       setState(NOT_ADMITTED.has(error?.state) ? "still" : "failed");
+      if (error?.state !== variant) onRefused?.(error?.state);
     }
   };
 
   const note =
-    state === "still"
-      ? copy.still
-      : state === "failed"
-        ? copy.failed
-        : null;
+    state === "still" ? copy.still : state === "failed" ? copy.failed : null;
 
   return (
     <Stack
@@ -96,5 +100,7 @@ ConsoleViewerPanel.propTypes = {
   /** Resolves when the exchange now admits this user; rejects with its error. */
   checkAccess: PropTypes.func.isRequired,
   onAllowed: PropTypes.func.isRequired,
-  variant: PropTypes.oneOf(["viewer", "no-workspace"]),
+  /** Told a refusal that is not this panel's, so a changed role gets its words. */
+  onRefused: PropTypes.func,
+  variant: PropTypes.oneOf(["viewer", "operator", "no-workspace"]),
 };

@@ -23,6 +23,7 @@ import {
 } from "../hooks/useMCPServedTools";
 import FilterSelect from "../components/FilterSelect";
 import SectionTitle from "../components/SectionTitle";
+import { orgDefaultServesNone } from "../virtual/virtualServers";
 import {
   CONNECTOR_NOT_ON_ORG_DEFAULT,
   CONNECTOR_NO_VIRTUAL_SERVERS,
@@ -118,13 +119,7 @@ export default function ServedToolsPanel({
   // Deny. Until a virtual server is the Organization default, the default
   // endpoint serves no tools, except to a key bound to a virtual server.
   const defaultEndpointServesNone =
-    !vs &&
-    !keyId &&
-    Boolean(config) &&
-    config.mcp?.access?.default !== "allow" &&
-    !Object.values(config.mcp?.virtual_servers || {}).some(
-      (value) => value?.access?.default_for_org === true,
-    );
+    !vs && !keyId && Boolean(config) && orgDefaultServesNone(config.mcp);
   const canOpenVirtualServers = virtualServers && !virtualServersOff;
   // A server added from the connector catalog (the connector drawer passes
   // its virtual server) is never served by the organization's access

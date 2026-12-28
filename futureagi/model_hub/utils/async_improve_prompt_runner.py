@@ -5,6 +5,7 @@ from channels.db import database_sync_to_async
 from django.db import close_old_connections
 
 from accounts.models import Organization
+from evaluations.usage_step import single_run_event_id
 from model_hub.utils.direct_prompt_settlement import direct_job, run_direct
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.ee_stub import _ee_stub
@@ -190,6 +191,7 @@ async def improve_prompt_async(
             ):
                 emit(
                     UsageEvent(
+                        event_id=single_run_event_id(),
                         org_id=str(organization_id),
                         event_type=BillingEventType.AI_PROMPT_IMPROVEMENT,
                         amount=credits,

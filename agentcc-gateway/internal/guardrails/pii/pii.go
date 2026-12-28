@@ -10,9 +10,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/startregexp"
 )
 
 // Remediation defines how detected PII is handled.
@@ -39,11 +41,15 @@ type Detection struct {
 
 type entityDetector struct {
 	entityType string
-	pattern    *regexp.Regexp
+	find       func(text string) [][]int // as FindAllStringIndex of its pattern
 }
+
+// internationalFormats is the key of New's config for it.
+const internationalFormats = "international_formats"
 
 // PIIGuardrail detects and optionally remediates PII in messages.
 type PIIGuardrail struct {
+	international    bool // internationalFormats
 	detectors        []entityDetector
 	remediation      Remediation
 	maxEntities      int
@@ -54,6 +60,10 @@ type PIIGuardrail struct {
 }
 
 // New creates a PIIGuardrail from a rule config map.
+//
+// international_formats: true finds phone numbers of other countries and IBANs in groups
+// (international.go). A rule without it finds what it found before there was this key: more
+// finds would refuse requests that passed.
 func New(cfg map[string]interface{}) *PIIGuardrail {
 	g := &PIIGuardrail{
 		remediation: RemediationBlock,
@@ -69,6 +79,7 @@ func New(cfg map[string]interface{}) *PIIGuardrail {
 			g.keepNonTextParts = v
 			g.keepNonTextSet = true
 		}
+		g.international = cfg[internationalFormats] == true
 		if v, ok := cfg["max_entities"]; ok {
 			switch n := v.(type) {
 			case int:
@@ -106,6 +117,11 @@ func validateConfig(cfg map[string]interface{}) error {
 	if v, present := cfg["keep_non_text_parts"]; present {
 		if _, ok := v.(bool); !ok {
 			return fmt.Errorf("pii-detection keep_non_text_parts must be a boolean")
+		}
+	}
+	if v, present := cfg[internationalFormats]; present {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("pii-detection %s must be a boolean", internationalFormats)
 		}
 	}
 	value, present := cfg["entities"]
@@ -210,6 +226,9 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 				}
 			}
 			msg := &input.Request.Messages[i]
+			if msg.Sample {
+				continue
+			}
 			allDetections = g.checkContent(ctx, msg, allDetections, reqRem)
 			for _, call := range msg.FunctionCalls() {
 				allDetections = g.checkArguments(ctx, call, allDetections, reqRem)
@@ -252,10 +271,9 @@ func (g *PIIGuardrail) checkContent(ctx context.Context, msg *models.Message, de
 		return detections
 	}
 	if rem != RemediationBlock {
-		if remediated, isMultipart := remediateMultipartContent(msg.Content, text, found, rem, g.shouldKeepNonTextParts()); isMultipart {
-			msg.Content = remediated
-		} else {
-			msg.Content = marshalContentString(applyRemediation(text, found, rem))
+		msg.Content = remediateContent(msg.Content, text, found, rem)
+		if !g.shouldKeepNonTextParts() {
+			msg.Content = models.OnlyText(msg.Content)
 		}
 	}
 	return append(detections, found...)
@@ -348,9 +366,16 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 		if ctx.Err() != nil {
 			return detections
 		}
-		matches := d.pattern.FindAllStringIndex(text, -1)
-		if d.entityType == "phone" {
-			matches = validPhoneMatches(text, matches)
+		matches := d.find(text)
+		switch d.entityType {
+		case "phone":
+			if matches = validPhoneMatches(text, matches); g.international {
+				matches = withInternationalPhones(text, matches)
+			}
+		case "iban":
+			if g.international {
+				matches = append(matches, spacedIBANs(text)...)
+			}
 		}
 		for _, m := range matches {
 			detections = append(detections, Detection{
@@ -365,8 +390,8 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 }
 
 var (
-	uuidSpanPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	hexTokenPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
+	uuidSpanPattern = startregexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	hexTokenPattern = startregexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
 )
 
 func isASCIIAlphaNum(b byte) bool {
@@ -378,7 +403,7 @@ func isASCIIAlphaNum(b byte) bool {
 // strings, hyphenated/dotted IDs). Standalone and punctuated phone numbers stay.
 func validPhoneMatches(text string, matches [][]int) [][]int {
 	matches = slices.DeleteFunc(matches, func(m []int) bool { return continuesIdentifier(text, m[0], m[1]) })
-	for _, identifier := range []*regexp.Regexp{uuidSpanPattern, hexTokenPattern} {
+	for _, identifier := range []*startregexp.Regexp{uuidSpanPattern, hexTokenPattern} {
 		if len(matches) == 0 {
 			break
 		}
@@ -455,24 +480,6 @@ func (g *PIIGuardrail) buildResult(detections []Detection, rem Remediation) *gua
 	}
 }
 
-func marshalContentString(s string) json.RawMessage {
-	b, _ := json.Marshal(s)
-	return b
-}
-
-// applyRemediation replaces all detections in text with remediated values.
-// Matches that overlap (a URL's credentials and the email-shaped text in it)
-// are replaced as one (mergeDetections); before, the second replacement
-// sliced the text by offsets the first had moved, and the check panicked.
-func applyRemediation(text string, detections []Detection, rem Remediation) string {
-	merged := mergeDetections(text, detections)
-	edits := make([]Detection, len(merged))
-	for i, d := range merged {
-		edits[i] = Detection{Value: remediate(d.Value, d.EntityType, rem), Start: d.Start, End: d.End}
-	}
-	return replaceRanges(text, edits)
-}
-
 // mergeDetections is detections, in text, with the ones that overlap merged
 // into one that spans them: its type is the type of the match that starts
 // first (the longest, of those that start together), and its value is the
@@ -500,178 +507,33 @@ func mergeDetections(text string, detections []Detection) []Detection {
 	return merged
 }
 
-// normalizeDetections sorts detections by Start ascending (longest End first on
-// ties) and drops detections completely contained in or overlapping an earlier
-// detection, preventing out-of-bounds slicing when multiple detectors overlap.
-func normalizeDetections(detections []Detection) []Detection {
-	if len(detections) <= 1 {
-		out := make([]Detection, len(detections))
-		copy(out, detections)
-		return out
-	}
-	sorted := make([]Detection, len(detections))
-	copy(sorted, detections)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].Start != sorted[j].Start {
-			return sorted[i].Start < sorted[j].Start
+// remediateContent is raw, a message's content whose text (models.ContentText)
+// is text, with the detections in text replaced. That text joins the texts of the
+// parts with a space, and a detection can span some of them: its replacement goes
+// into the first, and the rest of it is cut from the others.
+func remediateContent(raw json.RawMessage, text string, detections []Detection, rem Remediation) json.RawMessage {
+	merged := mergeDetections(text, detections)
+	start, next := 0, 0 // where the part's text starts in text, and the first detection that can be in it
+	content, _ := models.RewriteContent(raw, func(part string) string {
+		end := start + len(part)
+		var edits []Detection
+		for ; next < len(merged) && merged[next].Start < end; next++ {
+			d := merged[next]
+			if d.End > start {
+				edit := Detection{Start: max(d.Start-start, 0), End: min(d.End, end) - start}
+				if d.Start >= start {
+					edit.Value = remediate(d.Value, d.EntityType, rem)
+				}
+				edits = append(edits, edit)
+			}
+			if d.End > end {
+				break // it goes on in the next part
+			}
 		}
-		return sorted[i].End > sorted[j].End
+		start = end + 1
+		return replaceRanges(part, edits)
 	})
-	merged := make([]Detection, 0, len(sorted))
-	for _, d := range sorted {
-		if len(merged) == 0 || d.Start >= merged[len(merged)-1].End {
-			merged = append(merged, d)
-		} else if d.End > merged[len(merged)-1].End {
-			// Extend the prior span to cover the overlapping tail.
-			merged[len(merged)-1].End = d.End
-		}
-	}
-	return merged
-}
-
-// remediateMultipartContent remediates multi-part array message content while
-// preserving structured text parts. Non-text parts (images, files, audio, etc.)
-// are dropped while remediation applies unless keepNonTextParts is true.
-// Detections that span across adjacent text parts are replaced in the first
-// overlapping part and stripped from subsequent parts.
-//
-// Parts are read with models.TextParts, as the detector reads them. If the text
-// parts found here do not rebuild scannedText exactly, it returns false and the
-// caller falls back to collapsing the message into one remediated string, so a
-// mismatch can never let detected PII through.
-func remediateMultipartContent(raw json.RawMessage, scannedText string, detections []Detection, rem Remediation, keepNonTextParts bool) (json.RawMessage, bool) {
-	var rawParts []json.RawMessage
-	if err := json.Unmarshal(raw, &rawParts); err != nil {
-		return nil, false
-	}
-	read, _ := models.TextParts(raw)
-
-	type textPartInfo struct {
-		partIdx int
-		fields  map[string]json.RawMessage
-		text    string
-		start   int
-		end     int
-	}
-
-	isTextPart := make([]bool, len(rawParts))
-	emptyRaw := make(map[int]json.RawMessage)
-	var textParts []textPartInfo
-	offset := 0
-	for i, rp := range rawParts {
-		partText := read[i].Text
-		if read[i].Type != "text" && (!read[i].IsText() || partText == "") {
-			continue
-		}
-		isTextPart[i] = true
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(rp, &fields); err != nil || fields == nil {
-			return nil, false
-		}
-		// Drop every case variant of the text key ("Text", "TEXT", ...) so
-		// no unscanned or unremediated copy survives a duplicate key; the
-		// rewritten value goes under "text".
-		hasShadowedKey := false
-		for k := range fields {
-			if strings.EqualFold(k, "text") {
-				if k != "text" {
-					hasShadowedKey = true
-				}
-				delete(fields, k)
-			}
-		}
-		if partText == "" {
-			if hasShadowedKey {
-				fields["text"] = marshalContentString("")
-				encoded, err := json.Marshal(fields)
-				if err != nil {
-					return nil, false
-				}
-				emptyRaw[i] = encoded
-			}
-			continue
-		}
-		if len(textParts) > 0 {
-			offset++ // single space separator matching guardrails.ContentText
-		}
-		textParts = append(textParts, textPartInfo{
-			partIdx: i,
-			fields:  fields,
-			text:    partText,
-			start:   offset,
-			end:     offset + len(partText),
-		})
-		offset += len(partText)
-	}
-
-	// Detection offsets are only valid if the parts rebuild the scanned text.
-	joined := make([]string, len(textParts))
-	for i, tp := range textParts {
-		joined[i] = tp.text
-	}
-	if strings.Join(joined, " ") != scannedText {
-		return nil, false
-	}
-
-	normalized := normalizeDetections(detections)
-	updatedRaw := emptyRaw
-
-	for _, tp := range textParts {
-		var b strings.Builder
-		cursor := 0
-		for _, d := range normalized {
-			if d.End <= tp.start || d.Start >= tp.end {
-				continue
-			}
-			localStart := d.Start - tp.start
-			if localStart < 0 {
-				localStart = 0
-			}
-			localEnd := d.End - tp.start
-			if localEnd > len(tp.text) {
-				localEnd = len(tp.text)
-			}
-			if localStart > cursor {
-				b.WriteString(tp.text[cursor:localStart])
-			}
-			// Emit the remediated replacement once in the first part where the
-			// detection starts; strip the remainder from subsequent parts.
-			if d.Start >= tp.start && d.Start < tp.end {
-				b.WriteString(remediate(d.Value, d.EntityType, rem))
-			}
-			cursor = localEnd
-		}
-		if cursor < len(tp.text) {
-			b.WriteString(tp.text[cursor:])
-		}
-		tp.fields["text"] = marshalContentString(b.String())
-		encoded, err := json.Marshal(tp.fields)
-		if err != nil {
-			return nil, false
-		}
-		updatedRaw[tp.partIdx] = encoded
-	}
-
-	outParts := make([]json.RawMessage, 0, len(rawParts))
-	for i, rp := range rawParts {
-		if isTextPart[i] {
-			if upd, ok := updatedRaw[i]; ok {
-				outParts = append(outParts, upd)
-			} else {
-				outParts = append(outParts, rp)
-			}
-			continue
-		}
-		if keepNonTextParts {
-			outParts = append(outParts, rp)
-		}
-	}
-
-	encoded, err := json.Marshal(outParts)
-	if err != nil {
-		return nil, false
-	}
-	return encoded, true
+	return content
 }
 
 func remediate(value, entityType string, rem Remediation) string {
@@ -713,24 +575,61 @@ func parseRemediation(s string) Remediation {
 	}
 }
 
-// buildDetectors creates compiled regex detectors for enabled entity types.
+// buildDetectors is the detectors for enabled entity types, or all of them, in the order
+// of their names.
 func buildDetectors(enabled map[string]bool) []entityDetector {
-	all := defaultPatterns()
-	var detectors []entityDetector
-	for entityType, pattern := range all {
-		if enabled != nil && !enabled[entityType] {
-			continue
-		}
-		detectors = append(detectors, entityDetector{
-			entityType: entityType,
-			pattern:    regexp.MustCompile(pattern),
-		})
-	}
-	// Sort for deterministic order.
-	sort.Slice(detectors, func(i, j int) bool {
-		return detectors[i].entityType < detectors[j].entityType
+	return slices.DeleteFunc(slices.Clone(allDetectors()), func(d entityDetector) bool {
+		return enabled != nil && !enabled[d.entityType]
 	})
-	return detectors
+}
+
+var allDetectors = sync.OnceValue(func() (all []entityDetector) {
+	for entityType, pattern := range defaultPatterns() {
+		all = append(all, entityDetector{entityType, finder(entityType, pattern)})
+	}
+	slices.SortFunc(all, func(a, b entityDetector) int { return strings.Compare(a.entityType, b.entityType) })
+	return all
+})
+
+// finder is FindAllStringIndex of pattern. It must not run a pattern from each place where
+// a match can start when a part without an upper limit can read past the next such place.
+func finder(entityType, pattern string) func(text string) [][]int {
+	switch entityType {
+	case "email":
+		return emailFinder(pattern)
+	case "url_credentials":
+		re := regexp.MustCompile(pattern)
+		return func(text string) [][]int { return re.FindAllStringIndex(text, -1) }
+	}
+	re := startregexp.MustCompile(pattern)
+	return func(text string) [][]int { return re.FindAllStringIndex(text, -1) }
+}
+
+// emailFinder runs pattern from the start of the name in front of each "@".
+func emailFinder(pattern string) func(text string) [][]int {
+	re := regexp.MustCompile(`\A` + pattern)
+	return func(text string) (found [][]int) {
+		from := 0 // the end of the match before
+		for i := 0; i < len(text); i++ {
+			next := strings.IndexByte(text[i:], '@')
+			if next < 0 {
+				break
+			}
+			i += next
+			start := i
+			for start > from && (isASCIIAlphaNum(text[start-1]) || strings.IndexByte("._%+-", text[start-1]) >= 0) {
+				start--
+			}
+			if start == i {
+				continue // no name
+			}
+			if at := re.FindStringIndex(text[start:]); at != nil {
+				from = start + at[1]
+				found = append(found, []int{start, from})
+			}
+		}
+		return found
+	}
 }
 
 // defaultPatterns returns regex patterns for all supported PII entity types.
@@ -742,6 +641,8 @@ func defaultPatterns() map[string]string {
 		// Phone: US delimited formats (+1-555-123-4567, (555) 123-4567, 555.123.4567,
 		// 555-123-4567, 555 123 4567) and E.164 +15551234567. Bare 10-digit runs
 		// without separators are excluded to avoid matching UUIDs, git SHAs and IDs.
+		// Numbers of other countries are found by withInternationalPhones, for a rule
+		// that asks for them.
 		"phone": `(?:\+?1[\s\-.]?)?(?:\([2-9]\d{2}\)[\s\-.]?|[2-9]\d{2}[\s\-.])\d{3}[\s\-.]\d{4}|\+1[2-9]\d{2}\d{3}\d{4}`,
 
 		// SSN: 123-45-6789 or 123 45 6789 (RE2 compatible — excludes 000/666/9xx).
@@ -767,7 +668,8 @@ func defaultPatterns() map[string]string {
 		// US Driver's license: context keyword followed by state letter + digits.
 		"drivers_license": `(?i)(?:driver'?s?\s*(?:license|lic)|DL)[#:\s]+[A-Z]\d{4,12}\b`,
 
-		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum.
+		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum. One in
+		// groups of four is found by spacedIBANs, for a rule that asks for it.
 		"iban": `\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b`,
 
 		// US ZIP code: 5+4 format only (5-digit alone is too common for false positives).

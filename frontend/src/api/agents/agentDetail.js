@@ -8,6 +8,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
+import { refreshAgentLinks } from "./agentLinks";
 
 // Agent detail page data (agent pages contract, sections 2-6).
 
@@ -232,12 +233,21 @@ export async function fetchAgentDetailRaw(agentId) {
   );
 }
 
-export function useAgentDetail(agentId, { enabled = true } = {}) {
+// `pollCheck` looks again while the agent's first version is still being
+// checked, for a caller that waits for it (`initialCheckStep`).
+export function useAgentDetail(
+  agentId,
+  { enabled = true, pollCheck = false } = {},
+) {
   return useQuery({
     queryKey: agentDetailQueryKey(agentId),
     queryFn: () => fetchAgentDetailRaw(agentId),
     select: mapAgentDetail,
     enabled: !!agentId && enabled,
+    refetchInterval: pollCheck
+      ? (query) =>
+          initialCheckStepOf(query.state.data?.versions) ? CHECK_POLL_MS : false
+      : false,
   });
 }
 
@@ -576,7 +586,7 @@ export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
         queryClient.invalidateQueries({
           queryKey: ["agents", "build-preflight", agentId],
         }),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        refreshAgentLinks(queryClient),
         queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
       ]),
   });
@@ -627,7 +637,7 @@ export function useEnvironmentObservability(
                 queryKey: ["agents", "build-preflight", agentId],
               })
             : null,
-          queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+          refreshAgentLinks(queryClient),
           queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
         ].filter(Boolean),
       ),

@@ -9,12 +9,17 @@ import (
 
 // translatedChatCompletion calls provider with a request translated from
 // another dialect: over the Responses API when the model refuses the request on
-// chat completions, as gpt-5.6 refuses function tools while it reasons.
+// chat completions, as gpt-5.6 and the GPT-6 models refuse function tools while
+// they reason.
 func translatedChatCompletion(ctx context.Context, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if rp, ok := provider.(providers.ChatViaResponsesProvider); ok && rp.ChatNeedsResponses(req) {
 		return rp.ChatCompletionViaResponses(ctx, req)
 	}
-	return provider.ChatCompletion(ctx, req)
+	resp, err := provider.ChatCompletion(ctx, req)
+	if err == nil {
+		resp.JoinAnswerParts()
+	}
+	return resp, err
 }
 
 // translatedStreamChatCompletion is translatedChatCompletion for a stream.
@@ -47,29 +52,42 @@ func withOutputLimit(rc *models.RequestContext, req *models.ChatCompletionReques
 	return &limited
 }
 
-// dispatchChatCompletion is the chat dispatch's one upstream call.
-func dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+// dispatchChatCompletion is the chat dispatch's one upstream call (sendChat can
+// make it in two forms).
+func (h *Handlers) dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
-	req = withOutputLimit(rc, req)
-	if translatesDialect(rc) {
-		return translatedChatCompletion(ctx, provider, req)
+	if chain := messagesChainFrom(ctx); chain != nil {
+		return chain.call(ctx, rc, provider, req.Model)
 	}
-	return provider.ChatCompletion(ctx, req)
+	return h.sendChat(ctx, rc, provider, withOutputLimit(rc, req), func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+		if translatesDialect(rc) {
+			return translatedChatCompletion(ctx, provider, req)
+		}
+		return provider.ChatCompletion(ctx, req)
+	})
 }
 
-// dispatchStreamChatCompletion is dispatchChatCompletion for a stream.
-func dispatchStreamChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+// dispatchStreamChatCompletion is dispatchChatCompletion for a stream. It waits with
+// wait until the stream has begun (startStream).
+func (h *Handlers) dispatchStreamChatCompletion(begin, live context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest,
+	wait func(context.Context, <-chan models.StreamChunk, <-chan error) error) error {
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		chunks, errs := make(chan models.StreamChunk), make(chan error)
 		close(chunks)
 		close(errs)
-		return chunks, errs
+		return wait(begin, chunks, errs)
 	}
-	req = withOutputLimit(rc, req)
-	if translatesDialect(rc) {
-		return translatedStreamChatCompletion(ctx, provider, req)
+	if chain := messagesChainFrom(live); chain != nil {
+		chunks, errs := chain.begin(live, rc, provider, req.Model)
+		return wait(begin, chunks, errs)
 	}
-	return provider.StreamChatCompletion(ctx, req)
+	translated := translatesDialect(rc) // read here: the stream can outlive the request
+	return h.startStream(begin, live, rc, provider, withOutputLimit(rc, req), func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+		if translated {
+			return translatedStreamChatCompletion(ctx, provider, req)
+		}
+		return provider.StreamChatCompletion(ctx, req)
+	}, wait)
 }

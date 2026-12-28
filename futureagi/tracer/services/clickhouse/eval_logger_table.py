@@ -123,6 +123,14 @@ def eval_completed_predicate(table: str | None = None) -> str:
     return EVAL_COMPLETED_PREDICATE
 
 
+def eval_logger_lifecycle_projection(table: str, alias: str = "eval_scan") -> str:
+    """Project lifecycle fields without assuming optional v2 columns exist."""
+
+    if table.endswith("_v2"):
+        return "'completed' AS status, CAST(NULL, 'Nullable(String)') AS skipped_reason"
+    return f"{alias}.status, {alias}.skipped_reason"
+
+
 def count_mode_choice_array(prefix: str = "") -> str:
     """Array-valued choices for count tiles, without reclassifying scores.
 

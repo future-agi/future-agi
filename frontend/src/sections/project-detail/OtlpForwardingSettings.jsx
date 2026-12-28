@@ -97,6 +97,7 @@ const OtlpForwardingSettings = ({ projectId }) => {
           getInlineActionErrorMessage(
             err,
             "Could not save trace forwarding settings",
+            { allowPermissionDenied: true },
           ),
         ),
     });
@@ -116,6 +117,7 @@ const OtlpForwardingSettings = ({ projectId }) => {
     testMessage = getInlineActionErrorMessage(
       testError,
       "Test failed: could not reach the server",
+      { allowPermissionDenied: true },
     );
   }
 

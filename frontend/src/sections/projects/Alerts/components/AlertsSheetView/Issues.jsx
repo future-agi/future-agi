@@ -36,6 +36,7 @@ import { useAlertSheetFilterShallow } from "../../store/useAlertSheetFilterStore
 import { buildFilterParams } from "../../store/alertFilterState";
 import logger from "src/utils/logger";
 import { APP_CONSTANTS } from "src/utils/constants";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 
 // Below sm the issues panel is about 320 px wide. Shared out by flex, the Issue
 // column fell to 36 px and its header read "I". On a phone every column keeps a
@@ -248,7 +249,7 @@ const TableAction = () => {
   );
 };
 
-const RowActions = () => {
+export const RowActions = () => {
   const {
     selectedRows,
     handleCancelSelection,
@@ -257,10 +258,15 @@ const RowActions = () => {
     selectedAll,
     totalRows,
     excludingIds,
+    canManageAlerts,
   } = useAlertSheetView();
 
+  const excludedCount =
+    excludingIds instanceof Set
+      ? excludingIds.size
+      : excludingIds?.length || 0;
   const count = selectedAll
-    ? totalRows - excludingIds?.length
+    ? Math.max(0, totalRows - excludedCount)
     : selectedRows.length;
 
   return (
@@ -272,7 +278,8 @@ const RowActions = () => {
           label: "Resolve issues",
           icon: "solar:check-circle-linear",
           onClick: handleResolveAlerts,
-          disabled: isResolving,
+          disabled: isResolving || !canManageAlerts,
+          tooltip: !canManageAlerts ? VIEWER_CANT_CREATE_ALERTS : undefined,
         },
       ]}
     />
@@ -298,6 +305,7 @@ export default function Issues() {
     onSearchQueryChange,
     setAlertRuleDetails,
     setGridRef,
+    canManageAlerts,
   } = useAlertSheetView();
   const { openSheetView, handleProjectChange } = useAlertStore();
   const { activeFilters } = useAlertSheetFilterShallow();
@@ -350,7 +358,9 @@ export default function Issues() {
 
   const gridOptions = {
     pagination: false,
-    rowSelection: { mode: "multiRow", enableClickSelection: false },
+    ...(canManageAlerts
+      ? { rowSelection: { mode: "multiRow", enableClickSelection: false } }
+      : {}),
     suppressMultiSort: true,
   };
 

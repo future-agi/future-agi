@@ -254,6 +254,35 @@ def test_closed_window_hit_never_revalidates(queue):
     assert queue == []
 
 
+@pytest.mark.parametrize("namespace", ["observe-system-graph", SESSION_NS, AGENT_NS])
+def test_a_topics_closed_window_hit_is_refreshed_once_it_is_old(namespace, queue):
+    """Sessions of an ended window are still sorted into the topic, or out of
+    it, after its chart was drawn: the old chart is served while a newer one is
+    read, as an open window's is."""
+    identity = _identity(end_offset=CLOSED)
+    identity["filters"].append(
+        {
+            "column_id": "insights_topic",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": f"want:{uuid4()}",
+            },
+        }
+    )
+    _seed(namespace, identity, age=YOUNG)
+    assert _read(namespace, identity)["query_refreshing"] is False
+    assert queue == []
+
+    _seed(namespace, identity, age=OLD)
+    served = _read(namespace, identity)
+
+    assert served["query_status"] == "complete"
+    assert served["query_refreshing"] is True
+    (job,) = queue
+    assert job["identity"] == eac.normalize_exact_observe_identity(identity)
+
+
 def test_running_refresh_is_polled_without_a_claim_or_temporal_call(
     queue, temporal_status
 ):

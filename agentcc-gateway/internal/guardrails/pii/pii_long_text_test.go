@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func phoneMatchesOneByOne(text string, matches [][]int) [][]int {
 }
 
 func TestValidPhoneMatches(t *testing.T) {
-	phone := New(map[string]interface{}{"entities": []interface{}{"phone"}}).detectors[0].pattern
+	phone := New(map[string]interface{}{"entities": []interface{}{"phone"}}).detectors[0].find
 	pieces := []string{
 		"415-555-1234", "+1 415 555 1234", "(415) 555-1234", "+14155551234", "415.555.1234", "555 1234", "+1415555123",
 		"3f2504e0-4f89-41d3-9a0c-0305e82c3301", "415-555-1234-41d3-9a0c", "a0305e82c3301", "4155551234567890", "0305e82c3301",
@@ -44,7 +45,7 @@ func TestValidPhoneMatches(t *testing.T) {
 			b.WriteString(pieces[r.Intn(len(pieces))])
 		}
 		text := b.String()
-		matches := phone.FindAllStringIndex(text, -1)
+		matches := phone(text)
 		want := phoneMatchesOneByOne(text, matches)
 		kept, dropped = kept+len(want), dropped+len(matches)-len(want)
 		got := validPhoneMatches(text, matches)
@@ -75,10 +76,12 @@ func TestLongTextTakesTimeInProportion(t *testing.T) {
 				"arguments": {Role: "assistant", ToolCalls: []models.ToolCall{{ID: "c", Type: "function", Function: models.FunctionCall{Name: "f", Arguments: string(arguments)}}}},
 			} {
 				t.Run(name+", "+remediation+", "+where, func(t *testing.T) {
-					start := time.Now()
+					var start, end syscall.Rusage // processor time: a busy machine does not count
+					_ = syscall.Getrusage(syscall.RUSAGE_SELF, &start)
 					input := &guardrails.CheckInput{Request: &models.ChatCompletionRequest{Messages: []models.Message{message}}}
 					result := New(map[string]interface{}{"remediation": remediation, "entities": []interface{}{"phone"}}).Check(context.Background(), input)
-					if took := time.Since(start); result.Err != nil || result.Score == 0 || took > longTextLimit {
+					_ = syscall.Getrusage(syscall.RUSAGE_SELF, &end)
+					if took := time.Duration(end.Utime.Nano() - start.Utime.Nano()); result.Err != nil || result.Score == 0 || took > longTextLimit {
 						t.Fatalf("after %v: %v, score %v", took, result.Err, result.Score)
 					}
 				})

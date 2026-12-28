@@ -24,6 +24,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import RefusesSupportSession
+from agentcc import mcp_features
 from agentcc.contracts.gateway_admin import MCPServerOrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
@@ -44,6 +45,7 @@ from agentcc.services.connector_oauth_readiness import (
     installed_client_groups_fingerprint,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.mcp_server_health import reported_health
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.utils.credential_encryption import log_credential_write_refused
 from tfc.constants.levels import Level
@@ -221,10 +223,50 @@ def _server_trusts_annotations(cfg: dict[str, Any]) -> bool:
     return parsed.trusted_annotations is True
 
 
+def _sign_in_servers(
+    organization, user, configured: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """What the page needs of the organization's servers that people sign in to,
+    by server id: how the account is held, whether this person has one, where
+    they start, and the host it is for, from the ``configured`` servers. A stored
+    key needs none of it."""
+    if user is None or not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
+        return {}
+    from agentcc.services import connector_catalog as _catalog_service
+    from agentcc.services.mcp_upstream_oauth import host_of
+
+    hosts = {
+        server_id: host_of(entry.get("url"))
+        for server_id, entry in configured.items()
+        if isinstance(entry, dict)
+    }
+    result: dict[str, dict[str, Any]] = {}
+    for servers in _catalog_service._org_connectors(organization, user).values():
+        for server in servers:
+            mode = server["credential_mode"]
+            shared = bool(server.get("shared_oauth"))
+            if mode != "per_user" and not shared:
+                continue
+            result[server["server_id"]] = {
+                "server_host": hosts.get(server["server_id"]),
+                "credential_mode": mode,
+                "connected": server["connected"],
+                "start_url": server.get("start_url"),
+                **({"start": server["start"]} if "start" in server else {}),
+                **({"accounts": server["accounts"]} if shared else {}),
+            }
+    return result
+
+
 def _org_catalog_servers_by_app(
-    organization, apps_by_id: dict[str, dict[str, Any]] | None = None
+    organization,
+    apps_by_id: dict[str, dict[str, Any]] | None = None,
+    user=None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Return per-app configured MCP server cards enriched with live discovery status.
+
+    ``user`` is the person who reads: a server that people sign in to is
+    connected when they have an account on it, not when it is configured.
 
     With ``apps_by_id``, a server saved under a retired app id (a sunset twin
     such as ``grafana-mcp``) is also listed under the app that replaced it
@@ -232,7 +274,7 @@ def _org_catalog_servers_by_app(
     """
     try:
         config_row = (
-            AgentccOrgConfig.objects.filter(
+            AgentccOrgConfig.no_workspace_objects.filter(
                 organization=organization, is_active=True, deleted=False
             )
             .order_by("-version")
@@ -247,6 +289,7 @@ def _org_catalog_servers_by_app(
         return {}
 
     live_by_id = _live_mcp_server_status(organization)
+    sign_in = _sign_in_servers(organization, user, servers)
     by_app: dict[str, list[dict[str, Any]]] = {}
     for server_key, server_cfg in servers.items():
         if not isinstance(server_key, str) or not server_key:
@@ -266,31 +309,20 @@ def _org_catalog_servers_by_app(
         status = "disabled" if not enabled else "configured"
 
         if isinstance(live, dict):
-            raw_healthy = live.get("healthy")
-            raw_error = str(live.get("last_error") or "").strip()
             raw_tools = live.get("tool_count")
             if isinstance(raw_tools, int) and raw_tools >= 0:
                 tool_count = raw_tools
             refreshed_at = live.get("last_refreshed_at")
-            if raw_healthy is True:
-                healthy = True
+            healthy = reported_health(live, cfg)
+            if healthy is True:
                 reachable = True
                 discovered = tool_count > 0 or bool(refreshed_at)
                 if discovered and isinstance(refreshed_at, str) and refreshed_at:
                     last_discovered_at = refreshed_at
                 status = "healthy" if enabled else "disabled"
-            elif raw_error or (
-                raw_healthy is False
-                and bool(refreshed_at)
-                and str(cfg.get("credential_mode") or "").strip().lower() != "per_user"
-            ):
-                # A reported error always means unreachable. A non-per_user
-                # server that previously completed a refresh (last_refreshed_at
-                # set) and later dropped to healthy=false is also unreachable
-                # rather than silently staying configured/connected. Idle
-                # per_user servers and never-refreshed shared servers with no
-                # last_error stay "configured" and count as connected.
-                healthy = False
+            elif healthy is False:
+                # A server that the gateway cannot judge yet stays "configured"
+                # and counts as connected.
                 reachable = False
                 discovered = False
                 status = "unreachable" if enabled else "disabled"
@@ -311,6 +343,7 @@ def _org_catalog_servers_by_app(
             "tool_count": tool_count,
             "status": status,
             "last_discovered_at": last_discovered_at,
+            **sign_in.get(server_key, {}),
         }
         keys = [target_app]
         if server_key != target_app:
@@ -345,7 +378,10 @@ def _connected_app_ids(
     connected: set[str] = set()
     for app_id, server_cards in by_app.items():
         if any(
-            s.get("enabled") and s.get("reachable") is not False for s in server_cards
+            s.get("enabled")
+            and s.get("reachable") is not False
+            and s.get("connected") is not False
+            for s in server_cards
         ):
             connected.add(app_id)
     return connected
@@ -420,7 +456,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
 
         bundle = _load_catalog_bundle()
         apps_by_id = {app["id"]: app for app in bundle["apps"]}
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
@@ -516,7 +552,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         app, chain = resolve_app_alias(app_id, apps_by_id)
         if app is None or is_sunset_app(app):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         effective_app = _apply_effective_managed_readiness(app)
         result = {
@@ -553,9 +589,24 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         choices=["search", "direct", "router"], required=False, default="search"
     )
     require_approval_for_write = serializers.BooleanField(
-        required=False, allow_null=True, default=None
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Whether write and destructive tools need approval. Left out: a "
+            "bundle that is saved already keeps its rule, a new one asks for "
+            "approval. False keeps a weaker rule, and is refused for a bundle "
+            'that has this one, unless approval_policy is {"mode": "none"}.'
+        ),
     )
-    approval_policy = serializers.DictField(required=False)
+    approval_policy = serializers.DictField(
+        required=False,
+        help_text=(
+            '{"mode": "none"} next to require_approval_for_write false takes '
+            "away the approval rule the bundle has: its tools then run without "
+            "approval, except those that the own server of a connector lists."
+        ),
+    )
     allowed_groups = serializers.ListField(
         child=serializers.CharField(min_length=1, max_length=128),
         required=False,
@@ -580,6 +631,20 @@ class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
 
 
 class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
+    closed_tools = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "Tools that the bundle refuses since this save, to everybody or to "
+            "somebody. Written as connector/tool, some with a star."
+        ),
+    )
+    waiting_tools = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "Tools that this save put on the bundle's approval list, because the own "
+            "server of their connector lists them. Written like closed_tools."
+        ),
+    )
     version = serializers.IntegerField()
     gateway_synced = serializers.BooleanField()
     gateway_warning = serializers.CharField(required=False)
@@ -639,17 +704,12 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
             return err
 
         data = request.validated_data
+        # Not named by either field: None, and the service keeps what is there.
         req_write = data.get("require_approval_for_write")
-        if req_write is None:
-            policy = data.get("approval_policy")
-            if isinstance(policy, dict) and "mode" in policy:
-                req_write = str(policy.get("mode") or "").lower() in {
-                    "write",
-                    "writes",
-                    "destructive",
-                }
-            else:
-                req_write = True
+        policy = data.get("approval_policy") or {}
+        policy_mode = str(policy.get("mode") or "").lower()
+        if req_write is None and "mode" in policy:
+            req_write = policy_mode in {"write", "writes", "destructive"}
 
         try:
             result = virtual_bundles.save_virtual_bundle(
@@ -658,8 +718,10 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
                 title=data.get("title") or data.get("name") or "",
                 description=data.get("description", ""),
                 connectors=data["connectors"],
-                mode=data.get("mode", "search"),
-                require_approval_for_write=bool(req_write),
+                # The default is for a new bundle: one that is there keeps its mode.
+                mode=data["mode"] if "mode" in request.data else None,
+                require_approval_for_write=req_write,
+                take_approval_away=policy_mode == "none",
                 allowed_groups=data.get("allowed_groups"),
                 actor=request.user,
             )
@@ -673,16 +735,135 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
         return self.gm.success_response(result)
 
 
+def _effective_provider_credential_card(
+    provider: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Build the effective ``credential`` card for a non-managed provider
+    without mutating the cached catalog record."""
+    existing = provider.get("credential")
+    if isinstance(existing, Mapping) and existing:
+        return dict(existing)
+
+    auth = provider.get("auth")
+    if not isinstance(auth, Mapping) or not auth.get("kind"):
+        return None
+
+    from agentcc.services import connector_catalog as _catalog_service
+
+    discovered = _catalog_service.oauth2_by_discovery(
+        provider
+    ) or _catalog_service.oauth2_by_org_app(provider)
+    rest = str(provider.get("kind") or "").strip().lower() == "rest"
+    try:
+        plan = _catalog_service._credential_plan(
+            auth,
+            discovered=discovered,
+            rest=rest,
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        plan = None
+    if isinstance(plan, _catalog_service.CredentialPlan):
+        return plan.card()
+
+    kind = str(auth.get("kind") or "").strip().lower()
+    if kind == "none":
+        return {"mode": "none", "kind": "none"}
+    if kind in ("oauth", "oauth2", "mcp_oauth"):
+        card: dict[str, Any] = {
+            "mode": "per_user",
+            "kind": "oauth",
+            "label": str(auth.get("label") or "OAuth account"),
+        }
+        if auth.get("help"):
+            card["help"] = str(auth["help"])
+        help_url = auth.get("helpUrl") or auth.get("help_url")
+        if help_url:
+            card["help_url"] = str(help_url)
+        return card
+    if kind in ("api_key", "bearer", "basic", "service_account"):
+        parts = auth.get("credentialParts")
+        secret_part = (
+            next(
+                (
+                    p
+                    for p in parts
+                    if isinstance(p, Mapping)
+                    and (p.get("secret") is True or p.get("kind") == "secret")
+                ),
+                None,
+            )
+            if isinstance(parts, list)
+            else None
+        )
+        part_map = secret_part if isinstance(secret_part, Mapping) else {}
+        card = {
+            "mode": "shared",
+            "kind": kind,
+            "label": str(part_map.get("label") or auth.get("label") or ""),
+            "help": str(part_map.get("help") or auth.get("help") or ""),
+            "help_url": str(
+                part_map.get("helpUrl")
+                or part_map.get("help_url")
+                or auth.get("helpUrl")
+                or auth.get("help_url")
+                or ""
+            ),
+        }
+        if part_map.get("in"):
+            card["in"] = str(part_map["in"])
+        if part_map.get("name"):
+            card["name"] = str(part_map["name"])
+        return card
+    return None
+
+
+def _sign_in_card(app_id: str, provider: Mapping[str, Any]) -> dict[str, Any]:
+    """What the page needs to set up a provider that people sign in to, from the
+    plan it is added with: that this deployment serves it, whose account it can
+    be, and its address. Empty for any other provider, for one that cannot be
+    added, and while upstream sign-in is switched off."""
+    if not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
+        return {}
+    from agentcc.services import connector_catalog as _catalog_service
+
+    if not _catalog_service._mcp_oauth(provider):
+        return {}
+    if not _catalog_service._provider_visible(app_id, provider):
+        return {}
+    try:
+        entry = _catalog_service.load_bundle().apps.get(app_id)
+    except _catalog_service.ConnectorCatalogError:
+        return {}  # nothing can be added without the catalogue, so offer nothing
+    plan = entry.plans.get(str(provider.get("id"))) if entry is not None else None
+    if not isinstance(plan, _catalog_service.Plan):
+        return {}
+    return {
+        name: plan.card[name]
+        for name in (
+            "catalog_ref",
+            "account_modes",
+            "url_template",
+            "url_variables",
+            "connect",
+        )
+        if name in plan.card
+    }
+
+
 def _annotate_managed_provider_readiness(
     app_id: str,
     provider: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
-    """Attach per-provider ``credential`` and ``managed_ready`` metadata for
-    ``managed_vendor`` providers without mutating cached catalog entries."""
+    """Attach per-provider ``credential`` and ``managed_ready`` metadata
+    without mutating cached catalog entries."""
     if not managed_catalog.is_managed_vendor_provider(provider):
-        return dict(provider)
+        result = dict(provider)
+        card = _effective_provider_credential_card(provider)
+        if card is not None:
+            result["credential"] = card
+        return {**result, **_sign_in_card(app_id, provider)}
 
     problem = managed_catalog.managed_provider_readiness_problem(
         app_id,
@@ -745,7 +926,17 @@ def _apply_effective_managed_readiness(
     providers = [p for p in (app.get("providers") or []) if isinstance(p, dict)]
     has_managed = any(managed_catalog.is_managed_vendor_provider(p) for p in providers)
     if not has_managed:
-        return dict(app)
+        result = dict(app)
+        if providers:
+            result["providers"] = [
+                _annotate_managed_provider_readiness(
+                    app_id,
+                    p,
+                    rest_runtime_configured=rest_runtime_configured,
+                )
+                for p in providers
+            ]
+        return result
 
     runtime_flag = (
         rest_runtime_configured

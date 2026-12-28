@@ -42,6 +42,8 @@ const ACTION_LABELS = Object.freeze({
   "gateway_api_key.secret_grace_expired": "Gateway key rotation grace period expired",
   "gateway_settings.activated":
     "Put a saved version of the gateway settings back into use",
+  "gateway_settings.guardrails_changed":
+    "Changed the guardrails of the gateway settings in use",
   "api_key.created": "Created API key",
   "api_key.enabled": "Enabled API key",
   "api_key.disabled": "Disabled API key",
@@ -331,6 +333,8 @@ export async function fetchOrganizationAuditLogs(params = {}) {
   });
   const response = await axiosInstance.get(ORGANIZATION_AUDIT_LOGS_URL, {
     params: cleanParams,
+    // The page says when the plan has no audit logs; no error toast as well.
+    upgradeRefusalHandled: true,
   });
   const payload = response?.data?.result ?? response?.data ?? {};
   return {
@@ -374,5 +378,7 @@ export function useOrganizationAuditLogPages(
     getNextPageParam: nextOrganizationAuditOffset,
     enabled,
     staleTime: 30_000,
+    // The panel shows every failure of this read itself.
+    meta: { errorHandled: true },
   });
 }

@@ -419,14 +419,19 @@ function CreditNote({ cost, estimate, unit, onChoose }) {
   // What is left is a pause budget's, not the plan's: the budget is the
   // user's to raise, so billing is offered alongside a sample that fits.
   const budget = estimate.credit_check?.error_code === "BUDGET_LIMIT";
+  // Sign-up and added credits: none of them come back next month.
+  const usedUp =
+    estimate.credit_check?.error_code === "DEVELOPER_CREDITS_EXHAUSTED";
   const some = left >= 0.05;
+  let have = `you have ${some ? creditAmount(left) : "none"} left this month.`;
+  if (budget)
+    have = `your budget limit allows ${some ? creditAmount(left) : "no"} more this month.`;
+  if (usedUp)
+    have =
+      "your credits are used up. Add credits or upgrade your plan in billing to run it.";
   return (
     <>
-      This run needs {creditWords(cost.credits)};{" "}
-      {budget
-        ? `your budget limit allows ${some ? creditAmount(left) : "no"} more`
-        : `you have ${some ? creditAmount(left) : "none"} left`}{" "}
-      this month.
+      This run needs {creditWords(cost.credits)}; {have}
       <Box component="span" sx={{ display: "block", mt: 0.25 }}>
         {fits > 0 && (
           <Link component="button" type="button" onClick={() => onChoose(fits)}>
@@ -1970,7 +1975,7 @@ export default function AskComposer({
             {title}
             <HubInfo
               name="About Ask"
-              tip={`Scores each ${meta.noun} with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use Reports.`}
+              tip={`Scores each ${meta.noun} with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use the Insights tab.`}
             />
           </Stack>
         ) : (
