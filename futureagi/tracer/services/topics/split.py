@@ -426,7 +426,7 @@ def _live_measure(project, measure_id: str, window) -> _Measure:
     reads the same one. Without such an attribute no unit has a reading, nor
     on an id measures.py refuses: every value is null, a settled answer that
     asking again would not change."""
-    from tracer.services.topics import analytics
+    from tracer.services.topics import analytics, measures
 
     asked = _measure(measure_id, LIVE)
     try:
@@ -435,6 +435,17 @@ def _live_measure(project, measure_id: str, window) -> _Measure:
         return asked
     if found is None:
         return asked
+    # A thumbs annotation's votes are read only from the id found here, so
+    # an asked ``thumbs:`` id stays the fallback (``_measure``).
+    voted = measures.votes_key(found)
+    if voted is not None:
+        return _Measure(
+            found,
+            asked.unit,
+            asked.hib,
+            per_unit=lambda fact: measures.vote_of(fact.get("mraw")),
+            needs=("attrs", voted),
+        )
     return replace(_measure(found, LIVE), unit=asked.unit, hib=asked.hib)
 
 
@@ -1666,6 +1677,15 @@ def _group_plan(measure: _Measure) -> _GroupPlan | None:
             numbered=lambda g, x: per_unit(
                 {"mraw": {"passed": g["m_passed"], "score": x}}
             ),
+        )
+    from tracer.services.topics import measures
+
+    voted = measures.votes_key(mid)
+    if voted is not None:
+        return _GroupPlan(
+            {"m_vote": (measures.vote_value(voted, "fact__"), False)},
+            # A raw read may give the number as a Decimal.
+            lambda g: None if g["m_vote"] is None else float(g["m_vote"]),
         )
     if measure.needs and measure.needs[0] == "attrs":
         key = measure.needs[1]

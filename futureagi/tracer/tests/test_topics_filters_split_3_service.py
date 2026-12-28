@@ -1408,16 +1408,28 @@ def test_sessions_in_no_topic_take_no_place_from_the_topics(
     assert seen(60) == (60, 60, 120, "Topics: newest 60 sessions only")
 
 
-def thumbs_facts(project):
+def sdk_vote(i: int, down: bool) -> tuple[str, object]:
+    return "thumbs_down", down
+
+
+def annotation_vote(i: int, down: bool) -> tuple[str, object]:
+    """A thumbs annotation's vote, as a word or as a yes/no (true is up)."""
+    if i // 6 % 2:
+        return "annotation.thumbs", "down" if down else "up"
+    return "annotation.thumbs", not down
+
+
+def thumbs_facts(project, vote=sdk_vote):
     """Units of two topics and three plans, four in five holding a vote:
     ``{(topic id, plan): their fact ids}``."""
     owners = [topic(project, "Refund status"), topic(project, "Login")]
     cells = defaultdict(list)
     for i in range(72):
         owner, plan = owners[i % 2], ["free", "business", "team"][i // 2 % 3]
-        attrs = {"plan_tier": plan}
+        attrs: dict[str, object] = {"plan_tier": plan}
         if i % 5:
-            attrs["thumbs_down"] = i % 7 < 3
+            key, held = vote(i, i % 7 < 3)
+            attrs[key] = held
         fact = live_fact(project, owner, attrs=attrs)
         cells[(str(owner.id), plan)].append(fact.id)
     return cells
@@ -1458,6 +1470,44 @@ def test_the_thumbs_down_rate_is_counted_in_the_database(observe_project, monkey
     assert together["rows"] == result["rows"]
 
 
+def test_annotation_thumbs_votes_are_counted_in_the_database(
+    observe_project, monkeypatch
+):
+    """Words and yes/no votes of a thumbs annotation (true is up): every
+    value is measures.value() over its own facts, grouped or one by one."""
+    cells = thumbs_facts(observe_project, vote=annotation_vote)
+    with monkeypatch.context() as patched:
+        patched.setattr(split_service, "_load_live", units_read_one_by_one)
+        patched.setattr(split_service, "_joined_rows", units_read_one_by_one)
+        result = live_split(observe_project, "plan_tier", measure="thumbs_down_rate")
+
+    assert result["sessions_total"] == 72
+    for (topic_id, plan), ids in cells.items():
+        cell = cell_of(row_of(result, topic_id), plan)
+        facts = TopicSessionFact.objects.filter(id__in=ids)
+        expected = topic_measures.value("thumbs_down_rate", facts)
+        assert expected is not None
+        assert cell["value"] == pytest.approx(expected, abs=5e-5)
+        assert cell["sessions"] == len(ids)
+
+    monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    one_by_one = live_split(observe_project, "plan_tier", measure="thumbs_down_rate")
+    assert one_by_one["rows"] == result["rows"]
+
+
+def test_an_asked_thumbs_id_reads_no_votes(observe_project, monkeypatch):
+    """Only the id the thumbs-down rate resolves to reads annotation votes."""
+    thumbs_facts(observe_project, vote=annotation_vote)
+    monkeypatch.setattr(split_service, "_load_live", units_read_one_by_one)
+    result = live_split(
+        observe_project, "plan_tier", measure="thumbs:annotation.thumbs"
+    )
+    assert result["sessions_total"] == 72
+    for row in result["rows"]:
+        assert row["value"] is None
+        assert all(cell["value"] is None for cell in row["cells"])
+
+
 def test_a_higher_thumbs_down_rate_is_worse_whatever_its_key(observe_project):
     """The measure keeps its own direction: an annotation named only
     "thumbs" would read as higher is better on its own."""
@@ -1467,14 +1517,20 @@ def test_a_higher_thumbs_down_rate_is_worse_whatever_its_key(observe_project):
         live_fact(
             observe_project,
             refunds,
-            attrs={"plan_tier": "free" if down else "team", "annotation.thumbs": down},
+            attrs={
+                "plan_tier": "free" if down else "team",
+                "annotation.thumbs": "down" if down else "up",
+            },
         )
     result = live_split(observe_project, "plan_tier", measure="thumbs_down_rate")
     row = row_of(result, str(refunds.id))
     assert cell_of(row, "free")["worse"] and not cell_of(row, "team")["worse"]
 
 
-@pytest.mark.parametrize("measure", ["thumbs_down_rate", "custom:measure", "attr:fi"])
+@pytest.mark.parametrize(
+    "measure",
+    ["thumbs_down_rate", "custom:measure", "attr:fi", "thumbs:annotation.thumbs"],
+)
 def test_a_measure_no_unit_has_a_reading_of_still_counts_the_units(
     observe_project, monkeypatch, measure
 ):

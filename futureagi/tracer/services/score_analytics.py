@@ -26,7 +26,11 @@ from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from model_hub.utils.annotation_queue_helpers import scores_in_their_own_organization
-from tracer.utils.score_filter import SCORE_ANSWER_KEYS_BY_TYPE
+from tracer.utils.score_filter import (
+    SCORE_ANSWER_KEYS_BY_TYPE,
+    THUMBS_DOWN_WORDS,
+    THUMBS_UP_WORDS,
+)
 
 _eval_agreement_stats: Any
 try:
@@ -244,9 +248,9 @@ def _thumb(answer):
         return "up" if answer else "down"
     if isinstance(answer, str):
         lowered = answer.strip().lower()
-        if lowered in ("up", "true", "1"):
+        if lowered in THUMBS_UP_WORDS:
             return "up"
-        if lowered in ("down", "false", "0"):
+        if lowered in THUMBS_DOWN_WORDS:
             return "down"
     return None
 

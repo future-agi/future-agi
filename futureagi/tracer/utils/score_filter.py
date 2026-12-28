@@ -55,6 +55,9 @@ SCORE_ANSWER_KEYS_BY_TYPE = {
     "categorical": ("selected",),
     "text": ("text", "value"),
 }
+# The words a stored thumbs answer is up or down by, matched lowercased.
+THUMBS_UP_WORDS = frozenset({"up", "true", "1"})
+THUMBS_DOWN_WORDS = frozenset({"down", "false", "0"})
 SCORE_ANSWER_TYPES = frozenset(SCORE_ANSWER_KEYS_BY_TYPE)
 SCORE_ANSWER_KEYS = frozenset({"filter_type", "filter_op", "filter_value"})
 # A histogram bar is a closed lower and an open upper bound.

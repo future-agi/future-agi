@@ -1220,7 +1220,7 @@ def window_votes(project, window) -> str | None:
     since looks for it again; the first vote on one already read shows once
     the copy lapses, OVERVIEW_CACHE_S at most."""
     return shared_read(
-        "votes",
+        "thumbs-votes",
         project,
         "",
         {"window": [_iso(window[0]), _iso(window[1])]},
