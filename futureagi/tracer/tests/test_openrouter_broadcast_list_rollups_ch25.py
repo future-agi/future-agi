@@ -814,6 +814,8 @@ def test_usage_sort_keeps_half_open_microsecond_time_predicates(
         ("in", None, [1, 3], [3, 1]),
         # No bookmarks: the nil sentinel matches nothing.
         ("in", "NORMAL", None, []),
+        # bookmarked=false with no bookmarks: an empty list hides nothing.
+        ("not_in", "NORMAL", [], [3, 2, 1, 0]),
     ],
 )
 def test_usage_sort_applies_trace_id_list_filters(

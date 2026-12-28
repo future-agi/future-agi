@@ -385,9 +385,16 @@ def test_usage_sort_empty_trace_id_list_uses_compiler_empty_set_rules():
             _trace_id_leaf("not_in", ())
         ).build_usage_sorted_query(COST_SORT)
 
-    assert "AND (0 = 1)" in in_sql
+    def id_prewhere(sql):
+        # The span PREWHERE up to the time bounds: where the id list lands.
+        return sql.split("FROM spans FINAL", 1)[1].split(
+            "AND start_time >= fromUnixTimestamp64Micro", 1
+        )[0]
+
+    assert "AND (0 = 1)" in id_prewhere(in_sql)
     assert not _id_params(in_params)
-    assert "AND (1 = 1)" in not_in_sql
+    # An empty NOT IN must keep every trace, never collapse to match nothing.
+    assert "0 = 1" not in id_prewhere(not_in_sql)
 
 
 @pytest.mark.parametrize(
