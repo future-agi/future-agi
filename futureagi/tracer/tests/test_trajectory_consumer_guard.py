@@ -749,20 +749,24 @@ def test_imagine_fetch_trace_data_full_or_failed_not_retried(
         CONTENT_UNAVAILABLE_ERROR_TYPE,
         FetchTraceInput,
     )
+    from tracer.models.project import Project
     from tracer.models.trace import Trace
 
-    trace = SimpleNamespace(
-        id=TRACE_ID, project_id=PROJECT_ID, project=SimpleNamespace(name="p")
-    )
+    project = SimpleNamespace(id=PROJECT_ID, name="p")
+
+    class _Projects:
+        def get(self, **_kw):
+            return project
 
     class _Traces:
-        def select_related(self, *_a):
+        def filter(self, **_kw):
             return self
 
-        def get(self, **_kw):
-            return trace
+        def exists(self):
+            return True
 
-    monkeypatch.setattr(Trace, "objects", _Traces())
+    monkeypatch.setattr(Project, "no_workspace_objects", _Projects())
+    monkeypatch.setattr(Trace, "no_workspace_objects", _Traces())
 
     def fetch(root):
         monkeypatch.setattr(READER, lambda: FakeReader([root]))

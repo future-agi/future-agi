@@ -15,10 +15,9 @@ export function useRawBillingSettings({ enabled = true } = {}) {
   return useQuery({
     queryKey: BILLING_SETTINGS_QUERY_KEY,
     queryFn: () => axios.get(url),
-    select: (res) => {
-      const result = res?.data?.result;
-      return result && typeof result === "object" ? result : {};
-    },
+    // The billing details stand in both parts of the reply. When the server
+    // cannot read the spend settings, it sends `billing_info` alone.
+    select: (res) => ({ ...res?.data?.billing_info, ...res?.data?.result }),
     enabled: Boolean(enabled && url),
     meta: { errorHandled: true },
   });

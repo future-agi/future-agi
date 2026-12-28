@@ -109,16 +109,14 @@ def finding_params(trace_id):
     }
 
 
-def clear_owned_falcon_redis_state(*, org_ids=(), trace_ids=()) -> None:
+def clear_owned_falcon_redis_state(*, org_ids=(), project_trace_pairs=()) -> None:
     """Clear only Redis/cache keys owned by a test's synthetic orgs and traces."""
-    from django.core.cache import cache
-
     from ee.usage.services.entitlements import Entitlements
     from tracer.queries import deep_analysis_state
 
     for org_id in dict.fromkeys(str(oid) for oid in org_ids if oid):
         Entitlements.invalidate_cache(org_id)
-    for tid in dict.fromkeys(str(t) for t in trace_ids if t):
-        deep_analysis_state.clear(tid)
-        cache.delete(f"deep_analysis:running:{tid}")
-        cache.delete(f"deep_analysis:failed:{tid}")
+    for pid, tid in dict.fromkeys(
+        (str(p), str(t)) for p, t in project_trace_pairs if p and t
+    ):
+        deep_analysis_state.clear(tid, project_id=pid)

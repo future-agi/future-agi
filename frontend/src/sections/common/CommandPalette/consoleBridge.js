@@ -81,8 +81,8 @@ export function parseConsoleCommands(list) {
 
 /**
  * Links into the Console's pages that exist as routes on this build: the
- * Console home and Console chat (the post-login landing route). For a viewer
- * they carry the product switcher's own hint (the tab shows the viewer panel).
+ * Console home and Console chat (the post-login landing route). For a viewer or
+ * an operator they carry the product switcher's own hint (the tab shows a panel).
  * @param {{viewer?: boolean}} [options]
  */
 export const consoleLinks = ({ viewer = false } = {}) =>

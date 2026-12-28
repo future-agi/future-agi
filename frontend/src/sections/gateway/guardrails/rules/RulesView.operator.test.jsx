@@ -71,6 +71,30 @@ describe("RulesView operator guardrails", () => {
     expect(screen.queryByText("No guardrails")).not.toBeInTheDocument();
   });
 
+  it("names a saved rule with a mistake above the list", () => {
+    const note =
+      "Check 'small-model-only' never matches a request: a value is missing at the end.";
+    mockUseOrgConfig.mockReturnValue({
+      ...okOrgConfig,
+      data: {
+        guardrails: {
+          rules: [
+            {
+              name: "small-model-only",
+              enabled: true,
+              action: "block",
+              config: { expression: "request.model ==" },
+            },
+          ],
+        },
+        guardrail_notes: [note],
+      },
+    });
+    render(<RulesView gatewayId="gw-1" />);
+    expect(screen.getByTestId("guardrail-notes")).toHaveTextContent(note);
+    mockUseOrgConfig.mockReturnValue(okOrgConfig);
+  });
+
   it("keeps the same hooks when the org config moves between error and success", () => {
     mockUseOrgConfig.mockReturnValue({
       data: undefined,

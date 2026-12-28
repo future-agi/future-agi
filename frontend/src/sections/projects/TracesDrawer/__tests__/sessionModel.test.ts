@@ -5,8 +5,11 @@ import {
   agentText,
   buildConversation,
   buildTimeline,
+  contentPartsText,
+  exchangeOf,
+  factsOf,
   readableText,
-  searchTurns,
+  recordedCall,
   userText,
   type SessionTraceRow,
 } from "../sessionModel";
@@ -678,11 +681,17 @@ describe("buildConversation", () => {
   });
 
   it("keeps the Agent turn when the output is an array without roles", () => {
-    const output = JSON.stringify([{ type: "text", text: "Refund issued" }]);
-    const turns = buildConversation([row("t1", "refund?", output, null)]);
+    const parts = JSON.stringify([{ type: "text", text: "Refund issued" }]);
+    const other = JSON.stringify([{ kind: "note", body: "Refund issued" }]);
+    const turns = buildConversation([
+      row("t1", "refund?", parts, null),
+      row("t2", "refund?", other, null),
+    ]);
     expect(turns.map((t) => [t.role, t.text])).toEqual([
       ["user", "refund?"],
-      ["agent", output],
+      ["agent", "Refund issued"],
+      ["user", "refund?"],
+      ["agent", other],
     ]);
   });
 
@@ -802,37 +811,216 @@ describe("buildTimeline", () => {
   });
 });
 
-describe("searchTurns", () => {
-  const turns = buildConversation([
-    row("t1", "Refund my order", "Your refund is on its way", null),
-    row("t2", "Thanks for the REFUND", "You're welcome", null),
-  ]);
+describe("contentPartsText", () => {
+  it("reads a list of parts as its words, with a sign for what is no text", () => {
+    const parts = JSON.stringify([
+      { type: "text", text: "What is this?" },
+      { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+    ]);
+    expect(contentPartsText(parts)).toBe("What is this? [image]");
+  });
 
-  it("finds every case-insensitive match in reading order", () => {
-    expect(searchTurns(turns, "refund")).toEqual([
-      { turnKey: "t1:user", start: 0, end: 6 },
-      { turnKey: "t1:agent", start: 5, end: 11 },
-      { turnKey: "t2:user", start: 15, end: 21 },
+  it.each([
+    ["plain text", "just words"],
+    ["an empty list", "[]"],
+    ["a list that holds something else", '[{"type":"text","text":"a"},7]'],
+    ["a list of other objects", '[{"id":1}]'],
+  ])("leaves %s as it was written", (_name, text) => {
+    expect(contentPartsText(text)).toBeNull();
+  });
+});
+
+describe("recordedCall", () => {
+  const call = (...said: unknown[]) => JSON.stringify({ transcript: said });
+
+  it("reads what was said and what the tools did, each in its place", () => {
+    const messages = recordedCall(
+      call(
+        { role: "agent", message: "Hello,  how can I help?" },
+        { role: "user", message: "Where is my order?" },
+        {
+          role: "agent",
+          message: null,
+          tool_calls: [
+            {
+              request_id: "r1",
+              tool_name: "find_order",
+              params_as_json: '{"id":7}',
+            },
+          ],
+        },
+        {
+          role: "agent",
+          message: "On its way.",
+          tool_results: [
+            {
+              request_id: "r1",
+              is_error: true,
+              result_value: "",
+              raw_error_message: "No such order",
+            },
+          ],
+        },
+      ),
+      "",
+    );
+    expect(messages).toEqual([
+      { role: "agent", text: "Hello, how can I help?" },
+      { role: "user", text: "Where is my order?" },
+      {
+        role: "tool",
+        text: "No such order",
+        tool: {
+          name: "find_order",
+          kind: "tool",
+          failed: true,
+          input: '{"id":7}',
+          result: "",
+          error: "No such order",
+        },
+      },
+      { role: "agent", text: "On its way." },
     ]);
   });
 
-  it("treats the query literally, not as a pattern", () => {
-    const special = buildConversation([
-      row("t", "cost is $5.00 (approx)", "", null),
-    ]);
-    expect(searchTurns(special, "$5.00 (")).toEqual([
-      { turnKey: "t:user", start: 8, end: 15 },
-    ]);
-    expect(searchTurns(special, ".*")).toEqual([]);
+  it.each([
+    ["a trace that was given a transcript to work on", "It was about an order"],
+    ["the same with an output of its own shape", '{"summary":"An order"}'],
+  ])("is not %s", (_name, output) => {
+    expect(
+      recordedCall(call({ role: "user", message: "Hi" }), output),
+    ).toBeNull();
   });
 
-  it("keeps offsets on the original text", () => {
-    const text = buildConversation([row("t", "İstanbul refund", "", null)]);
-    const [match] = searchTurns(text, "refund");
-    expect(text[0].text.slice(match.start, match.end)).toBe("refund");
+  it.each([
+    ["another key beside the transcript", '{"transcript":[],"id":1}'],
+    [
+      "messages that keep their words elsewhere",
+      '{"transcript":[{"role":"user","text":"Hi"}]}',
+    ],
+    ["no messages", '{"transcript":[]}'],
+    ["broken JSON", '{"transcript":[{"role":"user"'],
+  ])("is not %s", (_name, input) => {
+    expect(recordedCall(input, "")).toBeNull();
+  });
+});
+
+describe("exchangeOf", () => {
+  it("says null for what was not recorded, never 0 and never none", () => {
+    expect(
+      exchangeOf(
+        {
+          trace_id: "t1",
+          input: "Hi",
+          output: "Hello",
+          system_metrics: {
+            start_time: null,
+            total_latency_ms: 0,
+            total_cost: 0,
+            total_tokens: null,
+            user_id: "",
+          },
+        },
+        4,
+      ),
+    ).toEqual({
+      traceId: "t1",
+      index: 4,
+      startedAt: null,
+      latencyMs: null,
+      cost: null,
+      tokens: null,
+      userId: null,
+      evals: [],
+      unavailable: [],
+      toolCount: null,
+      failedToolCount: null,
+      failedTools: [],
+      failure: null,
+      messages: [
+        { role: "user", text: "Hi" },
+        { role: "agent", text: "Hello" },
+      ],
+    });
   });
 
-  it("matches nothing for a blank query", () => {
-    expect(searchTurns(turns, "   ")).toEqual([]);
+  it("takes over what the query says of the run and its tools", () => {
+    const turn = exchangeOf(
+      {
+        trace_id: "t1",
+        input: "Hi",
+        output: "",
+        content_unavailable: ["output"],
+        system_metrics: { total_cost: 0.5, total_tokens: 12, user_id: 42 },
+        tool_count: 3,
+        failed_tool_count: 1,
+        failed_tools: ["find_order"],
+        run_failed: true,
+      },
+      0,
+    );
+    expect(turn).toMatchObject({
+      cost: 0.5,
+      tokens: 12,
+      userId: "42",
+      unavailable: ["output"],
+      toolCount: 3,
+      failedToolCount: 1,
+      failedTools: ["find_order"],
+      failure: "",
+    });
+  });
+
+  it("counts the tools of a recorded call by its own messages", () => {
+    const turn = exchangeOf(
+      {
+        trace_id: "t1",
+        input: JSON.stringify({
+          transcript: [
+            {
+              role: "agent",
+              message: "One moment.",
+              tool_calls: [{ request_id: "r1", tool_name: "find_order" }],
+              tool_results: [
+                { request_id: "r1", is_error: true, result_value: "gone" },
+              ],
+            },
+          ],
+        }),
+        output: "",
+        tool_count: 0,
+        failed_tool_count: 0,
+      },
+      0,
+    );
+    expect(turn).toMatchObject({
+      toolCount: 1,
+      failedToolCount: 1,
+      failedTools: ["find_order"],
+    });
+  });
+});
+
+describe("factsOf", () => {
+  it("reads a session of the list and one of the session query alike", () => {
+    const shared = {
+      start_time: "2026-12-01T10:00:00Z",
+      duration: 12,
+      total_cost: 0,
+      total_tokens: 40,
+      user_id: "u1",
+    };
+    const facts = {
+      startedAt: "2026-12-01T10:00:00Z",
+      durationMs: 12_000,
+      traces: 3,
+      cost: null,
+      tokens: 40,
+      userId: "u1",
+      observed: false,
+    };
+    expect(factsOf({ ...shared, total_traces: 3 })).toEqual(facts);
+    expect(factsOf({ ...shared, total_traces_count: 3 })).toEqual(facts);
+    expect(factsOf(null)).toBeNull();
   });
 });

@@ -410,3 +410,17 @@ func TestUpstreamTokenClientSharedRequestMatchesGolden(t *testing.T) {
 		t.Fatalf("sent %v, want the golden %v", sent, req)
 	}
 }
+
+// A server whose account must be signed in again says so in its status, and a reason
+// that the gateway does not know is not passed on.
+func TestSharedOAuthRefusalOwnWords(t *testing.T) {
+	for reason, want := range map[string]string{
+		RefusalNeedsReauth: "not connected: the organization's account must be signed in again; an Owner or Admin signs it in",
+		RefusalRevoked:     "not connected: the organization's account must be signed in again; an Owner or Admin signs it in",
+		"SYNTHreason":      "connect https://mcp.example.test: failed",
+	} {
+		if got := mcp.UpstreamFailure(&Refusal{Reason: reason}, "https://mcp.example.test/mcp"); got != want {
+			t.Errorf("%s: %q, want %q", reason, got, want)
+		}
+	}
+}

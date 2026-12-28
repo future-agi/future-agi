@@ -81,7 +81,8 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    test.setTimeout(180_000);
+    // About 105 s on a quiet runner; a slow one needs twice as long.
+    test.setTimeout(360_000);
     const seed = seedParkedCustomization({
       organizationId: actor.organizationId,
       workspaceId: actor.workspaceId,

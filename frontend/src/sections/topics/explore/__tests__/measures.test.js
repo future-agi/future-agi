@@ -4,6 +4,7 @@ import {
   MEASURES,
   attributeMeasures,
   defaultMeasureId,
+  isTested,
   measureFor,
   measureHeader,
   measuresFor,
@@ -42,6 +43,17 @@ describe("lens defaults", () => {
     expect(measureFor("short", "negative_share").id).toBe("ended_badly");
     expect(measureFor("feel", "negative_share").id).toBe("negative_share");
     expect(measureFor("custom", "nope").id).toBe("resolution_rate");
+  });
+
+  it("knows which changes were tested against chance", () => {
+    // The server's test, where the reading says whether there was one.
+    expect(isTested({ q: 0.4 }, "pct")).toBe(true);
+    expect(isTested({ q: null }, "pct")).toBe(false);
+    expect(isTested({ q: null }, "usd")).toBe(false);
+    // Else by the unit: only a rate's is.
+    expect(isTested({}, "pct")).toBe(true);
+    for (const unit of ["usd", "ms", "score", "count", "number"])
+      expect(isTested(null, unit)).toBe(false);
   });
 
   it("offers every built-in measure with its catalog fields", () => {

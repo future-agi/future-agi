@@ -35,11 +35,19 @@ type accountQuotaState struct {
 	reservedUSD              float64 // outstanding pre-dispatch reservations (local store only)
 	cooldownUntil            time.Time
 	cooldownReason           string
-	consecutiveFailures      int
+	consecutiveFailures      int // as shown: of the account and its models
+	accountFailures          int // those that rested the whole account
 	totalRequests            int64
 	totalFailovers           int64
 	lastStatusCode           int
 	lastUpdatedAt            time.Time
+	models                   map[string]*modelRest // by accountModelKey
+}
+
+// modelRest is the rest of one model on an account, after a rate limit on it.
+type modelRest struct {
+	until    time.Time
+	failures int
 }
 
 // QuotaTracker tracks real-time upstream rate limits, daily/monthly soft caps,
@@ -99,6 +107,12 @@ func (q *QuotaTracker) rolloverLocked(st *accountQuotaState, now time.Time) {
 		st.cooldownUntil = time.Time{}
 		st.cooldownReason = ""
 	}
+	// Kept a while after the rest ends, so that the next failure rests longer.
+	for key, rest := range st.models {
+		if !now.Before(rest.until.Add(maxCooldownDuration)) {
+			delete(st.models, key)
+		}
+	}
 	// Reset rate-limit windows once their reset timestamp passes.
 	if !st.rpmResetAt.IsZero() && !now.Before(st.rpmResetAt) {
 		st.rpmRemaining = st.rpmLimit
@@ -111,7 +125,9 @@ func (q *QuotaTracker) rolloverLocked(st *accountQuotaState, now time.Time) {
 }
 
 // ObserveResponse updates rate-limit headers, cooldown state, and request counters from an upstream response.
-func (q *QuotaTracker) ObserveResponse(accountID string, statusCode int, headers http.Header) {
+// A 429 rests only model, an accountModelKey of the account; with model "", or
+// after another failure, the whole account rests.
+func (q *QuotaTracker) ObserveResponse(accountID, model string, statusCode int, headers http.Header) {
 	if accountID == "" {
 		return
 	}
@@ -128,9 +144,24 @@ func (q *QuotaTracker) ObserveResponse(accountID string, statusCode int, headers
 		parseRateLimitHeaders(st, headers, now)
 	}
 
-	if statusCode == http.StatusTooManyRequests || statusCode == 529 || (statusCode >= 500 && statusCode < 600) {
+	if statusCode == http.StatusTooManyRequests && model != "" {
+		st.consecutiveFailures++ // shown for the account, whatever rests
+		rest := st.models[model]
+		if rest == nil {
+			rest = &modelRest{}
+			if st.models == nil {
+				st.models = make(map[string]*modelRest)
+			}
+			st.models[model] = rest
+		}
+		rest.failures++
+		if until := now.Add(computeCooldownDuration(headers, st, now, rest.failures)); until.After(rest.until) {
+			rest.until = until
+		}
+	} else if statusCode == http.StatusTooManyRequests || statusCode == 529 || (statusCode >= 500 && statusCode < 600) {
 		st.consecutiveFailures++
-		cd := computeCooldownDuration(headers, st, now, st.consecutiveFailures)
+		st.accountFailures++
+		cd := computeCooldownDuration(headers, st, now, st.accountFailures)
 		until := now.Add(cd)
 		if until.After(st.cooldownUntil) {
 			st.cooldownUntil = until
@@ -146,7 +177,8 @@ func (q *QuotaTracker) ObserveResponse(accountID string, statusCode int, headers
 			st.cooldownReason = "upstream_error_" + strconv.Itoa(statusCode)
 		}
 	} else if statusCode >= 200 && statusCode < 400 {
-		st.consecutiveFailures = 0
+		delete(st.models, model)
+		st.consecutiveFailures, st.accountFailures = 0, 0
 		st.cooldownUntil = time.Time{}
 		st.cooldownReason = ""
 	}
@@ -307,6 +339,7 @@ func (q *QuotaTracker) SetCooldown(accountID string, d time.Duration, reason str
 	defer q.mu.Unlock()
 	st := q.getOrCreateLocked(accountID, now)
 	st.consecutiveFailures++
+	st.accountFailures++
 	st.cooldownUntil = now.Add(d)
 	st.cooldownReason = reason
 	st.lastUpdatedAt = now
@@ -322,7 +355,44 @@ func (q *QuotaTracker) Delete(accountID string) {
 	}
 }
 
-// IsCooling reports whether accountID is currently in an active cooldown window.
+// RestUntil is when accountID can take a request for model again: the later end
+// of the account's own rest and the model's. It is not in the future when
+// neither rests.
+func (q *QuotaTracker) RestUntil(accountID, model string) time.Time {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	st, ok := q.states[accountID]
+	if !ok {
+		return time.Time{}
+	}
+	until := st.cooldownUntil
+	if rest := st.models[model]; rest != nil && rest.until.After(until) {
+		until = rest.until
+	}
+	return until
+}
+
+// IsResting reports whether accountID or model on it rests.
+func (q *QuotaTracker) IsResting(accountID, model string) bool {
+	return q.now().Before(q.RestUntil(accountID, model))
+}
+
+// anyModelRests reports whether some model on accountID rests.
+func (q *QuotaTracker) anyModelRests(accountID string) bool {
+	now := q.now()
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	if st, ok := q.states[accountID]; ok {
+		for _, rest := range st.models {
+			if now.Before(rest.until) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsCooling reports whether accountID as a whole is currently in an active cooldown window.
 func (q *QuotaTracker) IsCooling(accountID string) bool {
 	now := q.now()
 	q.mu.RLock()
@@ -351,16 +421,17 @@ func (q *QuotaTracker) IsCapped(acct *Account) bool {
 	return false
 }
 
-// hold is what keeps acct from taking a request now: a cap it has reached (the
-// daily token cap resets at the next UTC day, the monthly USD cap at the next
-// UTC month), or else its cooldown. A resting hold with no wait is an account
-// whose calls in flight hold what is left of a cap (Reserve).
-func (q *QuotaTracker) hold(acct *Account) AccountHold {
+// hold is what keeps acct from taking a request for model now: a cap it has
+// reached (the daily token cap resets at the next UTC day, the monthly USD cap
+// at the next UTC month), or else its own rest or the model's. A resting hold
+// with no wait is an account whose calls in flight hold what is left of a cap
+// (Reserve).
+func (q *QuotaTracker) hold(acct *Account, model string) AccountHold {
 	now := q.now().UTC()
 	snap := q.Snapshot(acct)
 	h := AccountHold{Reason: HoldResting, Provider: acct.Provider}
-	if snap.CooldownUntil != nil {
-		h.Wait = snap.CooldownUntil.Sub(now)
+	if until := q.RestUntil(acct.ID, model); until.After(now) {
+		h.Wait = until.Sub(now)
 	}
 	if snap.DailyTokenCap > 0 && snap.DailyTokensUsed >= snap.DailyTokenCap {
 		h.Reason, h.Cap = HoldCapped, "daily token cap"

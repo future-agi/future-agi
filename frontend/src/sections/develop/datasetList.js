@@ -209,6 +209,22 @@ function joinList(parts) {
 }
 
 /**
+ * The server deletes a dataset together with its experiments: name how many
+ * go with it. A dataset whose count is not loaded (the page of one outside
+ * the header's list read) says so without a number, never as none.
+ */
+export function deletedExperimentsText(items, experiments) {
+  const list = items ?? [];
+  const where = list.length === 1 ? "this dataset" : "these datasets";
+  if (experiments > 0)
+    return `${fmtCount(experiments, "experiment")} on ${where} will be deleted too. `;
+  const counted = list.every(
+    (d) => (d?.numberOfExperiments ?? d?.number_of_experiments) != null,
+  );
+  return counted ? "" : `Any experiments on ${where} will be deleted too. `;
+}
+
+/**
  * Delete confirm copy (DL#16, DL#45): title names the object, body states
  * verified downstream counts (experiments, versions, leaderboards, and stored
  * results), and avoids claiming `0` when leaderboard/result counts have not
@@ -227,37 +243,6 @@ export function deleteConfirmCopy(items, options = {}) {
   const hasLeaderboardOrResults = leaderboardCount > 0 || resultCount > 0;
   const hasUnknownDownstream = leaderboards === null || results === null;
   const unknownDownstreamWarning = `Deleting ${single ? "this dataset" : "these datasets"} may stop linked leaderboards or stored results from working. Export the ${single ? "dataset" : "datasets"} first to keep a backup.`;
-  const downstreamParts = [
-    leaderboardCount > 0 ? fmtCount(leaderboardCount, "leaderboard") : null,
-    resultCount > 0 ? fmtCount(resultCount, "stored result") : null,
-  ].filter(Boolean);
-  const downstreamSentence = hasLeaderboardOrResults
-    ? `Deleting ${single ? "this dataset" : "these datasets"} will stop ${joinList(downstreamParts)} from working. Export the ${single ? "dataset" : "datasets"} or results first to keep a backup.`
-    : options.includeUnknownDownstreamWarning && hasUnknownDownstream
-      ? unknownDownstreamWarning
-      : "";
-
-  // A dataset that experiments use can't be deleted (the server refuses with
-  // dataset_in_use); say so before sending anything.
-  if (experiments > 0) {
-    const baseBlocked = `${single ? "This dataset is" : "These datasets are"} used by ${fmtCount(experiments, "experiment")}. Delete ${experiments === 1 ? "that experiment" : "those experiments"} first, then delete the ${single ? "dataset" : "datasets"}.`;
-    return {
-      title: single
-        ? `Can't delete "${list[0].name}"`
-        : `Can't delete ${fmtCount(list.length, "dataset")}`,
-      body: downstreamSentence
-        ? `${baseBlocked} ${downstreamSentence}`
-        : baseBlocked,
-      typedConfirm: undefined,
-      confirmLabel,
-      blocked: true,
-      names,
-      dependencies,
-      hasUnknownDownstream,
-      unknownDownstreamWarning,
-      exportRecommended: true,
-    };
-  }
   const title = single
     ? `Delete "${list[0].name}"?`
     : `Delete ${fmtCount(list.length, "dataset")}?`;
@@ -277,7 +262,7 @@ export function deleteConfirmCopy(items, options = {}) {
       : options.includeUnknownDownstreamWarning && hasUnknownDownstream
         ? `${unknownDownstreamWarning} `
         : "";
-  const body = `${impactText}You can undo for 10 seconds.`;
+  const body = `${deletedExperimentsText(list, experiments)}${impactText}You can undo for a few seconds.`;
   return {
     title,
     body,
@@ -289,6 +274,7 @@ export function deleteConfirmCopy(items, options = {}) {
     hasUnknownDownstream,
     unknownDownstreamWarning,
     exportRecommended:
+      experiments > 0 ||
       hasLeaderboardOrResults ||
       hasUnknownDownstream ||
       versions > 0 ||
@@ -307,7 +293,7 @@ export const BASELINE_HELP =
  * The list's column catalog (A1-01), in catalog order. The default set
  * (Name · Rows · Last experiment · Baseline · Best · Updated · ⋯) answers
  * "where does each dataset stand" and fits 1280 px; the rest is one click
- * away behind the `6 hidden` chip. `Score now` is retired: its metric name
+ * away behind the `7 hidden` chip. `Score now` is retired: its metric name
  * is the second line of `Baseline`. The `⋯` column is not in the catalog
  * (always last, never hidden).
  */
@@ -327,7 +313,7 @@ export const DATASET_LIST_COLUMNS = Object.freeze([
     label: "Optimizations",
     defaultVisible: false,
   },
-  // v2.1 g8 (list:view): no Derived column; its count opened nothing.
+  { id: "derivedDatasets", label: "Derived", defaultVisible: false },
   { id: "source", label: "Source", defaultVisible: false },
 ]);
 

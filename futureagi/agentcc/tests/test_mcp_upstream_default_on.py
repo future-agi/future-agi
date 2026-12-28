@@ -36,6 +36,15 @@ def test_unset_hosted_disabled_despite_true_setting(settings, monkeypatch, deplo
     assert mcp_features.enabled(UPSTREAM) is False
 
 
+@pytest.mark.parametrize("name", ["AGENTCC_DEPLOYMENT_PROFILE", "DEPLOYMENT_PROFILE"])
+def test_unset_is_off_for_the_hosted_profile_too(settings, monkeypatch, name):
+    monkeypatch.delenv(UPSTREAM, raising=False)
+    settings.CLOUD_DEPLOYMENT = ""
+    monkeypatch.setenv(name, "hosted")
+    assert mcp_features.enabled(UPSTREAM) is False
+    assert mcp_features.upstream_oauth_enabled() is False
+
+
 @pytest.mark.parametrize("deployment", ("local", "US", "EU", "DEV"))
 @pytest.mark.parametrize(
     "value", ("false", "0", "off", "no", "", " FALSE ", " Off ", " NO ", "  ")

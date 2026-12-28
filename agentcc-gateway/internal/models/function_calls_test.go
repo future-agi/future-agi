@@ -95,7 +95,8 @@ func TestOfferedToolsReadsTheLegacyFunctions(t *testing.T) {
 		{name: "no list", functions: `{"name":"a"}`, want: []string{"tool"}, unreadable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := &ChatCompletionRequest{Tools: []Tool{{Type: "function", Function: ToolFunction{Name: "tool"}}}}
+			// Room for one more tool, so an append would write into the request's own.
+			req := &ChatCompletionRequest{Tools: append(make([]Tool, 0, 2), Tool{Type: "function", Function: ToolFunction{Name: "tool"}})}
 			if tc.functions != "" {
 				req.Extra = map[string]json.RawMessage{"functions": json.RawMessage(tc.functions)}
 			}
@@ -107,8 +108,39 @@ func TestOfferedToolsReadsTheLegacyFunctions(t *testing.T) {
 			if !reflect.DeepEqual(got, tc.want) || ok == tc.unreadable {
 				t.Errorf("offered %q, readable %v; want %q, readable %v", got, ok, tc.want, !tc.unreadable)
 			}
-			if len(req.Tools) != 1 {
-				t.Errorf("the request's tools changed: %+v", req.Tools)
+			if len(req.Tools) != 1 || req.Tools[:2][1].Function.Name != "" {
+				t.Errorf("the request's tools changed: %+v", req.Tools[:2])
+			}
+		})
+	}
+}
+
+func TestOfferedToolsReadsTheKeysInAnyLetterCase(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+		unreadable bool
+	}{
+		{name: "Tools", body: `{"Tools":[{"type":"function","function":{"name":"a"}}]}`, want: []string{"a"}},
+		{name: "Functions", body: `{"Functions":[{"name":"a"}]}`, want: []string{"a"}},
+		{name: "each key twice", body: `{"tools":[{"type":"function","function":{"name":"a"}}],"TOOLS":[{"type":"function","function":{"name":"b"}}],"functions":[{"name":"c"}],"FUNCTIONS":[{"name":"d"}]}`,
+			want: []string{"a", "c"}},
+		{name: "null", body: `{"Tools":null,"Functions":null}`},
+		{name: "no list", body: `{"tools":[{"type":"function","function":{"name":"a"}}],"Functions":"b"}`, want: []string{"a"}, unreadable: true},
+		{name: "another key", body: `{"tool":[{"type":"function","function":{"name":"a"}}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req ChatCompletionRequest
+			if err := json.Unmarshal([]byte(tc.body), &req); err != nil {
+				t.Fatal(err)
+			}
+			tools, ok := req.OfferedTools()
+			var got []string
+			for _, tool := range tools {
+				got = append(got, tool.Capability())
+			}
+			if !reflect.DeepEqual(got, tc.want) || ok == tc.unreadable {
+				t.Errorf("offered %q, readable %v; want %q, readable %v", got, ok, tc.want, !tc.unreadable)
 			}
 		})
 	}
@@ -151,5 +183,45 @@ func TestMessageKeepsFunctionCallOnTheWire(t *testing.T) {
 		if out, _ := json.Marshal(m); string(out) != tools {
 			t.Errorf("a message without function_call changed: %s, want %s", out, tools)
 		}
+	}
+}
+
+func TestNormalizeLegacyFunctionCalls(t *testing.T) {
+	orig := []Message{
+		{Role: "user", Content: json.RawMessage(`"weather?"`)},
+		{Role: "assistant", FunctionCall: &FunctionCall{Name: "get_weather", Arguments: `{"city":"NYC"}`}},
+		{Role: "function", Name: "get_weather", Content: json.RawMessage(`"72F"`)},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "call_legacy_1", Type: "function", Function: FunctionCall{Name: "other", Arguments: `{}`}}}, FunctionCall: &FunctionCall{Name: "get_weather", Arguments: `{"city":"SF"}`}},
+		{Role: "function", Name: "get_weather", Content: json.RawMessage(`"60F"`)},
+	}
+
+	got := NormalizeLegacyFunctionCalls(orig)
+	if len(got) != len(orig) {
+		t.Fatalf("len(got) = %d, want %d", len(got), len(orig))
+	}
+	// Original messages are untouched so guardrails see the original call before translation.
+	if orig[1].FunctionCall == nil || len(orig[1].ToolCalls) != 0 || orig[2].Role != "function" {
+		t.Fatalf("NormalizeLegacyFunctionCalls mutated original slice: %+v %+v", orig[1], orig[2])
+	}
+
+	if got[1].FunctionCall != nil || len(got[1].ToolCalls) != 1 {
+		t.Fatalf("msg[1] = %+v, want 1 tool_call and nil function_call", got[1])
+	}
+	id1 := got[1].ToolCalls[0].ID
+	if id1 == "" || id1 == "call_legacy_1" {
+		t.Fatalf("id1 = %q, want non-empty ID avoiding existing call_legacy_1", id1)
+	}
+	if got[2].Role != "tool" || got[2].ToolCallID != id1 || got[2].Name != "get_weather" {
+		t.Fatalf("msg[2] = %+v, want role=tool paired with %q", got[2], id1)
+	}
+	if got[3].FunctionCall != nil || len(got[3].ToolCalls) != 2 {
+		t.Fatalf("msg[3] = %+v, want existing + legacy tool_call", got[3])
+	}
+	id2 := got[3].ToolCalls[1].ID
+	if id2 == "" || id2 == id1 || id2 == "call_legacy_1" {
+		t.Fatalf("id2 = %q, want distinct synthetic ID", id2)
+	}
+	if got[4].Role != "tool" || got[4].ToolCallID != id2 {
+		t.Fatalf("msg[4] = %+v, want role=tool paired with %q", got[4], id2)
 	}
 }

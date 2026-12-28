@@ -68,7 +68,15 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
 // never the stored "spent" above.
 vi.mock("./hooks/useBudgetSpend", () => ({
   useBudgetSpend: () => ({
-    data: { monthly: { total_spend: 125, per_user: {}, per_key: {} } },
+    data: {
+      monthly: {
+        total_spend: 125,
+        // What a member reads of the whole organization.
+        organization_spend: 125,
+        per_user: {},
+        per_key: {},
+      },
+    },
     isLoading: false,
     isError: false,
   }),

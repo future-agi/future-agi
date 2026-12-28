@@ -29,7 +29,7 @@ func TestVideoHierarchyParityAndDirectSettlement(t *testing.T) {
 	defer rc.Release()
 	rc.Model = "video/model"
 	rc.Metadata = map[string]string{"key_org_id": "org", "key_team": "team", "auth_key_owner": "owner", "auth_key_name": "name", "tag:project": "test", "cost": "1.5"}
-	expected := []string{"org//monthly", "team/team/monthly", "user/owner/daily", "key/name/monthly", "tag/project:test/monthly"}
+	expected := []string{"org//monthly", "team/team/monthly", "user/owner/daily", "key/name/monthly", "tag/project:test/monthly", "request_tag/project:test/monthly"}
 	scopes := HierarchyScopes(b, rc)
 	var actual []string
 	for _, s := range scopes {

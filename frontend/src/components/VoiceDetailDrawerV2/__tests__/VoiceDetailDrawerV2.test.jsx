@@ -1,14 +1,26 @@
 /* eslint-disable react/prop-types */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, userEvent } from "src/utils/test-utils";
 import VoiceDetailDrawerV2 from "../VoiceDetailDrawerV2";
 
 const mocks = vi.hoisted(() => ({
+  canEdit: true,
   savedViews: [],
   toolbarProps: vi.fn(),
   imagineProps: vi.fn(),
   rightPanelProps: vi.fn(),
+  addTagsPopoverProps: vi.fn(),
+  useGetTraceDetail: vi.fn(() => ({
+    data: undefined,
+    isLoading: false,
+    isSuccess: false,
+    isPlaceholderData: false,
+  })),
+}));
+
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: mocks.canEdit, canDelete: false }),
 }));
 
 vi.mock("src/components/traceDetail/DrawerToolbar", () => ({
@@ -29,13 +41,35 @@ vi.mock("../VoiceLeftPanel", () => ({
   default: () => <div data-testid="voice-left-panel" />,
 }));
 
+vi.mock("src/api/project/trace-detail", () => ({
+  useGetTraceDetail: (...args) => mocks.useGetTraceDetail(...args),
+}));
+
+vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
+  default: (props) => {
+    mocks.addTagsPopoverProps(props);
+    return (
+      <div
+        data-testid="add-tags-popover"
+        data-open={String(props.open)}
+        data-trace-id={props.traceId}
+      />
+    );
+  },
+}));
+
 vi.mock("../VoiceRightPanel", () => ({
   default: (props) => {
     mocks.rightPanelProps(props);
     return (
-      <button type="button" onClick={() => props.onAction("queue")}>
-        Open queue action
-      </button>
+      <>
+        <button type="button" onClick={() => props.onAction("queue")}>
+          Open queue action
+        </button>
+        <button type="button" onClick={() => props.onAction("tags")}>
+          Open tags action
+        </button>
+      </>
     );
   },
 }));
@@ -43,9 +77,10 @@ vi.mock("../VoiceRightPanel", () => ({
 vi.mock(
   "src/sections/annotations/queues/components/add-to-queue-dialog",
   () => ({
-    default: ({ sourceType, sourceIds }) => (
+    default: ({ anchorEl, sourceType, sourceIds }) => (
       <div
         data-testid="add-to-queue-dialog"
+        data-open={String(Boolean(anchorEl))}
         data-source-type={sourceType}
         data-source-ids={sourceIds.join(",")}
       />
@@ -342,5 +377,127 @@ describe("VoiceDetailDrawerV2 status chip", () => {
     );
 
     expect(lastRightPanelProps().hideStatusChip).toBe(false);
+  });
+});
+
+describe("VoiceDetailDrawerV2 viewer write guard", () => {
+  beforeEach(() => {
+    mocks.canEdit = true;
+  });
+
+  it("ignores write actions when canEdit is false", () => {
+    mocks.canEdit = false;
+    const onAnnotate = vi.fn();
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{
+          module: "project",
+          id: "call-1",
+          trace_id: "trace-1",
+          status: "completed",
+        }}
+        onClose={vi.fn()}
+        onAnnotate={onAnnotate}
+      />,
+    );
+
+    const onAction = mocks.rightPanelProps.mock.calls.at(-1)[0].onAction;
+    act(() => {
+      onAction("annotate");
+      onAction("queue");
+      onAction("tags");
+      onAction("dataset");
+    });
+
+    expect(onAnnotate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("add-to-queue-dialog")).toHaveAttribute(
+      "data-open",
+      "false",
+    );
+  });
+});
+
+describe("VoiceDetailDrawerV2 Add tags popover", () => {
+  const tagA = { name: "A", color: "#888" };
+  const tagB = { name: "B", color: "#888" };
+
+  beforeEach(() => {
+    mocks.canEdit = true;
+  });
+
+  it("seeds AddTagsPopover from trace detail tags once loaded", async () => {
+    const user = userEvent.setup();
+    mocks.addTagsPopoverProps.mockClear();
+    mocks.useGetTraceDetail.mockClear();
+    mocks.useGetTraceDetail.mockReturnValue({
+      data: { trace: { tags: [tagA, tagB] } },
+      isSuccess: true,
+      isPlaceholderData: false,
+    });
+
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{ module: "project", trace_id: "t1", project_id: "p1" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open tags action" }));
+
+    expect(screen.getByTestId("add-tags-popover")).toHaveAttribute(
+      "data-trace-id",
+      "t1",
+    );
+    const lastProps = mocks.addTagsPopoverProps.mock.lastCall[0];
+    expect(lastProps.currentTags).toEqual([tagA, tagB]);
+    expect(lastProps.traceId).toBe("t1");
+  });
+
+  it("does not render AddTagsPopover while loading or after a failed trace detail fetch", async () => {
+    const user = userEvent.setup();
+
+    for (const queryState of [
+      { data: undefined, isLoading: true, isSuccess: false },
+      { data: undefined, isLoading: false, isError: true, isSuccess: false },
+    ]) {
+      mocks.useGetTraceDetail.mockReturnValue(queryState);
+
+      const { unmount } = renderWithClient(
+        <VoiceDetailDrawerV2
+          data={{ module: "project", trace_id: "t1", project_id: "p1" }}
+          onClose={vi.fn()}
+        />,
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "Open tags action" }),
+      );
+      expect(screen.queryByTestId("add-tags-popover")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("does not render AddTagsPopover or fetch trace detail for simulate calls", async () => {
+    const user = userEvent.setup();
+    mocks.useGetTraceDetail.mockClear();
+    mocks.useGetTraceDetail.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isSuccess: false,
+    });
+
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{ module: "simulate", trace_id: "t1", tags: [tagA] }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open tags action" }));
+
+    expect(screen.queryByTestId("add-tags-popover")).toBeNull();
+    expect(mocks.useGetTraceDetail).toHaveBeenCalledWith(null, {
+      projectId: undefined,
+    });
   });
 });

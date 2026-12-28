@@ -1,0 +1,18 @@
+case_key: pipecat_p2p_voice
+name: Pipecat P2P WebRTC voice agent (preflight refusal)
+tiers:
+- full
+source:
+  kind: github
+  repository: pipecat-ai/pipecat-examples
+  commit_sha: d1d860fde68cfe8f14b351adb61adeec48916bee
+  subfolder: p2p-webrtc/voice-agent
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: refused
+  code: agent_preflight_failed

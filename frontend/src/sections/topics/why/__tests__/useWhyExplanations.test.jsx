@@ -1,5 +1,5 @@
 import React from "react";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -87,6 +87,35 @@ describe("useWhyExplanations", () => {
     const { result } = renderList();
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("has the count of changes read again once a run in the list completes", async () => {
+    const count = ["why", "changes-summary", "p1", "2026-12-22"];
+    const client = new QueryClient();
+    client.setQueryData(count, { changes: 0 });
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const answer = (status) => ({
+      data: {
+        result: {
+          explanations: [
+            { id: "e2", status },
+            { id: "e1", status: "completed" },
+          ],
+        },
+      },
+    });
+    vi.mocked(axios.get).mockResolvedValue(answer("running"));
+    const { result } = renderHook(() => useWhyExplanations("p1"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    // The run already finished when the list was opened changes nothing.
+    expect(client.getQueryState(count).isInvalidated).toBe(false);
+    vi.mocked(axios.get).mockResolvedValue(answer("completed"));
+    await act(() => result.current.refetch());
+    await waitFor(() =>
+      expect(client.getQueryState(count).isInvalidated).toBe(true),
+    );
   });
 });
 

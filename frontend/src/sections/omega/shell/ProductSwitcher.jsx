@@ -18,12 +18,12 @@ import { InboxCount, TriggerDot } from "./ConsoleSwitcherParts";
 import { inboxLabel, useConsoleInbox } from "./console-inbox";
 import { OmegaIcon } from "./icons";
 import {
-  CONSOLE_ACCESS,
+  isConsoleClosed,
   useConsoleAccess,
   VIEWER_SWITCHER_DETAIL,
 } from "./omega-access";
 import { PRODUCT, PRODUCTS, pathForProduct, productForPath } from "./products";
-import { OMEGA_PRODUCT } from "./rollout";
+import { OMEGA_PRODUCT, PRODUCT_STATUS } from "./rollout";
 import { useOmegaProducts } from "./useOmegaProducts";
 
 // The Future AGI top-left mark, turned into a product switcher:
@@ -170,7 +170,14 @@ export default function ProductSwitcher({
   const [openedBy, setOpenedBy] = useState("mouse");
   const menuId = useId();
   const omegaProducts = useOmegaProducts();
-  const current = productForPath(pathname);
+  const productHere = productForPath(pathname);
+  // Not admitted, the Console does not run at its address: a page of Future
+  // AGI stands there and says why (ProductGate).
+  const current =
+    productHere === PRODUCT.OMEGA_CONSOLE &&
+    omegaProducts.statusOf(OMEGA_PRODUCT.CONSOLE) !== PRODUCT_STATUS.ADMITTED
+      ? PRODUCT.FUTURE_AGI
+      : productHere;
   const currentLabel = PRODUCTS.find((p) => p.id === current)?.label;
   // Fail closed: list Omega Console only when /api/capabilities/ admits it
   // (admitted or paused), matching ProductGate on /dashboard/console/*.
@@ -184,7 +191,7 @@ export default function ProductSwitcher({
   // "Products" label, no notifications block (SHELL-CONTRACT-1122 section 2).
   const consoleOffered = options.some((p) => p.id === PRODUCT.OMEGA_CONSOLE);
   const { access } = useConsoleAccess();
-  const viewer = access === CONSOLE_ACCESS.VIEWER;
+  const viewer = isConsoleClosed(access);
   const inbox = useConsoleInbox();
   // Elsewhere in Future AGI the trigger says when the Console has approvals
   // waiting; on the Console page the Console's own sidebar shows them.

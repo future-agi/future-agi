@@ -1279,5 +1279,8 @@ func TestAuthoringKeySyncPreservesIdentityAcrossRestart(t *testing.T) {
 		if key == nil || key.KeyType != "internal" || key.ID != sk.ID || key.ExpiresAt == nil {
 			t.Fatal("restart changed authoring identity")
 		}
+		if id := store.Identity(key); !id.Internal || id.FromConfig {
+			t.Fatalf("identity = %+v, want an internal key that is not from the config", id)
+		}
 	}
 }
