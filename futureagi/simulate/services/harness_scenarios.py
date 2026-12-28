@@ -70,8 +70,20 @@ _ALWAYS_STRIPPED_SPEC_KEYS: frozenset[str] = frozenset(
         "oracle_sql",
         "hidden_seed_sql",
         "secret_seed",
+        "ground_truth",
+        "raw_ground_truth",
+        "expected_ground_truth",
+        "expected_fields",
+        "reference_transcript",
+        "optimal_solution",
+        "optimal_certificate",
+        "answer_key",
     }
 )
+
+
+def _is_always_stripped_spec_key(key_lower: str) -> bool:
+    return key_lower in _ALWAYS_STRIPPED_SPEC_KEYS or "ground_truth" in key_lower
 # Strict display-key allowlist for held-out (test/blind/held_out) materialization specs.
 # Any key outside these allowlists is dropped so new answer/override/payload fields can
 # never leak ground truth on held-out splits (INV-2).
@@ -879,7 +891,7 @@ def _sanitize_held_out_inner_spec(
     for raw_k, raw_v in inner.items():
         k = str(raw_k)
         k_lower = k.lower()
-        if k_lower in _ALWAYS_STRIPPED_SPEC_KEYS or isinstance(
+        if _is_always_stripped_spec_key(k_lower) or isinstance(
             raw_v, (bytes, bytearray, memoryview)
         ):
             continue
@@ -971,7 +983,7 @@ def sanitize_materialization_spec(
             out_map: dict[str, Any] = {}
             for raw_k, raw_v in value.items():
                 k = str(raw_k)
-                if k.lower() in _ALWAYS_STRIPPED_SPEC_KEYS:
+                if _is_always_stripped_spec_key(k.lower()):
                     continue
                 if isinstance(raw_v, (bytes, bytearray, memoryview)):
                     continue

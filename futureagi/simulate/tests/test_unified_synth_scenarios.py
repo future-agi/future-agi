@@ -2579,6 +2579,15 @@ def test_sanitize_materialization_spec_strips_oracle_keys_on_all_splits(
             "oracle_sql": "SELECT secret FROM answers;",
             "hidden_seed_sql": "INSERT INTO answers VALUES ('CRANE');",
             "secret_seed": 424242,
+            "ground_truth": {"word": "CRANE"},
+            "raw_ground_truth": "CRANE_RAW",
+            "expected_ground_truth": "CRANE_EXP",
+            "expected_fields": {"total": "999.00"},
+            "reference_transcript": "SECRET_TRANSCRIPT",
+            "optimal_solution": "OPT_SOL",
+            "optimal_certificate": "OPT_CERT",
+            "answer_key": "ANS_KEY",
+            "custom_ground_truth_blob": "CUSTOM_GT",
             "parameters": {
                 "max_turns": 6,
                 "target_word": "CRANE",
@@ -2587,6 +2596,7 @@ def test_sanitize_materialization_spec_strips_oracle_keys_on_all_splits(
                 "oracle_sql": "SELECT 1;",
                 "hidden_seed_sql": "CREATE TABLE hidden (x int);",
                 "secret_seed": "top-secret",
+                "nested_ground_truth": "NESTED_GT",
             },
         },
     }
@@ -2601,6 +2611,16 @@ def test_sanitize_materialization_spec_strips_oracle_keys_on_all_splits(
         "hidden_seed_sql",
         "secret_seed",
         "top-secret",
+        "ground_truth",
+        "CRANE_RAW",
+        "CRANE_EXP",
+        "expected_fields",
+        "SECRET_TRANSCRIPT",
+        "OPT_SOL",
+        "OPT_CERT",
+        "ANS_KEY",
+        "CUSTOM_GT",
+        "NESTED_GT",
     ):
         assert forbidden not in serialized
     assert "solution" not in (cleaned.get("spec") or {})

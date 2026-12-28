@@ -48,9 +48,10 @@ export default function ChatMarkdown({
     const content = normalizeBuilderMarkdown
       ? normalizeBuilderBlocks(raw)
       : raw;
+    const gfmPlugin = [remarkGfm, { singleTilde: false }];
     const remarkPlugins = normalizeBuilderMarkdown
-      ? [remarkGfm, remarkNormalizeLatex, [htmlAsText, { basicHtml }]]
-      : [remarkGfm, [htmlAsText, { basicHtml }]];
+      ? [gfmPlugin, remarkNormalizeLatex, [htmlAsText, { basicHtml }]]
+      : [gfmPlugin, [htmlAsText, { basicHtml }]];
     return (
       <ReactMarkdown
         remarkPlugins={remarkPlugins}

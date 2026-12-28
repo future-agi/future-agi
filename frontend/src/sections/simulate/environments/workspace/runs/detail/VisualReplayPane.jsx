@@ -818,9 +818,14 @@ export default function VisualReplayPane({
                 color: "text.primary",
                 lineHeight: 1.5,
                 "& pre": {
+                  my: 0.75,
+                  p: 1,
+                  borderRadius: 1,
                   bgcolor: "background.paper",
                   border: "1px solid",
                   borderColor: "divider",
+                  overflowX: "auto",
+                  maxWidth: "100%",
                 },
               }}
             />

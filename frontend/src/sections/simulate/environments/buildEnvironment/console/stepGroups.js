@@ -219,7 +219,6 @@ const SINGLETON_RECOVERY_TOOL_KEYS = new Set([
   "check_environment",
   "check_env",
   "submit_contract",
-  "seed",
 ]);
 
 const MCP_TOOL_PREFIX_RE = /^mcp__.+?__/i;

@@ -977,6 +977,7 @@ describe("stepGroups pure helpers", () => {
       { tool: "define_tool", label: "define_tool" },
       { tool: "change_data", label: "change_data" },
       { tool: "import_rows", label: "import_rows" },
+      { tool: "seed", label: "seed" },
       { tool: "mcp__fi__submit_scenario", label: "mcp__fi__submit_scenario" },
       { label: "Edit" },
     ]) {
@@ -988,9 +989,9 @@ describe("stepGroups pure helpers", () => {
       expect(res.failedCount).toBe(1);
     }
 
-    // MCP-prefixed singleton tool (mcp__fi__check_design) and build-stage singletons
-    // (submit_contract, seed) still recover cleanly.
-    for (const toolName of ["mcp__fi__check_design", "submit_contract", "seed"]) {
+    // MCP-prefixed singleton tool (mcp__fi__check_design) and build-stage singleton
+    // (submit_contract) still recover cleanly.
+    for (const toolName of ["mcp__fi__check_design", "submit_contract"]) {
       const singletonRes = summarizeStepGroup([
         {
           id: "s1",

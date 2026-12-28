@@ -297,6 +297,17 @@ describe("ChatMarkdown", () => {
     expect(c5.querySelector("code")?.textContent).toContain("bar. ## baz");
   });
 
+  it("never turns single-tilde approximations (~5 to ~10) into strikethrough while preserving ~~del~~ (P2-3)", () => {
+    const { container } = render(
+      <ChatMarkdown text="Latency ~5 ms to ~10 ms; ~~deprecated~~ flow." />,
+    );
+    expect(container.textContent).toContain("Latency ~5 ms to ~10 ms;");
+    const dels = Array.from(container.querySelectorAll("del")).map(
+      (el) => el.textContent,
+    );
+    expect(dels).toEqual(["deprecated"]);
+  });
+
   it("never executes scripts or javascript links mixed with markdown and LaTeX", () => {
     const text = `Done ($\\text{WER} \\le 0.10$). <script>alert(1)</script> [run](${SCRIPT_URL})`;
     const { container } = render(
