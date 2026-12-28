@@ -142,14 +142,21 @@ def get_traces_tab(
     limit: int = 50,
     offset: int = 0,
     organization: Any = None,
+    search: str = "",
 ) -> TracesTabResponse | None:
-    """Traces tab: aggregates + paginated trace list.
+    """Traces tab: aggregates + paginated trace list, narrowed by ``search``
+    (blank: every linked trace).
 
     Each row's input is served under the recording gate of its trace in
     ``organization``; where it is ``None``, with no URL at all.
     """
     return feed_queries.get_traces_tab(
-        cluster_id, project_ids, limit=limit, offset=offset, organization=organization
+        cluster_id,
+        project_ids,
+        limit=limit,
+        offset=offset,
+        organization=organization,
+        search=search,
     )
 
 

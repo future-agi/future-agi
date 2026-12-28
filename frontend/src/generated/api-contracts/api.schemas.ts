@@ -108006,6 +108006,10 @@ export type TracerFeedIssuesTracesListParams = {
    * @minimum 0
    */
   offset?: number;
+  /**
+   * @maxLength 200
+   */
+  search?: string;
 };
 
 export type TracerFeedIssuesTrendsListParams = {

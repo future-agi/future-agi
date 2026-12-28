@@ -459,6 +459,7 @@ class TracesTabQuerySerializer(serializers.Serializer):
         required=False, default=50, min_value=1, max_value=500
     )
     offset = serializers.IntegerField(required=False, default=0, min_value=0)
+    search = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
 
 class OverviewQuerySerializer(serializers.Serializer):

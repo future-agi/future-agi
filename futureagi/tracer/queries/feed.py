@@ -3867,6 +3867,118 @@ def _fetch_traces_aggregates(
     )
 
 
+# Trace search: ids per ClickHouse prefilter statement (about 40 KB of SQL),
+# and candidate roots per confirmation read (the size of a page read).
+_TRACE_SEARCH_PREFILTER_CHUNK = 1000
+_TRACE_SEARCH_CONFIRM_BATCH = 200
+
+
+def _row_input_text(root: Any, trace: Any) -> str | None:
+    """The input text a Traces tab row shows, before its recording gate."""
+    input_text = None
+    if root:
+        # CHSpan typed-Map string attrs live in attrs_string. Voice
+        # conversation roots: fall back to the first caller utterance.
+        attrs = root.attrs_string or {}
+        input_text = attrs.get("input.value") or _conversation_utterance(attrs)
+    if not input_text:
+        input_text = _trace_input_str(trace)
+    return input_text
+
+
+def _member_page_traces(
+    base: QuerySet, *, omega: bool, project_id: str, units: slice
+) -> tuple[list[str], dict[str, str], int]:
+    """``(trace_ids, session_by_trace, total)`` for the ``units`` slice of the
+    issue's members, newest first: Omega's distinct traces, or legacy/eval
+    units (a trace, or a session shown by its latest trace), each trace once.
+    ``total`` counts every unit."""
+    session_by_trace: dict[str, str] = {}
+    if omega:
+        distinct_traces = (
+            base.filter(trace_id__isnull=False)
+            .order_by()
+            .values("trace_id")
+            .annotate(latest=Max("occurrence_at"))
+            .order_by("-latest", "trace_id")
+        )
+        total = distinct_traces.count()
+        trace_ids = [str(row["trace_id"]) for row in distinct_traces[units]]
+        return trace_ids, session_by_trace, total
+
+    # Legacy/eval unit: a trace, or a session shown by its latest trace.
+    member_units = _member_units(base)
+    total = member_units.count()
+    page_units = list(member_units[units])
+    page_session_ids = [str(u["unit"]) for u in page_units if u["trace_id"] is None]
+    rep_map = _session_rep_trace_map(page_session_ids, project_id)
+    trace_ids = []
+    seen: set = set()
+    for u in page_units:
+        if u["trace_id"] is not None:
+            tid = str(u["trace_id"])
+        else:
+            tid = rep_map.get(str(u["unit"]))
+            if not tid:
+                continue
+            session_by_trace[tid] = str(u["unit"])
+        if tid in seen:
+            continue
+        seen.add(tid)
+        trace_ids.append(tid)
+    return trace_ids, session_by_trace, total
+
+
+def _search_member_traces(
+    trace_ids: list[str], search: str, *, project_id: str, omega: bool
+) -> list[str]:
+    """The traces of ``trace_ids``, in order, whose row matches ``search``.
+
+    A match is a case-insensitive substring of the trace id, or of the
+    strict-mode text (``strict_mode_value``) of the row's input
+    (``_row_input_text``), so text a withheld row leaves out never matches.
+    ClickHouse narrows the candidates (``root_trace_ids_matching``, a
+    superset); each is confirmed here. A trace with no root matches only
+    where its row is built without one (Omega), and then by id only.
+    """
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    needle = search.lower()
+    by_id = {tid for tid in trace_ids if needle in tid.lower()}
+    rest = [tid for tid in trace_ids if tid not in by_id]
+    candidates: set[str] = set()
+    if rest:
+        with get_reader() as reader:
+            for start in range(0, len(rest), _TRACE_SEARCH_PREFILTER_CHUNK):
+                chunk = rest[start : start + _TRACE_SEARCH_PREFILTER_CHUNK]
+                candidates.update(
+                    str(tid)
+                    for tid in reader.root_trace_ids_matching(
+                        chunk, search, project_id=project_id
+                    )
+                )
+    matched = set(by_id) if omega else set()
+    # A legacy row is built only with a root, so an id match is read too.
+    to_read = [
+        tid for tid in trace_ids if tid in candidates or (tid in by_id and not omega)
+    ]
+    for start in range(0, len(to_read), _TRACE_SEARCH_CONFIRM_BATCH):
+        batch = to_read[start : start + _TRACE_SEARCH_CONFIRM_BATCH]
+        roots = _get_root_spans_batch(batch, project_id)
+        for tid in batch:
+            root = roots.get(tid)
+            if root is None:
+                continue
+            if tid in by_id:
+                matched.add(tid)
+                continue
+            text = _row_input_text(root, _CHTraceShim(tid, root))
+            served = strict_mode_value(text) if text else None
+            if served and needle in str(served).lower():
+                matched.add(tid)
+    return [tid for tid in trace_ids if tid in matched]
+
+
 def _fetch_trace_rows(
     cluster_id: str,
     project_id: str,
@@ -3876,12 +3988,15 @@ def _fetch_trace_rows(
     score_q: Q = _SPAN_EVAL_SCORE_Q,
     judge_q: Q | None = None,
     organization: Any = None,
+    search: str = "",
 ) -> tuple[list[TracesListRow], int]:
     """Paginated list of traces in the cluster for the AG Grid.
 
     Each row's input is served under the recording gate of the page's traces
     in ``organization`` (``_feed_recording_gate``): in strict mode, with no
     URL at all, where its trace is withheld or ``organization`` is ``None``.
+    With ``search``, the page and ``total`` are those of the matching traces
+    (``_search_member_traces``) across every member.
     """
     base = (
         _members_with_occurrence_time()
@@ -3889,50 +4004,57 @@ def _fetch_trace_rows(
         # Raw ``trace_id``/``trace_session_id`` only; traces hydrate from CH.
         .order_by("-occurrence_at")
     )
-    session_by_trace: dict[str, str] = {}
-    if _is_omega_group(cluster_id, project_id):
-        distinct_traces = (
-            base.filter(trace_id__isnull=False)
-            .order_by()
-            .values("trace_id")
-            .annotate(latest=Max("occurrence_at"))
-            .order_by("-latest", "trace_id")
+    omega = _is_omega_group(cluster_id, project_id)
+    if not search:
+        page_trace_ids, session_by_trace, total = _member_page_traces(
+            base,
+            omega=omega,
+            project_id=project_id,
+            units=slice(offset, offset + limit),
         )
-        total = distinct_traces.count()
-        page_trace_ids = [
-            str(row["trace_id"]) for row in distinct_traces[offset : offset + limit]
-        ]
     else:
-        # Legacy/eval unit: a trace, or a session shown by its latest trace.
-        units = _member_units(base)
-        total = units.count()
-        page_units = list(units[offset : offset + limit])
-        page_session_ids = [str(u["unit"]) for u in page_units if u["trace_id"] is None]
-        rep_map = _session_rep_trace_map(page_session_ids, project_id)
-        page_trace_ids = []
-        seen: set = set()
-        for u in page_units:
-            if u["trace_id"] is not None:
-                tid = str(u["trace_id"])
-            else:
-                tid = rep_map.get(str(u["unit"]))
-                if not tid:
-                    continue
-                session_by_trace[tid] = str(u["unit"])
-            if tid in seen:
-                continue
-            seen.add(tid)
-            page_trace_ids.append(tid)
-
-    # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
-    traces_by_id = _resolve_member_traces(
+        trace_ids, all_sessions, _ = _member_page_traces(
+            base, omega=omega, project_id=project_id, units=slice(None)
+        )
+        matches = _search_member_traces(
+            trace_ids, search, project_id=project_id, omega=omega
+        )
+        total = len(matches)
+        page_trace_ids = matches[offset : offset + limit]
+        session_by_trace = {
+            tid: all_sessions[tid] for tid in page_trace_ids if tid in all_sessions
+        }
+    rows = _build_trace_rows(
         page_trace_ids,
         project_id,
-        include_unavailable=_is_omega_group(cluster_id, project_id),
+        session_by_trace=session_by_trace,
+        omega=omega,
+        score_q=score_q,
+        judge_q=judge_q,
+        organization=organization,
+    )
+    return rows, total
+
+
+def _build_trace_rows(
+    page_trace_ids: list[str],
+    project_id: str,
+    *,
+    session_by_trace: dict[str, str],
+    omega: bool,
+    score_q: Q,
+    judge_q: Q | None,
+    organization: Any,
+) -> list[TracesListRow]:
+    """The Traces tab rows of ``page_trace_ids``, in order, each input gated
+    by the page's recording gate (``_feed_recording_gate``)."""
+    # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
+    traces_by_id = _resolve_member_traces(
+        page_trace_ids, project_id, include_unavailable=omega
     )
     page_traces = [traces_by_id[t] for t in page_trace_ids if t in traces_by_id]
     if not page_traces:
-        return [], total
+        return []
 
     page_trace_ids = [str(t.id) for t in page_traces]
     session_judges = _session_judges_batch(
@@ -3959,16 +4081,7 @@ def _fetch_trace_rows(
         if score is None and tid in session_by_trace:
             judge = session_judges.get(session_by_trace[tid])
             score = judge[1] if judge else None
-        root = roots_by_trace.get(tid)
-
-        input_text = None
-        if root:
-            # CHSpan typed-Map string attrs live in attrs_string. Voice
-            # conversation roots: fall back to the first caller utterance.
-            attrs = root.attrs_string or {}
-            input_text = attrs.get("input.value") or _conversation_utterance(attrs)
-        if not input_text:
-            input_text = _trace_input_str(trace)
+        input_text = _row_input_text(roots_by_trace.get(tid), trace)
 
         turns = None
         report = reports_by_trace.get(tid)
@@ -3988,7 +4101,7 @@ def _fetch_trace_rows(
             )
         )
 
-    return rows, total
+    return rows
 
 
 def get_traces_tab(
@@ -3997,9 +4110,11 @@ def get_traces_tab(
     limit: int = 50,
     offset: int = 0,
     organization: Any = None,
+    search: str = "",
 ) -> TracesTabResponse | None:
-    """Full Traces tab payload, its rows gated in ``organization``
-    (``_fetch_trace_rows``)."""
+    """Full Traces tab payload, its rows gated in ``organization`` and
+    narrowed by ``search`` (``_fetch_trace_rows``); the aggregates cover the
+    whole issue."""
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
         return None
@@ -4018,6 +4133,7 @@ def get_traces_tab(
         score_q=score_q,
         judge_q=rows_q,
         organization=organization,
+        search=search,
     )
     return TracesTabResponse(aggregates=aggregates, traces=rows, total=total)
 

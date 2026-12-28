@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   useMutation,
   useQueries,
   useQuery,
@@ -332,7 +333,7 @@ export const useErrorFeedTraces = (clusterId, params = {}, options = {}) => {
     queryFn: () => axios.get(endpoints.errorFeed.traces(clusterId), { params }),
     select: (res) => res?.data?.result,
     enabled,
-    keepPreviousData: true,
+    placeholderData: keepPreviousData,
   });
 };
 

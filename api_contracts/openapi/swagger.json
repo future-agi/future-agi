@@ -136660,6 +136660,13 @@
                         "type": "integer",
                         "default": 0,
                         "minimum": 0
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
                     }
                 ],
                 "responses": {

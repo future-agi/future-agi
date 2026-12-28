@@ -1,6 +1,7 @@
 """Read budgets for the issue list, header counts and overview comparison cards."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -74,6 +75,58 @@ def test_detail_reads_members_once_for_both_counts(issue, django_assert_num_quer
     assert detail.row.users_affected == 2
     assert detail.row.sessions == 1
     reader.trace_session_ids_by_trace_ids.assert_called_once_with([trace], [project])
+
+
+def test_traces_search_reads_are_bounded_by_chunks_and_batches(issue):
+    """A search every one of 2,500 members matches: one id-only prefilter
+    statement per 1,000 members, one lean root read per 200 candidates plus
+    the page's own two, and one recording gate, the page's."""
+    members = 2_500
+    trace_ids = [str(uuid4()) for _ in range(members)]
+    ErrorClusterTraces.objects.bulk_create(
+        [ErrorClusterTraces(cluster=issue, trace_id=tid) for tid in trace_ids]
+    )
+    project = str(issue.project_id)
+
+    def roots(ids, **_kwargs):
+        return [
+            SimpleNamespace(
+                trace_id=tid,
+                attrs_string={"input.value": "a refund request"},
+                input=None,
+                start_time=None,
+            )
+            for tid in ids
+        ]
+
+    with (
+        patch.object(feed, "get_reader") as get_reader,
+        patch.object(
+            feed, "_feed_recording_gate", wraps=feed._feed_recording_gate
+        ) as gate,
+        patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_costs_batch", return_value={}),
+        patch.object(feed, "_get_trace_scores_batch", return_value={}),
+        patch.object(feed, "_get_investigation_reports_batch", return_value={}),
+        patch.object(feed, "_session_judges_batch", return_value={}),
+    ):
+        reader = get_reader.return_value.__enter__.return_value
+        reader.root_trace_ids_matching.side_effect = lambda ids, needle, project_id: (
+            list(ids)
+        )
+        reader.roots_by_trace_ids.side_effect = roots
+        rows, total = feed._fetch_trace_rows(
+            issue.cluster_id, project, limit=50, offset=0, search="refund"
+        )
+
+    assert total == members
+    assert len(rows) == 50
+    prefilter = reader.root_trace_ids_matching.call_args_list
+    assert [len(call.args[0]) for call in prefilter] == [1000, 1000, 500]
+    assert {call.kwargs["project_id"] for call in prefilter} == {project}
+    # 13 confirmation reads of at most 200 roots, then the page's two.
+    assert reader.roots_by_trace_ids.call_count == 13 + 2
+    gate.assert_called_once()
 
 
 def test_overview_reads_each_cohort_once_for_both_metrics(issue):
