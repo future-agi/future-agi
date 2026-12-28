@@ -550,174 +550,6 @@ export default function ErrorFeedDetailView() {
                   </Tooltip>
                 </Stack>
               </Stack>
-              <Stack
-                direction="row"
-                alignItems="center"
-                gap={1}
-                minWidth={0}
-                flexWrap="wrap"
-                sx={{ pl: shared ? 0 : 4 }}
-              >
-                {(() => {
-                  const errorTypeLabel = (currentError.error?.type || "")
-                    .replace(/Error$/, "")
-                    .replace(/([A-Z])/g, " $1")
-                    .trim();
-                  if (!errorTypeLabel) return null;
-                  return (
-                    <Tooltip arrow title="Error type">
-                      <Chip
-                        size="small"
-                        label={errorTypeLabel}
-                        sx={{ flexShrink: 0 }}
-                      />
-                    </Tooltip>
-                  );
-                })()}
-                {currentError.project && (
-                  <Box
-                    component={
-                      !shared && currentError.project_id ? "button" : "div"
-                    }
-                    type={
-                      !shared && currentError.project_id ? "button" : undefined
-                    }
-                    onClick={
-                      !shared && currentError.project_id
-                        ? () =>
-                            navigate(
-                              `/dashboard/observe/${currentError.project_id}`,
-                            )
-                        : undefined
-                    }
-                    sx={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 0.6,
-                      px: 1.1,
-                      py: 0.4,
-                      borderRadius: "6px",
-                      border: "none",
-                      bgcolor: alpha(
-                        theme.palette.primary.main,
-                        isDark ? 0.14 : 0.08,
-                      ),
-                      color: "primary.main",
-                      fontFamily: "inherit",
-                      cursor:
-                        !shared && currentError.project_id
-                          ? "pointer"
-                          : "default",
-                      transition: "background-color 120ms",
-                      ...(!shared && currentError.project_id
-                        ? {
-                            "&:hover": {
-                              bgcolor: alpha(
-                                theme.palette.primary.main,
-                                isDark ? 0.22 : 0.14,
-                              ),
-                            },
-                          }
-                        : {}),
-                    }}
-                  >
-                    <Iconify
-                      icon="solar:folder-with-files-linear"
-                      width={12}
-                      sx={{ color: "primary.main", flexShrink: 0 }}
-                    />
-                    <Typography
-                      typography="s2"
-                      fontWeight={600}
-                      color="inherit"
-                      noWrap
-                    >
-                      {currentError.project}
-                    </Typography>
-                    {!shared && currentError.project_id && (
-                      <Iconify icon="solar:arrow-right-up-linear" width={11} />
-                    )}
-                  </Box>
-                )}
-
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  gap={0.6}
-                  sx={{
-                    px: 1.1,
-                    py: 0.4,
-                    borderRadius: "6px",
-                    bgcolor: "background.neutral",
-                  }}
-                >
-                  <Iconify
-                    icon="solar:users-group-rounded-linear"
-                    width={12}
-                    sx={{ color: "text.secondary", flexShrink: 0 }}
-                  />
-                  <Typography
-                    typography="s2"
-                    color="text.secondary"
-                    sx={{ fontVariantNumeric: "tabular-nums" }}
-                  >
-                    <Box
-                      component="strong"
-                      sx={{ color: "text.primary", fontWeight: 600 }}
-                    >
-                      {currentError.users_affected?.toLocaleString() ?? 1}
-                    </Box>{" "}
-                    {currentError.users_affected === 1 ? "user" : "users"}{" "}
-                    affected
-                  </Typography>
-                </Stack>
-
-                <Box
-                  component="button"
-                  type="button"
-                  onClick={() => setActiveTab("traces")}
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 0.6,
-                    px: 1.1,
-                    py: 0.4,
-                    borderRadius: "6px",
-                    border: "none",
-                    bgcolor: "background.neutral",
-                    color: "text.secondary",
-                    fontFamily: "inherit",
-                    cursor: "pointer",
-                    transition: "background-color 120ms, color 120ms",
-                    "&:hover": {
-                      bgcolor: "action.selected",
-                      color: "text.primary",
-                    },
-                  }}
-                >
-                  <Iconify
-                    icon="solar:layers-linear"
-                    width={12}
-                    sx={{ color: "text.secondary", flexShrink: 0 }}
-                  />
-                  <Typography
-                    typography="s2"
-                    color="inherit"
-                    sx={{ fontVariantNumeric: "tabular-nums" }}
-                  >
-                    <Box
-                      component="strong"
-                      sx={{ color: "text.primary", fontWeight: 600 }}
-                    >
-                      {currentError.trace_count?.toLocaleString() ?? 0}
-                    </Box>{" "}
-                    linked {currentError.trace_count === 1 ? "trace" : "traces"}
-                  </Typography>
-                  <Iconify icon="solar:arrow-right-linear" width={11} />
-                </Box>
-                {/* On the chip's line, not one of its own — the header stays two rows. */}
-                <EscalationReason issue={currentError} inline />
-              </Stack>
             </Stack>
 
             <Stack
@@ -990,6 +822,190 @@ export default function ErrorFeedDetailView() {
                 />
               )}
             </Stack>
+          </Stack>
+          <Stack
+            direction="row"
+            alignItems="center"
+            gap={1}
+            minWidth={0}
+            /* Full width under the title and buttons, on one line: long
+               chips shorten with "…" and show in full on hover, so the
+               header stays two rows at any width (TH-16385). */
+            flexWrap="nowrap"
+            sx={{ pl: shared ? 0 : 4, mt: 0.5, overflow: "hidden" }}
+          >
+            {(() => {
+              const errorTypeLabel = (currentError.error?.type || "")
+                .replace(/Error$/, "")
+                .replace(/([A-Z])/g, " $1")
+                .trim();
+              if (!errorTypeLabel) return null;
+              return (
+                <Tooltip arrow title={errorTypeLabel}>
+                  <Chip
+                    size="small"
+                    label={errorTypeLabel}
+                    data-testid="issue-header-type"
+                    sx={{ flexShrink: 2, minWidth: 0 }}
+                  />
+                </Tooltip>
+              );
+            })()}
+            {currentError.project && (
+              <Tooltip arrow title={currentError.project}>
+                <Box
+                  component={
+                    !shared && currentError.project_id ? "button" : "div"
+                  }
+                  type={
+                    !shared && currentError.project_id ? "button" : undefined
+                  }
+                  onClick={
+                    !shared && currentError.project_id
+                      ? () =>
+                          navigate(
+                            `/dashboard/observe/${currentError.project_id}`,
+                          )
+                      : undefined
+                  }
+                  data-testid="issue-header-project"
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.6,
+                    px: 1.1,
+                    py: 0.4,
+                    borderRadius: "6px",
+                    border: "none",
+                    minWidth: 0,
+                    flexShrink: 1,
+                    bgcolor: alpha(
+                      theme.palette.primary.main,
+                      isDark ? 0.14 : 0.08,
+                    ),
+                    color: "primary.main",
+                    fontFamily: "inherit",
+                    cursor:
+                      !shared && currentError.project_id
+                        ? "pointer"
+                        : "default",
+                    transition: "background-color 120ms",
+                    ...(!shared && currentError.project_id
+                      ? {
+                          "&:hover": {
+                            bgcolor: alpha(
+                              theme.palette.primary.main,
+                              isDark ? 0.22 : 0.14,
+                            ),
+                          },
+                        }
+                      : {}),
+                  }}
+                >
+                  <Iconify
+                    icon="solar:folder-with-files-linear"
+                    width={12}
+                    sx={{ color: "primary.main", flexShrink: 0 }}
+                  />
+                  <Typography
+                    typography="s2"
+                    fontWeight={600}
+                    color="inherit"
+                    noWrap
+                  >
+                    {currentError.project}
+                  </Typography>
+                  {!shared && currentError.project_id && (
+                    <Iconify
+                      icon="solar:arrow-right-up-linear"
+                      width={11}
+                      sx={{ flexShrink: 0 }}
+                    />
+                  )}
+                </Box>
+              </Tooltip>
+            )}
+
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={0.6}
+              sx={{
+                px: 1.1,
+                py: 0.4,
+                borderRadius: "6px",
+                bgcolor: "background.neutral",
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+              }}
+            >
+              <Iconify
+                icon="solar:users-group-rounded-linear"
+                width={12}
+                sx={{ color: "text.secondary", flexShrink: 0 }}
+              />
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                <Box
+                  component="strong"
+                  sx={{ color: "text.primary", fontWeight: 600 }}
+                >
+                  {currentError.users_affected?.toLocaleString() ?? 1}
+                </Box>{" "}
+                {currentError.users_affected === 1 ? "user" : "users"} affected
+              </Typography>
+            </Stack>
+
+            <Box
+              component="button"
+              type="button"
+              onClick={() => setActiveTab("traces")}
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.6,
+                px: 1.1,
+                py: 0.4,
+                borderRadius: "6px",
+                border: "none",
+                bgcolor: "background.neutral",
+                color: "text.secondary",
+                fontFamily: "inherit",
+                cursor: "pointer",
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+                transition: "background-color 120ms, color 120ms",
+                "&:hover": {
+                  bgcolor: "action.selected",
+                  color: "text.primary",
+                },
+              }}
+            >
+              <Iconify
+                icon="solar:layers-linear"
+                width={12}
+                sx={{ color: "text.secondary", flexShrink: 0 }}
+              />
+              <Typography
+                typography="s2"
+                color="inherit"
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                <Box
+                  component="strong"
+                  sx={{ color: "text.primary", fontWeight: 600 }}
+                >
+                  {currentError.trace_count?.toLocaleString() ?? 0}
+                </Box>{" "}
+                linked {currentError.trace_count === 1 ? "trace" : "traces"}
+              </Typography>
+              <Iconify icon="solar:arrow-right-linear" width={11} />
+            </Box>
+            {/* On the chip's line, not one of its own — the header stays two rows. */}
+            <EscalationReason issue={currentError} inline />
           </Stack>
         </Box>
 

@@ -32,6 +32,8 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
       row: {
         cluster_id: CLUSTER_ID,
         project_id: detailMock.project_id,
+        project: "qa_eval_tags_continuous_2026_09_24_with_a_long_name",
+        users_affected: 0,
         error: {
           name: "Agent picks the wrong region",
           type: detailMock.error_type,
@@ -257,5 +259,30 @@ describe("Error Feed detail: Reopened banner", () => {
     } finally {
       detailMock.error_type = previousType;
     }
+  });
+});
+
+describe("Error Feed detail: header chips (TH-16385)", () => {
+  it("keeps the chips on one line and shortens the long ones", async () => {
+    render(<ErrorFeedDetailView />);
+
+    const type = screen.getByTestId("issue-header-type");
+    const project = screen.getByTestId("issue-header-project");
+    const row = type.parentElement;
+    expect(project.parentElement).toBe(row);
+    expect(getComputedStyle(row).flexWrap).toBe("nowrap");
+    expect(getComputedStyle(row).overflow).toBe("hidden");
+    // The long chips may shrink; the short counts keep their width.
+    expect(getComputedStyle(type).minWidth).toBe("0");
+    expect(getComputedStyle(project).minWidth).toBe("0");
+    const traces = screen.getByRole("button", { name: /5 linked traces/ });
+    expect(getComputedStyle(traces).flexShrink).toBe("0");
+    expect(getComputedStyle(traces).whiteSpace).toBe("nowrap");
+
+    // A shortened chip shows its full text on hover.
+    await userEvent.hover(project);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "qa_eval_tags_continuous_2026_09_24_with_a_long_name",
+    );
   });
 });
