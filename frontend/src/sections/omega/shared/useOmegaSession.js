@@ -20,10 +20,16 @@ const defaultBase =
  */
 export async function probeOmegaSession({
   mintAssertion = defaultMint,
-  fetchImpl = (...a) => globalThis.fetch(...a),
+  fetchImpl,
   basePath = defaultBase,
 } = {}) {
-  const gateway = fetchImpl(`${basePath}/readyz`, {
+  const runFetch = fetchImpl ?? ((...a) => globalThis.fetch(...a));
+  const checkProxy = () =>
+    checkSignInExpired({
+      ...(fetchImpl ? { fetchImpl } : {}),
+      basePath,
+    });
+  const gateway = runFetch(`${basePath}/readyz`, {
     credentials: "same-origin",
     cache: "no-store",
     headers: { Accept: "application/json" },
@@ -34,13 +40,13 @@ export async function probeOmegaSession({
     await mintAssertion();
   } catch (error) {
     if (error instanceof OmegaError) {
-      let signInExpired = Boolean(error.signInExpired);
+      let signInExpired = error.signInExpired ? true : undefined;
       if (
-        !signInExpired &&
+        signInExpired === undefined &&
         (error.status === null ||
           error.code === "invalid_session_exchange_response")
       ) {
-        signInExpired = await checkSignInExpired({ fetchImpl, basePath });
+        signInExpired = await checkProxy();
       }
       return {
         state: error.state,
@@ -48,26 +54,26 @@ export async function probeOmegaSession({
         title: error.title ?? null,
         message: error.message,
         retryAfter: error.retryAfter ?? null,
-        ...(signInExpired ? { signInExpired: true } : {}),
+        ...(signInExpired !== undefined ? { signInExpired } : {}),
       };
     }
-    const signInExpired = await checkSignInExpired({ fetchImpl, basePath });
+    const signInExpired = await checkProxy();
     return {
       state: OMEGA_STATE.UNAVAILABLE,
       code: "session_probe_failed",
       title: "Omega isn't responding",
       message: defaultMessage(OMEGA_STATE.UNAVAILABLE),
-      ...(signInExpired ? { signInExpired: true } : {}),
+      signInExpired,
     };
   }
   if (!(await gateway)) {
-    const signInExpired = await checkSignInExpired({ fetchImpl, basePath });
+    const signInExpired = await checkProxy();
     return {
       state: OMEGA_STATE.UNAVAILABLE,
       code: "gateway_unavailable",
       title: "Omega isn't responding",
       message: defaultMessage(OMEGA_STATE.UNAVAILABLE),
-      ...(signInExpired ? { signInExpired: true } : {}),
+      signInExpired,
     };
   }
   return { state: OMEGA_STATE.READY, code: null, message: null };

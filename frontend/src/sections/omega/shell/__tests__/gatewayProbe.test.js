@@ -370,6 +370,33 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
     },
   );
 
+  it("distinguishes HTML 200 and old worker 503 Offline from a proxy vs an unconfigured SPA fallback", async () => {
+    await expect(
+      askGateway({
+        fetchImpl: async (_url, init) =>
+          init?.redirect === "manual"
+            ? { type: "opaqueredirect", status: 0, ok: false }
+            : answer(200, "<html>Sign in</html>", "text/html"),
+      }),
+    ).resolves.toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
+
+    await expect(
+      askGateway({
+        fetchImpl: async () =>
+          answer(200, "<html>App shell</html>", "text/html"),
+      }),
+    ).resolves.toBe(GATEWAY_STATE.DOWN);
+
+    await expect(
+      askGateway({
+        fetchImpl: async (_url, init) =>
+          init?.redirect === "manual"
+            ? { type: "opaqueredirect", status: 0, ok: false }
+            : new Response("Offline", { status: 503 }),
+      }),
+    ).resolves.toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
+  });
+
   it("settles off with no fetch at all", async () => {
     vi.stubGlobal("fetch", undefined);
     await expect(settleOmegaConsoleSwitch()).resolves.toBeUndefined();

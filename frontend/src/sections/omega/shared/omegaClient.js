@@ -25,6 +25,7 @@ export const DEFAULT_OMEGA_API_BASE = "/omega/api";
 export const MALFORMED_RESPONSE = "malformed_response";
 // Distinct from every valid JSON value, including a JSON string or null.
 const MALFORMED_BODY = Symbol("malformed_body");
+const MALFORMED_HTML_BODY = Symbol("malformed_html_body");
 const BASE_RE = /^(?:\/[A-Za-z0-9_-]+)+$/;
 const PATH_RE = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$/;
 // A 503 that asked for a pause (verification_unavailable, a draining gateway)
@@ -79,7 +80,12 @@ async function readBody(response) {
       return response.ok ? MALFORMED_BODY : { message: text };
     }
   }
-  return response.ok ? MALFORMED_BODY : text;
+  if (response.ok) {
+    return isHtmlResponse(response, text)
+      ? MALFORMED_HTML_BODY
+      : MALFORMED_BODY;
+  }
+  return text;
 }
 
 /** Ends as soon as nobody wants the answer any more. */
@@ -115,9 +121,17 @@ function isOldWorkerOffline(response, parsed) {
   return typeof parsed === "string" && parsed.trim() === "Offline";
 }
 
+function isNonJsonAuthChallenge(response) {
+  if (response?.status !== 401 && response?.status !== 403) return false;
+  const type = (response?.headers?.get?.("content-type") || "").toLowerCase();
+  return !type.includes("json");
+}
+
 function noGatewayJsonAnswer(response, parsed) {
   return (
-    isHtmlResponse(response, parsed) || isOldWorkerOffline(response, parsed)
+    isHtmlResponse(response, parsed) ||
+    isOldWorkerOffline(response, parsed) ||
+    isNonJsonAuthChallenge(response)
   );
 }
 
@@ -126,11 +140,16 @@ function noGatewayJsonAnswer(response, parsed) {
  */
 export function createOmegaClient({
   basePath = resolveOmegaApiBase(import.meta.env?.VITE_OMEGA_API_BASE),
-  fetchImpl = (...args) => globalThis.fetch(...args),
+  fetchImpl,
   mintAssertion = createAssertionMinter(),
   sleep = pause,
-  checkSignInExpired = () => defaultCheckSignInExpired({ fetchImpl, basePath }),
+  checkSignInExpired = () =>
+    defaultCheckSignInExpired({
+      ...(fetchImpl ? { fetchImpl } : {}),
+      basePath,
+    }),
 } = {}) {
+  const runFetch = fetchImpl ?? ((...args) => globalThis.fetch(...args));
   /**
    * omegaFetch(path, init) never throws for HTTP or network failures; it
    * resolves `{ ok: true, status, data, headers, response }` or
@@ -199,7 +218,7 @@ export function createOmegaClient({
       let response;
       onSend?.();
       try {
-        response = await fetchImpl(url, {
+        response = await runFetch(url, {
           ...rest,
           method,
           body,
@@ -226,10 +245,9 @@ export function createOmegaClient({
             response,
           };
         const data = await readBody(response);
-        if (data === MALFORMED_BODY) {
-          const signInExpired = isHtmlResponse(response, null)
-            ? await checkSignInExpired()
-            : false;
+        if (data === MALFORMED_BODY || data === MALFORMED_HTML_BODY) {
+          const signInExpired =
+            data === MALFORMED_HTML_BODY ? await checkSignInExpired() : false;
           return failure({
             status: response.status,
             code: MALFORMED_RESPONSE,

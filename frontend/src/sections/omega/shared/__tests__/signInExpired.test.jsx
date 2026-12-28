@@ -212,6 +212,47 @@ describe("omegaClient signInExpired marking", () => {
       status: 503,
       signInExpired: true,
     });
+
+    // 4. Non-JSON 401 and 403 proxy challenges (text/plain and empty body)
+    for (const [status, body] of [
+      [401, "Sign in"],
+      [403, ""],
+    ]) {
+      const challengeClient = createOmegaClient({
+        basePath: "/omega/api",
+        fetchImpl: async (url, init) =>
+          url === "/omega/api/healthz" && init?.redirect === "manual"
+            ? opaqueRedirect()
+            : new Response(body, { status }),
+        mintAssertion: mint,
+      });
+      expect(
+        await challengeClient.omegaFetch("/workspace/deployments"),
+      ).toMatchObject({
+        ok: false,
+        status,
+        signInExpired: true,
+      });
+    }
+
+    // 5. 200 HTML body without content-type header
+    const untypedHtmlClient = createOmegaClient({
+      basePath: "/omega/api",
+      fetchImpl: async (url, init) =>
+        url === "/omega/api/healthz" && init?.redirect === "manual"
+          ? opaqueRedirect()
+          : new Response("<html>Sign in</html>", { status: 200 }),
+      mintAssertion: mint,
+    });
+    expect(
+      await untypedHtmlClient.omegaFetch("/workspace/deployments"),
+    ).toMatchObject({
+      ok: false,
+      state: OMEGA_STATE.ERROR,
+      status: 200,
+      code: "malformed_response",
+      signInExpired: true,
+    });
   });
 
   it("does not mark signInExpired when the gateway is genuinely down or answers JSON 401", async () => {
@@ -278,7 +319,7 @@ describe("omegaClient signInExpired marking", () => {
       },
     });
     expect(downProbe.code).toBe("gateway_unavailable");
-    expect(downProbe.signInExpired).toBeUndefined();
+    expect(downProbe.signInExpired).toBe(false);
   });
 });
 

@@ -39,7 +39,6 @@ const PROBE_ONLY_FAILURES = new Set([
 const CHECK_SIGN_IN_CODES = new Set([
   "session_exchange_unavailable",
   "invalid_session_exchange_response",
-  "session_probe_failed",
 ]);
 
 /**
@@ -87,7 +86,7 @@ export default function SessionGate({
     !probeOnly;
   const proxyExpired = useSignInExpiredCheck(
     showingError &&
-      !session.signInExpired &&
+      session.signInExpired === undefined &&
       CHECK_SIGN_IN_CODES.has(session.code),
   );
   // Hold the confirmed answer while Check again asks the session again.

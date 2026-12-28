@@ -78,17 +78,26 @@ export function gatewayProbeUrl(base = import.meta.env?.VITE_OMEGA_API_BASE) {
 }
 
 const NON_JSON_OK = Symbol("non_json_ok");
+const MAYBE_PROXY_SILENT = Symbol("maybe_proxy_silent");
 
 async function readAnswer(response) {
   if (response?.status === 401 || response?.status === 403) {
     return GATEWAY_STATE.SIGN_IN_EXPIRED;
   }
+  const type = (response?.headers?.get?.("content-type") || "").toLowerCase();
+  if (response?.status === 503 && !type.includes("json")) {
+    const text =
+      typeof response.text === "function"
+        ? await response.text().catch(() => "")
+        : "";
+    if (text.trim() === "Offline") return MAYBE_PROXY_SILENT;
+    return GATEWAY_STATE.SILENT;
+  }
   if (response?.status === 429 || response?.status >= 500) {
     return GATEWAY_STATE.SILENT;
   }
   if (!response?.ok) return GATEWAY_STATE.DOWN;
-  const type = response.headers?.get?.("content-type") || "";
-  if (!type.toLowerCase().includes("json")) return NON_JSON_OK;
+  if (!type.includes("json")) return NON_JSON_OK;
   const body = await response.json();
   return body?.live === true ? GATEWAY_STATE.UP : GATEWAY_STATE.DOWN;
 }
@@ -100,10 +109,11 @@ async function readAnswer(response) {
  * any other answer. Never rejects.
  */
 export function askGateway({
-  fetchImpl = (...args) => globalThis.fetch(...args),
+  fetchImpl,
   timeoutMs = GATEWAY_PROBE_TIMEOUT_MS,
   url = gatewayProbeUrl(),
 } = {}) {
+  const runFetch = fetchImpl ?? ((...args) => globalThis.fetch(...args));
   return new Promise((resolve) => {
     const startedAt = Date.now();
     let timer = null;
@@ -117,7 +127,11 @@ export function askGateway({
     const checkProxy = (fallback) => {
       if (done) return;
       const remaining = Math.max(1, timeoutMs - (Date.now() - startedAt));
-      checkSignInExpired({ fetchImpl, url, timeoutMs: remaining }).then(
+      checkSignInExpired({
+        ...(fetchImpl ? { fetchImpl } : {}),
+        url,
+        timeoutMs: remaining,
+      }).then(
         (expired) => finish(expired ? GATEWAY_STATE.SIGN_IN_EXPIRED : fallback),
         () => finish(fallback),
       );
@@ -131,7 +145,7 @@ export function askGateway({
     }, timeoutMs);
     try {
       Promise.resolve(
-        fetchImpl(url, {
+        runFetch(url, {
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
@@ -143,6 +157,10 @@ export function askGateway({
           (answer) => {
             if (answer === NON_JSON_OK) {
               checkProxy(GATEWAY_STATE.DOWN);
+              return;
+            }
+            if (answer === MAYBE_PROXY_SILENT) {
+              checkProxy(GATEWAY_STATE.SILENT);
               return;
             }
             finish(answer);

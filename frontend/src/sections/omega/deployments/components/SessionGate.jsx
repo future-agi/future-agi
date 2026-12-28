@@ -102,7 +102,7 @@ export default function SessionGate({
   const proxyExpired = useSignInExpiredCheck(
     Boolean(
       refusal &&
-        !refusal.signInExpired &&
+        refusal.signInExpired === undefined &&
         CHECK_SIGN_IN_CODES.has(refusal.code),
     ),
   );

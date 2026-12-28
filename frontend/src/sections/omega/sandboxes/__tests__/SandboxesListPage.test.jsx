@@ -50,6 +50,7 @@ function expectBlockedOffEntry(
 }
 
 beforeEach(() => {
+  delete session.signInExpired;
   Object.assign(session, {
     state: "ready",
     code: null,
@@ -625,15 +626,13 @@ describe("Sandboxes list page when only the gateway check fails", () => {
   });
 
   it("shows the expired sign-in words and Reload page when opened with sign-in already gone", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url, init) => {
-        if (url === `${BASE}/healthz` && init?.redirect === "manual") {
-          return { type: "opaqueredirect", status: 0, ok: false };
-        }
-        throw new TypeError("Failed to fetch");
-      }),
-    );
+    const fetchSpy = vi.fn(async (url, init) => {
+      if (url === `${BASE}/healthz` && init?.redirect === "manual") {
+        return { type: "opaqueredirect", status: 0, ok: false };
+      }
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchSpy);
     try {
       Object.assign(session, {
         state: "unavailable",
@@ -648,6 +647,10 @@ describe("Sandboxes list page when only the gateway check fails", () => {
       expect(
         screen.getByRole("button", { name: "Reload page" }),
       ).toBeInTheDocument();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `${BASE}/healthz`,
+        expect.objectContaining({ redirect: "manual" }),
+      );
     } finally {
       vi.unstubAllGlobals();
     }

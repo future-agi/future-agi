@@ -33,12 +33,40 @@ function walkSourceFiles(dir) {
   return out;
 }
 
+/** Return the enclosing `{ ... }` object literal containing `index`, or null. */
+function enclosingObjectBlock(text, index) {
+  let depth = 0;
+  let start = -1;
+  for (let i = index; i >= 0; i -= 1) {
+    const ch = text[i];
+    if (ch === "}") depth += 1;
+    else if (ch === "{") {
+      if (depth === 0) {
+        start = i;
+        break;
+      }
+      depth -= 1;
+    }
+  }
+  if (start === -1) return null;
+  depth = 0;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
 describe("Omega browser credentials guard", () => {
   it("never sends credentials: 'include' from any Omega page source file", () => {
     const offenders = [];
     for (const file of walkSourceFiles(OMEGA_ROOT)) {
       const text = fs.readFileSync(file, "utf8");
-      if (/credentials\s*:\s*['"`]include['"`]/.test(text)) {
+      if (/credentials\s*:[^,}]*['"`]include['"`]/.test(text)) {
         offenders.push(path.relative(OMEGA_ROOT, file));
       }
     }
@@ -46,14 +74,18 @@ describe("Omega browser credentials guard", () => {
   });
 
   it("keeps every no-cors probe on credentials: 'omit'", () => {
+    const matchedFiles = new Set();
     const offenders = [];
     for (const file of walkSourceFiles(OMEGA_ROOT)) {
       const text = fs.readFileSync(file, "utf8");
-      const matches = text.matchAll(/fetch\s*\([^)]*\{[\s\S]{0,400}?\}/g);
-      for (const [block] of matches) {
-        if (!/mode\s*:[^,}]*['"`]no-cors['"`]/.test(block)) continue;
-        // Either literal credentials: "omit" or conditional `sameOrigin ? "same-origin" : "omit"`
-        // paired with `mode: sameOrigin ? "same-origin" : "no-cors"`.
+      const rel = path.relative(OMEGA_ROOT, file);
+      for (const match of text.matchAll(/mode\s*:[^,}]*['"`]no-cors['"`]/g)) {
+        const block = enclosingObjectBlock(text, match.index);
+        if (!block) {
+          offenders.push(rel);
+          continue;
+        }
+        matchedFiles.add(rel);
         const literalOmit = /credentials\s*:\s*['"`]omit['"`]/.test(block);
         const conditionalOmit =
           /mode\s*:\s*[^,}]+\?\s*['"`]same-origin['"`]\s*:\s*['"`]no-cors['"`]/.test(
@@ -63,10 +95,12 @@ describe("Omega browser credentials guard", () => {
             block,
           );
         if (!literalOmit && !conditionalOmit) {
-          offenders.push(path.relative(OMEGA_ROOT, file));
+          offenders.push(rel);
         }
       }
     }
+    expect(matchedFiles.has("embed/diagnosis.js")).toBe(true);
+    expect(matchedFiles.has("console/console-answer.js")).toBe(true);
     expect(offenders).toEqual([]);
   });
 });
