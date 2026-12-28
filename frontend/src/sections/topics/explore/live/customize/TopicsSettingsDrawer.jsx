@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import {
+  capitalised,
   errorMessage,
   unitWords,
   useDisableTopics,
@@ -674,7 +675,7 @@ export default function TopicsSettingsDrawer({
               <Row
                 label={
                   <Stack direction="row" alignItems="center" gap={1}>
-                    <span>Topic grows</span>
+                    <span>{capitalised(units.many)} grow</span>
                     <TextField
                       size="small"
                       type="number"
