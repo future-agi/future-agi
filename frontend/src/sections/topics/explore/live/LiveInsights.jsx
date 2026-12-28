@@ -1376,7 +1376,7 @@ function PairsGrid({ grid, open, onCell, linkOf }) {
       ? `${topic.name} · ${column.key_label} · ${column.label}: too few ${cell?.sessions ? `(${formatCount(cell.sessions)})` : ""} to compare`
       : [
           `${topic.name} · ${column.key_label} · ${column.label}`,
-          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest) : formatPercent(cell.rest)} for the rest`,
+          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest_rate) : formatPercent(cell.rest)} for the rest`,
           `${formatCount(cell.sessions)} sessions`,
           cellGo(topic, column),
         ].join(" · ");
