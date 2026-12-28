@@ -412232,6 +412232,8 @@
                 "no_of_alerts",
                 "last_triggered",
                 "is_mute",
+                "threshold_type",
+                "threshold_rule",
                 "trends"
             ],
             "type": "object",
@@ -412289,6 +412291,23 @@
                 "is_mute": {
                     "title": "Is mute",
                     "type": "boolean"
+                },
+                "threshold_type": {
+                    "title": "Threshold type",
+                    "type": "string",
+                    "enum": [
+                        "static",
+                        "percentage_change",
+                        "anomaly_detection"
+                    ]
+                },
+                "threshold_rule": {
+                    "title": "Threshold rule",
+                    "type": "string",
+                    "enum": [
+                        "earlier",
+                        "current"
+                    ]
                 },
                 "trends": {
                     "type": "array",

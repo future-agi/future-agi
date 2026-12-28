@@ -22,7 +22,12 @@ from model_hub.models.evals_metric import EvalTemplate
 from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+from tracer.models.monitor import (
+    ThresholdCalculationMethodChoices,
+    ThresholdRuleChoices,
+    UserAlertMonitor,
+    UserAlertMonitorLog,
+)
 from tracer.models.project import Project
 
 
@@ -981,6 +986,47 @@ class TestUserAlertMonitorListAPI:
         response = auth_client.get(f"/tracer/user-alerts/{monitor.id}/details/")
         assert response.status_code == status.HTTP_200_OK
         assert get_result(response)["metric_name"] == expected
+
+    def test_list_monitors_returns_threshold_type_and_rule(
+        self, auth_client, organization, workspace, observe_project, user_alert_monitor
+    ):
+        earlier = UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            name="Earlier Rule Alert",
+            metric_type="count_of_errors",
+            threshold_operator="greater_than",
+            threshold_type="static",
+            critical_threshold_value=10.0,
+            alert_frequency=60,
+        )
+        UserAlertMonitor.objects.filter(pk=earlier.pk).update(
+            threshold_type=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE,
+            threshold_rule=ThresholdRuleChoices.EARLIER,
+        )
+
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"project_id": str(observe_project.id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["id"]: row for row in get_result(response)["table"]}
+
+        expected = {
+            str(user_alert_monitor.id): ("static", "current"),
+            str(earlier.id): ("percentage_change", "earlier"),
+        }
+        for monitor_id, (threshold_type, threshold_rule) in expected.items():
+            row = rows[monitor_id]
+            assert row["threshold_type"] == threshold_type
+            assert row["threshold_rule"] == threshold_rule
+
+            details = auth_client.get(f"/tracer/user-alerts/{monitor_id}/details/")
+            assert details.status_code == status.HTTP_200_OK
+            detail = get_result(details)
+            assert row["threshold_type"] == detail["threshold_type"]
+            assert row["threshold_rule"] == detail["threshold_rule"]
 
 
 def _list_monitor_rows(client, **params):

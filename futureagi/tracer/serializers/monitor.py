@@ -20,6 +20,7 @@ from tracer.models.monitor import (
     AlertTypeChoices,
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
+    ThresholdRuleChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
     mask_delivery_credential,
@@ -90,6 +91,10 @@ class UserAlertMonitorListItemSerializer(serializers.Serializer):
     no_of_alerts = serializers.IntegerField(min_value=0)
     last_triggered = serializers.DateTimeField(allow_null=True)
     is_mute = serializers.BooleanField()
+    threshold_type = serializers.ChoiceField(
+        choices=ThresholdCalculationMethodChoices.choices
+    )
+    threshold_rule = serializers.ChoiceField(choices=ThresholdRuleChoices.choices)
     trends = UserAlertMonitorTrendSerializer(many=True)
 
 
