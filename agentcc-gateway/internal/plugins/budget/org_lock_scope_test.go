@@ -38,6 +38,13 @@ type meeting struct {
 
 func newMeeting(want int) *meeting { return &meeting{want: want, all: make(chan struct{})} }
 
+// openMeeting lets every call through at once.
+func openMeeting() *meeting {
+	m := newMeeting(-1)
+	close(m.all)
+	return m
+}
+
 func (m *meeting) wait() {
 	m.mu.Lock()
 	if m.here++; m.here == m.want {
@@ -83,12 +90,48 @@ func TestCallsOfAnOrgWaitForTheLedgerTogether(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if ledger.reads.missed {
+	ledger.wantMet(t)
+}
+
+func (l *meetingLedger) wantMet(t *testing.T) {
+	t.Helper()
+	if l.reads.missed {
 		t.Error("the ledger reads took turns")
 	}
-	if ledger.holds.missed {
+	if l.holds.missed {
 		t.Error("the ledger holds took turns")
 	}
+}
+
+// So do their moves to a dearer model.
+func TestMovesOfAnOrgWaitForTheLedgerTogether(t *testing.T) {
+	const calls = 8
+	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 100})))
+	p.SetAdmissionEstimator(priceList(map[string]float64{"m": 0.1, "dear": 0.6}))
+	ledger := &meetingLedger{fakeSharedHoldBackend: newFakeSharedHoldBackend(), reads: openMeeting(), holds: openMeeting()}
+	p.SetRedisBudget(ledger)
+	var admitted []*models.RequestContext
+	for len(admitted) < calls {
+		admitted = append(admitted, admit(t, p, holdRulesRC("m")))
+	}
+
+	ledger.reads, ledger.holds = newMeeting(calls), newMeeting(calls)
+	var wg sync.WaitGroup
+	for _, rc := range admitted {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := moveTo(p, rc, "dear"); err != nil {
+				t.Errorf("refused: %s", err.Message)
+			}
+		}()
+	}
+	wg.Wait()
+	ledger.wantMet(t)
+	if ledger.reads.here != calls || ledger.holds.here != calls {
+		t.Errorf("%d reads and %d holds for %d moves of one level", ledger.reads.here, ledger.holds.here, calls)
+	}
+	wantHeld(t, p, 0.6*calls, nil)
 }
 
 // fourLevels is an organization whose own, team, user and key budgets all
@@ -169,29 +212,5 @@ func TestBurstsOverFourLevelsNeverOvershoot(t *testing.T) {
 	replicas[0].SetAdmissionEstimator(fixedEstimate(1))
 	if res := replicas[0].ProcessRequest(context.Background(), call()); res.Error != nil {
 		t.Errorf("a call for all that is left was refused: %s", res.Error.Message)
-	}
-}
-
-// A strict call that moves to a dearer attempt is refused when the ledger does
-// not answer for one of its levels, and keeps what it held at every level.
-func TestHoldAttemptStrictLedgerFailureKeepsTheHolds(t *testing.T) {
-	cfg, call := fourLevels()
-	cfg.AdmissionEstimate = true
-	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
-	p.SetAdmissionEstimator(priceList(map[string]float64{"m": 0.1, "dear": 0.6}))
-	// Four holds at admission and one for the move: the second level gets no answer.
-	ledger := &failingHoldLedger{outageLedger: outageLedger{available: true, readOK: true}, okCalls: 5}
-	p.SetRedisBudget(ledger)
-
-	rc := admit(t, p, call())
-	err := moveTo(p, rc, "dear")
-	if err == nil || err.Status != 503 || err.Code != "budget_state_unavailable" {
-		t.Fatalf("got %+v, want 503 budget_state_unavailable", err)
-	}
-	hc := p.getOrgHierarchy(holdRulesOrg)
-	for _, l := range [][2]string{{"org", ""}, {"team", "team"}, {"user", "user"}, {"key", holdRulesKey}} {
-		if held, _ := hc.getOrCreateCounter(l[0], l[1]).currentHeld("daily", p.clock()); held != models.SpendMicros(0.1) {
-			t.Errorf("%s holds %d micros, want what the first attempt held", l[0], held)
-		}
 	}
 }

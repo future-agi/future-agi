@@ -45,6 +45,7 @@ type Plugin struct {
 	capStates    sync.Map
 	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
 	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
+	owedHolds    owedHolds
 	tracker      *budgetpkg.Tracker
 	pricing      *PricingLookup
 	enabled      bool
@@ -276,7 +277,7 @@ type orgBudgetCounter struct {
 // orgHierarchyCounters holds per-level counters for a single org.
 type orgHierarchyCounters struct {
 	mu         sync.Mutex // protects map creation only
-	reserveMu  sync.Mutex // serializes check-and-reserve across levels of this org; a new call makes no Redis call under it, a move to a dearer attempt does (HoldAttempt)
+	reserveMu  sync.Mutex // serializes check-and-reserve across levels of this org; nothing waits for Redis under it
 	throttleMu sync.Mutex // guards every counter's throttle window
 	org        *orgBudgetCounter
 	teams      map[string]*orgBudgetCounter
