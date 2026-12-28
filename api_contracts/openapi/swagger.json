@@ -158155,6 +158155,14 @@
                         "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "bookmarked",
+                        "in": "query",
+                        "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
                     }
                 ],
                 "responses": {

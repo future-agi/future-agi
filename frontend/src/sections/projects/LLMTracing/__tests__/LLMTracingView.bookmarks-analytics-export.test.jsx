@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   axiosPatch: vi.fn(),
   readQuery: vi.fn(),
   agGridProps: null,
+  agGridInstances: new Map(),
+  urlState: {},
   emptyArray: [],
   projectDetail: { id: "project-1", name: "Demo", source: "observe" },
   savedViews: { custom_views: [] },
@@ -64,9 +66,10 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
   const ReactModule = await import("react");
   return {
     useUrlState: (key, defaultValue) => {
-      const [val, setVal] = ReactModule.useState(
-        key === "selectedTab" ? "trace" : defaultValue,
-      );
+      const [val, setVal] = ReactModule.useState(() => {
+        if (key in mocks.urlState) return mocks.urlState[key];
+        return key === "selectedTab" ? "trace" : defaultValue;
+      });
       const reset = ReactModule.useCallback(
         () => setVal(defaultValue),
         [defaultValue],
@@ -201,7 +204,9 @@ vi.mock("ag-grid-react", async (importOriginal) => {
   const ReactModule = await import("react");
   const AgGridReact = ReactModule.forwardRef(
     function MockAgGridReact(props, ref) {
+      const instanceKey = ReactModule.useRef({});
       mocks.agGridProps = props;
+      mocks.agGridInstances.set(instanceKey.current, props);
       ReactModule.useImperativeHandle(ref, () => ({ api: null }), []);
       return <div data-testid="mock-ag-grid" />;
     },
@@ -212,6 +217,11 @@ vi.mock("ag-grid-react", async (importOriginal) => {
 import TraceGrid from "../TraceGrid";
 import LLMTracingView from "../LLMTracingView";
 import { TRACE_BOOKMARK_COLUMN_ID } from "../Renderers/bookmarkColumn";
+import {
+  FILTER_FOR_ERRORS,
+  FILTER_FOR_HAS_EVAL,
+  FILTER_FOR_NON_ANNOTATED,
+} from "../common";
 import { useLLMTracingStore, useTraceGridStore } from "../states";
 import { APP_CONSTANTS } from "src/utils/constants";
 import ObserveTabBar from "src/components/observe-tabs/ObserveTabBar";
@@ -246,6 +256,9 @@ beforeEach(() => {
   mocks.axiosPatch.mockReset();
   mocks.readQuery.mockReset();
   mocks.agGridProps = null;
+  mocks.agGridInstances.clear();
+  mocks.urlState = {};
+  mocks.observeHeader.setHeaderConfig.mockClear();
   mocks.axiosGet.mockResolvedValue({ data: { result: [] } });
   mocks.readQuery.mockResolvedValue({
     data: {
@@ -572,5 +585,103 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
       (child) => child.path === "score-analytics",
     );
     expect(scoreRoute).toBeDefined();
+  });
+
+  const allToggles = {
+    hasEvalFilter: true,
+    showErrors: true,
+    showNonAnnotated: true,
+    bookmarked: true,
+  };
+  const toggleFilters = [
+    FILTER_FOR_HAS_EVAL,
+    FILTER_FOR_ERRORS,
+    FILTER_FOR_NON_ANNOTATED,
+  ];
+
+  const lastHeaderConfig = () =>
+    mocks.observeHeader.setHeaderConfig.mock.lastCall?.[0];
+
+  const postBulkExport = async (user) => {
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Export all rows" }),
+    );
+    await waitFor(() =>
+      expect(mocks.axiosPost).toHaveBeenCalledWith(
+        "/tracer/bulk-exports/",
+        expect.anything(),
+      ),
+    );
+    return mocks.axiosPost.mock.calls.find(
+      ([url]) => url === "/tracer/bulk-exports/",
+    )[1];
+  };
+
+  it("gives the header CSV export the trace grid's list scope and bookmark scope", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = { ...allToggles };
+    mocks.axiosPost.mockResolvedValueOnce({
+      data: { id: "job-1", status: "queued" },
+    });
+    renderTracingView();
+    await screen.findByRole("button", { name: "Display" });
+
+    await waitFor(() =>
+      expect(lastHeaderConfig()?.filterTrace).toEqual(toggleFilters),
+    );
+    const header = lastHeaderConfig();
+    expect(header.bookmarkedOnly).toBe(true);
+
+    mocks.readQuery.mockClear();
+    const traceGrids = Array.from(mocks.agGridInstances.values()).filter(
+      (props) =>
+        props?.context?.entityType === "trace" && props.serverSideDatasource,
+    );
+    await act(async () => {
+      await Promise.all(
+        traceGrids.map((props) =>
+          props.serverSideDatasource.getRows({
+            request: { startRow: 0, endRow: 30 },
+            api: { isDestroyed: () => false },
+            success: vi.fn(),
+            fail: vi.fn(),
+          }),
+        ),
+      );
+    });
+    const listCalls = mocks.readQuery.mock.calls.filter(
+      ([url]) => url === "/tracer/trace/list_traces_of_session/",
+    );
+    expect(listCalls).toHaveLength(1);
+    const gridParams = listCalls[0][1].params;
+    expect(JSON.parse(gridParams.filters)).toEqual(header.filterTrace);
+    expect(gridParams.bookmarked).toBe(true);
+
+    const body = await postBulkExport(user);
+    expect(body.row_type).toBe("traces");
+    expect(body.filters.filters).toEqual(header.filterTrace);
+    expect(body.filters.bookmarked).toBe(true);
+  });
+
+  it("gives the header the spans list scope and no bookmark scope on the Spans tab", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = { ...allToggles, selectedTab: "spans" };
+    mocks.axiosPost.mockResolvedValueOnce({
+      data: { id: "job-1", status: "queued" },
+    });
+    renderTracingView();
+    await screen.findByRole("button", { name: "Display" });
+
+    await waitFor(() => {
+      expect(lastHeaderConfig()?.selectedTab).toBe("spans");
+      expect(lastHeaderConfig()?.filterSpan).toEqual(toggleFilters);
+    });
+    const header = lastHeaderConfig();
+    expect(header.bookmarkedOnly).toBe(false);
+
+    const body = await postBulkExport(user);
+    expect(body.row_type).toBe("spans");
+    expect(body.filters).toEqual({ filters: header.filterSpan });
   });
 });

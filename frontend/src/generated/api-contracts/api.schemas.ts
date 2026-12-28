@@ -110331,6 +110331,10 @@ export type TracerTraceGetTraceExportDataParams = {
    * JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.
    */
   attribute_keys?: string;
+  /**
+   * true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.
+   */
+  bookmarked?: boolean;
 };
 
 export type TracerTraceGetTraceIdByIndexParams = {

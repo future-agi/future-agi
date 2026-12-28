@@ -9,6 +9,7 @@ const ObserveHeaderProvider = ({ children }) => {
     text: "",
     filterTrace: null,
     filterSpan: null,
+    bookmarkedOnly: false,
     selectedTab: null,
     filterSession: null,
     refreshData: null,

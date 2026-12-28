@@ -450,13 +450,6 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...viewConfig.filters];
     }
-    if (
-      !isSessionsExport &&
-      Array.isArray(viewConfig?.extra_filters) &&
-      viewConfig.extra_filters.length > 0
-    ) {
-      combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
-    }
     if (combinedFilters.length === 0) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
@@ -476,6 +469,9 @@ const ObserveHeader = ({
     const params = { project_id: observeId };
     if (normalizedFilters.length > 0) {
       params.filters = JSON.stringify(normalizedFilters);
+    }
+    if (!isSessionsExport && !isSpansExport && headerConfig?.bookmarkedOnly) {
+      params.bookmarked = true;
     }
 
     setIsExportingCsv(true);
@@ -528,6 +524,7 @@ const ObserveHeader = ({
     filterSpan,
     filterTrace,
     getViewConfig,
+    headerConfig?.bookmarkedOnly,
     headerConfig?.filterSession,
     headerConfig?.filterSpan,
     headerConfig?.filterTrace,

@@ -701,6 +701,15 @@ class TraceExportQuerySerializer(StrictInputSerializer):
             "columns. Comma-separated simple keys remain supported."
         ),
     )
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -712,6 +721,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
 
 
 class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
+    bookmarked = None  # type: ignore[assignment]  # DRF: None drops the inherited field
     page = serializers.IntegerField(
         required=False,
         default=1,
