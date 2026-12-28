@@ -5068,6 +5068,19 @@ export interface EndUserConnectionsRevokedResponseApi {
   result: EndUserConnectionsRevokedApi;
 }
 
+/**
+ * Whether the gateway skipped the organization's active config.
+ */
+export interface GatewayConfigDeliveryApi {
+  /** Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it. */
+  skipped: boolean;
+  /**
+   * Why the config was skipped, or null.
+   * @minLength 1
+   */
+  error: string;
+}
+
 export interface GatewaySummaryResultApi {
   /** @minLength 1 */
   id: string;
@@ -5083,6 +5096,7 @@ export interface GatewaySummaryResultApi {
   model_count?: number;
   /** Whether this console can submit a batch job through the gateway. */
   delegated_batch_available?: boolean;
+  config_delivery?: GatewayConfigDeliveryApi;
 }
 
 export interface GatewayListResponseApi {
@@ -42728,6 +42742,13 @@ export type AgentDefinitionCreateRequestApiWebsocketHeaders = {
   [key: string]: unknown;
 };
 
+/**
+ * How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.
+ */
+export type AgentDefinitionCreateRequestApiChatTransport = {
+  [key: string]: unknown;
+};
+
 export type AgentDefinitionCreateRequestApiLivekitConfigJson = {
   [key: string]: unknown;
 };
@@ -42771,6 +42792,10 @@ export interface AgentDefinitionCreateRequestApi {
   model_details?: AgentDefinitionCreateRequestApiModelDetails;
   websocket_url?: string;
   websocket_headers?: AgentDefinitionCreateRequestApiWebsocketHeaders;
+  /** How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP. */
+  chat_transport?: AgentDefinitionCreateRequestApiChatTransport;
+  /** Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving. */
+  check_connection?: boolean;
   replay_session_id?: string;
   /** @maxLength 500 */
   livekit_url?: string;
@@ -42786,6 +42811,13 @@ export interface AgentDefinitionCreateRequestApi {
   /** @maxLength 500 */
   vapi_public_key?: string;
 }
+
+/**
+ * Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved.
+ */
+export type AgentDefinitionCreateResponseApiConnectionCheck = {
+  [key: string]: unknown;
+};
 
 export type AgentDefinitionResponseApiAgentType =
   (typeof AgentDefinitionResponseApiAgentType)[keyof typeof AgentDefinitionResponseApiAgentType];
@@ -43013,6 +43045,8 @@ export interface AgentDefinitionCreateResponseApi {
   readonly message?: string;
   agent?: AgentDefinitionResponseApi;
   readonly exists?: boolean;
+  /** Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved. */
+  readonly connection_check?: AgentDefinitionCreateResponseApiConnectionCheck;
 }
 
 export type ProductionProjectConflictResponseApiType =
