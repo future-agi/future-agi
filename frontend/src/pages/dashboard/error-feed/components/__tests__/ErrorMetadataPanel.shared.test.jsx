@@ -190,6 +190,10 @@ describe("ErrorMetadataPanel Checks colours", () => {
     const unscored = dotOf("Sentiment");
     expect(unscored).not.toHaveStyle({ backgroundColor: status.danger.solid });
     expect(unscored).not.toHaveStyle({ backgroundColor: status.success.solid });
+    // The header counts agree with the dots: the unscored check is no pass.
+    expect(screen.getByTestId("error-checks")).toHaveTextContent(
+      "1 failed · 1 passed · 1 unscored",
+    );
   });
 });
 
