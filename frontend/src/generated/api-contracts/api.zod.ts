@@ -141129,6 +141129,12 @@ export const SimulateApiRlUiReadyCompareListQueryParams = zod.object({
   runs: zod.string().optional(),
   checkpoints: zod.string().optional(),
   run: zod.string().optional(),
+  lock: zod
+    .guid()
+    .optional()
+    .describe(
+      "Compare on this lock, active or not: its attempts, held-out scores and scenarios only.",
+    ),
 });
 
 export const SimulateApiRlUiReadyCompareListResponse = zod.object({
@@ -141567,6 +141573,23 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
         .describe(
           "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
         ),
+      compare_with: zod
+        .object({
+          run_ref: zod.string().min(1),
+          name: zod.string().min(1),
+          basis: zod.enum(["previous"]),
+          lock_id: zod.union([
+            zod
+              .guid()
+              .describe(
+                "The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+              ),
+            zod.null(),
+          ]),
+        })
+        .describe(
+          "The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -141647,6 +141670,11 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
         .optional(),
     }),
   ),
+});
+
+export const SimulateApiRlUiReadyRunsDeleteParams = zod.object({
+  suite_release_id: zod.string(),
+  run_ref: zod.string(),
 });
 
 /**
@@ -141793,6 +141821,8 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
 
 export const simulateApiRlUiWorkspaceRunsListQueryPageSizeMax = 200;
 
+export const simulateApiRlUiWorkspaceRunsListQuerySearchMax = 255;
+
 export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   page_size: zod
@@ -141800,12 +141830,50 @@ export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
     .min(1)
     .max(simulateApiRlUiWorkspaceRunsListQueryPageSizeMax)
     .optional(),
+  search: zod
+    .string()
+    .max(simulateApiRlUiWorkspaceRunsListQuerySearchMax)
+    .optional()
+    .describe("Part of the run's name or the environment's name, any case."),
+  environment_id: zod.guid().optional().describe("One built environment."),
+  suite_release_id: zod
+    .guid()
+    .optional()
+    .describe("One ready-made environment; not together with environment_id."),
+  status: zod
+    .enum(["running", "finished", "cancelled"])
+    .optional()
+    .describe("The run's state."),
+  trains: zod.enum(["model", "agent"]).optional(),
+  started_after: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started at or after this time."),
+  started_before: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started before this time."),
 });
 
 export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
   count: zod.number(),
   page: zod.number(),
   page_size: zod.number(),
+  environments: zod
+    .array(
+      zod
+        .object({
+          environment_id: zod.union([zod.guid(), zod.null()]),
+          suite_release_id: zod.union([zod.guid(), zod.null()]),
+          name: zod.string().min(1),
+        })
+        .describe(
+          "Every environment of the unfiltered list, whatever the page or filters.",
+        ),
+    )
+    .describe(
+      "Every environment of the unfiltered list, whatever the page or filters.",
+    ),
   results: zod.array(
     zod.object({
       environment_id: zod.union([zod.guid(), zod.null()]),
@@ -141894,6 +141962,23 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
             .array(zod.string().min(1))
             .describe(
               "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+            ),
+          compare_with: zod
+            .object({
+              run_ref: zod.string().min(1),
+              name: zod.string().min(1),
+              basis: zod.enum(["previous"]),
+              lock_id: zod.union([
+                zod
+                  .guid()
+                  .describe(
+                    "The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+                  ),
+                zod.null(),
+              ]),
+            })
+            .describe(
+              "The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
             ),
           started_at: zod.iso.datetime({ offset: true }),
           ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
@@ -142119,6 +142204,12 @@ export const SimulateApiRlUiCompareListQueryParams = zod.object({
   runs: zod.string().optional(),
   checkpoints: zod.string().optional(),
   run: zod.string().optional(),
+  lock: zod
+    .guid()
+    .optional()
+    .describe(
+      "Compare on this lock, active or not: its attempts, held-out scores and scenarios only.",
+    ),
 });
 
 export const SimulateApiRlUiCompareListResponse = zod.object({
@@ -142586,6 +142677,23 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
         .describe(
           "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
         ),
+      compare_with: zod
+        .object({
+          run_ref: zod.string().min(1),
+          name: zod.string().min(1),
+          basis: zod.enum(["previous"]),
+          lock_id: zod.union([
+            zod
+              .guid()
+              .describe(
+                "The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+              ),
+            zod.null(),
+          ]),
+        })
+        .describe(
+          "The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -142666,6 +142774,11 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
         .optional(),
     }),
   ),
+});
+
+export const SimulateApiRlUiRunsDeleteParams = zod.object({
+  environment_id: zod.string(),
+  run_ref: zod.string(),
 });
 
 /**
