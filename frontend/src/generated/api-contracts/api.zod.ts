@@ -41456,7 +41456,14 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
         .default(
           modelHubEvalPlaygroundCreateBodyExperimentPreviewOutputTypeDefault,
         ),
-      messages: zod.array(zod.record(zod.string(), zod.string())).optional(),
+      messages: zod
+        .array(
+          zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        )
+        .optional(),
     })
     .optional(),
   template_id: zod.guid().optional(),
