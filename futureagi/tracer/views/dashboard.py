@@ -1793,7 +1793,13 @@ def _validate_dashboard_rollup_result(result, expected_columns):
 
 
 def _read_dashboard_snapshot(
-    query_config, cache_identity, *, namespace, refresh, schedule_on_miss=True
+    query_config,
+    cache_identity,
+    *,
+    namespace,
+    refresh,
+    schedule_on_miss=True,
+    follow_admission_queue: bool = True,
 ):
     expected = cache_identity.get("eval_snapshot_semantics")
     requested_granularity = None
@@ -1822,6 +1828,7 @@ def _read_dashboard_snapshot(
         pending_payload=_pending_dashboard_payload(query_config),
         schedule_on_miss=schedule_on_miss,
         accept_snapshot=accepts_version if needs_guard else None,
+        follow_admission_queue=follow_admission_queue,
     )
 
 
@@ -7068,6 +7075,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     namespace=namespace,
                     refresh=False,
                     schedule_on_miss=False,
+                    # A poll of a queued read makes one claim attempt; an
+                    # explicit Refresh claims below with ``refresh=True``.
+                    follow_admission_queue=not refresh,
                 )
             except Exception:
                 logger.warning("dashboard_snapshot_probe_failed", exc_info=True)

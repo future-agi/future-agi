@@ -73333,6 +73333,7 @@ export interface DashboardQueryResultApi {
   query_cached?: boolean;
   query_refresh_failed?: boolean;
   query_refreshing?: boolean;
+  query_queued?: boolean;
   /** @minimum 1 */
   query_snapshot_version_ceiling?: number;
   /** @minimum 0 */

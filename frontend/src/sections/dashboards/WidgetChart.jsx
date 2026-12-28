@@ -371,7 +371,7 @@ export default function WidgetChart({
               refreshRequestId,
             });
             const snapshot = getDashboardSnapshot(response, querySignature);
-            const { isRefreshing, refreshFailed } =
+            const { isRefreshing, refreshFailed, isQueued } =
               getAggregationRefreshState(response);
             const readState = getExactAggregationReadState(response);
             pollingController.recordSuccess();
@@ -389,6 +389,11 @@ export default function WidgetChart({
                 pollingPaused: false,
               });
               refreshWasQueued = true;
+              if (isQueued) {
+                // Open the window first so the note is not cleared by start().
+                pollingController.start();
+                pollingController.noteQueued();
+              }
               schedulePoll();
               return;
             }

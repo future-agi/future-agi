@@ -1019,6 +1019,7 @@ class DashboardQueryResultSerializer(serializers.Serializer):
     query_cached = serializers.BooleanField(required=False)
     query_refresh_failed = serializers.BooleanField(required=False)
     query_refreshing = serializers.BooleanField(required=False)
+    query_queued = serializers.BooleanField(required=False)
     query_snapshot_version_ceiling = serializers.IntegerField(
         min_value=1, required=False
     )

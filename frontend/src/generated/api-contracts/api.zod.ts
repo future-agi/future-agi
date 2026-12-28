@@ -162481,6 +162481,7 @@ export const TracerDashboardQueryResponse = zod.object({
     query_cached: zod.boolean().optional(),
     query_refresh_failed: zod.boolean().optional(),
     query_refreshing: zod.boolean().optional(),
+    query_queued: zod.boolean().optional(),
     query_snapshot_version_ceiling: zod.number().min(1).optional(),
     query_snapshot_capture_count: zod
       .number()
@@ -163685,6 +163686,7 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
     query_cached: zod.boolean().optional(),
     query_refresh_failed: zod.boolean().optional(),
     query_refreshing: zod.boolean().optional(),
+    query_queued: zod.boolean().optional(),
     query_snapshot_version_ceiling: zod.number().min(1).optional(),
     query_snapshot_capture_count: zod
       .number()
@@ -164542,6 +164544,7 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
     query_cached: zod.boolean().optional(),
     query_refresh_failed: zod.boolean().optional(),
     query_refreshing: zod.boolean().optional(),
+    query_queued: zod.boolean().optional(),
     query_snapshot_version_ceiling: zod.number().min(1).optional(),
     query_snapshot_capture_count: zod
       .number()
