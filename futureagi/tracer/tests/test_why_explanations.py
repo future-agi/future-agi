@@ -25,6 +25,7 @@ from temporalio.exceptions import ApplicationError
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.temporal.eval_tasks.client import WF_CLOSED, WF_PROGRESSING
@@ -53,6 +54,14 @@ from tracer.services.why import (
     series,
 )
 from tracer.tests.test_instant_eval_insights_roles import _signed_in
+from tracer.tests.test_why_behaviour import (
+    BEHAVIOUR,
+    MATCHED,
+    PAIRED,
+    PATHS,
+    TRANSCRIPTS,
+    reads,
+)
 from tracer.views import why as why_views
 
 EXPLANATIONS = "/tracer/why/explanations/"
@@ -431,6 +440,89 @@ def test_an_eval_explanation_flips_its_pairs_on_the_evals_pass(
     explanation.refresh_from_db()
     assert explanation.result["behaviour"]["event_id"] == PROMPT_EVENT["id"]
     assert services["outcome"] == [pairs.eval_outcome(config.id, pass_fail)]
+
+
+# Kept before any test swaps it, so a test can read through the real module.
+_real_behaviour = explanations._behaviour
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("reverse_output", [False, True])
+def test_an_eval_explanation_saves_the_flips_the_behaviour_api_shows(
+    auth_client,
+    observe_project,
+    user,
+    eval_template,
+    services,
+    licensed,
+    monkeypatch,
+    reverse_output,
+):
+    """Read through the real behaviour module, the saved explanation's flips
+    and example pair are the ones the behaviour API answers for the same
+    change and eval: its runs flip on the eval's pass, and a reversed eval
+    gives neither on both."""
+    monkeypatch.setattr(
+        "tfc.ee_gates.trace_retention_cutoff", lambda organization_id, **kwargs: None
+    )
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        created_by=user,
+    )
+    PromptVersion.objects.create(
+        id=VERSION, original_template=template, template_version="2"
+    )
+    eval_template.config = {
+        **eval_template.config,
+        "output": "Pass/Fail",
+        "reverse_output": reverse_output,
+    }
+    eval_template.save()
+    config = _eval_config(observe_project, eval_template)
+    explanation = _explanation(observe_project)
+    behaviour_at = RUNS.index(explanations.summarise_behaviour)
+    for stage in RUNS[:behaviour_at]:
+        stage(str(explanation.id))
+    metric = {"type": "eval_metric", "id": str(config.id), "output": PASS_FAIL}
+    if reverse_output:
+        metric["reverse_output"] = True
+    explanation.refresh_from_db()
+    explanation.request = {**explanation.request, "metric": metric}
+    explanation.save(update_fields=["request"])
+    read, _ = reads(PAIRED, PATHS, MATCHED, TRANSCRIPTS)
+    monkeypatch.setattr(events, "connected_rows", read)
+    monkeypatch.setattr(explanations, "_behaviour", _real_behaviour)
+    explanations.summarise_behaviour(str(explanation.id))
+    explanation.refresh_from_db()
+    part = explanation.result["behaviour"]
+    assert part["event_id"] == PROMPT_EVENT["id"] and part["reason"] is None
+    saved = pairs.shown(part["summary"])
+
+    body = {
+        "project_id": str(observe_project.id),
+        "start": "2026-11-30T00:00:00Z",
+        "end": "2026-12-02T00:00:00Z",
+        "candidate": {"kind": "prompt", "value": VERSION},
+        "metric": {"type": "eval_metric", "id": str(config.id)},
+    }
+    response = auth_client.post(BEHAVIOUR, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    shown = response.json()["result"]
+    assert saved["flips"] == shown["flips"]
+    assert saved["pairs_reason"] == shown["pairs_reason"]
+    if reverse_output:
+        assert saved["flips"] is None and saved["example_pair"] is None
+        assert shown["example_pair"] is None
+        assert saved["pairs_reason"] == pairs.NOT_PASS_FAIL
+        return
+    assert saved["flips"]["worse"] == 6 and saved["pairs_reason"] is None
+    for side in ("before", "after"):
+        mine, theirs = saved["example_pair"][side], shown["example_pair"][side]
+        assert mine["label"] == theirs["label"]
+        assert mine["trace_id"] == theirs["trace_id"]
+    assert saved["example_pair"]["after"]["label"] == "Support 2 · fail"
 
 
 def _one_a_bucket(observe_project, monkeypatch, values, bucket):
