@@ -1398,9 +1398,39 @@ def _run_batched_standalone_eval(
     return results
 
 
+def _protect_event_id(
+    organization: Any,
+    guardrail_check: tuple[str, str] | None,
+    call_type: str,
+    eval_id: int,
+) -> str | None:
+    """The usage event id of one evaluation of a guardrail check: the same when the
+    check is sent again, so it is billed once. None for a call that does not say
+    which check it is; its event then gets a fresh id."""
+    if guardrail_check is None:
+        return None
+    check_id, checked = guardrail_check
+    return step_event_id(
+        {
+            "evaluated": (organization.id, checked),
+            "run": check_id,
+            "evaluator": (call_type, eval_id),
+        }
+    )
+
+
 def _run_protect(
-    inputs, config, protect_flash, eval_id, user, sdk_uuid, workspace=None
+    inputs,
+    config,
+    protect_flash,
+    eval_id,
+    user,
+    sdk_uuid,
+    workspace=None,
+    guardrail_check=None,
 ):
+    """Run one evaluation of a protect call. ``guardrail_check`` is the id of the
+    check it belongs to and a digest of what is checked, when the caller sent one."""
     try:
         from evaluations.engine import EvalRequest, run_eval
         from evaluations.engine import instance as eval_instance_module
@@ -1597,6 +1627,14 @@ def _run_protect(
                             ),
                             amount=1,
                             properties=prot_props,
+                            **usage_event_id_kwargs(
+                                _protect_event_id(
+                                    organization,
+                                    guardrail_check,
+                                    protect_inputs["call_type"],
+                                    eval_id,
+                                )
+                            ),
                         )
                     )
 
