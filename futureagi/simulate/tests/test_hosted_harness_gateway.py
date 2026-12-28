@@ -12558,6 +12558,8 @@ def test_a_refused_export_leaves_the_mark_and_launches(
         "http://host.docker.internal:8000",
         "http://10.0.0.3:8000",
         "https://s3cret-user:s3cret-pass@collector.example.com",
+        "https://collector.example.com:99999",
+        "https://theirs.example\\@collector.example.com",
     ],
 )
 def test_an_unsafe_collector_address_is_refused_before_a_key_is_resolved(
