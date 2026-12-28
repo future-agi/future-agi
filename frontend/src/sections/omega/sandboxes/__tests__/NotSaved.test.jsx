@@ -85,6 +85,11 @@ describe("a sandbox that rests because its files could not be saved", () => {
       "Rename or delete that file.",
     ],
     [
+      { reason: "file_name_not_text" },
+      "It holds a file, folder or link whose name is not UTF-8 text, and such a name can't be saved.",
+      "Rename or delete that file, folder or link.",
+    ],
+    [
       { reason: "too_large_when_it_wakes", limit: GIB },
       "Its files would take more than the 1 GiB it has after hibernation.",
       "Delete files it does not need",

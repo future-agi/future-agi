@@ -309,6 +309,11 @@ export function notSavedReason(detail) {
         "It holds a file with a backslash or a control character in its name, and such a name can't be saved.",
         "Rename or delete that file.",
       ];
+    case "file_name_not_text":
+      return [
+        "It holds a file, folder or link whose name is not UTF-8 text, and such a name can't be saved.",
+        "Rename or delete that file, folder or link.",
+      ];
     case "too_large_when_it_wakes":
       return [
         known
