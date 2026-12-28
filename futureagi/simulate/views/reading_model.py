@@ -210,6 +210,7 @@ class AgentReadingModelView(AsyncAPIView):
                 content_type=content_type,
             )
             response["Cache-Control"] = "no-cache"
+            response["X-Accel-Buffering"] = "no"
             return response
         try:
             body = await upstream.aread()

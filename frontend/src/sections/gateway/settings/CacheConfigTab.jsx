@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Section from "src/components/section";
@@ -8,17 +8,17 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
+import { CACHE_SCOPE } from "./cacheScope";
 import {
-  DEFAULT_SEMANTIC_THRESHOLD,
-  MAX_SEMANTIC_THRESHOLD,
-  MIN_SEMANTIC_THRESHOLD,
-  SEMANTIC_THRESHOLD_ERROR,
-  isValidSemanticThreshold,
-} from "./semanticThreshold";
+  SAME_WORDS_HELP,
+  SAME_WORDS_LABEL,
+  SAME_WORDS_NEEDS,
+  withoutBadThreshold,
+} from "./sameWords";
 
 // Cache in the org config editor: the org cache settings the gateway applies —
-// whether this org's responses are cached, for how long, and whether the
-// opt-in semantic similarity tier is enabled (plus its similarity threshold).
+// whether this org's responses are cached, for how long, and whether the same
+// words written another way count as the same question.
 // Backend, max entries, disk path and edge settings are not offered: the
 // gateway's own cache serves every org, so an org's values for them were
 // never read. Any value an older build stored for them stays in the config:
@@ -31,66 +31,18 @@ const CacheConfigTab = ({
   onChange,
   disabled = false,
   gatewayCacheEnabled,
-  thresholdEntry,
-  onThresholdEntryChange,
 }) => {
-  const [localEntry, setLocalEntry] = useState(null);
-  const entry = onThresholdEntryChange ? thresholdEntry : localEntry;
-  const setEntry = onThresholdEntryChange || setLocalEntry;
-
   const config = cache || {};
   const semantic =
     config.semantic && typeof config.semantic === "object"
       ? config.semantic
-      : {};
-  const semanticEnabled = semantic.enabled === true;
-  const storedThreshold = semantic.threshold ?? DEFAULT_SEMANTIC_THRESHOLD;
+      : null;
 
-  const entryInvalid =
-    entry != null &&
-    (Boolean(entry.badInput) || !isValidSemanticThreshold(entry.value));
-  const keepTypedEntry =
-    entry != null &&
-    (entryInvalid || Number(entry.value) === Number(storedThreshold));
-  const thresholdValue = keepTypedEntry ? entry.value : storedThreshold;
-  const thresholdInvalid =
-    semanticEnabled &&
-    (keepTypedEntry ? entryInvalid : !isValidSemanticThreshold(thresholdValue));
-
-  const set = (field, value) => onChange({ ...config, [field]: value });
-
-  const setSemantic = (patch) =>
-    onChange({
-      ...config,
-      semantic: {
-        ...semantic,
-        ...patch,
-      },
-    });
-
-  const handleSemanticToggle = (checked) => {
-    setEntry(null);
-    if (checked) {
-      setSemantic({
-        enabled: true,
-        ...(!isValidSemanticThreshold(semantic.threshold)
-          ? { threshold: DEFAULT_SEMANTIC_THRESHOLD }
-          : {}),
-      });
-      return;
-    }
-    setSemantic({ enabled: false });
-  };
-
-  const handleThresholdChange = (event) => {
-    const raw = event.target.value;
-    const badInput = Boolean(event.target.validity?.badInput);
-    if (badInput || !isValidSemanticThreshold(raw)) {
-      setEntry({ value: raw, badInput });
-      return;
-    }
-    setEntry({ value: raw, badInput: false });
-    setSemantic({ threshold: Number(raw) });
+  const change = (patch) => {
+    const next = { ...config, ...patch };
+    if (next.semantic && typeof next.semantic === "object")
+      next.semantic = withoutBadThreshold(next.semantic);
+    onChange(next);
   };
 
   return (
@@ -103,7 +55,7 @@ const CacheConfigTab = ({
           </Typography>
           <Typography typography="s2" color="text.secondary">
             Serve a repeated request from the gateway&apos;s cache instead of
-            calling the provider again.
+            calling the provider again. {CACHE_SCOPE}
           </Typography>
         </Stack>
         <FormControlLabel
@@ -112,10 +64,7 @@ const CacheConfigTab = ({
               size="small"
               checked={config.enabled || false}
               disabled={disabled}
-              onChange={(e) => {
-                if (!e.target.checked) setEntry(null);
-                set("enabled", e.target.checked);
-              }}
+              onChange={(e) => change({ enabled: e.target.checked })}
             />
           }
           label={<Typography typography="s1">Enable response cache</Typography>}
@@ -126,7 +75,7 @@ const CacheConfigTab = ({
               size="small"
               label="Default TTL"
               value={config.default_ttl ?? config.defaultTtl ?? "5m"}
-              onChange={(e) => set("default_ttl", e.target.value)}
+              onChange={(e) => change({ default_ttl: e.target.value })}
               disabled={disabled}
               sx={{ width: 220 }}
               helperText="Seconds, or a duration such as 5m or 1h"
@@ -136,43 +85,23 @@ const CacheConfigTab = ({
                 control={
                   <Switch
                     size="small"
-                    checked={semanticEnabled}
+                    checked={semantic?.enabled === true}
                     disabled={disabled}
-                    onChange={(e) => handleSemanticToggle(e.target.checked)}
+                    onChange={(e) =>
+                      change({
+                        semantic: { ...semantic, enabled: e.target.checked },
+                      })
+                    }
                   />
                 }
                 label={
-                  <Typography typography="s1">Enable semantic cache</Typography>
+                  <Typography typography="s1">{SAME_WORDS_LABEL}</Typography>
                 }
               />
               <Typography typography="s2" color="text.secondary">
-                Off by default; when on, similar prompts can reuse a cached
-                response within your organization.
+                {SAME_WORDS_HELP} {SAME_WORDS_NEEDS}
               </Typography>
             </Stack>
-            {semanticEnabled && (
-              <TextField
-                size="small"
-                type="number"
-                label="Similarity threshold"
-                value={thresholdValue}
-                onChange={handleThresholdChange}
-                disabled={disabled}
-                error={thresholdInvalid}
-                inputProps={{
-                  min: MIN_SEMANTIC_THRESHOLD,
-                  max: MAX_SEMANTIC_THRESHOLD,
-                  step: 0.01,
-                }}
-                // Width on the box, so the helper runs its full length.
-                sx={{ "& .MuiInputBase-root": { width: 220 } }}
-                helperText={
-                  thresholdInvalid
-                    ? SEMANTIC_THRESHOLD_ERROR
-                    : "Minimum cosine similarity (0.50 to 1.00) required for a semantic hit"
-                }
-              />
-            )}
           </Stack>
         )}
       </Stack>
@@ -185,11 +114,6 @@ CacheConfigTab.propTypes = {
   onChange: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
   gatewayCacheEnabled: PropTypes.bool,
-  thresholdEntry: PropTypes.shape({
-    value: PropTypes.string,
-    badInput: PropTypes.bool,
-  }),
-  onThresholdEntryChange: PropTypes.func,
 };
 
 export default CacheConfigTab;

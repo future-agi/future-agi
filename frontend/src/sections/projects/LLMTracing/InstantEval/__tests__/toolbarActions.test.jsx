@@ -203,7 +203,7 @@ describe("the Evaluate menu with the Insights hub on", () => {
     expect(item(/Ask a question/)).toHaveTextContent("Result: Insights › Ask");
     expect(item(/Find patterns/)).toHaveTextContent("New report");
     expect(item(/Find patterns/)).toHaveTextContent(
-      "A report on these sessions. Result: Insights › Reports",
+      "A report on these sessions. Result: in the Insights tab",
     );
     expect(item(/Add evaluators/)).toHaveTextContent("Saved evaluators");
     expect(
@@ -241,7 +241,7 @@ describe("the Evaluate menu with the Insights hub on", () => {
     expect(patterns.firstElementChild).toBe(body);
     fireEvent.mouseOver(body);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "A report on these sessions. Result: Insights › Reports",
+      "A report on these sessions. Result: in the Insights tab",
     );
     // Not the words alone: the row's padding is part of the same body.
     expect(body.textContent).toContain("Find patterns");

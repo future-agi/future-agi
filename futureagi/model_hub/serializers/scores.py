@@ -85,6 +85,16 @@ class CreateScoreSerializer(StrictInputSerializer):
     # row has a non-null queue_item — required by the new (source, label,
     # annotator, queue_item) uniqueness.
     queue_item_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    project_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Tracer project the trace / span was opened from. The same id can "
+            "exist in several projects; when supplied, the score is written to "
+            "that project's copy."
+        ),
+    )
 
 
 class FeedbackTokenSerializer(StrictInputSerializer):

@@ -45,6 +45,7 @@ import AnalyzeTab from "./components/AnalyzeTab";
 import { useSharedIssue } from "./sharedIssueContext";
 import { useErrorFeedApiParams, useErrorFeedStore } from "./store";
 import { useAnalyzeRunner } from "./useAnalyzeRunner";
+import { errorTypeLabel } from "./errorTypeLabel";
 import { downloadFile, tracesToCsv } from "./exportTracesCsv";
 import { analysisToMarkdown, SAMPLE_TRACE_LIMIT } from "./issueAnalysis";
 import {
@@ -166,6 +167,18 @@ ActionItem.propTypes = {
   disabled: PropTypes.bool,
 };
 
+export const NAV_WINDOW_SIZE = 200;
+
+export function computeNavWindowOffset(
+  listOffset,
+  windowSize = NAV_WINDOW_SIZE,
+) {
+  const safeOffset = Number.isFinite(listOffset)
+    ? Math.max(0, Math.floor(listOffset))
+    : 0;
+  return Math.max(0, safeOffset - Math.floor(windowSize / 2));
+}
+
 export default function ErrorFeedDetailView() {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
@@ -179,9 +192,12 @@ export default function ErrorFeedDetailView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeTab, setActiveTab } = useErrorFeedStore();
   const baseApiParams = useErrorFeedApiParams();
+  const [navOffset, setNavOffset] = useState(() =>
+    computeNavWindowOffset(baseApiParams.offset),
+  );
   const navListParams = useMemo(
-    () => ({ ...baseApiParams, limit: 200, offset: 0 }),
-    [baseApiParams],
+    () => ({ ...baseApiParams, limit: NAV_WINDOW_SIZE, offset: navOffset }),
+    [baseApiParams, navOffset],
   );
   const issueListQuery = useErrorFeedList(navListParams, {
     enabled: !shared,
@@ -191,6 +207,45 @@ export default function ErrorFeedDetailView() {
     [issueListQuery?.data],
   );
   const currentIssueIdx = issueIds.indexOf(id);
+  const totalIssues = useMemo(() => {
+    const serverTotal = issueListQuery?.data?.total;
+    const minTotal = navOffset + issueIds.length;
+    return typeof serverTotal === "number" && serverTotal >= 0
+      ? Math.max(serverTotal, minTotal)
+      : minTotal;
+  }, [issueListQuery?.data?.total, navOffset, issueIds.length]);
+  const absoluteIssueIdx =
+    currentIssueIdx >= 0 ? navOffset + currentIssueIdx : -1;
+
+  // Keep the 200-row navigation window centered when stepping onto a window
+  // boundary so prev/next (J/K) continues working past the first 200 issues.
+  useEffect(() => {
+    if (shared || !issueListQuery?.data) return;
+    if (currentIssueIdx === -1) {
+      if (navOffset > 0) {
+        setNavOffset(0);
+      }
+      return;
+    }
+    const atStartEdge = currentIssueIdx === 0 && navOffset > 0;
+    const atEndEdge =
+      currentIssueIdx === issueIds.length - 1 &&
+      navOffset + issueIds.length < totalIssues;
+    if (atStartEdge || atEndEdge) {
+      const nextOffset = computeNavWindowOffset(navOffset + currentIssueIdx);
+      if (nextOffset !== navOffset) {
+        setNavOffset(nextOffset);
+      }
+    }
+  }, [
+    shared,
+    issueListQuery?.data,
+    currentIssueIdx,
+    issueIds.length,
+    navOffset,
+    totalIssues,
+  ]);
+
   const prevIssueId =
     currentIssueIdx > 0 ? issueIds[currentIssueIdx - 1] : null;
   const nextIssueId =
@@ -438,6 +493,7 @@ export default function ErrorFeedDetailView() {
   // must never silently swap which panel renders. `safeTabIndex` is only used
   // to drive the MUI <Tabs> indicator.
   const activeTabKey = TABS[safeTabIndex].key;
+  const typeLabel = errorTypeLabel(currentError.error?.type);
 
   const handleCopyClusterId = async () => {
     // Same inline feedback as the product's other copy buttons: the icon
@@ -558,22 +614,15 @@ export default function ErrorFeedDetailView() {
                 flexWrap="wrap"
                 sx={{ pl: shared ? 0 : 4 }}
               >
-                {(() => {
-                  const errorTypeLabel = (currentError.error?.type || "")
-                    .replace(/Error$/, "")
-                    .replace(/([A-Z])/g, " $1")
-                    .trim();
-                  if (!errorTypeLabel) return null;
-                  return (
-                    <Tooltip arrow title="Error type">
-                      <Chip
-                        size="small"
-                        label={errorTypeLabel}
-                        sx={{ flexShrink: 0 }}
-                      />
-                    </Tooltip>
-                  );
-                })()}
+                {typeLabel && (
+                  <Tooltip arrow title="Error type">
+                    <Chip
+                      size="small"
+                      label={typeLabel}
+                      sx={{ flexShrink: 0 }}
+                    />
+                  </Tooltip>
+                )}
                 {currentError.project && (
                   <Box
                     component={
@@ -726,7 +775,7 @@ export default function ErrorFeedDetailView() {
               gap={0.75}
               flexShrink={0}
             >
-              {!shared && currentIssueIdx >= 0 && (
+              {!shared && absoluteIssueIdx >= 0 && (
                 <Stack
                   direction="row"
                   alignItems="center"
@@ -763,7 +812,7 @@ export default function ErrorFeedDetailView() {
                       userSelect: "none",
                     }}
                   >
-                    {currentIssueIdx + 1} / {issueIds.length}
+                    {absoluteIssueIdx + 1} / {totalIssues}
                   </Typography>
                   <Tooltip title="Next issue (J)" arrow>
                     <span>

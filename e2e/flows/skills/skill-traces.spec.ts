@@ -130,6 +130,8 @@ for (const [flow, language] of [[1, 'python'], [6, 'typescript']] as const) {
 test('SKILLS-E2E-104: F4 distinguish loaded and unread links', meta(4, 'See which linked skills the application actually loaded',
   ['Read two skills in a context with a third linked skill', 'Open its Runtime and Linked skills tabs'], ['The linked but unread skill stays out of the loaded rows']),
 async ({ scenario: s, page },info) => {
+  // A page load, a tab and six reloads for the pictures; the default limit of 120 s is too short on a busy runner.
+  test.setTimeout(300000);
   s.emit('python', [s.agent('support', [s.refund, s.tone])]);
   // Wait for the ingested loads before the UI fixes its query window.
   await s.waitForTraces(1);
@@ -338,7 +340,10 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     s.emit('python',[main],{requests:flow === 11 ? 32 : 1});
     if (flow !== 11) s.emit('python',[pinned, follower]);
     const v2 = await s.publishV2();
-    await page.goto(`/dashboard/skills/${s.refund.id}?tab=versions`);
+    // The label and its menu come from this read.
+    const labels = (response:Response) => response.request().method() === 'GET'
+      && new URL(response.url()).pathname.endsWith(`/model-hub/skills/${s.refund.id}/labels/`);
+    await awaitPageRead(page,labels,`skills-${100 + flow}.versions`,() => page.goto(`/dashboard/skills/${s.refund.id}?tab=versions`));
     await page.getByRole('button',{name:'Actions for production'}).click();
     await page.getByRole('menuitem',{name:'Move',exact:true}).click();
     const dialog = page.getByRole('dialog');
@@ -443,7 +448,8 @@ mockTest.describe('F10 background-safe eval fixture', () => {
 scopeTest('SKILLS-E2E-115: F15 inspect the changed skill on both release cards',meta(15,'Verify the skill that changed across two reviewed context releases',
   ['Release context v1, move one linked skill and refresh its link in v2', 'Independently approve the new release', 'Inspect Runtime and the receipt'],
   ['The refreshed dependency references the new immutable skill version and both cards identify that same skill']),async ({scopeActors,browser,request},info) => {
-  scopeTest.setTimeout(240000);
+  // Five page loads, each with up to UI_READY for its read, plus 180 s for the fixture.
+  scopeTest.setTimeout(480000);
   const s = await createTraceScenario(scopeActors.owners[0],request);
   const module = '../../lib/skills-r3/j6-scenario.mjs';
   const {actorOf, publicApi, publishContextVersion, moveProduction} = await import(module);

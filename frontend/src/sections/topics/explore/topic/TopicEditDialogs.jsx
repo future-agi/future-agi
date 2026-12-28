@@ -91,7 +91,7 @@ export function RenameDialog({ topic, units = "sessions", onClose, onSubmit }) {
             onKeyDown={(event) => {
               if (event.key === "Enter") save();
             }}
-            helperText={`Renamed everywhere. ${formatCount(topic.sessions ?? 0)} ${units} stay put.`}
+            helperText={`Renamed in Insights and in its alerts. An eval or a dataset made from it keeps its own name. ${formatCount(topic.sessions ?? 0)} ${units} stay put.`}
           />
         </Stack>
       </DialogContent>

@@ -182,6 +182,64 @@ describe("Skills fields in the filter panel (SKILL-TRACES §7.1)", () => {
     });
   });
 
+  it("marks equals-only skill columns as singleValue and forwards it through merged properties", () => {
+    const fields = getSkillFilterFields("spans");
+    fields.forEach((field) => {
+      const expectsSingle = !SKILL_COLUMNS[field.value].ops.includes("in");
+      expect(Boolean(field.singleValue)).toBe(expectsSingle);
+    });
+
+    const props = mergeTraceFilterProperties({
+      tab: "trace",
+      source: "traces",
+      skillTraces: true,
+    });
+    const byId = new Map(props.map((property) => [property.id, property]));
+    expect(byId.get("skill.load_result")?.singleValue).toBe(true);
+    expect(byId.get("skill.digest")?.singleValue).toBe(true);
+    expect(byId.get("skill.id")?.singleValue).toBeUndefined();
+    expect(byId.get("skill.evidence")?.singleValue).toBeUndefined();
+  });
+
+  it("round-trips single-value load_result and digest rows into valid equals SKILL items", () => {
+    const loadResultRow = {
+      field: "skill.load_result",
+      fieldName: "Load result",
+      fieldCategory: "skills",
+      fieldType: "string",
+      apiColType: "SKILL",
+      operator: "in",
+      value: ["loaded"],
+    };
+    const digestRow = {
+      field: "skill.digest",
+      fieldName: "Contents digest",
+      fieldCategory: "skills",
+      fieldType: "string",
+      apiColType: "SKILL",
+      operator: "in",
+      value: ["sha256:abc123"],
+    };
+    const out = reconcileSkillItems(
+      [],
+      [buildApiFilterFromPanelRow(loadResultRow), buildApiFilterFromPanelRow(digestRow)],
+    );
+    expect(out).toHaveLength(2);
+    out.forEach((item) => expect(skillItemError(item)).toBeNull());
+    expect(out[0].filter_config).toEqual({
+      col_type: "SKILL",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "loaded",
+    });
+    expect(out[1].filter_config).toEqual({
+      col_type: "SKILL",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "sha256:abc123",
+    });
+  });
+
   it("adds them to the trace catalog only while the flag is on", () => {
     const ids = (skillTraces) =>
       mergeTraceFilterProperties({ tab: "trace", source: "traces", skillTraces }).map((property) => property.id);

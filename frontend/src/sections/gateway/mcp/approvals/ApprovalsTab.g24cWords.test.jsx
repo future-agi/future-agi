@@ -14,7 +14,7 @@ const gatewayConfig = {
         review: { id: "vs_test_review", title: "Code review" },
         untitled: { id: "vs_test_untitled" },
         // This ID intentionally collides with the `review` config key. The
-        // exact key must win over a stored-ID match from another server.
+        // stored ID must win over a config-key match from another server.
         other: { id: "review", title: "Other server" },
       },
     },
@@ -73,11 +73,11 @@ describe("ApprovalsTab (G24c words, A6)", () => {
     expect(screen.queryByText(/No run id/)).toBeNull();
     expect(screen.queryByText(/vs_test_review/)).toBeNull();
   });
-  it("prefers an exact config key over another server's matching stored id", () => {
+  it("prefers a matching stored id over another server's config key", () => {
     rows.list = [row({ virtual_server_id: "review" })];
     render(<ApprovalsTab gatewayId="gw" />);
-    expect(screen.getByText("Virtual server: Code review")).toBeInTheDocument();
-    expect(screen.queryByText(/Other server/)).toBeNull();
+    expect(screen.getByText("Virtual server: Other server")).toBeInTheDocument();
+    expect(screen.queryByText(/Code review/)).toBeNull();
   });
   it("names it as the Tool calls tab does: its slug without a title, deleted when gone", () => {
     rows.list = [

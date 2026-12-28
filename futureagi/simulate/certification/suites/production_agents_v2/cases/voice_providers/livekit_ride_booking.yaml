@@ -1,0 +1,30 @@
+case_key: livekit_ride_booking
+name: LiveKit Ride Booking voice agent (voice simulate canary)
+tiers:
+- full
+source:
+  kind: archive
+  fixture: livekit-ride-booking-agentcc
+  source_fingerprint: b951597018c6568b0d6702a85be06a3f3d649c60ce8625a54b60c961251ede0a
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: voice_providers/livekit-ride-booking-agentcc
+agent:
+  connector: auto
+  credentials:
+  - livekit-voice
+  env:
+    MODEL: vertex_ai/gemini-3.7-flash
+  hints:
+    agent_name: cert-livekit-ride-booking
+verify: simulate
+simulate:
+  scenario_count: 2
+  run_test_id: l2_audio_room_speak_l2
+  require:
+  - transcript
+  - recording
+authorization: futureagi
+expect:
+  outcome: completed

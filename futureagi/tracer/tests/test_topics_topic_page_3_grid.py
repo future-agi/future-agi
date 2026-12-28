@@ -97,13 +97,14 @@ def fake_split(attrs, calls=None):
 
 
 def fake_measures(unit="pct", hib=True):
-    def reduce_python(measure_id, rows):
-        if not rows:
-            return None
-        return sum(1 for r in rows if r["ok"]) / len(rows)
+    def reading_python(measure_id, rows):
+        # A row whose ``ok`` is None has no reading of the measure.
+        read = [r["ok"] for r in rows if r["ok"] is not None]
+        return (sum(read) / len(read) if read else None), len(read)
 
     return SimpleNamespace(
-        reduce_python=reduce_python,
+        reading_python=reading_python,
+        reduce_python=lambda measure_id, rows: reading_python(measure_id, rows)[0],
         parse_id=lambda measure_id: measure_id,
         EVAL_PREFIX="eval:",
         ATTR_PREFIX="attr:",
@@ -187,12 +188,17 @@ def test_few_text_values_need_no_other():
 def test_numbers_split_at_quartiles_with_labels_and_cuts():
     values = {f"u{i}": float(i) for i in range(1, 9)}
     buckets, unit_to = grid_service.buckets_for(values)
-    assert [b["label"] for b in buckets] == ["< 2.75", "2.75–4.5", "4.5–6.25", "≥ 6.25"]
+    # Whole numbers are named by the ones a range holds.
+    assert [b["label"] for b in buckets] == ["< 3", "3–4", "5–6", "≥ 7"]
     assert [b["sessions"] for b in buckets] == [2, 2, 2, 2]
     assert buckets[0]["cut"] == {"lo": None, "hi": 2.75}
     assert buckets[1]["cut"] == {"lo": 2.75, "hi": 4.5}
     assert buckets[-1]["cut"] == {"lo": 6.25, "hi": None}
     assert unit_to["u1"] == buckets[0]["v"] and unit_to["u8"] == buckets[-1]["v"]
+
+    halves, _ = grid_service.buckets_for({f"u{i}": i / 2 for i in range(1, 9)})
+    labels = [b["label"] for b in halves]
+    assert labels == ["< 1.38", "1.38–2.25", "2.25–3.12", "≥ 3.12"]
 
 
 def test_duplicate_quartile_cuts_collapse():
@@ -437,6 +443,7 @@ def test_cells_under_50_are_too_few_and_worse_cells_are_flagged(monkeypatch):
         "x": "A",
         "y": "P",
         "sessions": 49,
+        "measured": 49,
         "value": None,
         "worse": False,
         "too_few": True,
@@ -447,6 +454,30 @@ def test_cells_under_50_are_too_few_and_worse_cells_are_flagged(monkeypatch):
     )
     fine = cell(result, "B", "P")
     assert fine["value"] == 0.95 and fine["worse"] is False
+
+
+def test_a_cell_is_judged_on_its_units_with_a_reading(monkeypatch):
+    """Votes on few sessions: a cell of 300 with 49 votes is too few to call
+    worse, one of 300 with 50 is not."""
+
+    def voted(prefix, votes, ok, **attrs):
+        rows = units(prefix, 300, ok, **attrs)
+        return [{**r, "ok": r["ok"] if i < votes else None} for i, r in enumerate(rows)]
+
+    topic_rows = (
+        voted("ap", 49, 0, repo="A", agent="P")
+        + voted("aq", 50, 10, repo="A", agent="Q")
+        + voted("bp", 200, 190, repo="B", agent="P")
+        + voted("bq", 200, 190, repo="B", agent="Q")
+    )
+    install(monkeypatch, topic_rows)
+    result = run_grid()
+
+    few, worse = cell(result, "A", "P"), cell(result, "A", "Q")
+    assert (few["sessions"], few["measured"]) == (300, 49)
+    assert (few["too_few"], few["worse"], few["value"]) == (True, False, None)
+    assert (worse["sessions"], worse["measured"]) == (300, 50)
+    assert (worse["too_few"], worse["worse"], worse["value"]) == (False, True, 0.2)
 
 
 def test_margins_hold_each_value_and_the_whole_topic(monkeypatch):

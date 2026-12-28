@@ -6,12 +6,20 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
-from agentcc.models import AgentccRequestLog, AgentccRequestMetricBucket
-from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
+from agentcc.models import (
+    AgentccRequestLog,
+    AgentccRequestMetricBucket,
+    AgentccToolCall,
+)
+from agentcc.request_log_scope import (
+    OrganizationRequestLogScopeMixin,
+    reads_organization_request_logs,
+)
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
     ChartWindowTooLarge,
+    get_cache_savings,
     get_cost_breakdown,
     get_error_breakdown,
     get_guardrail_overview,
@@ -26,6 +34,7 @@ from agentcc.services.analytics import (
 )
 from agentcc.services.read_time_limit import limit_read_time
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -77,6 +86,25 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         finally:
             self.queryset = request_logs
 
+    def get_tool_calls(self):
+        """MCP tool calls scoped to the caller's org and optional api_key_id."""
+        request = self.request
+        if withholds_workspace_rows(request):
+            return AgentccToolCall.objects.none()
+        org = getattr(request, "organization", None)
+        workspace = getattr(request, "workspace", None)
+        if org is None:
+            return AgentccToolCall.objects.none()
+        if not reads_organization_request_logs(request) and not getattr(
+            workspace, "is_default", False
+        ):
+            return AgentccToolCall.objects.none()
+        qs = AgentccToolCall.objects.filter(organization=org)
+        api_key_id = request.query_params.get("api_key_id")
+        if api_key_id:
+            qs = qs.filter(api_key_id=api_key_id)
+        return qs
+
     @validated_request(query_serializer=GatewayOverviewQuerySerializer)
     @action(detail=False, methods=["get"], pagination_class=None)
     @limit_read_time
@@ -84,7 +112,12 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         """KPI cards with trend comparison."""
         try:
             period_start, period_end, _ = parse_time_range(request.query_params)
-            result = get_overview_kpis(
+            asked = (
+                get_cache_savings
+                if request.validated_query_data.get("cache_savings")
+                else get_overview_kpis
+            )
+            result = asked(
                 self.get_queryset(),
                 period_start,
                 period_end,
@@ -135,6 +168,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 group_by,
                 top_n,
                 organization_id=org_id,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except Exception as e:
@@ -151,7 +185,12 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             )
             group_by = request.query_params.get("group_by")
             result = get_latency_stats(
-                self.get_queryset(), period_start, period_end, granularity, group_by
+                self.get_queryset(),
+                period_start,
+                period_end,
+                granularity,
+                group_by,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except ChartWindowTooLarge as e:
@@ -177,6 +216,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 granularity,
                 group_by,
                 top_n,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except ChartWindowTooLarge as e:
@@ -197,7 +237,11 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 models_list = [m.strip() for m in models_param.split(",") if m.strip()]
 
             result = get_model_comparison(
-                self.get_queryset(), period_start, period_end, models_list
+                self.get_queryset(),
+                period_start,
+                period_end,
+                models_list,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except Exception as e:
@@ -211,7 +255,10 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         try:
             period_start, period_end, _ = parse_time_range(request.query_params)
             result = get_guardrail_overview(
-                self.get_queryset(), period_start, period_end
+                self.get_queryset(),
+                period_start,
+                period_end,
+                tool_calls=self.get_tool_calls(),
             )
             return self._gm.success_response(result)
         except Exception as e:

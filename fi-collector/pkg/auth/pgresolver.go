@@ -710,6 +710,215 @@ func isUndefinedColumn(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42703"
 }
 
+func isUndefinedTable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42P01"
+}
+
+const (
+	orgLevelViewer   = 1
+	orgLevelOperator = 2
+	orgLevelMember   = 3
+	orgLevelAdmin    = 8
+	orgLevelOwner    = 15
+)
+
+// orgMembershipLevel mirrors Django's OrganizationMembership.level_or_legacy.
+// Unknown or viewer roles fail closed at orgLevelViewer.
+func orgMembershipLevel(role string, level *int) int {
+	normalized := strings.ToLower(strings.TrimSpace(role))
+	if level != nil {
+		if *level == orgLevelAdmin && normalized == "workspace_admin" {
+			return orgLevelMember
+		}
+		return *level
+	}
+	switch normalized {
+	case "owner":
+		return orgLevelOwner
+	case "admin":
+		return orgLevelAdmin
+	case "member", "workspace_admin", "workspace admin", "workspace_member", "workspace member":
+		return orgLevelMember
+	case "operator", "workspace_operator", "workspace operator":
+		return orgLevelOperator
+	case "viewer", "workspace_viewer", "workspace viewer":
+		return orgLevelViewer
+	default:
+		return orgLevelViewer
+	}
+}
+
+func workspaceSeatTextLevel(role string) int {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "owner", "admin", "workspace_admin", "workspace admin":
+		return orgLevelAdmin
+	case "member", "workspace_member", "workspace member":
+		return orgLevelMember
+	case "operator", "workspace_operator", "workspace operator":
+		return orgLevelOperator
+	default:
+		return orgLevelViewer
+	}
+}
+
+// workspaceMembershipWritable mirrors Django's effective_seat_level write check:
+// effective level is min(level, seat_text_level(role)), so either a lowered role
+// string or a lowered stored level makes the seat read-only, and unknown role
+// strings fail closed.
+func workspaceMembershipWritable(role string, level *int) bool {
+	effective := workspaceSeatTextLevel(role)
+	if level != nil && *level < effective {
+		effective = *level
+	}
+	return effective > orgLevelViewer
+}
+
+const personalKeyOrgRoleWithLevelQuery = `
+		SELECT m.role, m.level
+		FROM accounts_organization_membership m
+		WHERE m.user_id = $1
+		  AND m.organization_id = $2
+		  AND m.is_active = true
+		  AND m.deleted = false
+		LIMIT 1`
+
+const personalKeyOrgRoleLegacyQuery = `
+		SELECT m.role
+		FROM accounts_organization_membership m
+		WHERE m.user_id = $1
+		  AND m.organization_id = $2
+		  AND m.is_active = true
+		  AND m.deleted = false
+		LIMIT 1`
+
+const personalKeyWorkspacesWithLevelQuery = `
+		SELECT w.id, COALESCE(wm.role, ''), wm.level
+		FROM accounts_workspacemembership wm
+		JOIN accounts_workspace w ON w.id = wm.workspace_id
+		WHERE wm.user_id = $1
+		  AND w.organization_id = $2
+		  AND w.is_active = true
+		  AND w.deleted = false
+		  AND wm.is_active = true
+		  AND wm.deleted = false
+		ORDER BY w.is_default DESC, w.created_at ASC, w.id ASC`
+
+const personalKeyWorkspacesLegacyQuery = `
+		SELECT w.id, COALESCE(wm.role, '')
+		FROM accounts_workspacemembership wm
+		JOIN accounts_workspace w ON w.id = wm.workspace_id
+		WHERE wm.user_id = $1
+		  AND w.organization_id = $2
+		  AND w.is_active = true
+		  AND w.deleted = false
+		  AND wm.is_active = true
+		  AND wm.deleted = false
+		ORDER BY w.is_default DESC, w.created_at ASC, w.id ASC`
+
+const boundWorkspaceMembershipWithLevelQuery = `
+		SELECT COALESCE(wm.role, ''), wm.level
+		FROM accounts_workspacemembership wm
+		WHERE wm.user_id = $1
+		  AND wm.workspace_id = $2
+		  AND wm.is_active = true
+		  AND wm.deleted = false
+		LIMIT 1`
+
+const boundWorkspaceMembershipLegacyQuery = `
+		SELECT COALESCE(wm.role, '')
+		FROM accounts_workspacemembership wm
+		WHERE wm.user_id = $1
+		  AND wm.workspace_id = $2
+		  AND wm.is_active = true
+		  AND wm.deleted = false
+		LIMIT 1`
+
+func (r *PGResolver) resolvePersonalKeyOrgLevel(ctx context.Context, pool *pgxpool.Pool, userID, orgID string) (int, bool, error) {
+	var role string
+	var level *int
+	err := pool.QueryRow(ctx, personalKeyOrgRoleWithLevelQuery, userID, orgID).Scan(&role, &level)
+	if err == nil {
+		return orgMembershipLevel(role, level), true, nil
+	}
+	if err == pgx.ErrNoRows {
+		return orgLevelMember, false, nil
+	}
+	if !isUndefinedColumn(err) {
+		return 0, false, err
+	}
+
+	err = pool.QueryRow(ctx, personalKeyOrgRoleLegacyQuery, userID, orgID).Scan(&role)
+	if err == nil {
+		return orgMembershipLevel(role, nil), true, nil
+	}
+	if err == pgx.ErrNoRows || isUndefinedColumn(err) {
+		return orgLevelMember, false, nil
+	}
+	return 0, false, err
+}
+
+func (r *PGResolver) resolvePersonalKeyDefaultWorkspace(ctx context.Context, pool *pgxpool.Pool, userID, orgID string) (string, bool, error) {
+	rows, err := pool.Query(ctx, personalKeyWorkspacesWithLevelQuery, userID, orgID)
+	hasLevel := true
+	if isUndefinedColumn(err) {
+		hasLevel = false
+		rows, err = pool.Query(ctx, personalKeyWorkspacesLegacyQuery, userID, orgID)
+	}
+	if err != nil {
+		if isUndefinedTable(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var wsID, role string
+		var level *int
+		if hasLevel {
+			if err := rows.Scan(&wsID, &role, &level); err != nil {
+				return "", false, err
+			}
+		} else {
+			if err := rows.Scan(&wsID, &role); err != nil {
+				return "", false, err
+			}
+		}
+		if workspaceMembershipWritable(role, level) {
+			return wsID, true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", false, err
+	}
+	return "", false, nil
+}
+
+func (r *PGResolver) boundWorkspaceExplicitlyReadOnly(ctx context.Context, pool *pgxpool.Pool, userID, workspaceID string) (bool, error) {
+	var role string
+	var level *int
+	err := pool.QueryRow(ctx, boundWorkspaceMembershipWithLevelQuery, userID, workspaceID).Scan(&role, &level)
+	if err == nil {
+		return !workspaceMembershipWritable(role, level), nil
+	}
+	if err == pgx.ErrNoRows || isUndefinedTable(err) {
+		return false, nil
+	}
+	if !isUndefinedColumn(err) {
+		return false, err
+	}
+
+	err = pool.QueryRow(ctx, boundWorkspaceMembershipLegacyQuery, userID, workspaceID).Scan(&role)
+	if err == nil {
+		return !workspaceMembershipWritable(role, nil), nil
+	}
+	if err == pgx.ErrNoRows || isUndefinedTable(err) || isUndefinedColumn(err) {
+		return false, nil
+	}
+	return false, err
+}
+
 func undefinedColumnName(err error) string {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "42703" {
@@ -811,6 +1020,19 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 	}
 
+	personalKey := userID != nil && *userID != "" && keyType != keyTypeSystem
+	orgLevel := orgLevelMember
+	if personalKey {
+		var hasMembership bool
+		orgLevel, hasMembership, err = r.resolvePersonalKeyOrgLevel(ctx, pool, *userID, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("validate key organization role: %w", err)
+		}
+		if hasMembership && orgLevel <= orgLevelViewer {
+			return nil, nil
+		}
+	}
+
 	// A key bound to a workspace that is missing, inactive, soft-deleted or in
 	// another organization is invalid. The system key is the exception: its
 	// workspace is only a default, so it falls back to the organization's
@@ -818,9 +1040,27 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	effectiveWorkspace := ""
 	bound := workspaceID != nil && *workspaceID != ""
 	if bound && boundWorkspaceUsable(orgID, wsRowID, wsOrgID, wsActive, wsDeleted) {
+		if personalKey && orgLevel < orgLevelAdmin {
+			readOnly, err := r.boundWorkspaceExplicitlyReadOnly(ctx, pool, *userID, *workspaceID)
+			if err != nil {
+				return nil, fmt.Errorf("validate key workspace role: %w", err)
+			}
+			if readOnly {
+				return nil, nil
+			}
+		}
 		effectiveWorkspace = *workspaceID
 	} else if bound && keyType != keyTypeSystem {
 		return nil, nil
+	} else if personalKey && orgLevel < orgLevelAdmin {
+		wsID, ok, err := r.resolvePersonalKeyDefaultWorkspace(ctx, pool, *userID, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("validate key workspace membership: %w", err)
+		}
+		if !ok {
+			return nil, nil
+		}
+		effectiveWorkspace = wsID
 	} else {
 		effectiveWorkspace, err = r.resolveDefaultWorkspace(ctx, orgID)
 		if err != nil {
