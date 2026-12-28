@@ -86,7 +86,7 @@ vi.mock("../ReplaySessions/store", () => {
 });
 
 import SessionGrid from "../Session-grid";
-import * as listCursorPagination from "../../LLMTracing/listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 import { useTopicFilterMeta } from "../../../topics/explore/topicFilterStore";
 
