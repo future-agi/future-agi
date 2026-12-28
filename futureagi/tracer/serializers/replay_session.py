@@ -135,6 +135,27 @@ class ReplaySessionResponseSerializer(serializers.ModelSerializer):
         return len(obj.ids or [])
 
 
+class ReplaySessionSuggestionsSerializer(serializers.Serializer):
+    """The agent and scenario names a new replay session suggests."""
+
+    agent_name = serializers.CharField()
+    agent_description = serializers.CharField(allow_blank=True)
+    agent_type = serializers.CharField()
+    scenario_name = serializers.CharField()
+    version_name = serializers.CharField(allow_null=True)
+    original_voice_config = serializers.DictField(required=False, allow_null=True)
+
+
+class CreateReplaySessionResponseSerializer(ReplaySessionResponseSerializer):
+    """The create response: the session plus its agent suggestions."""
+
+    exists = serializers.BooleanField()
+    suggestions = ReplaySessionSuggestionsSerializer()
+
+    class Meta(ReplaySessionResponseSerializer.Meta):
+        fields = [*ReplaySessionResponseSerializer.Meta.fields, "exists", "suggestions"]
+
+
 class ReplaySessionListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for listing replay sessions."""
 

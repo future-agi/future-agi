@@ -1043,8 +1043,11 @@ def test_select_all_replays_only_the_filtered_sessions_minus_exclusions(
         "tracer.utils.replay_session._is_voice_trace_query", lambda _q: False
     )
     monkeypatch.setattr(
+        "tracer.utils.replay_session._session_alias_map", lambda *_a, **_k: {}
+    )
+    monkeypatch.setattr(
         "tracer.utils.replay_session._get_transcripts_from_session_query",
-        lambda q: {
+        lambda q, aliases=None: {
             str(sid): [{"input": "hi", "output": "hello"}]
             for sid in q.values_list("session_id", flat=True)
         },
@@ -1367,3 +1370,27 @@ def test_explicit_pick_does_not_resolve_and_counts_the_picks(
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
     assert result(response)["selected_count"] == len(picks)
+
+
+@pytest.mark.django_db
+def test_create_response_matches_its_declared_schema(auth_client, observe_project):
+    from tracer.serializers.replay_session import (
+        CreateReplaySessionResponseSerializer,
+        ReplaySessionSuggestionsSerializer,
+    )
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(observe_project.id),
+            "replay_type": "session",
+            "ids": [str(uuid.uuid4())],
+            "select_all": False,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    payload = result(response)
+    assert set(payload) == set(CreateReplaySessionResponseSerializer().fields)
+    assert set(payload["suggestions"]) <= set(ReplaySessionSuggestionsSerializer().fields)

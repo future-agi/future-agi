@@ -32,6 +32,7 @@ from tracer.models.replay_session import (
     ReplayType,
 )
 from tracer.serializers.replay_session import (
+    CreateReplaySessionResponseSerializer,
     CreateReplaySessionSerializer,
     GenerateScenarioSerializer,
     ReplaySessionListSerializer,
@@ -42,6 +43,7 @@ from tracer.utils.replay_session import (
     _build_trace_query,
     _extract_voice_trace_original_config,
     _is_voice_trace_query,
+    _session_alias_map,
     create_scenario,
     fail_replay_scenario,
     get_agent_suggestions,
@@ -171,7 +173,7 @@ class ReplaySessionView(ViewSet):
                 get_error_message("FAILED_TO_GET_REPLAY_SESSION")
             )
 
-    @swagger_auto_schema(responses={201: ReplaySessionResponseSerializer})
+    @swagger_auto_schema(responses={201: CreateReplaySessionResponseSerializer})
     def create(self, request: Request) -> Response:
         """
         Create a new replay session in INIT state.
@@ -315,6 +317,11 @@ class ReplaySessionView(ViewSet):
                     replay_session.replay_type,
                     replay_session.ids or [],
                     replay_session.select_all,
+                    aliases=_session_alias_map(
+                        replay_session.replay_type,
+                        replay_session.ids or [],
+                        replay_session.select_all,
+                    ),
                 )
                 if _is_voice_trace_query(trace_query):
                     original_voice_config = _extract_voice_trace_original_config(

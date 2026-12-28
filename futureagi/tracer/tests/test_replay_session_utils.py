@@ -490,10 +490,11 @@ class TestGetTranscripts:
         assert trace_id in result
         assert result[trace_id]["replay_type"] == "trace"
 
+    @patch("tracer.utils.replay_session._session_alias_map", return_value={})
     @patch("tracer.utils.replay_session._get_transcripts_from_session_query")
     @patch("tracer.utils.replay_session._build_trace_query")
     def test_returns_transcripts_for_session_type(
-        self, mock_build_query, mock_get_session_transcripts
+        self, mock_build_query, mock_get_session_transcripts, _mock_aliases
     ):
         """Should return transcripts for session replay type."""
         session_id = str(uuid.uuid4())
@@ -1364,6 +1365,59 @@ class TestGetTranscriptsLimit:
 
         assert unbounded is not None
         assert len(unbounded) == 5
+
+    def test_consolidated_session_reads_traces_under_every_id(self, project):
+        """A PG trace keeps the session id it was ingested with: a picked
+        session's traces under another id of its remap group are read too,
+        under the picked id, and ranked as one session."""
+        import json
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.models.trace import Trace
+
+        picked, alias, other = (str(uuid.uuid4()) for _ in range(3))
+        base = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        for sid, name, hours in (
+            (picked, "p1", 0),
+            (picked, "p2", 1),
+            (other, "o1", 2),
+            (alias, "a1", 3),
+        ):
+            trace = Trace.no_workspace_objects.create(
+                project=project, session_id=sid, input=name, output=f"out-{name}"
+            )
+            Trace.no_workspace_objects.filter(id=trace.id).update(
+                created_at=base + timedelta(hours=hours)
+            )
+        reader = self._mock_reader()
+        reader.resolve_ids.return_value = (
+            {picked: [picked], other: [other]},
+            {picked: picked, alias: picked, other: other},
+        )
+        sim_lookup = (
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id"
+        )
+        with (
+            patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+            patch(sim_lookup, return_value=set()),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query",
+                return_value=False,
+            ),
+        ):
+            everything = get_transcripts(
+                str(project.id), "session", [picked, other], False
+            )
+            newest = get_transcripts(
+                str(project.id), "session", [picked, other], False, limit=1
+            )
+
+        reader.resolve_ids.assert_called_with("trace_session_id_remap", [picked, other])
+        assert set(everything) == {picked, other}
+        turns = json.loads(everything[picked]["transcript"])
+        assert [t["input"] for t in turns] == ["p1", "p2", "a1"]
+        assert set(newest) == {picked}
+        assert len(json.loads(newest[picked]["transcript"])) == 3
 
     def test_voice_session_replay_narrows_by_trace_count(self, project):
         self._seed_sessions(project, count=5)

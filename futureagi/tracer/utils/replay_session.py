@@ -46,11 +46,33 @@ _REPLAY_SELECT_ALL_WALL_MS: int = getattr(
 )
 
 
+def _session_alias_map(
+    replay_type: str,
+    ids: Optional[list[str]] = None,
+    select_all: bool = False,
+) -> dict[str, str]:
+    """``{raw session id -> the stored id it belongs to}`` through the session
+    remap, for a replay of picked sessions; empty otherwise.
+
+    A PG trace keeps the session id it was ingested with, so a consolidated
+    session's traces can sit under several ids while the selection stores one.
+    """
+    stored = [str(i) for i in ids or [] if i]
+    if replay_type != "session" or select_all or not stored:
+        return {}
+    from tracer.services.clickhouse.v2 import get_reader
+
+    with get_reader() as reader:
+        askers, aliases = reader.resolve_ids("trace_session_id_remap", stored)
+    return {raw: askers[survivor][0] for raw, survivor in aliases.items()}
+
+
 def _build_trace_query(
     project_id: str,
     replay_type: str,
     ids: Optional[list[str]] = None,
     select_all: bool = False,
+    aliases: Optional[dict[str, str]] = None,
 ) -> QuerySet:
     """
     Build base Trace queryset based on replay parameters.
@@ -60,6 +82,8 @@ def _build_trace_query(
         replay_type: "session" or "trace"
         ids: List of session/trace IDs (depending on replay_type)
         select_all: If True, fetch all for the replay_type
+        aliases: ``_session_alias_map`` of a session replay; its raw ids are
+            read too
 
     Returns:
         Trace queryset
@@ -70,7 +94,7 @@ def _build_trace_query(
         if select_all:
             query = base_query.filter(session_id__isnull=False)
             return query
-        return base_query.filter(session_id__in=ids or [])
+        return base_query.filter(session_id__in=[*(ids or []), *(aliases or {})])
     elif replay_type == "trace":
         if select_all:
             return base_query
@@ -479,7 +503,29 @@ def link_agent_to_replay_session(
     )
 
 
-def _newest(trace_query: QuerySet, unit: str, limit: int) -> QuerySet:
+def _newest(
+    trace_query: QuerySet,
+    unit: str,
+    limit: int,
+    aliases: Optional[dict[str, str]] = None,
+) -> QuerySet:
+    if unit == "session" and aliases:
+        # Rank each session once, across every id its traces carry.
+        per_id = (
+            trace_query.values("session_id")
+            .annotate(last=Max("created_at"))
+            .order_by()
+            .values_list("session_id", "last")
+        )
+        rows = [(str(sid), last) for sid, last in per_id]
+        newest: dict[str, datetime] = {}
+        for raw, last in rows:
+            key = aliases.get(raw, raw)
+            newest[key] = max(last, newest.get(key, last))
+        kept = set(sorted(newest, key=newest.__getitem__, reverse=True)[:limit])
+        return trace_query.filter(
+            session_id__in=[raw for raw, _ in rows if aliases.get(raw, raw) in kept]
+        )
     if unit == "session":
         keep = list(
             trace_query.values("session_id")
@@ -521,13 +567,18 @@ def get_transcripts(
         }
         Returns None if no traces found.
     """
-    trace_query = _build_trace_query(project_id, replay_type, ids, select_all)
+    aliases = _session_alias_map(replay_type, ids, select_all)
+    trace_query = _build_trace_query(
+        project_id, replay_type, ids, select_all, aliases=aliases
+    )
 
     # Check if these are voice traces (have conversation-type spans)
     is_voice = _is_voice_trace_query(trace_query)
     if limit is not None:
         unit = "trace" if is_voice else replay_type
-        trace_query = _newest(trace_query, unit, min(limit, MAX_REPLAY_TRANSCRIPTS))
+        trace_query = _newest(
+            trace_query, unit, min(limit, MAX_REPLAY_TRANSCRIPTS), aliases
+        )
 
     if is_voice:
         # Load conversation spans once and extract both recordings and transcripts
@@ -544,7 +595,7 @@ def get_transcripts(
         # Fallback to text transcripts if no recordings found
         transcripts_map = _extract_transcripts_from_spans(voice_spans)
     elif replay_type == "session":
-        transcripts_map = _get_transcripts_from_session_query(trace_query)
+        transcripts_map = _get_transcripts_from_session_query(trace_query, aliases)
     elif replay_type == "trace":
         transcripts_map = _get_transcripts_from_trace_query(trace_query)
     else:
@@ -663,13 +714,17 @@ def _chspan_to_legacy_dict(span) -> dict:
     }
 
 
-def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list[dict]]:
+def _get_transcripts_from_session_query(
+    trace_query: QuerySet, aliases: Optional[dict[str, str]] = None
+) -> dict[str, list[dict]]:
     """
     Get transcripts from a session-filtered trace queryset, ordered by root span start time.
 
     Returns:
-        Dictionary with session IDs as keys and transcript lists as values.
+        Dictionary with session IDs as keys (a raw id in ``aliases`` under the
+        stored id it maps to) and transcript lists as values.
     """
+    aliases = aliases or {}
     # Replaces the prior cross-store Subquery+OuterRef pattern with a
     # 2-step PG-then-CH join, unlocked by wave-3 reader extension
     # ``CHSpanReader.per_trace_root_span_start_times`` (commit 93c5c415f).
@@ -749,6 +804,7 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
 
     for trace in traces:
         session_id = str(trace["session_id"])
+        session_id = aliases.get(session_id, session_id)
         trace_input = trace["input"]
         if str(trace["id"]) in simulator_trace_ids:
             trace_input = parse_trace_input_for_graph_chat_scenario(trace_input)
