@@ -42,6 +42,10 @@ from structlog.testing import capture_logs
 from model_hub.models.annotation_queues import QueueItem
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
 from model_hub.models.develop_dataset import Cell, Dataset, Row
+from model_hub.serializers.annotation_queues import (
+    QueueExportToDatasetResponseSerializer,
+    QueueExportToDatasetResultSerializer,
+)
 from model_hub.tests.test_annotation_queues_ch_sources import (
     CH_READER_PATH,
     QUEUE_URL,
@@ -194,6 +198,11 @@ class TestExportToDatasetRefusesUnavailableContent:
         # The refusal is reported to the caller, not only logged.
         assert result["rows_refused"] == 1
         assert result["refused_item_ids"] == [str(items[0].id)]
+        # The response contract declares the refusal fields it carries.
+        contract = QueueExportToDatasetResponseSerializer(data=resp.json())
+        assert contract.is_valid(), contract.errors
+        declared = QueueExportToDatasetResultSerializer().fields
+        assert {"rows_refused", "refused_item_ids"} <= set(declared)
 
         rows = Row.objects.filter(dataset_id=result["dataset_id"], deleted=False)
         written = {row.metadata["queue_item_id"]: row for row in rows}

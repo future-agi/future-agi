@@ -24935,6 +24935,12 @@ export const ModelHubAnnotationQueuesExportToDatasetResponse = zod.object({
     dataset_name: zod.string().min(1),
     rows_created: zod.number(),
     columns: zod.array(zod.string().min(1)),
+    rows_refused: zod
+      .number()
+      .describe(
+        "Queue items not exported because only a content preview is stored.",
+      ),
+    refused_item_ids: zod.array(zod.guid()),
   }),
 });
 

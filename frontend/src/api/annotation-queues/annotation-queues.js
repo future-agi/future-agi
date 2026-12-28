@@ -11,7 +11,7 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { scoreKeys } from "src/api/scores/scores";
 import { selectContractedList } from "src/api/contract-validation";
 import { ModelHubAnnotationQueuesForSourceResponse } from "src/generated/api-contracts/api.zod";
-import { paramsSerializer } from "src/utils/utils";
+import { paramsSerializer, pluralize } from "src/utils/utils";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
   INTERACTIVE_REQUEST_TIMEOUT_MS,
@@ -1887,10 +1887,16 @@ export const useExportToDataset = () => {
       axios.post(annotationQueueEndpoints.exportToDataset(queueId), data),
     onSuccess: (data) => {
       const result = data?.data?.result || data?.data;
-      enqueueSnackbar(
-        `${result?.rows_created || 0} rows exported to dataset "${result?.dataset_name}"`,
-        { variant: "success" },
-      );
+      const exported = `${result?.rows_created || 0} rows exported to dataset "${result?.dataset_name}"`;
+      const refused = result?.rows_refused || 0;
+      if (refused > 0) {
+        enqueueSnackbar(
+          `${exported}. ${refused} ${pluralize("item", refused)} not exported because the full content is unavailable.`,
+          { variant: "warning" },
+        );
+        return;
+      }
+      enqueueSnackbar(exported, { variant: "success" });
     },
     onError: (error) => {
       const msg = extractErrorMessage(error, "Failed to export to dataset");

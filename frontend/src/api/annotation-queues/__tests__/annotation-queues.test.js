@@ -18,6 +18,7 @@ import {
   useCreateAutomationRule,
   useCreateAnnotationQueue,
   useEvaluateRule,
+  useExportToDataset,
   useBulkReviewItems,
   useCreateDiscussionComment,
   useDeleteDiscussionComment,
@@ -2422,6 +2423,64 @@ describe("Annotation Queues API", () => {
       expect(queryClient.getQueryState(keys.rows)?.isInvalidated).toBe(false);
       expect(queryClient.getQueryState(keys.summary)?.isInvalidated).toBe(
         false,
+      );
+    });
+  });
+
+  describe("useExportToDataset", () => {
+    const exportWith = async (result) => {
+      axios.post.mockResolvedValueOnce({ data: { status: true, result } });
+      const { result: hook } = renderHook(() => useExportToDataset(), {
+        wrapper: createQueryWrapper(),
+      });
+      hook.current.mutate({ queueId: "queue-1", dataset_name: "X" });
+      await waitFor(() => {
+        expect(hook.current.isSuccess).toBe(true);
+      });
+    };
+
+    it("warns with the refused count when an item was refused", async () => {
+      await exportWith({
+        dataset_name: "X",
+        rows_created: 2,
+        rows_refused: 1,
+        refused_item_ids: ["item-1"],
+      });
+
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        '2 rows exported to dataset "X". 1 item not exported because the full content is unavailable.',
+        { variant: "warning" },
+      );
+    });
+
+    it("keeps the success toast when nothing was refused", async () => {
+      await exportWith({
+        dataset_name: "X",
+        rows_created: 2,
+        rows_refused: 0,
+        refused_item_ids: [],
+      });
+
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        '2 rows exported to dataset "X"',
+        { variant: "success" },
+      );
+    });
+
+    it("warns when every item was refused", async () => {
+      await exportWith({
+        dataset_name: "X",
+        rows_created: 0,
+        rows_refused: 3,
+        refused_item_ids: ["item-1", "item-2", "item-3"],
+      });
+
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        '0 rows exported to dataset "X". 3 items not exported because the full content is unavailable.',
+        { variant: "warning" },
       );
     });
   });

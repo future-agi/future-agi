@@ -1708,6 +1708,10 @@ class QueueExportToDatasetResultSerializer(serializers.Serializer):
     dataset_name = serializers.CharField()
     rows_created = serializers.IntegerField()
     columns = serializers.ListField(child=serializers.CharField())
+    rows_refused = serializers.IntegerField(
+        help_text="Queue items not exported because only a content preview is stored."
+    )
+    refused_item_ids = serializers.ListField(child=serializers.UUIDField())
 
 
 class QueueExportToDatasetResponseSerializer(serializers.Serializer):
