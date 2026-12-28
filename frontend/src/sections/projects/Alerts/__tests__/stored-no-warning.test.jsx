@@ -212,6 +212,21 @@ describe("editing an alert stored without a Warning level", () => {
     expect(body).not.toHaveProperty("warning_threshold_value");
   });
 
+  it("clears a stored infinite Warning level once Critical changes", async () => {
+    await openForEditing({ ...noWarning, warning_threshold_label: "Infinity" });
+
+    await act(async () => {
+      fireEvent.change(
+        document.querySelector('[data-alert-field="critical-threshold-value"]'),
+        { target: { value: "2000000" } },
+      );
+    });
+    const body = await submitUpdate(patch);
+
+    expect(Number(body.critical_threshold_value)).toBe(2000000);
+    expect(body).toHaveProperty("warning_threshold_value", null);
+  });
+
   it("previews a Below alert with Warning empty", async () => {
     const onPayloadChange = vi.fn();
     await openForEditing(
@@ -292,6 +307,75 @@ describe("editing an alert stored without a Warning level", () => {
     });
     const body = await submitUpdate(patch);
 
+    expect(body).toHaveProperty("warning_threshold_value", null);
+  });
+});
+
+describe("creating an alert with Warning cleared", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetAlertStoreState();
+    resetAlertSheetStoreState();
+  });
+
+  it("sends Warning as null and keeps Critical", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue({ data: { result: [] } });
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { result: "ok" } });
+    useAlertStore.setState({
+      selectedProject: "project-1",
+      alertType: "daily_tokens_spent",
+      prefillName: "new-no-warn",
+    });
+    useAlertSheetStore.setState({
+      alertRuleDetails: null,
+      gridRef: { current: null },
+    });
+    renderWithRouter(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <SnackbarProvider>
+          <AlertSettingsForm
+            onThresholdTypeChange={vi.fn()}
+            setThresholdOperator={vi.fn()}
+            setWarningValue={vi.fn()}
+            setCriticalValue={vi.fn()}
+            setFormIsDirty={vi.fn()}
+            onPayloadChange={vi.fn()}
+          />
+        </SnackbarProvider>
+      </QueryClientProvider>,
+    );
+    expect(fieldValue("warning-threshold-value")).toBe("300");
+
+    const emails = document.querySelector('input[name="notification.emails"]');
+    fireEvent.change(emails, { target: { value: "oncall@example.com" } });
+    fireEvent.keyDown(emails, { key: "Enter" });
+    await act(async () => {
+      fireEvent.change(
+        document.querySelector('[data-alert-field="warning-threshold-value"]'),
+        { target: { value: "" } },
+      );
+    });
+    await act(async () => {
+      fireEvent.click(
+        document.querySelector('[data-alert-form-submit="create"]'),
+      );
+    });
+
+    const createCall = () =>
+      post.mock.calls.find(
+        ([url]) => url === endpoints.project.createMonitor,
+      );
+    await waitFor(() => expect(createCall()).toBeDefined());
+    const body = createCall()[1];
+
+    expect(body.name).toBe("new-no-warn");
+    expect(Number(body.critical_threshold_value)).toBe(400);
     expect(body).toHaveProperty("warning_threshold_value", null);
   });
 });

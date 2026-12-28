@@ -536,12 +536,21 @@ export default function AlertSettingsForm({
       : !isUpdate;
     // Warning is optional. An update leaves it out while it is still as empty
     // as when the form loaded, so a stored level the form cannot show as a
-    // number is kept; a cleared Warning is sent as null.
+    // number is kept; a cleared Warning is sent as null. The server checks a
+    // new Critical, operator or threshold type against the stored level even
+    // when it is left out, so a stored non-finite level is cleared (null) once
+    // one of those changes.
     const warningEmpty = isEmptyThreshold(data?.warning_threshold_value);
+    const orderFieldsChanged =
+      data?.threshold_operator !== defaultValues?.threshold_operator ||
+      data?.threshold_type !== defaultValues?.threshold_type ||
+      Number(data?.critical_threshold_value) !==
+        Number(defaultValues?.critical_threshold_value);
     const keepStoredWarning =
       isUpdate &&
       warningEmpty &&
-      isEmptyThreshold(defaultValues?.warning_threshold_value);
+      isEmptyThreshold(defaultValues?.warning_threshold_value) &&
+      !(matchingAlertDetails?.warningThresholdLabel && orderFieldsChanged);
 
     return {
       name: data?.name,
