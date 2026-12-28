@@ -147,9 +147,10 @@ func TestALargeEventBoundsTheConnectionOfItsClient(t *testing.T) {
 	}
 }
 
-// What a stream with large events leaves in the connection of a slow client is bounded.
+// What a stream with large events leaves in the connection of a slow client is bounded, and
+// only until the request ends.
 func TestASlowClientLeavesLittle(t *testing.T) {
-	left := func(size int) int {
+	left := func(size int, ended bool) int {
 		all := make(chan int, 1)
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx, done := WithMemory(r.Context(), NewMemory(1), "a", chatWeight)
@@ -158,6 +159,9 @@ func TestASlowClientLeavesLittle(t *testing.T) {
 			defer e.Close()
 			if err := e.Arrived(ctx, []byte(sseEvent(size))); err != nil {
 				t.Error(err)
+			}
+			if ended {
+				done()
 			}
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 			n := 0
@@ -184,10 +188,13 @@ func TestASlowClientLeavesLittle(t *testing.T) {
 		}
 		return <-all
 	}
-	if n := left(2 * SmallText); n > 1<<20 {
+	if n := left(2*SmallText, false); n > 1<<20 {
 		t.Errorf("it left %d bytes", n)
 	}
-	if n := left(1000); n < 1<<20 {
+	if n := left(2*SmallText, true); n < 1<<20 {
+		t.Errorf("after the end of the request it left only %d bytes", n)
+	}
+	if n := left(1000, false); n < 1<<20 {
 		t.Errorf("a stream of small events left only %d bytes, so this test tells nothing", n)
 	}
 }
