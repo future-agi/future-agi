@@ -2257,13 +2257,13 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_IN_FLIGHT", "AGENTCC_MAX_IN_FLIGHT_PER_ORG"]
-    default = { "S D" = "64 for each CPU core the gateway may use, at least 512; and a quarter of that as each organization's share", H = "`1024`; and no share" }
+    default = { "S D" = "64 for each CPU core the gateway may use, at least 512; and a quarter of that as each organization's share", H = "`1536`; and `1024` for each organization. With one of the two set, or with `agentccGateway.extraEnvFrom`: `1024`, and no share" }
     setups = ["S", "D", "H"]
     text = "How many requests the gateway runs at once, and how many places each organization keeps when it is full. A request past the first gets `503` with `Retry-After: 1`. With the first unset, organizations below their share are still served, up to 50% above the first. A value you set is never exceeded, and there is no share unless you set the second. A positive second value is also a cap on each organization at any time; a negative one turns the share off. `0` for the first turns the limit off. The names in the gateway config are `server.max_in_flight` and `server.max_in_flight_per_org`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", "AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES"]
-    default = { "S H" = "from the gateway's `GOMEMLIMIT` (`768MiB`): 54 MiB, also for one organization", D = "from the memory the gateway container may use (the host's, unless you limit it): 80% of it less 240 MiB, less a quarter of that (at least 150 MiB) for answers, divided by 7, between 16 and 256 MiB; and at most three eighths of that for one organization, or 64 MiB if that is more" }
+    default = { "S H" = "from the gateway's `GOMEMLIMIT` (`768MiB`): 46 MiB, also for one organization", D = "from the memory the gateway container may use (the host's, unless you limit it): 80% of it less 240 MiB, less a quarter of that (at least 150 MiB) and a tenth of it for answers, divided by 7, between 16 and 256 MiB; and at most three eighths of that for one organization, or 64 MiB if that is more" }
     setups = ["S", "D", "H"]
     text = "Bytes that the request bodies in progress on the gateway may take together, so that many large ones do not use up its memory, and the most that those of one organization take. A large body that does not fit waits up to 30 seconds, then gets `503` `server_overloaded` with `Retry-After: 1`. Small bodies are not counted. The default is lower when the gateway config turns on a response cache in memory. `0` for the first turns both off, unless you set the second. `0` for the second lets one organization use the whole limit. If you raise the first, give the gateway more memory too. The names in the gateway config are `server.max_in_flight_body_bytes` and `server.max_org_in_flight_body_bytes`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
 
@@ -3405,6 +3405,18 @@ container start (or when its image is built).
     default = "`20000`"
     setups = ["S", "D", "H"]
     text = "Daily live processing limit per project. Set from 0 to 1000000 on API and workers. The initial backfill has its own limit."
+
+    [[part.section.row]]
+    keys = ["TOPICS_READER_CONNECTIONS"]
+    default = "by `GRANIAN_WORKERS`: `32` for one web process, `16` each for two, `12` each for three to eight, then a share of 96"
+    setups = ["S", "D", "H"]
+    text = "Extra PostgreSQL connections one API or worker process may open to read the parts of a Topics page at the same time. They are opened for a read and closed after it. One page takes at most 16, and the next build of a page or map, read behind the one shown, takes one of its own. A page that finds none free reads its parts one after another: with `4`, a filtered topic page over a large project takes about a third longer. `0` never opens any. Count them in `max_connections`: replicas x web processes x this value, on top of the connections of requests and activities. A Temporal worker, which reads Topics pages ahead, counts as one more process with `32`. The default keeps one container's web processes within 96, a third of the 300 connections that Distributed's and the chart's bundled PostgreSQL allow (Standalone's allows 200). Lower it, or put a pooler in front, when replicas times that is more than PostgreSQL can spare. From 0 to 256. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["TOPICS_READ_WORK_MEM"]
+    default = "`0`: Postgres's own `work_mem`"
+    setups = ["S", "D", "H"]
+    text = "The memory each sort and hash of a Topics read over a period's sessions may use, for example `64MB`, set for that read's transaction only. More lets a project with millions of sessions a week count its distinct users without temporary files. A parallel read takes it from the database's shared memory: raise it only where Postgres has room there (a container's `/dev/shm` is 64 MB unless its `shm_size` says otherwise). A read that finds too little runs again without parallel workers, which is slower than leaving this at `0`. Any value that is not a Postgres memory size counts as `0`."
 
     [[part.section.row]]
     keys = ["TOPICS_LOCAL_MODEL_DIR", "TOPICS_EMBED_MODEL"]

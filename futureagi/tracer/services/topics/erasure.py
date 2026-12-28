@@ -22,6 +22,8 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
+from tracer.services.topics import night
+
 logger = structlog.get_logger(__name__)
 
 CHUNK = 200
@@ -260,14 +262,10 @@ def _lock_off(project_id) -> None:
     """Locks the project, then its Topics settings, for the caller's
     transaction. TopicsOn unless Topics is off: a start waits for the lock,
     and a reading still on its way is not stored once Topics is off."""
-    from tracer.models.project import Project
     from tracer.models.topics import TopicConfig, TopicConfigStatus
+    from tracer.services.topics import store
 
-    list(
-        Project._base_manager.select_for_update(no_key=True)
-        .filter(pk=project_id)
-        .values_list("pk", flat=True)
-    )
+    store.lock_project(project_id)
     config = (
         TopicConfig._base_manager.select_for_update()
         .filter(project_id=project_id)
@@ -336,8 +334,8 @@ def _check_read_again(project_id) -> None:
 
 def erase_project(project_id, *, accept_loss: bool = False) -> int:
     """Removes for good all that Topics made of the project: its readings,
-    tombstoned ones included, their places on the maps, its topics and the
-    suggestions for new ones. Topics must be off (TopicsOn otherwise). Turned
+    tombstoned ones included, what people said of them, their places on the
+    maps, its topics and the suggestions for new ones. Topics must be off (TopicsOn otherwise). Turned
     on again, it finds the topics anew and reads the last 30 days from the
     start, up to BACKFILL_MAX_UNITS sessions; where that would leave out what
     Topics holds of them, nothing is erased (NotReadAgain) unless
@@ -351,6 +349,7 @@ def erase_project(project_id, *, accept_loss: bool = False) -> int:
         TopicConfig,
         TopicMapLayout,
         TopicMapPoint,
+        TopicReadingVerdict,
         TopicReviewItem,
         TopicSessionFact,
         TopicTaxonomyVersion,
@@ -362,18 +361,23 @@ def erase_project(project_id, *, accept_loss: bool = False) -> int:
         # Asked outside the lock: billing may be slow to answer.
         _check_read_again(project_id)
     erased = 0
+    # The hours these rows were counted in are marked by the tables' triggers,
+    # and counted again on their schedule.
     facts = TopicSessionFact._base_manager.filter(project_id=project_id)
     # Oldest first, as the index on a project's starts gives them: their ids
     # are random, so in id order each batch would pass every other project's
-    # readings again, under the lock.
+    # readings again, under the lock. Readings of the same hours also go
+    # together, so each hour is marked once or twice, not in every batch.
     oldest = facts.order_by("started_at", "pk").values_list("pk", flat=True)
     while True:
         with transaction.atomic():
             _lock_off(project_id)
             ids = list(oldest[:CHUNK])
-            for read_from in (TopicMapPoint, TopicAssignment):
+            for read_from in (TopicMapPoint, TopicAssignment, TopicReadingVerdict):
                 erased += read_from._base_manager.filter(fact_id__in=ids).delete()[0]
             erased += facts.filter(pk__in=ids).only("pk").delete()[0]
+            if ids:
+                night.note_removed(project_id)
         if len(ids) < CHUNK:
             break
     with transaction.atomic():

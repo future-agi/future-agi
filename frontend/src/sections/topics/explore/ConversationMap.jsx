@@ -6,7 +6,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   Box,
   Button,
@@ -81,6 +81,7 @@ import {
   ShowMe,
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
+import MapBack from "./live/MapBack";
 import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
@@ -89,7 +90,7 @@ import {
   WEEK,
   lateDouble,
   nextWindow,
-  windowLabel,
+  windowDates,
   withAdded,
   withoutIslands,
 } from "./live/mapLayers";
@@ -846,12 +847,16 @@ export function MapView({
   const [focus, setFocus] = useState(null);
   const [focusLobe, setFocusLobe] = useState(null);
   const [reading, setReading] = useState(null);
+  const plot = useRef(null);
+  const focusMap = () => plot.current?.focus({ preventScroll: true });
   const [moves, setMoves] = useState([]);
   // Whether the person moved the camera (drag, zoom, keys) since the map
   // last framed itself.
   const userCam = useRef(false);
   const steer = (next) => {
     userCam.current = true;
+    // The group flown to is let go: the map no longer frames it again.
+    setFocus(null);
     setCamera(next);
   };
   // The live map's lasso selection (ids), the failing part being read in
@@ -993,6 +998,7 @@ export function MapView({
     setPanelLobe(null);
     setPin(null);
     setIsolated(null);
+    setFocus(null);
     setFocusLobe(null);
     setReading(null);
     setMode((m) => (m === "sentiment" && lens !== "feel" ? "topic" : m));
@@ -1020,7 +1026,15 @@ export function MapView({
     if (!focusId) return all;
     const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
     const keep = new Set([focusId, ...(near ?? []).slice(0, 3)]);
-    return all.filter((g) => keep.has(g.topic.id));
+    // A nearby topic is only there for where it sits: its failing part's red
+    // rings would read as this topic's failures.
+    return all
+      .filter((g) => keep.has(g.topic.id))
+      .map((g) =>
+        g.topic.id === focusId || !g.topic.lobes?.length
+          ? g
+          : { ...g, topic: { ...g.topic, lobes: [] } },
+      );
   }, [model.groups, shown, focusId, names]);
   const fields = useMemo(() => mapFields(sources), [sources]);
   const versions = useMemo(
@@ -1186,11 +1200,25 @@ export function MapView({
   const pick = (id, pinned) => {
     setSelection({ id, pinned });
     setPanelLobe(null);
+    setFocus(null);
     if (id) setPicked(null);
   };
   const clear = () => {
     setSelection({});
     setPanelLobe(null);
+    setFocus(null);
+  };
+  // The panel of a group beside the map.
+  const section = useRef(null);
+  const panelOf = () => section.current?.querySelector("aside");
+  // Closed, it takes the focus with it: the map has it again.
+  const closePanel = () => {
+    if (spatial && panelOf()?.contains(document.activeElement)) focusMap();
+    clear();
+  };
+  const enterGroup = (id) => {
+    if (selection.id !== id) flushSync(() => flyTo(id));
+    panelOf()?.focus();
   };
   const finishSelection = (ids) => {
     setChosen(ids);
@@ -1315,6 +1343,8 @@ export function MapView({
         theme,
         unit: meta.unit_label?.many,
         compare: Boolean(ghostDays),
+        // Said of this week against last, so not beside other rings.
+        allChange: thisWeek && !release ? meta.all_change : null,
       })
     : [];
   // A topic page's legend keeps the one word its map needs.
@@ -1328,6 +1358,7 @@ export function MapView({
   const home = is3d ? HOME : FLAT;
   const fit = () => {
     userCam.current = false;
+    setFocus(null);
     setFocusLobe(null);
     fly(home);
   };
@@ -1355,6 +1386,8 @@ export function MapView({
     setFocusLobe(lobeId);
     setPanelLobe(explainPart ? lobeId : null);
     setPicked(null);
+    // An open session lies where the group's panel comes.
+    setReading(null);
     if (size !== "topic") setFocus({ id, lobeId, nonce: Date.now() });
   };
   const flyRef = useRef(flyTo);
@@ -1624,10 +1657,14 @@ export function MapView({
   // The day the window ends on, while Play runs or the week is moved.
   const moved =
     playing || win.start + win.len !== days.length || win.len !== firstLen;
+  const [windowFrom, windowTo] = windowDates(
+    days,
+    win.start,
+    win.len,
+    meta.starts_at,
+  );
   const dayText =
-    win.len >= days.length
-      ? windowLabel(days, 0, days.length)
-      : formatDay(days[Math.min(days.length - 1, win.start + win.len - 1)]);
+    win.len >= days.length ? `${windowFrom} – ${windowTo}` : windowTo;
   const end = spatial && (
     <>
       {moved && !playing && days.length > 0 && (
@@ -1665,12 +1702,13 @@ export function MapView({
     <Box
       component="section"
       aria-label="Conversation map"
+      ref={section}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (selecting) setSelecting(false);
         else if (spatial && picked) setPicked(null);
         else if (spatial && chosen) setChosen(null);
-        else if (selected) clear();
+        else if (selected) closePanel();
         else if (spatial && listOpen) setListOpen(false);
         else setChosen(null);
       }}
@@ -1880,6 +1918,7 @@ export function MapView({
             sx={{ position: "relative" }}
           >
             <ConversationPlot
+              surfaceRef={plot}
               selecting={selecting}
               onSelect={spatial ? selectDots : finishSelection}
               spread={spread}
@@ -1909,6 +1948,7 @@ export function MapView({
               onFly={fly}
               onFit={fit}
               onOpenGroup={(id, lobeId) => flyTo(id, lobeId)}
+              onEnterGroup={enterGroup}
               labelMemo={saved?.memo}
               mapName={spatial ? plotLabel : undefined}
               size={size}
@@ -1977,7 +2017,7 @@ export function MapView({
                 days={meta.days ?? days}
                 meta={meta}
                 canWrite={canWrite}
-                onClose={clear}
+                onClose={closePanel}
                 onOpenTopic={onOpenTopic}
                 onDecided={decideIsland}
                 onAdded={addIsland}
@@ -2009,7 +2049,7 @@ export function MapView({
                 layoutVersion={model.layoutVersion}
                 week={explainWeek}
                 reading={thisWeek ? readingOf(selected) : null}
-                onClose={clear}
+                onClose={closePanel}
                 onOpen={(id) => flyTo(id)}
                 onExplainLobe={(lobeId) => flyTo(selected.id, lobeId, true)}
                 onSelect={selectLive}
@@ -2118,6 +2158,7 @@ export function MapView({
       {spatial ? (
         <MapScrubber
           days={days}
+          startsAt={meta.starts_at}
           start={win.start}
           length={win.len}
           onWindow={moveWindow}
@@ -2152,6 +2193,14 @@ export function MapView({
       {spatial && (
         <HowMapIsMade meta={meta} popover={how} onSettings={onSettings} />
       )}
+      {spatial && projectId && (
+        <MapBack
+          map={size}
+          id={reading ? String(reading.point.id) : null}
+          onOpen={readDot}
+          onClose={() => setReading(null)}
+        />
+      )}
       {reading && (
         <MapTranscript
           projectId={projectId}
@@ -2160,6 +2209,7 @@ export function MapView({
           group={reading.group}
           meta={meta}
           onClose={() => setReading(null)}
+          focusMap={focusMap}
           onOpenTopic={onOpenExample}
         />
       )}

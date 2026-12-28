@@ -881,7 +881,7 @@ describe("one score", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("opens a session as a session, with J and K through the list", async () => {
+  it("opens a session in the session screen, and a trace of the same list in the trace's", async () => {
     const session_id = (index) => ({
       source_type: "trace_session",
       trace_id: null,
@@ -891,29 +891,40 @@ describe("one score", () => {
       thumbsReport({
         details: {
           reviewers: reviewers({
-            items: items(0, 0, 40),
-            differ: 2,
-            differences: [0, 1].map((index) =>
-              difference(index, [asha, ben], session_id(index)),
-            ),
+            items: items(1, 0, 40),
+            differ: 3,
+            differences: [
+              difference(0, [asha, ben], session_id(0)),
+              difference(1, [asha, ben], session_id(1)),
+              difference(2),
+            ],
           }),
         },
       }),
     );
     fireEvent.click(screen.getAllByTestId("score-difference")[0]);
     await screen.findByTestId("score-said");
-    expect(session.mock.lastCall[0]).toMatchObject({
+    const shown = () => session.mock.lastCall[0];
+    expect(shown()).toMatchObject({
       open: true,
       rowData: { session_id: "session-0" },
-      // The first of two: the drawer steps in this list, not in the server's.
-      onPrev: expect.any(Function),
-      hasPrev: false,
-      hasNext: true,
+      ariaLabel: "Helpful, 1 of 3",
+      // The first of three: the screen steps in this list, not in the server's.
+      walk: { index: 0, total: 3, prevId: null, nextId: "session-1" },
     });
-    fireEvent.keyDown(document.body, { key: "j" });
-    expect(session.mock.lastCall[0].rowData.session_id).toBe("session-1");
-    fireEvent.keyDown(document.body, { key: "k" });
-    expect(session.mock.lastCall[0].rowData.session_id).toBe("session-0");
+    // The screen's own bar says the place.
+    expect(screen.getByTestId("score-said")).toHaveTextContent("3 open");
+    expect(screen.getByTestId("score-said")).not.toHaveTextContent("1 of 3");
+    act(() => shown().walk.onOpen("session-1"));
+    expect(shown()).toMatchObject({
+      rowData: { session_id: "session-1" },
+      walk: { index: 1, prevId: "session-0", nextIsOther: true },
+    });
+    act(() => shown().walk.onOpen("session-0"));
+    expect(shown().rowData.session_id).toBe("session-0");
+    act(() => shown().walk.onOpen("session-1"));
+    act(() => shown().walk.onOpen(shown().walk.nextId));
+    expect(trace.mock.lastCall[0].traceId).toBe("trace-2");
   });
 
   // One difference on a session, opened, of a score of another kind.

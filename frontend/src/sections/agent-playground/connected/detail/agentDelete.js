@@ -1,4 +1,4 @@
-import { isTestedByEnvironment } from "../connectedAgentLabels";
+import { isTestedByEnvironment } from "src/sections/common/agents/connectedAgentLabels";
 
 const MAX_NAMED_BLOCKERS = 3;
 

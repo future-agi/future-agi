@@ -41,11 +41,15 @@ describe("readiness requests", () => {
       params: { agent_version_id: "a2", trials: 3 },
     });
     await getReadiness("env-1", { agent: "a2" }, ["k1"], 3);
-    expect(axios.post).toHaveBeenCalledWith(PATH, {
-      agent_version_id: "a2",
-      scenario_ids: ["k1"],
-      trials: 3,
-    });
+    expect(axios.post).toHaveBeenCalledWith(
+      PATH,
+      {
+        agent_version_id: "a2",
+        scenario_ids: ["k1"],
+        trials: 3,
+      },
+      { signal: undefined },
+    );
   });
 
   it("asks for the cases one row holds back, keys repeated", async () => {

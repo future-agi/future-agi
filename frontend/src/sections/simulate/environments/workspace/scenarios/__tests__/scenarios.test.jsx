@@ -243,6 +243,7 @@ describe("ScenariosStep", () => {
     expect(listScenarios).toHaveBeenLastCalledWith(
       "job-test",
       expect.objectContaining({ use_case: [UC] }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -278,6 +279,7 @@ describe("ScenariosStep", () => {
     expect(listScenarios).toHaveBeenLastCalledWith(
       "job-test",
       expect.objectContaining({ use_case_not: [UC] }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -699,6 +701,7 @@ describe("ScenariosStep lifecycle", () => {
       expect(listScenarios).toHaveBeenCalledWith(
         "job-test",
         expect.objectContaining({ lifecycle: "archived" }),
+        { signal: expect.any(AbortSignal) },
       ),
     );
     expect(await screen.findByRole("table")).toBeInTheDocument();
@@ -747,6 +750,7 @@ describe("ScenariosStep lifecycle", () => {
       expect(listScenarios).toHaveBeenLastCalledWith(
         "job-test",
         expect.objectContaining({ lifecycle: "source_changed" }),
+        { signal: expect.any(AbortSignal) },
       ),
     );
     expect(

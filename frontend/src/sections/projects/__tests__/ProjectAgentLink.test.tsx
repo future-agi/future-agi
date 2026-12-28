@@ -14,7 +14,7 @@ import {
   BUILD_ENVIRONMENT_PATH,
   CONNECT_AGENT_PATH,
 } from "src/sections/agent-playground/agentsTabs";
-import ProjectAgentLink from "../ProjectAgentLink";
+import ProjectAgentLink, { LinkAgentPickerDialog } from "../ProjectAgentLink";
 import { isLinkableAgent, rankAgentsForProject } from "../projectAgentMatch";
 
 const mocks = vi.hoisted(() => ({
@@ -331,8 +331,62 @@ describe("ProjectAgentLink", () => {
 
     expect(currentLocation).toEqual({
       pathname: "/dashboard/agents/connect",
-      search: "?projectId=proj-billing",
+      // The page names the project it is for.
+      search: "?projectId=proj-billing&projectName=billing-assistant",
     });
+  });
+
+  it("leads to the page of an agent that is linked there, with a way back kept", async () => {
+    const onClose = vi.fn();
+    const onConnect = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/dashboard/insights/proj-billing"]}>
+          <LinkAgentPickerDialog
+            projectId="proj-billing"
+            projectName="billing-assistant"
+            onClose={onClose}
+            onConnect={onConnect}
+          />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    // Only that one: the others are linked here.
+    const [open, ...others] = await within(dialog).findAllByRole("button", {
+      name: /^Open /,
+    });
+    expect(others).toEqual([]);
+    expect(open).toHaveAccessibleName("Open Billing Assistant Voice");
+    // Not inside the option, which is off and would turn it off too.
+    expect(open.closest("[aria-disabled=true]")).toBeNull();
+    fireEvent.click(open);
+    expect(currentLocation).toEqual({
+      pathname: "/dashboard/agents/connected/agent-hosted/overview",
+      // That page opens on this project.
+      search:
+        "?setup=project&projectId=proj-billing&projectName=billing-assistant",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the project an agent that is linked on its page has already", async () => {
+    const [hosted, ...rest] = mocks.agentsResponse.results;
+    const before = mocks.agentsResponse.results;
+    mocks.agentsResponse.results = [
+      { ...hosted, observe_project: { id: "p-9", name: "support-agent" } },
+      ...rest,
+    ];
+    renderLink({ linkedAgent: null });
+    fireEvent.click(screen.getByRole("button", { name: "Link an agent" }));
+    const option = await screen.findByRole("option", {
+      name: /Billing Assistant Voice/,
+    });
+    // Linking it here takes it from that project, as the others' rows say.
+    expect(option).toHaveTextContent("Linked to support-agent");
+    mocks.agentsResponse.results = before;
   });
 
   it("falls back to build environment path when connect agent reading is disabled", async () => {
@@ -410,6 +464,7 @@ describe("ProjectAgentLink", () => {
         /An environment manages this agent; change it from there\./,
       ),
     ).toBeInTheDocument();
+    expect(within(managedOption).queryByRole("button")).toBeNull();
     fireEvent.click(managedOption);
     expect(
       within(dialog).getByRole("button", { name: "Link agent" }),

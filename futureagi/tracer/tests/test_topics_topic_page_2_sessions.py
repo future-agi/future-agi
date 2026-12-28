@@ -478,6 +478,33 @@ def test_ids_returns_unit_ids_newest_first(auth_client, observe_project):
     assert result["ids"] == [sid(1), sid(2)]
 
 
+def test_ids_count_how_all_of_the_list_ended(auth_client, observe_project):
+    """The counts stand beside each choice of an outcome, so they are those of
+    the whole list, also while a part of it is chosen."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    ends = ["unresolved", "unresolved", "abandoned", "partially_resolved", "resolved"]
+    for n, outcome in enumerate(ends, start=1):
+        reading(observe_project, refunds, n, hours_ago=n, outcome=outcome)
+    every = {
+        "resolved": 1,
+        "partial": 1,
+        "escalated": 0,
+        "unresolved": 3,
+        "unclear": 0,
+    }
+
+    def ids(**query) -> dict:
+        response = read(auth_client, observe_project, refunds.id, kind="ids", **query)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        return response.json()["result"]
+
+    assert "outcomes" not in ids()
+    chosen = ids(outcome="unresolved", outcomes="true")
+    assert (chosen["total"], chosen["outcomes"]) == (3, every)
+    assert ids(ended_badly="true", outcomes="true")["outcomes"] == every
+
+
 def test_filters_go_through_the_scope(auth_client, observe_project, monkeypatch):
     from tracer.services.topics import scope
 
