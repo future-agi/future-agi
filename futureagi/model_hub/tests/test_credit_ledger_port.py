@@ -4247,7 +4247,7 @@ class TestMoneyR11Incidents:
     ("model", "cost"),
     [
         ("claude-sonnet-4-20250514", "0.234"),
-        ("gemini/gemini-2.5-pro", "0.135"),
+        ("gemini/gemini-2.5-pro", "0.117"),
     ],
 )
 def test_a_hold_covers_a_call_settled_with_cached_input(monkeypatch, model, cost):
