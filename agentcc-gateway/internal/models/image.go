@@ -144,7 +144,11 @@ func (u *ImageUsage) Split() (textIn, imageIn, textOut, imageOut int, ok bool) {
 		in = *u.InputTokensDetails
 	}
 	// Kept as it came: only newer models write it, and nobody else has to.
-	_ = json.Unmarshal(u.Extra["output_tokens_details"], &out)
+	if raw := u.Extra["output_tokens_details"]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return 0, 0, 0, 0, false
+		}
+	}
 	if min(in.TextTokens, in.ImageTokens, out.TextTokens, out.ImageTokens) < 0 {
 		return 0, 0, 0, 0, false
 	}
