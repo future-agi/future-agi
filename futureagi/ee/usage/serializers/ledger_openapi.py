@@ -187,7 +187,10 @@ INVOICE_QUERY = [
     ),
     _csv_list(
         "kind",
-        "Invoice kinds, comma-separated.",
+        "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the "
+        "fee for the next period is on the same invoice, or one with nothing to bill. plan: a "
+        "purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy "
+        "are not given at present.",
         ["usage", "plan", "topup", "one_off", "legacy"],
     ),
 ]
@@ -206,8 +209,10 @@ NOT_INCLUDED = {
         "and a CSV document has the header X-Not-Included. "
     ),
     "InvoicesPage": (
-        "Invoices are read at the payment provider. When it does not answer, or an invoice of the "
-        "billing page has no counterpart there, not_included names the address that shows them all. "
+        "Invoices are read at the payment provider. When it does not answer, or the billing page's "
+        "list shows something that is not here, not_included names the address of that list. "
+        "Card payments for credits are such a case: they have no invoice. Purchases for the credit "
+        "balance are also read at /usage/ledger/v1/entries/?kind=topup. "
     ),
 }
 

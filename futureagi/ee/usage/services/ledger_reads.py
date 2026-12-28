@@ -108,8 +108,9 @@ def usage_not_included(org, params, *, now: datetime | None = None) -> list[dict
 
 
 def invoices_not_included(org, shown, *, is_whole: bool) -> list[dict]:
-    """``shown`` are the invoice ids the ledger can give. The billing page also lists
-    months for which the payment provider has no invoice."""
+    """``shown`` are the invoice ids the ledger can give, ``is_whole`` is what
+    ``_issued_invoices`` says. The billing page also lists months for which the payment
+    provider has no invoice."""
     from ee.usage.models.usage import Invoice
 
     months = Invoice.objects.filter(organization=org, deleted=False)
@@ -677,8 +678,9 @@ def usage_payload(org, params, *, workspace_id=None, now: datetime | None = None
 
 def _issued_invoices(org, mode: str) -> tuple[list, bool]:
     """Unsaved ``BillingInvoiceMirror`` rows of the invoices at the payment provider,
-    and whether they are all of them. Not so when the provider does not answer, and
-    in a build without the private billing code."""
+    and whether the billing page's list has nothing else. Not so when the provider does
+    not answer, when there are card payments for credits, which have no invoice, and in
+    a build without the private billing code."""
     from ee.usage.models.billing_ledger import BillingInvoiceMirror
     from ee.usage.services.stripe_records import StripeRecordError, invoice_values
 
