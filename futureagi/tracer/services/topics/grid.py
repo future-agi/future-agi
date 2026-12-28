@@ -726,7 +726,9 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
 
     crossing = _cross(project, unit, window, ids, x, y)
     hib = bool(measures.higher_is_better(measure_id))
-    rate = measures.unit_of(measure_id) == "pct"
+    # The catalog knows a numeric attribute is a score, not a rate.
+    measure_unit = measures.describe(project, measure_id, topic.lens)["unit"]
+    rate = measure_unit == "pct"
     unit_many = _unit_many(project, config)
     if frequency:
         cells, margins, base_rate = _frequency_body(crossing, unit_ids, x, y)
@@ -752,7 +754,7 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
         "mode": FREQUENCY_MODE if frequency else MEASURE_MODE,
         "measure": {
             "id": measure_id,
-            "unit": measures.unit_of(measure_id) or "pct",
+            "unit": measure_unit or "pct",
             "higher_is_better": hib,
         },
         "x": _axis_out(x, crossing.xb),

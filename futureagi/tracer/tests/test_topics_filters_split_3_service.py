@@ -306,6 +306,46 @@ def test_a_skill_file_read_measure_reads_no_attribute(key):
     assert plain.needs == ("attrs", "retries")
 
 
+def test_a_numeric_attribute_measure_reads_a_relative_gap(observe_project):
+    # The project's catalog knows tokens is a number (a score): its gaps are
+    # relative ("↓33%"), never rate points.
+    from django.utils import timezone
+
+    now = timezone.now()
+    refunds = topic(observe_project, "Refund status")
+    for i in range(120):
+        big = i % 2 == 0
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"tokens": 1500.0 if big else 1000.0, "tier": "a" if big else "b"},
+            started_at=now - timedelta(minutes=i + 1),
+        )
+
+    measure = split_service._measure(
+        "attr:tokens", split_service.LIVE, observe_project, "want"
+    )
+    unit = topic_measures.describe(observe_project, "attr:tokens", "want")["unit"]
+    assert measure.unit == unit == "score"
+    assert measure.clear == split_service.WORSE_RELATIVE
+
+    items = split_service.suggest(
+        observe_project,
+        lens="want",
+        measure_id="attr:tokens",
+        window=(now - timedelta(days=7), now),
+        unit_ids=None,
+        source="live",
+        run_id=None,
+        topic_id=None,
+    )
+    assert items
+    for item in items:
+        assert item["gap_label"].endswith("%")
+        assert " points " not in item["why"]
+        assert "% " in item["why"]
+
+
 def test_split_values_are_read_without_skill_file_read_evidence():
     path = "/srv/skills/pdf-tools/SKILL.md"
     read = split_service._read_spec({"key": "agent.fi.skill", "type": "attribute"})

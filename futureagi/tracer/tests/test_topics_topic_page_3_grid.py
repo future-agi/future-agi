@@ -96,7 +96,9 @@ def fake_split(attrs, calls=None):
     return SimpleNamespace(unit_values=unit_values, SYSTEM_LABELS={})
 
 
-def fake_measures(unit="pct", hib=True):
+def fake_measures(unit="pct", hib=True, describe_unit=None):
+    """``describe_unit``: the project catalog's unit (default ``unit``)."""
+
     def reading_python(measure_id, rows):
         # A row whose ``ok`` is None has no reading of the measure.
         read = [r["ok"] for r in rows if r["ok"] is not None]
@@ -110,6 +112,12 @@ def fake_measures(unit="pct", hib=True):
         ATTR_PREFIX="attr:",
         unit_of=lambda measure_id: unit,
         higher_is_better=lambda measure_id: hib,
+        describe=lambda project, measure_id, lens="want": {
+            "id": measure_id,
+            "label": measure_id,
+            "unit": describe_unit or unit,
+            "higher_is_better": hib,
+        },
     )
 
 
@@ -127,14 +135,26 @@ def units(prefix, n, ok, **attrs):
     ]
 
 
-def install(monkeypatch, topic_rows, population=None, *, truncated=False, unit="pct"):
+def install(
+    monkeypatch,
+    topic_rows,
+    population=None,
+    *,
+    truncated=False,
+    unit="pct",
+    describe_unit=None,
+):
     rows = list(population if population is not None else topic_rows)
     fake = FakeStore([r["unit_id"] for r in topic_rows], rows, truncated=truncated)
     attrs = {r["unit_id"]: r["attrs"] for r in rows}
     split_calls = []
     monkeypatch.setattr(grid_service, "store", fake)
     monkeypatch.setattr(grid_service, "split", fake_split(attrs, split_calls))
-    monkeypatch.setattr(grid_service, "measures", fake_measures(unit=unit))
+    monkeypatch.setattr(
+        grid_service,
+        "measures",
+        fake_measures(unit=unit, describe_unit=describe_unit),
+    )
     return fake, split_calls
 
 
@@ -505,6 +525,25 @@ def test_non_rate_measures_use_the_relative_cut(monkeypatch):
     assert cell(result, "A", "Q")["worse"] is True
     assert cell(result, "B", "Q")["worse"] is False
     assert result["measure"]["unit"] == "usd"
+
+
+def test_a_numeric_attribute_reads_the_catalogs_unit(monkeypatch):
+    # The project-free table calls every attribute a rate; the catalog knows
+    # this one is a number (a score), so the grid uses the relative cut.
+    install(
+        monkeypatch,
+        units("ap", 60, 57, repo="A", agent="P")
+        + units("aq", 60, 50, repo="A", agent="Q")
+        + units("bp", 60, 57, repo="B", agent="P")
+        + units("bq", 60, 57, repo="B", agent="Q"),
+        unit="pct",
+        describe_unit="score",
+    )
+    result = run_grid()
+    assert result["measure"]["unit"] == "score"
+    # 0.8333 against the topic's 0.9208: 8.75 points (a worse rate) but
+    # 9.5% lower, under the relative cut.
+    assert cell(result, "A", "Q")["worse"] is False
 
 
 def test_filters_narrow_the_topics_units(monkeypatch):
