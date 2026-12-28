@@ -298,6 +298,77 @@ describe("the map's Explore card", () => {
     expect(onOpenFull).toHaveBeenLastCalledWith("did");
   });
 
+  // The page went from What users want to Where AI falls short, and the card
+  // below it stayed on the map of the first.
+  it("goes with the page to another grouping, whatever was picked on it", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    // Each read answers with the grouping it was asked for.
+    const answers = (lens) => {
+      const data = { ...payload, meta: { ...payload.meta, lens } };
+      reads.map = { data, isLoading: false, isError: false };
+    };
+    const page = (lens) => (
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <MapCard
+            projectId="p1"
+            lens={lens}
+            end="2026-12-15T00:00:00Z"
+            onOpenFull={vi.fn()}
+            onOpenTopic={vi.fn()}
+          />
+        </ThemeProvider>
+      </MemoryRouter>
+    );
+    const drawn = (lens, name) => {
+      expect(reads.asked.at(-1).params).toMatchObject({ lens });
+      expect(
+        screen.getByRole("button", { name: `Map of: ${name}` }),
+      ).toBeVisible();
+    };
+    answers("want");
+    const { rerender } = render(page("want"));
+    drawn("want", "What users want");
+    answers("short");
+    rerender(page("short"));
+    drawn("short", "Where AI falls short");
+    // One picked on the card stays until the page goes on.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Map of: Where AI falls short" }),
+    );
+    answers("did");
+    fireEvent.click(screen.getByRole("menuitem", { name: /What the AI did/ }));
+    drawn("did", "What the AI did");
+    rerender(page("short"));
+    drawn("did", "What the AI did");
+    answers("feel");
+    rerender(page("feel"));
+    drawn("feel", "How users feel");
+  });
+
+  // "code" left one topic in the table, and the card drew all of them.
+  it("fades the topics a search by name leaves out", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    const { container } = card({ query: " promo " });
+    expect(
+      screen.getByText("1 topic matches “promo”. The others are faded."),
+    ).toBeVisible();
+    expect(screen.queryByText("● 33% unresolved")).toBeNull();
+    const faded = container.querySelectorAll('path[opacity="0.12"]');
+    expect(faded).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /^Refunds/ })).toHaveStyle({
+      opacity: "0.4",
+    });
+    cleanup();
+    // None found: the map stays whole, and says so.
+    const none = card({ query: "zzz" });
+    expect(
+      screen.getByText("No topic on the map matches “zzz”."),
+    ).toBeVisible();
+    expect(none.container.querySelector('path[opacity="0.12"]')).toBeNull();
+  });
+
   it("leaves itself out when there is no map to draw", () => {
     vi.stubGlobal("IntersectionObserver", OnScreen);
     reads.map = {

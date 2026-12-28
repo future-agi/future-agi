@@ -1010,7 +1010,8 @@ def test_exact_trace_graph_one_scan_matches_independent_sibling_filters(ch_clien
         rows = _execute(ch_client, query, params)
 
         assert len(rows) == 1
-        assert rows[0]["traffic_count"] == 4
+        # Two traces; the tokens are of all four of their spans.
+        assert rows[0]["traffic_count"] == 2
         assert rows[0]["total_tokens"] == 100
         assert query.count(f"FROM {table}") == 1
         assert f"FROM {table} FINAL" not in query

@@ -35,9 +35,10 @@ export const money = moneyJs as (value: number | null) => string | null;
 export const dateOf = dateOfJs as (value: unknown) => Date | null;
 const WHO = whoJs as Record<Message["role"], string>;
 
-// What a conversation is counted in, and what its ID is called.
+// What a conversation is counted in, as its own list and the lists it is
+// opened from count it, and what its ID is called.
 const COUNTED: Record<ConversationUnit, string> = {
-  session: "trace",
+  session: "turn",
   run: "",
   call: "turn",
 };
@@ -145,7 +146,8 @@ export function detailsOf(
     long && { label: "Duration", value: long, copy: String(ms / 1000) },
     facts?.traces &&
       COUNTED[unit] && {
-        label: `${cap(COUNTED[unit])}s`,
+        // Exactly, a session's turns are its traces.
+        label: unit === "session" ? "Traces" : `${cap(COUNTED[unit])}s`,
         value: String(facts.traces),
       },
     // Seen requests of which none said its cost: that is not 0.

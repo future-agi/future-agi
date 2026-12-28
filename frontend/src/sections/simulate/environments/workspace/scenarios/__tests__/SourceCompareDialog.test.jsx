@@ -67,7 +67,9 @@ describe("Source changed", () => {
       .click(screen.getByRole("button", { name: "Compare" }));
 
     const dialog = await screen.findByRole("dialog");
-    expect(getSourceChanges).toHaveBeenCalledWith("env-1", "ev-2");
+    expect(getSourceChanges).toHaveBeenCalledWith("env-1", "ev-2", {
+      signal: expect.any(AbortSignal),
+    });
     expect(
       await within(dialog).findByText(
         "What changed between environment v1 and v2",

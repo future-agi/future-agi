@@ -290,6 +290,11 @@ jobs:
         # DS_LINT_BASE is the test merge's first parent, set by "PR inputs".
         run: yarn lint:ds:changed
 
+      - name: Lint (problems added by the change)
+        if: github.event_name == 'pull_request'
+        # Same base as the design system lint above.
+        run: yarn lint:changed
+
       - name: Design system opt-outs
         run: yarn ds:optouts
 
@@ -318,11 +323,10 @@ jobs:
             exit 1
           fi
 
-      # Run the real compiler, but keep existing contract-schema diagnostics
-      # advisory until the schema defaults and index-signature debt are resolved.
-      - name: Type check (advisory)
-        continue-on-error: true
-        run: yarn type-check
+      # Errors the code already has are recorded in scripts/types-baseline.json;
+      # any other error fails.
+      - name: Type check (no new errors)
+        run: yarn type-check:baseline
 
   # The whole Vitest suite, split by file over the shards (`vitest --shard`,
   # by the recorded file times in frontend/.vitest-durations.json).

@@ -29,6 +29,14 @@ from tracer.tests.test_replay_session_utils import (
 REPLAY_SESSION_PATH = "/tracer/replay-session/"
 
 
+@pytest.fixture(autouse=True)
+def _allow_synthetic_data(monkeypatch):
+    monkeypatch.setattr(
+        "tracer.views.replay_session.check_ee_feature",
+        lambda *_args, **_kwargs: None,
+    )
+
+
 def result(response):
     return response.json().get("result", response.json())
 
@@ -271,6 +279,167 @@ def test_replay_session_generate_scenario_links_agent_and_scenario(
             },
         }
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("no_of_rows", "expected_status"),
+    [
+        (1001, status.HTTP_200_OK),
+        (20000, status.HTTP_200_OK),
+        (20001, status.HTTP_400_BAD_REQUEST),
+    ],
+)
+def test_replay_session_generate_scenario_enforces_shared_row_cap(
+    auth_client,
+    observe_project,
+    trace_session,
+    workspace,
+    monkeypatch,
+    no_of_rows,
+    expected_status,
+):
+    replay_session = ReplaySession.no_workspace_objects.create(
+        project=observe_project,
+        replay_type="session",
+        ids=[str(trace_session.id)],
+        select_all=False,
+        current_step=ReplaySessionStep.INIT,
+    )
+    agent = AgentDefinition.objects.create(
+        agent_name="Cap Agent",
+        description="Cap agent",
+        agent_type="text",
+        inbound=True,
+        organization=observe_project.organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=observe_project.organization,
+        workspace=workspace,
+        version_number=1,
+        version_name="v1",
+        description="Cap version",
+        commit_message="initial",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    simulator_agent = SimulatorAgent.objects.create(
+        name="Cap Simulator",
+        prompt="Cap prompt",
+        voice_provider="openai",
+        voice_name="alloy",
+        model="gpt-4o-mini",
+        organization=observe_project.organization,
+        workspace=workspace,
+    )
+    scenario = Scenarios.objects.create(
+        name="Cap Scenario",
+        description="Cap scenario",
+        source="Session Replay",
+        scenario_type=Scenarios.ScenarioTypes.GRAPH,
+        organization=observe_project.organization,
+        workspace=workspace,
+        status=StatusType.PROCESSING.value,
+        agent_definition=agent,
+        simulator_agent=simulator_agent,
+        metadata={"project_id": str(observe_project.id), "created_from": "test"},
+    )
+    workflow_calls = []
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_transcripts",
+        lambda **kwargs: {
+            str(trace_session.id): {
+                "replay_type": "session",
+                "transcript": '[{"input":"hello","output":"hi"}]',
+            }
+        },
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_or_create_agent_definition",
+        lambda **kwargs: agent,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.create_scenario",
+        lambda **kwargs: scenario,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        lambda validated_data, scenario_id: (
+            workflow_calls.append(
+                {"validated_data": validated_data, "scenario_id": scenario_id}
+            )
+            or "workflow-cap"
+        ),
+    )
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data={
+            "agent_name": "Cap Agent",
+            "scenario_name": "Cap Scenario",
+            "agent_type": "text",
+            "no_of_rows": no_of_rows,
+            "generate_graph": False,
+        },
+        format="json",
+    )
+
+    assert response.status_code == expected_status
+    if expected_status == status.HTTP_200_OK:
+        assert len(workflow_calls) == 1
+        assert workflow_calls[0]["validated_data"]["no_of_rows"] == no_of_rows
+    else:
+        assert "no_of_rows" in str(response.json())
+        assert workflow_calls == []
+
+
+@pytest.mark.django_db
+def test_replay_session_generate_scenario_requires_synthetic_data_feature(
+    auth_client,
+    observe_project,
+    trace_session,
+    monkeypatch,
+):
+    from tfc.ee_gating import EEFeature, FeatureUnavailable
+
+    replay_session = ReplaySession.no_workspace_objects.create(
+        project=observe_project,
+        replay_type="session",
+        ids=[str(trace_session.id)],
+        select_all=False,
+        current_step=ReplaySessionStep.INIT,
+    )
+    workflow_calls = []
+
+    def deny_synthetic_data(feature, *, org_id=None, **_kwargs):
+        assert feature == EEFeature.SYNTHETIC_DATA
+        assert org_id == str(observe_project.organization_id)
+        raise FeatureUnavailable(feature)
+
+    monkeypatch.setattr(
+        "tracer.views.replay_session.check_ee_feature", deny_synthetic_data
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        lambda validated_data, scenario_id: workflow_calls.append(scenario_id),
+    )
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data={
+            "agent_name": "Gated Agent",
+            "scenario_name": "Gated Scenario",
+            "agent_type": "text",
+            "no_of_rows": 1001,
+            "generate_graph": False,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+    assert workflow_calls == []
 
 
 @pytest.mark.django_db

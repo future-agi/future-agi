@@ -260,6 +260,9 @@ function More({ groups, buttonRef }) {
                 aria-checked={switched ? item.on : undefined}
                 sx={{ justifyContent: "space-between", gap: "12px" }}
                 onClick={() => {
+                  // While the menu fades out its lines still take a click: the
+                  // second one of a double click.
+                  if (!anchor) return;
                   setAnchor(null);
                   item.onClick?.();
                 }}

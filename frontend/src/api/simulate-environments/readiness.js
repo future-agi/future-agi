@@ -57,25 +57,51 @@ const readinessKey = (envId, picks, keys, trials, exclude) => [
 
 // The whole suite is a GET; a named selection, or the whole suite but some (`exclude`), goes in a POST body, so any
 // number of keys fits.
+/**
+ * @param {string} envId
+ * @param {import("./versions").VersionPicks | null | undefined} picks
+ * @param {string[] | null} [keys]
+ * @param {number | null} [trials]
+ * @param {string[] | null} [exclude]
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessCapabilitySelectionReportApi>}
+ */
 export const getReadiness = async (
   envId,
   picks,
   keys = null,
   trials = 1,
   exclude = null,
+  { signal } = {},
 ) => {
   const fields = versionPickFields(picks);
   let body = null;
   if (keys) body = { scenario_ids: keys };
   else if (exclude?.length) body = { exclude_scenario_ids: exclude };
   const { data } = body
-    ? await axios.post(capabilitiesPath(envId), { ...fields, ...body, trials })
+    ? await axios.post(
+        capabilitiesPath(envId),
+        { ...fields, ...body, trials },
+        { signal },
+      )
     : await axios.get(capabilitiesPath(envId), {
         params: { ...fields, trials },
+        signal,
       });
   return data;
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {import("./versions").VersionPicks | null | undefined} picks
+ * @param {{
+ *   keys?: string[] | null,
+ *   exclude?: string[] | null,
+ *   trials?: number,
+ *   enabled?: boolean,
+ *   keepPrevious?: boolean,
+ * }} [options]
+ */
 export function useReadiness(
   envId,
   picks,
@@ -107,7 +133,8 @@ export function useReadiness(
     queryKey,
     // The run plan keeps the last report on screen while a changed pick of scenarios is read.
     placeholderData: keepPrevious ? keepPreviousData : undefined,
-    queryFn: () => getReadiness(envId, picks, keys, trials, exclude),
+    queryFn: ({ signal }) =>
+      getReadiness(envId, picks, keys, trials, exclude, { signal }),
     enabled: isEnabled,
     retry: retryServerFailures,
     refetchOnWindowFocus: false,
@@ -127,23 +154,33 @@ export const refreshReadiness = (queryClient, envId) =>
     queryKey: [...environmentVersionsKey(envId), "run-plan"],
   });
 
+/**
+ * @param {string} envId
+ * @param {import("./versions").VersionPicks | null} [picks]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessCapabilityRecheckResponseApi>}
+ */
 export const recheckReadiness = async (envId, picks) =>
   (await axios.post(recheckPath(envId), versionPickFields(picks))).data;
 
+/** @param {string} envId */
 export const useRecheck = (envId) => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (picks) => recheckReadiness(envId, picks),
+    mutationFn: (
+      /** @type {import("./versions").VersionPicks | null | undefined} */ picks,
+    ) => recheckReadiness(envId, picks),
     onSettled: () => refreshReadiness(queryClient, envId),
     meta: { errorHandled: true },
   });
 };
 
+/** @param {string} envId */
 export const usePatchRunPlanBlocker = (envId) => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ field, value }) =>
-      patchHarnessEnvironmentBlockerField(envId, field, value),
+    mutationFn: (
+      /** @type {{ field: string, value: unknown }} */ { field, value },
+    ) => patchHarnessEnvironmentBlockerField(envId, field, value),
     onSuccess: (detail) => {
       if (detail) {
         queryClient.setQueryData(["harness-environment", envId], detail);
@@ -163,10 +200,22 @@ export const usePatchRunPlanBlocker = (envId) => {
 // The first page (50) of the selected scenarios, each with the rows that hold it back (`by`), narrowed to one row
 // when given. `keys` is the selection a run would send; none means the whole suite, less `exclude` when given.
 // `trials` changes what holds a case (repeats need World resets), so it goes too.
+/**
+ * @param {string} envId
+ * @param {import("./versions").VersionPicks | null | undefined} picks
+ * @param {{
+ *   keys?: string[] | null,
+ *   exclude?: string[] | null,
+ *   row?: string | null,
+ *   trials?: number,
+ *   signal?: AbortSignal,
+ * }} selection
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessCapabilityCasePageApi["items"]>}
+ */
 export const getReadinessCases = async (
   envId,
   picks,
-  { keys, exclude, row, trials = 1 },
+  { keys, exclude, row, trials = 1, signal },
 ) => {
   const params = { ...versionPickFields(picks), trials };
   if (row) params.row = row;
@@ -175,6 +224,7 @@ export const getReadinessCases = async (
   const page = (
     await axios.get(casesPath(envId), {
       params,
+      signal,
       // Repeated `keys=a&keys=b`, as the route reads them.
       paramsSerializer: { indexes: null },
     })
@@ -182,6 +232,18 @@ export const getReadinessCases = async (
   return page.items || [];
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {{
+ *   picks?: import("./versions").VersionPicks | null,
+ *   keys?: string[] | null,
+ *   exclude?: string[] | null,
+ *   row?: string | null,
+ *   trials?: number,
+ *   report?: string | null,
+ *   enabled?: boolean,
+ * }} [options]
+ */
 export function useReadinessCases(
   envId,
   {
@@ -205,8 +267,8 @@ export function useReadinessCases(
       trials,
       report,
     ],
-    queryFn: () =>
-      getReadinessCases(envId, picks, { keys, exclude, row, trials }),
+    queryFn: ({ signal }) =>
+      getReadinessCases(envId, picks, { keys, exclude, row, trials, signal }),
     enabled:
       Boolean(envId) &&
       enabled &&
@@ -218,8 +280,12 @@ export function useReadinessCases(
   });
 }
 
-// Only hand-made picks are in the readiness key, and a default can move without a save here (a new agent version
-// passing its check, polled in), so a moved default reads it again.
+/**
+ * Only hand-made picks are in the readiness key, and a default can move without a save here (a new agent version
+ * passing its check, polled in), so a moved default reads it again.
+ * @param {string | null | undefined} envId
+ * @param {Record<string, { id?: string } | null> | null | undefined} defaults
+ */
 export function useRereadWhenDefaultsMove(envId, defaults) {
   const queryClient = useQueryClient();
   const ids = VERSION_PIECES.map((piece) => defaults?.[piece]?.id);
