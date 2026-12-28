@@ -396,7 +396,7 @@ def _process_traces(
     refused collisions and 500 for persistence failures instead of silent 201s.
     Raises ``LangfuseUsageLimitError`` before anything is stored or any project
     is created when the tracing quota refuses the request. ``written``, when
-    given, accumulates the stored ``traces`` and ``spans`` for billing.
+    given, accumulates the newly stored ``traces`` and ``spans`` for billing.
     """
     failed_trace_ids: set[str] = set()
     # Merge create + update events for the same observation ID so that update
@@ -484,6 +484,7 @@ def _process_traces(
 
     for target_project, assembled in redacted_pairs:
         try:
+            created_span_ids: set[str] = set()
             result = upsert_langfuse_trace(
                 assembled_trace=assembled,
                 transformer=_transformer,
@@ -491,6 +492,7 @@ def _process_traces(
                 org=org,
                 workspace=workspace,
                 org_id=org.id,
+                created_span_ids=created_span_ids,
             )
             if isinstance(result, tuple) and result[0] is None:
                 is_deleted_trace = (
@@ -505,12 +507,13 @@ def _process_traces(
                 if not is_deleted_trace:
                     failed_trace_ids.add(assembled["id"])
             elif written is not None and isinstance(result, tuple):
-                # Bill a trace only when this upsert created it or wrote at
-                # least one of its spans; score-only updates bill nothing.
-                spans_count = result[1] or 0
-                if result[0] is True or spans_count > 0:
+                # Bill a trace only when this upsert created it or inserted at
+                # least one of its spans; updates to stored spans and
+                # score-only updates bill nothing.
+                new_spans = len(created_span_ids)
+                if result[0] is True or new_spans > 0:
                     written["traces"] += 1
-                written["spans"] += spans_count
+                written["spans"] += new_spans
         except (OperationalError, InterfaceError):
             raise
         except Exception as exc:  # noqa: BLE001 - per-trace boundary, value-free log

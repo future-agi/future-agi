@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import sys
 import uuid
 from types import SimpleNamespace
 from unittest import mock
@@ -14,6 +15,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tracer.ee_boundary import check_ingestion_rate
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
@@ -748,6 +750,55 @@ class TestLangfuseIngestionLimits:
         assert not ObservationSpan.no_workspace_objects.filter(id="span-rl").exists()
         assert _org_projects(organization) == projects_before
 
+    def test_real_ingestion_rate_limit_returns_429_and_stores_nothing(
+        self, api_client, organization, workspace
+    ):
+        rate_limiter = pytest.importorskip("ee.usage.services.rate_limiter")
+        _authorize(api_client, organization, workspace)
+        trace_id = f"lf-rl-real-{uuid.uuid4().hex[:8]}"
+        span_id = f"span-{uuid.uuid4().hex[:8]}"
+        projects_before = _org_projects(organization)
+
+        def deny_ingestion(org_id, limit_type="api", **kwargs):
+            if limit_type == "ingestion":
+                return rate_limiter.RateLimitResult(
+                    allowed=False,
+                    reason="Rate limit exceeded: 2 ingestion requests per minute",
+                    retry_after=23,
+                )
+            return rate_limiter.RateLimitResult(allowed=True)
+
+        with (
+            mock.patch.object(
+                rate_limiter.RateLimiter, "check", side_effect=deny_ingestion
+            ) as check,
+            mock.patch(f"{_VIEW}.check_usage") as usage,
+            mock.patch(f"{_VIEW}.emit_span_ingestion_usage") as emit,
+        ):
+            response = api_client.post(
+                INGESTION_URL,
+                {
+                    "batch": [
+                        _trace_event("evt-t", trace_id, name="limited"),
+                        _obs_event("evt-s", "span-create", span_id, trace_id),
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == 429, response.content
+        assert response["Retry-After"] == "23"
+        check.assert_any_call(str(organization.id), "ingestion")
+        usage.assert_not_called()
+        emit.assert_not_called()
+        assert not Trace.no_workspace_objects.filter(external_id=trace_id).exists()
+        assert not ObservationSpan.no_workspace_objects.filter(id=span_id).exists()
+        assert _org_projects(organization) == projects_before
+
+    def test_check_ingestion_rate_without_a_rate_limiter_returns_none(self):
+        with mock.patch.dict(sys.modules, {"ee.usage.services.rate_limiter": None}):
+            assert check_ingestion_rate("org-without-ee") is None
+
     def test_over_quota_returns_402_before_any_project_is_created(
         self, api_client, organization, workspace, ingest_limits
     ):
@@ -888,6 +939,93 @@ class TestLangfuseIngestionLimits:
                 "batch": [
                     _trace_event("evt-t-again", trace_id, name="second"),
                     _obs_event("evt-s2", "span-create", f"s2-{suffix}", trace_id),
+                ]
+            },
+            format="json",
+        )
+
+        assert second.status_code == 207, second.content
+        assert second.json()["errors"] == []
+        ingest_limits.emit.assert_called_once()
+        billed = ingest_limits.emit.call_args.kwargs
+        assert (billed["num_traces"], billed["num_spans"]) == (1, 1)
+
+    def test_later_update_of_a_stored_generation_bills_nothing(
+        self, monkeypatch, api_client, organization, workspace, ingest_limits
+    ):
+        _observe_project(monkeypatch, organization, workspace)
+        _authorize(api_client, organization, workspace)
+        trace_id = f"lf-later-update-{uuid.uuid4().hex[:8]}"
+        gen_id = f"gen-{uuid.uuid4().hex[:8]}"
+        first = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    _trace_event("evt-t", trace_id, name="started"),
+                    _obs_event("evt-gc", "generation-create", gen_id, trace_id),
+                ]
+            },
+            format="json",
+        )
+        assert first.status_code == 207, first.content
+        billed = ingest_limits.emit.call_args.kwargs
+        assert (billed["num_traces"], billed["num_spans"]) == (1, 1)
+        ingest_limits.emit.reset_mock()
+
+        second = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    _obs_event(
+                        "evt-gu",
+                        "generation-update",
+                        gen_id,
+                        trace_id,
+                        endTime="2026-06-15T10:00:01Z",
+                    ),
+                ]
+            },
+            format="json",
+        )
+
+        assert second.status_code == 207, second.content
+        assert second.json()["errors"] == []
+        assert ObservationSpan.no_workspace_objects.get(id=gen_id).end_time
+        ingest_limits.emit.assert_not_called()
+
+    def test_later_request_bills_only_its_new_span(
+        self, monkeypatch, api_client, organization, workspace, ingest_limits
+    ):
+        _observe_project(monkeypatch, organization, workspace)
+        _authorize(api_client, organization, workspace)
+        trace_id = f"lf-mixed-{uuid.uuid4().hex[:8]}"
+        stored_id = f"stored-{uuid.uuid4().hex[:8]}"
+        new_id = f"new-{uuid.uuid4().hex[:8]}"
+        first = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    _trace_event("evt-t", trace_id, name="mixed"),
+                    _obs_event("evt-s1", "span-create", stored_id, trace_id),
+                ]
+            },
+            format="json",
+        )
+        assert first.status_code == 207, first.content
+        ingest_limits.emit.reset_mock()
+
+        second = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    _obs_event(
+                        "evt-su",
+                        "span-update",
+                        stored_id,
+                        trace_id,
+                        endTime="2026-06-15T10:00:01Z",
+                    ),
+                    _obs_event("evt-s2", "span-create", new_id, trace_id),
                 ]
             },
             format="json",
