@@ -2255,14 +2255,16 @@ describe("Who is hit hardest, row by row", () => {
                   worse: true,
                   sev: 0.8,
                   sessions: 400,
-                  rest: 0.03,
+                  rest: null,
+                  rest_rate: 0.03,
                 },
                 {
                   value: 0.02,
                   ratio: 0.5,
                   worse: false,
                   sessions: 900,
-                  rest: 0.05,
+                  rest: null,
+                  rest_rate: 0.05,
                 },
               ],
             },
@@ -2277,6 +2279,16 @@ describe("Who is hit hardest, row by row", () => {
     expect(screen.getByText("4.1x")).toBeVisible();
     expect(screen.getByText("2.0%")).toBeVisible();
     expect(screen.queryByText("0.5x")).toBeNull();
+    // Each cell compares against the rate outside its group.
+    expect(
+      screen.getByRole("button", { name: /12\.0% vs 3\.0% for the rest/ }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /2\.0% vs 5\.0% for the rest/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /vs – for the rest/ }),
+    ).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Repeated the same answer" }),
     );
