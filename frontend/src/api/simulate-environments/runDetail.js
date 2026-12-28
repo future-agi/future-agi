@@ -357,6 +357,7 @@ export function useRunDetail(
       split: execution.split ?? null,
       lockedVersion: execution.locked_version ?? null,
       agentDiffers: Boolean(execution.agent_differs),
+      mark: runMarkOf(execution),
       // The run readiness the run started under, and the cases it held back.
       capabilitySnapshot: execution.capability_snapshot ?? null,
       readinessSelection: execution.readiness_selection ?? null,
@@ -503,6 +504,7 @@ export {
   withCallContext,
   DEBUG_ANALYSIS_WORKING_STATES,
 } from "./debugAnalysis";
+import { runMarkOf } from "./runMarks";
 export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
 
 /**

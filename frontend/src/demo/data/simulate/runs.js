@@ -569,6 +569,49 @@ const moving = (spec, handler) =>
     return handler(request);
   });
 
+const costOf = (env, run) => {
+  const { credits, state } = executionOf(env, run).cost;
+  const calls = callsOf(env, run).filter((c) => c.duration_seconds != null);
+  const line = (action, share, unit) => ({
+    action,
+    quantity: calls.length,
+    unit,
+    rate: calls.length
+      ? Math.round((credits * share * 100) / calls.length) / 100
+      : 0,
+    credits: Math.round(credits * share * 10) / 10,
+    share,
+  });
+  return {
+    credits_total: credits,
+    state: state === "final" ? "final" : "provisional",
+    final_reason: null,
+    by_action: [
+      line("simulation", 0.6, "call"),
+      line("evaluations", 0.4, "call"),
+    ],
+    not_in_total: [
+      {
+        item: "Agent model",
+        status: "customer_hosted",
+        amount: null,
+        currency: null,
+      },
+    ],
+    history: run.completedAt
+      ? [{ at: run.completedAt, event: "Run finished", credits }]
+      : [],
+  };
+};
+
+/* Proposed: PUT …/comparison-mark/ {kind: "bridge" | "baseline" | null}. */
+const markRun = withRun((env, run, { body }) => {
+  run.mark = body.kind
+    ? { kind: body.kind, marked_at: nowIso(), marked_by: "Demo user" }
+    : null;
+  return { comparison_mark: run.mark };
+});
+
 const runTest = ({ params }) => {
   const env = envByRunTest(params.run_test_id);
   if (!env) return reply(404, { detail: "This run was not found." });
@@ -598,6 +641,10 @@ const runTest = ({ params }) => {
 };
 
 export const runRoutes = [
+  on(
+    "put /simulate/v3/test-executions/{test_execution_id}/comparison-mark/",
+    markRun,
+  ),
   on("get /simulate/run-tests/{run_test_id}/", runTest),
   moving("get /simulate/run-tests/{run_test_id}/executions/", listRuns),
   moving(
@@ -624,7 +671,7 @@ export const runRoutes = [
   on("get /simulate/v3/test-executions/{test_execution_id}/traces/", traces),
   on(
     "get /simulate/v3/test-executions/{test_execution_id}/cost/",
-    withRun((env, run) => executionOf(env, run).cost),
+    withRun(costOf),
   ),
   on(
     "post /simulate/test-executions/{test_execution_id}/rerun-calls/",

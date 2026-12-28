@@ -15,6 +15,17 @@ const runsNamed = (items: RunName[]) => {
     ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
     : names[0];
 };
+
+interface VersionChange {
+  from: string | null;
+  to: string | null;
+}
+// A run's versions against the baseline's; null for the ones they share.
+interface VersionChanges {
+  environment: VersionChange | null;
+  scenarios: VersionChange | null;
+}
+
 const lowerFirst = (text: string) =>
   text ? `${text[0].toLowerCase()}${text.slice(1)}` : "";
 const runRef = (target: RunName) =>
@@ -141,6 +152,26 @@ export const COMPARE_COPY = {
     `${runsNamed(ordinals)} ran other versions or another split than the baseline, so ${
       ordinals.length > 1 ? "their" : "its"
     } results don't show better or worse.`,
+  versions: {
+    environmentChanged:
+      "The environment changed between these runs, so a score can move without the agent changing.",
+    scenariosOnly:
+      "Only the scenarios were edited between these runs. The environment is the same.",
+    line: (
+      name: RunName,
+      { environment, scenarios }: VersionChanges,
+    ): string => {
+      const parts = [
+        environment && `environment ${environment.from} → ${environment.to}`,
+        scenarios && `scenarios ${scenarios.from} → ${scenarios.to}`,
+      ].filter(Boolean);
+      return `${runRef(name)}: ${parts.join(" and ")}${
+        environment ? "" : ", scenario edits only"
+      }.`;
+    },
+    view: "View changes",
+    viewFor: (name: RunName) => `View changes for ${runRef(name)}`,
+  },
   showTrials: "Show trials",
   hideTrials: "Hide trials",
   prevScenario: "Previous scenario (↑)",

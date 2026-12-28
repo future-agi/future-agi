@@ -38,6 +38,7 @@ export function buildSummaryRow(run, scores) {
     split: run?.split ?? null,
     lockedVersion: run?.lockedVersion ?? null,
     agentDiffers: Boolean(run?.agentDiffers),
+    mark: run?.mark ?? null,
     status: run?.status,
     lifecycleState: run?.runState ?? null,
     runState: run?.runState ?? run?.status,

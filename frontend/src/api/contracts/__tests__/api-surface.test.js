@@ -119,6 +119,7 @@ describe("api surface contract", () => {
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/",
       "/simulate/api/rl-access/ready/{suite_release_id}/",
+      "/simulate/v3/test-executions/{test_execution_id}/comparison-mark/",
     ]);
     for (const contractedFolderPath of [
       "/model-hub/dataset-folders/",

@@ -24,6 +24,7 @@ import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
 import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
+import RunMarkTag from "../RunMarkTag";
 import LockedVersionSplitTag from "../../run/LockedVersionSplitTag";
 import { VersionBadge } from "../../versions/VersionBadge";
 import { neutralCheckboxSx } from "../detail/trace/traceTable.constants";
@@ -332,6 +333,7 @@ function SummaryRow({
                 {sub ? ` · ${sub}` : ""}
               </Typography>
               {isBaseline && <VersionBadge label="Baseline" role="discovery" />}
+              <RunMarkTag mark={row.mark} />
               <LockedVersionSplitTag
                 lockedVersion={row.lockedVersion}
                 split={row.split}

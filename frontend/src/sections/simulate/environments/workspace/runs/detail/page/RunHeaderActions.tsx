@@ -10,6 +10,7 @@ import ViewerLock from "../../../../components/ViewerLock";
 import useSimulationAccess from "../../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../../workspace.constants";
 import RunAgainMenu from "../RunAgainMenu";
+import RunMarkMenu from "./RunMarkMenu";
 import RunFixActions from "./RunFixActions";
 import type {
   RunIdentity,
@@ -94,6 +95,11 @@ export default function RunHeaderActions({
           {backed ? "Run evals" : "Add evals"}
         </Button>
       </ViewerLock>
+      {!fixRun &&
+        executionStatus === "completed" &&
+        identity?.mark !== undefined && (
+          <RunMarkMenu executionId={executionId} mark={identity.mark} />
+        )}
       {exportMenu}
       {!liveViewAllowed &&
         resumeState?.resumable &&

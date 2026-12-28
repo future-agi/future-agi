@@ -12,6 +12,7 @@ import {
   MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
+import { runMarkOf } from "./runMarks";
 
 /**
  * Two to eight finished runs of one environment, scenario by scenario. The
@@ -103,6 +104,9 @@ export function mapCompareRun(raw) {
     agentType: ex.agent_type ?? null,
     agentLabel: ex.pinned_agent_version?.label ?? ex.agent_version ?? null,
     environmentLabel: ex.environment_version?.label ?? null,
+    environmentVersion: ex.environment_version ?? null,
+    suiteVersion: ex.suite_version ?? null,
+    mark: runMarkOf(ex) ?? null,
     // The split the run took and the lock it ran under; null for neither.
     split: ex.split ?? null,
     lockedVersion: ex.locked_version ?? null,

@@ -19,6 +19,7 @@ import {
   COMPARE_COPY,
   lockedVersionSplitLabel,
 } from "../../workspace.constants";
+import RunMarkTag from "../RunMarkTag";
 import { compareRunColorValue, compareRunName } from "./compareCells";
 
 // A pill's label in three parts: the run and agent, the environment (muted),
@@ -124,6 +125,7 @@ export default function CompareRunPills({
                 {lockedVersionSplitLabel(run.lockedVersion, run.split)}
               </Typography>
             )}
+            <RunMarkTag mark={run.mark} />
             {run.isBaseline && (
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
                 {COMPARE_COPY.baseline}
@@ -236,6 +238,7 @@ CompareRunPills.propTypes = {
       passRate: PropTypes.number,
       passed: PropTypes.number,
       measured: PropTypes.number,
+      mark: PropTypes.string,
       split: PropTypes.string,
       lockedVersion: PropTypes.shape({ label: PropTypes.string }),
       trials: PropTypes.number,

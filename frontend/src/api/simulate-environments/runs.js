@@ -21,6 +21,7 @@ import {
   MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
+import { runMarkOf } from "./runMarks";
 
 export { automaticRunOutcome } from "./automaticRun";
 
@@ -197,6 +198,7 @@ export function executionToRun(raw) {
     split: raw?.split ?? null,
     lockedVersion: raw?.locked_version ?? null,
     agentDiffers: Boolean(raw?.agent_differs),
+    mark: runMarkOf(raw) ?? null,
     durationS: raw?.duration ?? null,
   };
 }
@@ -446,8 +448,7 @@ export function useEnvironmentRuns(
     : null;
   const pageIdsKey = pageIds?.join(",") ?? null;
 
-  const enabled =
-    !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0);
+  const enabled = !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0);
 
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled,

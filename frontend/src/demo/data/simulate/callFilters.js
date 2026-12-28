@@ -83,6 +83,8 @@ export const groupOf = (key, calls) => ({
         return [
           one.id,
           {
+            scored: cells.length,
+            score_sum: cells.reduce((sum, cell) => sum + cell.score, 0),
             measured: cells.length,
             passed,
             failed: cells.length - passed,

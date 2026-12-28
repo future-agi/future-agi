@@ -365,6 +365,11 @@ export const store = environment("store", {
       suite: 4,
       ago: 14 * DAY,
       by: "Marcus Reid",
+      mark: {
+        kind: "baseline",
+        marked_at: ago(13 * DAY),
+        marked_by: "Marcus Reid",
+      },
     }),
     run("store", 7, {
       agent: 3,
@@ -397,6 +402,11 @@ export const store = environment("store", {
       suite: 6,
       ago: 2 * DAY,
       by: "Priya Shah",
+      mark: {
+        kind: "bridge",
+        marked_at: ago(1 * DAY),
+        marked_by: "Priya Shah",
+      },
     }),
     run("store", 11, {
       agent: 4,

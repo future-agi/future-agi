@@ -47,6 +47,8 @@ export interface RunIdentity {
   split: RunExecutionApiSplit | null;
   lockedVersion: RunLockedVersionLabelApi | null;
   agentDiffers: boolean;
+  // Undefined from a server that doesn't keep marks.
+  mark?: RunMark | null;
   buildNotice: string | null;
   fixRun: RunFixRunApi | null;
   resume: RunResume | null;
@@ -56,6 +58,8 @@ export interface RunIdentity {
 export type RunStats = ReturnType<typeof useRunDetail>["stats"] & {
   failingCalls: number | null;
 };
+
+export type RunMark = "bridge" | "baseline";
 
 /** What the run page reads of its environment. */
 export interface RunPageEnv {

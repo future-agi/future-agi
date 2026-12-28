@@ -32,6 +32,14 @@ const modelHubException = (reason) =>
     next: NEXT_WORKSPACE_API_STEP,
   });
 
+const simulateException = (reason) =>
+  Object.freeze({
+    group: "simulate",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason,
+    next: NEXT_WORKSPACE_API_STEP,
+  });
+
 const MODEL_HUB_EXPERIMENTS = modelHubException(
   "Experiment run-control and frozen results routes not yet in backend Swagger.",
 );
@@ -64,6 +72,10 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
+  "/simulate/v3/test-executions/{test_execution_id}/comparison-mark/":
+    simulateException(
+      "Marks a run as a bridge run or a new baseline; backend route pending.",
+    ),
   "/simulate/api/rl-access/ready/{suite_release_id}/": Object.freeze({
     group: "simulate",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
