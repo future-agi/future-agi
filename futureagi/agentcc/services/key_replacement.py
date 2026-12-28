@@ -29,6 +29,7 @@ from agentcc.services.key_metadata import (
 
 REFUSED_CODE = "key_cannot_be_replaced"
 CHANGED_CODE = "key_changed_meanwhile"
+BUDGET_NOT_MOVED_CODE = "key_budget_not_moved"
 
 # Rows that make a key what it is to another part of the product.
 _LINKED_ROWS = {

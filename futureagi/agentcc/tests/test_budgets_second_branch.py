@@ -1022,7 +1022,7 @@ class TestKeyBudgetFollowsTheKey:
             "on_exceed": "block",
         }
 
-    def test_rotation_follows_budget_before_gateway_revoke_and_preserves_raw_key_on_budget_failure(
+    def test_rotation_follows_budget_before_gateway_revoke(
         self, auth_client, user, workspace, push
     ):
         org = user.organization
@@ -1071,34 +1071,54 @@ class TestKeyBudgetFollowsTheKey:
         assert ok_reply.status_code == 201, ok_reply.json()
         assert events == ["follow", "revoke"]
 
-        second_key = _make_key(
+    @pytest.mark.parametrize("revoke_rotated_key", [True, False])
+    def test_rotation_whose_budget_does_not_follow_leaves_no_usable_new_key(
+        self, auth_client, user, workspace, push, revoke_rotated_key
+    ):
+        org = user.organization
+        old_key = _make_key(
             org, user, name="rot-fail", gw_id="gk-fail-1", prefix="pk-f"
         )
-        gw.return_value.create_key.return_value = {
-            "id": "gk-ord-3",
-            "key": "sk-rotated-still-returned",
-            "key_prefix": "pk-3",
+        budgets = {
+            "enabled": True,
+            "keys": {"rot-fail": {"limit": 40, "on_exceed": "block"}},
         }
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org, version=1, is_active=True, budgets=budgets
+        )
+        gw = MagicMock()
+        gw.return_value.create_key.return_value = {
+            "id": "gk-fail-2",
+            "key": "sk-never-shown",
+            "key_prefix": "pk-g",
+        }
+
         with (
             patch("agentcc.services.auth_bridge.get_gateway_client", gw),
             patch(
-                "agentcc.views.api_key.follow_key_budget_on_rotation",
+                "agentcc.services.org_config_writer._push_to_gateway",
                 side_effect=RuntimeError("budget sync failed"),
             ),
         ):
-            warn_reply = auth_client.post(
+            reply = auth_client.post(
                 API_KEYS,
                 {
-                    "name": "rot-ord-v3",
-                    "rotates_key_id": str(second_key.id),
-                    "revoke_rotated_key": True,
+                    "name": "rot-fail-v2",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": revoke_rotated_key,
                 },
                 format="json",
             )
-        assert warn_reply.status_code == 201, warn_reply.json()
-        body = warn_reply.json()["result"]
-        assert body["key"] == "sk-rotated-still-returned"
-        assert "budget_warning" in body["rotation"]
+
+        assert reply.status_code == 409, reply.json()
+        assert reply.json()["code"] == "key_budget_not_moved"
+        assert "sk-never-shown" not in reply.content.decode()
+        new_key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gk-fail-2")
+        assert new_key.status == AgentccAPIKey.REVOKED
+        gw.return_value.revoke_key.assert_called_once_with("gk-fail-2")
+        old_key.refresh_from_db()
+        assert old_key.status == AgentccAPIKey.ACTIVE
+        assert _active_budgets(org) == budgets
 
 
 class TestKeyBudgetMergeDirectionalInvariants:

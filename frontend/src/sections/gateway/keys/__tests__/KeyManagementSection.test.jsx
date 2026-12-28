@@ -648,30 +648,6 @@ describe("API keys page", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows budget_warning alongside the rotated key when budget follow fails", async () => {
-    state.keys[0].user = state.userId;
-    const user = userEvent.setup();
-    const warning =
-      "Key budget could not be updated automatically; review key budgets before routing traffic.";
-    state.rotateResult = { ...state.rotateResult, budgetWarning: warning };
-    renderPage();
-    await user.click(
-      within(rowFor("support-bot")).getByRole("button", {
-        name: /Actions for support-bot/,
-      }),
-    );
-    await user.click(screen.getByRole("menuitem", { name: "Rotate" }));
-    await user.click(
-      within(
-        await screen.findByRole("dialog", { name: "Rotate support-bot?" }),
-      ).getByRole("button", { name: "Rotate key" }),
-    );
-    const reveal = await screen.findByRole("dialog", {
-      name: "Copy your new key",
-    });
-    expect(within(reveal).getByText(warning)).toBeInTheDocument();
-  });
-
   it("keeps the new key on screen and does not infer old-key activity from an unconfirmed revoke", async () => {
     state.keys[0].user = state.userId;
     const user = userEvent.setup();

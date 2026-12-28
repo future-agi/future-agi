@@ -71,7 +71,6 @@ describe("rotateApiKey", () => {
       oldRevoked: true,
       gatewayRevoked: false,
       revokeWarning: null,
-      budgetWarning: null,
     });
     noLegacy(calls);
   });
@@ -92,22 +91,6 @@ describe("rotateApiKey", () => {
     expect(result.oldRevoked).toBe(true);
     expect(result.gatewayRevoked).toBe(false);
     expect(result.revokeWarning).toBe("fixture pending");
-    noLegacy(calls);
-  });
-  it("surfaces rotation budget_warning while keeping the replacement secret", async () => {
-    const calls = api();
-    calls.replaceAtomically.mockResolvedValueOnce({
-      ...CREATED,
-      rotation: {
-        ...CREATED.rotation,
-        budget_warning: "Key budget could not be updated automatically.",
-      },
-    });
-    const result = await rotateApiKey(OLD, calls);
-    expect(result.secret).toBe(CREATED.key);
-    expect(result.budgetWarning).toBe(
-      "Key budget could not be updated automatically.",
-    );
     noLegacy(calls);
   });
   it.each(["pending", "failed", undefined])(

@@ -71,6 +71,7 @@ import {
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
+  KEY_BUDGET_NOT_MOVED,
   KEY_CANNOT_BE_REPLACED,
   KEY_CHANGED_MEANWHILE,
   ROTATE_DIALOG_MESSAGE,
@@ -469,9 +470,6 @@ function rotationFeedback(result) {
   ) {
     notes.push({ severity: "warning", text: GATEWAY_AUTHENTICATION_REMEDY });
   }
-  if (result.budgetWarning) {
-    notes.push({ severity: "warning", text: result.budgetWarning });
-  }
   return { rotationStatus, notes };
 }
 
@@ -744,7 +742,8 @@ export default function KeyManagementSection() {
       onError: (err) => {
         if (
           err?.code === KEY_CANNOT_BE_REPLACED ||
-          err?.code === KEY_CHANGED_MEANWHILE
+          err?.code === KEY_CHANGED_MEANWHILE ||
+          err?.code === KEY_BUDGET_NOT_MOVED
         ) {
           // Nothing changed. The dialog is still open: it says why, and stays.
           setRotateTarget((open) => open && { ...open, refused: err });
