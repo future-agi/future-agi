@@ -156,6 +156,19 @@ describe("c26 dataset list stable selection", () => {
     expect(h.delete).not.toHaveBeenCalled();
   });
 
+  it("DS-COMPARE offers Compare for two datasets and for four", () => {
+    setRows([A, B, C, D]);
+    mount();
+    const compare = () => screen.queryByRole("button", { name: "Compare datasets" });
+    tick(A);
+    expect(compare()).not.toBeInTheDocument();
+    tick(B);
+    expect(compare()).toBeEnabled();
+    tick(C);
+    tick(D);
+    expect(compare()).toBeEnabled();
+  });
+
   it("DS-PRUNE does not revive an absent ID when a later poll returns it", () => {
     const refresh = mount();
     tick(A);

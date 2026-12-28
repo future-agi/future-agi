@@ -1,3 +1,5 @@
+from django.utils import timezone
+
 from tfc.temporal import temporal_activity
 
 # Over two hours of attempts (the wait between them grows to five minutes).
@@ -33,7 +35,18 @@ def tombstone_session_spans_task(project_id: str, session_ids: list[str]):
     (the CH-only session delete). The session's membership is read here, in
     ClickHouse, not on the request. A failure raises, so the activity is
     retried; a retry is idempotent (tombstoned traces are no longer members).
+
+    The eval results stored on the sessions and on those traces are left to a
+    job of their own (``retire_session_results_task``), also when no span was
+    left to write. This one takes whatever the sessions hold when it runs, so
+    running it again for the results would take the traces sent since. Only
+    when that job can't be started does this raise all the same.
     """
     from tracer.services.clickhouse.v2 import span_writer
+    from tracer.tasks.trace_delete_cascade import retire_session_results_task
 
-    return span_writer.tombstone_session_spans(project_id, session_ids)
+    written = span_writer.tombstone_session_spans(project_id, session_ids)
+    retire_session_results_task.delay(
+        project_id, list(session_ids), timezone.now().isoformat()
+    )
+    return written

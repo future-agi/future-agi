@@ -16,10 +16,10 @@ import (
 // auto, complexity, org-first resolution, fallback and policy share one body
 // view. It performs no pipeline dispatch, credit hold or generation write.
 func (h *Handlers) resolveAnthropicRoute(ctx context.Context, r *http.Request, rc *models.RequestContext, body []byte) (providers.Provider, *tenant.OrgConfig, string, error) {
-	// Caller dimensions, from the x-agentcc-metadata header and the body's own
-	// non-spec fields. Read from the raw bytes: the native pass-through below
-	// never unmarshals this body.
-	applyCallerMetadata(rc, r, nil)
+	// Caller dimensions, from the x-agentcc-metadata header, the body's
+	// metadata object, and the body's non-spec fields. Read from the raw
+	// bytes: the native pass-through below never unmarshals this body.
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	applyCallerExtrasFromBody(rc, body, anthropictrans.KnownRequestFields())
 
 	// Route on the same request view that native guardrails inspect. Keep the

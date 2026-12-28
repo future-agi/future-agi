@@ -4,7 +4,7 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
-import { describeOutcome, isExecLive } from "../lib/execOutput";
+import { describeOutcome, endNote, isExecLive } from "../lib/execOutput";
 import { formatMs } from "../lib/format";
 import {
   formatByteCap,
@@ -111,9 +111,9 @@ export default function RunOutput({ state, ranWith, caps }) {
             : ""}
         </Typography>
       </Box>
-      {state.status === "failed" && (
+      {["failed", "unread"].includes(state.status) && (
         <Alert
-          severity="error"
+          severity={state.status === "failed" ? "error" : "warning"}
           role="alert"
           data-testid="run-error"
           sx={{ overflowWrap: "anywhere" }}
@@ -164,6 +164,16 @@ export default function RunOutput({ state, ranWith, caps }) {
         ))}
         <span ref={end} />
       </Box>
+      {state.status === "running" && (
+        <Note testId="run-leave-note">
+          {state.isKept
+            ? "You can close this page: the command goes on, and you find it here again."
+            : "Keep this page open: the command stops when you leave it."}
+        </Note>
+      )}
+      {endNote(outcome) && (
+        <Note testId="run-end-note">{endNote(outcome)}</Note>
+      )}
       {outcome?.timedOut && limit !== null && (
         <Note testId="run-timeout-note">
           {`Stop requested after ${formatSeconds(limit)}.`}

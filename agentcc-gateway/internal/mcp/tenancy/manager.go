@@ -226,6 +226,11 @@ func (m *Manager) sync(p *Pool) (applied bool, err error) {
 			specs[id] = bound
 		}
 	}
+	var changed map[string]string
+	if m.opts.MCP.CatalogEnabled {
+		changed = cfg.MCPServersOfChangedApps(m.opts.Catalog)
+	}
+	p.changedApps.Store(&changed)
 	err = p.apply(specs, errs, cfg, nil)
 	p.seen.Store(cfg)
 	return err == nil, err
@@ -266,7 +271,7 @@ func (m *Manager) applyStatic(specs map[string]spec, errs map[string]error, adop
 	if len(errs) > 0 {
 		msgs := make(map[string]string, len(errs))
 		for id, err := range errs {
-			msgs[id] = "config_invalid: " + err.Error()
+			msgs[id] = "config_invalid: " + withoutAddresses(err.Error())
 		}
 		m.static.loadErrs.Store(&msgs)
 		m.static.touch()
@@ -308,7 +313,7 @@ func (m *Manager) build(ctx context.Context, org string, sp spec, auth *mcp.Auth
 			}
 		}
 		if builtin == nil {
-			return nil, fmt.Errorf("built-in server %q is %w", sp.builtin, errBuiltinUnregistered)
+			return nil, fmt.Errorf("mcp server %q: %w", sp.builtin, errBuiltinUnregistered)
 		}
 	}
 	cfg, shared, cleanup, err := constructionAuth(ctx, org, sp, auth, deps)

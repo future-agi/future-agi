@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   consolePolicies,
   CSP_REPORT_PATH,
+  previewDocumentPolicy,
   resolveStaticFile,
 } from "../src/console-origin.mjs";
 import { loadConfig } from "../src/policy.mjs";
@@ -95,7 +96,7 @@ async function consoleGateway(t, gatewayOptions = {}) {
     config,
     log: (line) => lines.push(line),
   });
-  return { ...started, lines };
+  return { ...started, lines, staticDir: config.consoleOrigin.staticDir };
 }
 
 test("Console documents carry the strict CSP framed only by Future AGI, and the security headers", async (t) => {
@@ -152,6 +153,89 @@ test("Console documents carry the strict CSP framed only by Future AGI, and the 
   assert.equal(
     (await fetch(`${consoleBase}/omega/console/assets/missing.js`)).status,
     404,
+  );
+});
+
+test("only the preview document of the build has the rules of a page an agent made, and the Console may frame it", async (t) => {
+  const { consoleBase, staticDir } = await consoleGateway(t);
+  const ask = (route, method = "GET") =>
+    fetch(`${consoleBase}${route}`, { method, headers: { accept: "text/html" } });
+  const rules = (response) =>
+    response.headers.get("content-security-policy").split("; ");
+  const address = "/omega/console/sealed-page.html";
+
+  // A build without the file is answered with the Console, which keeps the Console's rules.
+  const without = await ask(address);
+  assert.match(await without.text(), /<title>Console<\/title>/);
+  assert.ok(rules(without).includes("style-src 'self'"));
+  assert.ok(rules(without).includes(`frame-ancestors ${FA}`));
+
+  fs.writeFileSync(
+    path.join(staticDir, "omega", "console", "sealed-page.html"),
+    "<!doctype html><title>Preview</title>",
+  );
+  for (const method of ["GET", "HEAD"]) {
+    const response = await ask(address, method);
+    assert.equal(response.status, 200, method);
+    assert.equal(
+      response.headers.get("content-type"),
+      "text/html; charset=utf-8",
+    );
+    assert.equal(
+      response.headers.get("content-security-policy-report-only"),
+      null,
+    );
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(response.headers.get("cache-control"), "no-cache");
+    const policy = new Map(
+      rules(response).map((rule) => {
+        const [name, ...values] = rule.split(" ");
+        return [name, values.join(" ")];
+      }),
+    );
+    assert.equal(policy.get("frame-ancestors"), `'self' ${FA}`);
+    assert.equal(
+      policy.get("sandbox"),
+      "allow-scripts allow-forms allow-modals",
+    );
+    // What a page brings with it may show; nothing in it names an address, and no request reports.
+    for (const [name, value] of policy) {
+      if (name === "frame-ancestors" || name === "sandbox") continue;
+      for (const source of value.split(" "))
+        assert.ok(
+          ["'none'", "'unsafe-inline'", "data:", "blob:"].includes(source),
+          `${name} ${source}`,
+        );
+    }
+    for (const name of [
+      "default-src",
+      "connect-src",
+      "frame-src",
+      "child-src",
+      "worker-src",
+      "object-src",
+      "base-uri",
+      "form-action",
+    ])
+      assert.equal(policy.get(name), "'none'", name);
+  }
+  // Every other document of the build is as strict as before.
+  for (const route of [
+    "/omega/console/",
+    "/omega/console/console.html",
+    "/omega/console/chat/sealed-page.html",
+    "/omega/console/sealed-page",
+  ]) {
+    const response = await ask(route);
+    assert.match(await response.text(), /<title>Console<\/title>/, route);
+    assert.ok(rules(response).includes("script-src 'self'"), route);
+    assert.ok(rules(response).includes("style-src 'self'"), route);
+    assert.ok(rules(response).includes(`frame-ancestors ${FA}`), route);
+  }
+  assert.doesNotMatch(
+    previewDocumentPolicy({ frameAncestors: [FA] }),
+    /allow-same-origin|allow-top-navigation|allow-popups|allow-downloads|report-uri/,
   );
 });
 

@@ -1,7 +1,8 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import ErrorCellRenderer from "../ErrorCellRenderer";
 
 vi.mock("src/components/tooltip/CustomTooltip", () => ({
@@ -22,6 +23,8 @@ vi.mock("src/components/svg-color", () => ({
 vi.mock("src/components/iconify", () => ({
   default: () => <span data-testid="iconify" />,
 }));
+
+const Place = () => <i data-testid="place">{useLocation().pathname}</i>;
 
 const renderCell = (overrides = {}) => {
   const {
@@ -52,6 +55,7 @@ const renderCell = (overrides = {}) => {
         formattedValueReason={formattedValueReason}
         props={props}
       />
+      <Place />
     </MemoryRouter>,
   );
 };
@@ -100,6 +104,18 @@ describe("ErrorCellRenderer", () => {
     expect(screen.getByText("Error")).toBeTruthy();
   });
 
+  it.each([
+    ["PAYMENT_REQUIRED", "Pay the invoice to continue"],
+    ["BUDGET_PAUSED", "Increase budget to resume"],
+  ])("leads from %s to the Billing page, not to the plans", (code, text) => {
+    renderCell({ valueInfos: { error_code: code, reason: "Refused." } });
+    expect(screen.getByText(text)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open billing" }));
+    expect(screen.getByTestId("place")).toHaveTextContent(
+      paths.dashboard.settings.billing,
+    );
+  });
+
   it("preserves usage-limit upgrade CTA rendering", () => {
     renderCell({
       valueReason: "Monthly evaluation quota reached.",
@@ -111,5 +127,34 @@ describe("ErrorCellRenderer", () => {
 
     expect(screen.getByText("Upgrade for more usage")).toBeTruthy();
     expect(screen.getByText("Upgrade")).toBeTruthy();
+  });
+
+  it("offers the upgrade when a Developer plan's credits are used up", () => {
+    // The value_infos the evaluation task stores for a refused usage check.
+    const reason =
+      "Developer plan allowance (0) and onboarding/wallet credits " +
+      "($0.00 available) are exhausted for ai_credits. Add credits at " +
+      "/dashboard/settings/billing#credits or upgrade to Team " +
+      "($29/mo minimum) at " +
+      "/dashboard/settings/billing?tab=plans&upgrade=team.";
+    renderCell({
+      valueReason: reason,
+      valueInfos: {
+        error_code: "DEVELOPER_CREDITS_EXHAUSTED",
+        reason,
+        dimension: "ai_credits",
+        current_usage: 1000,
+        limit: 0,
+        upgrade_cta: {
+          text: "Upgrade to Team for pay-as-you-go usage",
+          plan: "team",
+        },
+      },
+    });
+
+    expect(screen.getByText("Upgrade for more usage")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Upgrade" })).toBeTruthy();
+    // The reason, with its page paths, stays in the tooltip.
+    expect(screen.queryByText(reason)).toBeNull();
   });
 });

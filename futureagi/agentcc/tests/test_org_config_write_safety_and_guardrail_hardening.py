@@ -68,6 +68,20 @@ class TestOrgConfigDomainPolicyGlobsAndRefusals:
         assert _is_domain_pattern("https://example.com") is False
         assert _is_domain_pattern("bad domain") is False
 
+    @pytest.mark.parametrize(
+        ("pattern", "name", "fits"),
+        [
+            ("*a*b", "xaab", True),
+            ("*a*b*", "ab", True),
+            ("a*b", "a/b", False),
+            ("*[ab]?c", "xbbxc", True),
+            ("?*?", "a", False),
+            ("*b*[*/]*", "b*]*/b]b", False),
+        ],
+    )
+    def test_go_glob_compares_from_left_to_right(self, pattern, name, fits):
+        assert (_go_glob(pattern).fullmatch(name) is not None) is fits
+
     def test_domain_policy_problems_reports_invalid_patterns(self):
         problems = _domain_policy_problems(
             {"allow": ["https://bad.example.com"], "deny": ["ok.example.com"]}

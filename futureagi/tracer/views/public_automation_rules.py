@@ -306,7 +306,8 @@ class _RuleSwitchView(_RuleView):
         entitlement_check = getattr(
             queue_helpers, "automation_rule_entitlement_check", None
         )
-        if entitlement_check is not None:
+        # As in the app, the limit applies only when a rule is switched on.
+        if entitlement_check is not None and not rule.enabled:
             entitlement = entitlement_check(rule)
             if entitlement is not None and not entitlement.allowed:
                 return (

@@ -22,7 +22,10 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import config_push
 from agentcc.services import mcp_credentials as vault
 from agentcc.services.credential_manager import encrypt_token
-from agentcc.services.org_config_writer import write_config_version
+from agentcc.services.org_config_writer import (
+    write_config_version,
+    write_config_version_with,
+)
 
 SECRET = "test-push-not-a-real-token"
 SECRET_2 = "test-push-rotated-not-a-real-token"
@@ -171,6 +174,75 @@ class TestPushedGrant:
         config.mcp["servers"]["github"]["credential"] = reference
         config.save(update_fields=["mcp"])
         assert _built(org) == reference
+
+    def test_readding_server_with_token_after_expired_oauth_pushes_token(
+        self, org, user, pushes
+    ):
+        row = AgentccMCPCredential.objects.create(
+            organization=org,
+            server_id="github",
+            scope="shared",
+            kind="oauth",
+            encrypted_secret=encrypt_token(SECRET),
+            encrypted_refresh=encrypt_token("old-refresh-token"),
+            token_expires_at=timezone.now() - timedelta(minutes=5),
+            expiry_alerted_at=timezone.now() - timedelta(minutes=6),
+            oauth_issuer="https://issuer.example.com",
+            oauth_client_id="client-1",
+            oauth_resource="https://mcp.github.example.com/mcp",
+            oauth_org_only=True,
+            scopes=["repo"],
+            status="active",
+        )
+        # Leave the server out in a newer version while the OAuth row remains.
+        write_config_version(org, {"mcp": {"servers": {}}}, user=user)
+        pushes.clear()
+
+        # Re-add the server with a static bearer token.
+        def _readd_with_token(config):
+            mcp = copy.deepcopy(config.mcp or {})
+            servers = dict(mcp.get("servers") or {})
+            servers["github"] = vault.console_server_entry(
+                org,
+                "github",
+                {
+                    "url": "https://mcp.github.example.com/mcp",
+                    "transport": "http",
+                    "auth": {"type": "bearer", "token": SECRET_2},
+                },
+                None,
+                actor=user,
+            )
+            mcp["servers"] = servers
+            config.mcp = mcp
+
+        with vault.vault_write():
+            write_config_version_with(
+                org,
+                _readd_with_token,
+                description="Re-add github with token",
+                user=user,
+            )
+
+        row.refresh_from_db()
+        assert row.kind == AgentccMCPCredential.Kind.BEARER
+        assert row.token_expires_at is None
+        assert row.expiry_alerted_at is None
+        assert row.encrypted_refresh is None
+        assert row.oauth_issuer == ""
+        assert row.oauth_client_id == ""
+        assert row.oauth_resource is None
+        assert row.oauth_org_only is False
+        assert row.scopes == []
+
+        pushed = pushes[-1]["mcp"]["servers"]["github"]["credential"]
+        assert pushed["state"] == "active"
+        assert "expires_at" not in pushed
+        assert pushed["secret"]["value"] == SECRET_2
+        built = _built(org)
+        assert built["state"] == "active"
+        assert "expires_at" not in built
+        assert built["secret"]["value"] == SECRET_2
 
 
 @pytest.mark.integration

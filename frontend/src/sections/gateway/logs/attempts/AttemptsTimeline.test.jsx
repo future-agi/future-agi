@@ -301,4 +301,37 @@ describe("AttemptsTimeline", () => {
   it("is exported by name as well as by default", () => {
     expect(NamedAttemptsTimeline).toBe(AttemptsTimeline);
   });
+
+  it("does not mark a stopped attempt Billed when cost is unknown or zero", () => {
+    render(
+      <AttemptsTimeline
+        attempts={[
+          {
+            ...ATTEMPTS[2],
+            attempt_id: "req-stop.1",
+            index: 1,
+            outcome: "cancelled",
+            billable: true,
+            upstream_cost_micros: 0,
+            billed_cost_micros: 0,
+            cost_source: "unpriced",
+          },
+          {
+            ...ATTEMPTS[2],
+            attempt_id: "req-stop.2",
+            index: 2,
+            outcome: "cancelled",
+            billable: true,
+            upstream_cost_micros: 0,
+            billed_cost_micros: 3364,
+            cost_source: "catalog_max",
+          },
+        ]}
+      />,
+    );
+    const [unbilledStop, billedStop] = items();
+    expect(within(unbilledStop).getByText("Not billed")).toBeInTheDocument();
+    expect(within(unbilledStop).queryByText("Billed")).not.toBeInTheDocument();
+    expect(within(billedStop).getByText("Billed")).toBeInTheDocument();
+  });
 });

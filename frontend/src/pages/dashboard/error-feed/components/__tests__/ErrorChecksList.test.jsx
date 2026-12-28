@@ -5,7 +5,12 @@ import ErrorChecksList from "../ErrorChecksList";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
 
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
-  useOrgMembers: () => ({ data: [] }),
+  useOrgMembersInfinite: () => ({
+    data: [],
+    hasNextPage: false,
+    fetchNextPage: () => {},
+    isFetchingNextPage: false,
+  }),
 }));
 vi.mock("src/api/shared-links", () => ({
   useSharedIssueSidebar: () => ({ data: undefined, isLoading: false }),

@@ -76,9 +76,9 @@ vi.mock("notistack", async (importOriginal) => {
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("../useAnalyzeRunner", () => ({ useAnalyzeRunner: () => {} }));
 vi.mock("../components/ErrorMetadataPanel", () => ({
-  default: ({ onHide }) => (
+  default: ({ onHide, hideButtonRef }) => (
     <div data-testid="metadata-panel">
-      <button type="button" onClick={onHide}>
+      <button type="button" onClick={onHide} ref={hideButtonRef}>
         Hide panel
       </button>
     </div>
@@ -329,5 +329,28 @@ describe("Error Feed detail: hide the right panel", () => {
     expect(
       window.localStorage.getItem("error-feed:side-panel-hidden"),
     ).toBeNull();
+  });
+
+  it("moves focus to the button that replaces the pressed one", async () => {
+    render(<ErrorFeedDetailView />);
+    await userEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+    expect(screen.getByRole("button", { name: "Show panel" })).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "Show panel" }));
+    expect(screen.getByRole("button", { name: "Hide panel" })).toHaveFocus();
+  });
+
+  it("animates the width, but not for reduced motion", async () => {
+    render(<ErrorFeedDetailView />);
+    const slot = screen.getByTestId("error-panel-slot");
+    expect(getComputedStyle(slot).width).toBe("268px");
+    expect(getComputedStyle(slot).transition).toMatch(/width/);
+    await userEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+    expect(getComputedStyle(slot).width).toBe("40px");
+    const css = [...document.querySelectorAll("style")]
+      .map((el) => el.textContent)
+      .join("");
+    expect(css).toMatch(
+      /prefers-reduced-motion: ?reduce\)\s*\{[^}]*transition: ?none/,
+    );
   });
 });

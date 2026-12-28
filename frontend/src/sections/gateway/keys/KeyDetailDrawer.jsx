@@ -70,9 +70,21 @@ const METADATA_LABELS = {
   log_content: "Log content",
   rate_limit_rpm: "Rate limit (requests per minute)",
   rate_limit_tpm: "Rate limit (tokens per minute)",
-  allowed_ips: "Allowed IP addresses",
 };
 const LOG_CONTENT_WORDS = { metadata_only: "Metadata only" };
+
+// The limits that the gateway holds the key to are named beside them. A key made
+// before it did has the numbers alone, and nothing limits it.
+const LIMITS = ["rate_limit_rpm", "rate_limit_tpm"];
+const HELD_LIMITS = "rate_limits_enforced";
+const isHeld = (metadata, name) =>
+  String(metadata[HELD_LIMITS] || "")
+    .split(",")
+    .includes(name);
+const limitWords = (metadata, name) => {
+  if (!isHeld(metadata, name)) return `${metadata[name]} (not enforced)`;
+  return String(metadata[name]) === "0" ? "None" : String(metadata[name]);
+};
 
 // Raw ids are never content (A6): a setting named "..._id", or whose value is
 // a uuid, a long hex string or a prefixed id, is not printed.
@@ -87,6 +99,9 @@ function metadataRowsFor(metadata) {
     .filter(
       ([name, value]) =>
         name !== "org_id" &&
+        // Shown as Allowed IP addresses, from the list the gateway applies.
+        name !== "allowed_ips" &&
+        name !== HELD_LIMITS &&
         !RESERVED_KEY_METADATA.has(name) &&
         value !== null &&
         value !== undefined &&
@@ -94,14 +109,17 @@ function metadataRowsFor(metadata) {
         typeof value !== "object" &&
         !isIdLike(name, value),
     )
-    .map(([name, value]) => ({
-      name,
-      label: METADATA_LABELS[name] || sentenceCase(name),
-      value:
-        name === "log_content"
-          ? LOG_CONTENT_WORDS[value] || sentenceCase(value)
-          : String(value),
-    }));
+    .map(([name, value]) => {
+      let words = String(value);
+      if (name === "log_content")
+        words = LOG_CONTENT_WORDS[value] || sentenceCase(value);
+      else if (LIMITS.includes(name)) words = limitWords(metadata, name);
+      return {
+        name,
+        label: METADATA_LABELS[name] || sentenceCase(name),
+        value: words,
+      };
+    });
   // Two settings that read the same keep their own name to tell them apart.
   const count = {};
   rows.forEach((row) => {
@@ -463,6 +481,11 @@ const KeyDetailDrawer = ({
               emptyText="All providers"
             />
           </DetailSection>
+          {keyData.allowedIps && (
+            <DetailSection title="Allowed IP addresses">
+              <ChipList items={keyData.allowedIps} emptyText="Any address" />
+            </DetailSection>
+          )}
 
           {metadataRows.length > 0 && (
             <DetailSection title="Settings">

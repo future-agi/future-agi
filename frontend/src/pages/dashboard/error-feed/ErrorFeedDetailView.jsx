@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   alpha,
   Box,
@@ -45,6 +51,7 @@ import AnalyzeTab from "./components/AnalyzeTab";
 import { useSharedIssue } from "./sharedIssueContext";
 import { useErrorFeedApiParams, useErrorFeedStore } from "./store";
 import { useAnalyzeRunner } from "./useAnalyzeRunner";
+import { errorTypeLabel } from "./errorTypeLabel";
 import { downloadFile, tracesToCsv } from "./exportTracesCsv";
 import { analysisToMarkdown, SAMPLE_TRACE_LIMIT } from "./issueAnalysis";
 import {
@@ -166,6 +173,18 @@ ActionItem.propTypes = {
   disabled: PropTypes.bool,
 };
 
+export const NAV_WINDOW_SIZE = 200;
+
+export function computeNavWindowOffset(
+  listOffset,
+  windowSize = NAV_WINDOW_SIZE,
+) {
+  const safeOffset = Number.isFinite(listOffset)
+    ? Math.max(0, Math.floor(listOffset))
+    : 0;
+  return Math.max(0, safeOffset - Math.floor(windowSize / 2));
+}
+
 // The right panel's hidden/shown choice, kept across issues and reloads.
 const PANEL_HIDDEN_KEY = "error-feed:side-panel-hidden";
 
@@ -180,7 +199,17 @@ function readPanelHidden() {
 export default function ErrorFeedDetailView() {
   const theme = useTheme();
   const [panelHidden, setPanelHiddenState] = useState(readPanelHidden);
+  // The Show/Hide button that replaces the pressed one takes keyboard focus.
+  const showPanelButtonRef = useRef(null);
+  const hidePanelButtonRef = useRef(null);
+  const focusPanelToggle = useRef(false);
+  useEffect(() => {
+    if (!focusPanelToggle.current) return;
+    focusPanelToggle.current = false;
+    (panelHidden ? showPanelButtonRef : hidePanelButtonRef).current?.focus();
+  }, [panelHidden]);
   const setPanelHidden = useCallback((hidden) => {
+    focusPanelToggle.current = true;
     setPanelHiddenState(hidden);
     try {
       if (hidden) window.localStorage.setItem(PANEL_HIDDEN_KEY, "1");
@@ -200,9 +229,12 @@ export default function ErrorFeedDetailView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeTab, setActiveTab } = useErrorFeedStore();
   const baseApiParams = useErrorFeedApiParams();
+  const [navOffset, setNavOffset] = useState(() =>
+    computeNavWindowOffset(baseApiParams.offset),
+  );
   const navListParams = useMemo(
-    () => ({ ...baseApiParams, limit: 200, offset: 0 }),
-    [baseApiParams],
+    () => ({ ...baseApiParams, limit: NAV_WINDOW_SIZE, offset: navOffset }),
+    [baseApiParams, navOffset],
   );
   const issueListQuery = useErrorFeedList(navListParams, {
     enabled: !shared,
@@ -212,6 +244,45 @@ export default function ErrorFeedDetailView() {
     [issueListQuery?.data],
   );
   const currentIssueIdx = issueIds.indexOf(id);
+  const totalIssues = useMemo(() => {
+    const serverTotal = issueListQuery?.data?.total;
+    const minTotal = navOffset + issueIds.length;
+    return typeof serverTotal === "number" && serverTotal >= 0
+      ? Math.max(serverTotal, minTotal)
+      : minTotal;
+  }, [issueListQuery?.data?.total, navOffset, issueIds.length]);
+  const absoluteIssueIdx =
+    currentIssueIdx >= 0 ? navOffset + currentIssueIdx : -1;
+
+  // Keep the 200-row navigation window centered when stepping onto a window
+  // boundary so prev/next (J/K) continues working past the first 200 issues.
+  useEffect(() => {
+    if (shared || !issueListQuery?.data) return;
+    if (currentIssueIdx === -1) {
+      if (navOffset > 0) {
+        setNavOffset(0);
+      }
+      return;
+    }
+    const atStartEdge = currentIssueIdx === 0 && navOffset > 0;
+    const atEndEdge =
+      currentIssueIdx === issueIds.length - 1 &&
+      navOffset + issueIds.length < totalIssues;
+    if (atStartEdge || atEndEdge) {
+      const nextOffset = computeNavWindowOffset(navOffset + currentIssueIdx);
+      if (nextOffset !== navOffset) {
+        setNavOffset(nextOffset);
+      }
+    }
+  }, [
+    shared,
+    issueListQuery?.data,
+    currentIssueIdx,
+    issueIds.length,
+    navOffset,
+    totalIssues,
+  ]);
+
   const prevIssueId =
     currentIssueIdx > 0 ? issueIds[currentIssueIdx - 1] : null;
   const nextIssueId =
@@ -459,6 +530,7 @@ export default function ErrorFeedDetailView() {
   // must never silently swap which panel renders. `safeTabIndex` is only used
   // to drive the MUI <Tabs> indicator.
   const activeTabKey = TABS[safeTabIndex].key;
+  const typeLabel = errorTypeLabel(currentError.error?.type);
 
   const handleCopyClusterId = async () => {
     // Same inline feedback as the product's other copy buttons: the icon
@@ -579,7 +651,7 @@ export default function ErrorFeedDetailView() {
               gap={0.75}
               flexShrink={0}
             >
-              {!shared && currentIssueIdx >= 0 && (
+              {!shared && absoluteIssueIdx >= 0 && (
                 <Stack
                   direction="row"
                   alignItems="center"
@@ -616,7 +688,7 @@ export default function ErrorFeedDetailView() {
                       userSelect: "none",
                     }}
                   >
-                    {currentIssueIdx + 1} / {issueIds.length}
+                    {absoluteIssueIdx + 1} / {totalIssues}
                   </Typography>
                   <Tooltip title="Next issue (J)" arrow>
                     <span>
@@ -855,23 +927,16 @@ export default function ErrorFeedDetailView() {
             flexWrap="nowrap"
             sx={{ pl: shared ? 0 : 4, mt: 0.5, overflow: "hidden" }}
           >
-            {(() => {
-              const errorTypeLabel = (currentError.error?.type || "")
-                .replace(/Error$/, "")
-                .replace(/([A-Z])/g, " $1")
-                .trim();
-              if (!errorTypeLabel) return null;
-              return (
-                <Tooltip arrow title={errorTypeLabel}>
-                  <Chip
-                    size="small"
-                    label={errorTypeLabel}
-                    data-testid="issue-header-type"
-                    sx={{ flexShrink: 2, minWidth: 0 }}
-                  />
-                </Tooltip>
-              );
-            })()}
+            {typeLabel && (
+              <Tooltip arrow title={typeLabel}>
+                <Chip
+                  size="small"
+                  label={typeLabel}
+                  data-testid="issue-header-type"
+                  sx={{ flexShrink: 2, minWidth: 0 }}
+                />
+              </Tooltip>
+            )}
             {currentError.project && (
               <Tooltip arrow title={currentError.project}>
                 <Box
@@ -1123,39 +1188,57 @@ export default function ErrorFeedDetailView() {
         </Box>
       </Box>
 
-      {/* ── Right sidebar: can be hidden to a thin strip; the choice is kept ── */}
-      {panelHidden ? (
-        <Stack
-          component="aside"
-          aria-label="Issue details"
-          alignItems="center"
-          data-testid="error-panel-strip"
-          sx={{
-            width: 40,
-            flexShrink: 0,
-            pt: 1.5,
-            borderLeft: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <Tooltip title="Show panel" placement="left" arrow>
-            <IconButton
-              size="small"
-              aria-label="Show panel"
-              onClick={() => setPanelHidden(false)}
-              sx={{ color: "text.secondary" }}
-            >
-              <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
-            </IconButton>
-          </Tooltip>
-        </Stack>
-      ) : (
-        <ErrorMetadataPanel
-          key={currentError.cluster_id}
-          error={currentError}
-          onHide={() => setPanelHidden(true)}
-        />
-      )}
+      {/* ── Right sidebar: can be hidden to a thin strip; the choice is kept.
+          The width animates, except for reduced motion. ── */}
+      <Box
+        data-testid="error-panel-slot"
+        sx={{
+          width: panelHidden ? 40 : 268,
+          flexShrink: 0,
+          display: "flex",
+          overflow: "hidden",
+          transition: theme.transitions.create("width", {
+            duration: theme.transitions.duration.shorter,
+            easing: theme.transitions.easing.easeInOut,
+          }),
+          "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+        }}
+      >
+        {panelHidden ? (
+          <Stack
+            component="aside"
+            aria-label="Issue details"
+            alignItems="center"
+            data-testid="error-panel-strip"
+            sx={{
+              width: 40,
+              flexShrink: 0,
+              pt: 1.5,
+              borderLeft: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Tooltip title="Show panel" placement="left" arrow>
+              <IconButton
+                ref={showPanelButtonRef}
+                size="small"
+                aria-label="Show panel"
+                onClick={() => setPanelHidden(false)}
+                sx={{ color: "text.secondary" }}
+              >
+                <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
+              </IconButton>
+            </Tooltip>
+          </Stack>
+        ) : (
+          <ErrorMetadataPanel
+            key={currentError.cluster_id}
+            error={currentError}
+            onHide={() => setPanelHidden(true)}
+            hideButtonRef={hidePanelButtonRef}
+          />
+        )}
+      </Box>
 
       {!shared && (
         <>

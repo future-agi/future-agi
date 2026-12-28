@@ -10,12 +10,26 @@ const BillingPlatformFunded = "platform_funded"
 // billing. Request metadata never sets it: every key_ name is dropped from it.
 const MetadataKeyBilling = "key_billing"
 
+// MetadataKeyPlatformBYOK is "true" for the key with which the platform runs an
+// organization's work on that organization's provider keys. Only the auth plugin writes
+// it: every key_ name is dropped from a request's own metadata.
+const MetadataKeyPlatformBYOK = "key_auth_platform_byok"
+
 // PlatformFunded reports whether rc's key is platform-funded. Its requests are
 // logged with their real cost, as every request is, but are not counted in or
 // refused by the org's gateway budgets, and are not held on or settled to the
 // org's managed credit. The key's own USD cap still applies.
 func PlatformFunded(rc *RequestContext) bool {
 	return rc != nil && rc.Metadata[MetadataKeyBilling] == BillingPlatformFunded
+}
+
+// PlatformKey reports whether rc comes with one of the platform's own keys: of its
+// services, of a run that it pays for, or the one with which it runs an
+// organization's prompts and evaluations on that organization's provider keys. The
+// platform counts and bills such work itself.
+func PlatformKey(rc *RequestContext) bool {
+	return rc.Metadata["key_type"] == "internal" || PlatformFunded(rc) ||
+		rc.Metadata[MetadataKeyPlatformBYOK] == "true"
 }
 
 // HonouredKeyBilling returns the key billing values this build applies, in a

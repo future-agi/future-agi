@@ -87,7 +87,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		for _, m := range snap.Sorted() {
 			pv.Endpoints += len(m.Endpoints)
 			v := catalogModelView{Model: m, EndpointsCount: len(m.Endpoints), Provider: snap.ProviderID, Vendor: m.Vendor()}
-			shutdown, retired := s.handlers.deprecations.ShutDown(s.handlers.deprecationHost(nil, snap.ProviderID), m.ID, now)
+			shutdown, retired := s.handlers.deprecations.Ended(s.handlers.deprecationHost(nil, snap.ProviderID), m.ID, now)
 			available := cat.ServesManaged(snap.ProviderID, m.ID) && m.Servable(now) && !retired
 			if !available {
 				unavailable := *m

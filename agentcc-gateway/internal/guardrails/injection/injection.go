@@ -142,7 +142,7 @@ func (g *InjectionGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	for i := range input.Request.Messages {
 		m := &input.Request.Messages[i]
 		read, instruction := readRoles[m.Role], instructionRoles[m.Role]
-		if !read && !instruction {
+		if !read && !instruction || m.Sample {
 			continue
 		}
 		t, ok := guardrails.ContentText(m.Content)
