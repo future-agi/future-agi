@@ -96,7 +96,6 @@ class TestAuthorizedEmptyScope:
             "for_review": 0,
             "reopened": 0,
             "resolved": 0,
-            "affected_users": 0,
         }
 
     def test_empty_scope_does_not_touch_clickhouse_enrichment(
@@ -114,7 +113,7 @@ class TestAuthorizedEmptyScope:
         assert list_response.status_code == 200
         assert stats_response.status_code == 200
         trends.assert_not_called()
-        # stats asks the batch helper with an empty id list at most; it must
+        # the list asks the batch helper with an empty id list at most; it must
         # never be asked for real cluster ids when there are no projects.
         for call in users.call_args_list:
             assert call.args[0] == []

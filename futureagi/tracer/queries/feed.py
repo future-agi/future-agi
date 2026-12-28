@@ -440,7 +440,7 @@ def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
     # the whole conversation, not just the representative turn.
     trace_to_clusters: dict[str, set] = {}
     session_to_clusters: dict[str, set] = {}
-    # This batch may span projects (get_stats is multi-project); session→trace
+    # This batch may span projects (a feed page can); session→trace
     # resolution is multi-tenant-pinned, so group sessions by their project
     # (read off the junction's cluster, never a PG TraceSession row).
     sessions_by_project: dict[str, set[str]] = {}
@@ -797,7 +797,7 @@ def list_clusters(
 def get_stats(
     project_ids: list[str], *, time_range_days: int | None = None
 ) -> FeedStats:
-    """Top stats bar: counts by status + total affected users."""
+    """Top stats bar: counts by status."""
     qs = _base_qs(project_ids)
     if time_range_days:
         since = timezone.now() - timedelta(days=time_range_days)
@@ -806,23 +806,13 @@ def get_stats(
     counts = qs.values("status").annotate(n=Count("id"))
     status_counts = {row["status"]: row["n"] for row in counts}
 
-    total_errors = sum(status_counts.values())
-
-    cluster_pks = [str(pk) for pk in qs.values_list("pk", flat=True)]
-    if cluster_pks:
-        users_map = _fetch_users_affected_batch(_cluster_member_keys(cluster_pks))
-        affected_users = sum(users_map.values())
-    else:
-        affected_users = 0
-
     return FeedStats(
-        total_errors=total_errors,
+        total_errors=sum(status_counts.values()),
         escalating=status_counts.get(FeedIssueStatus.ESCALATING, 0),
         for_review=status_counts.get(FeedIssueStatus.FOR_REVIEW, 0),
         reopened=status_counts.get(FeedIssueStatus.REOPENED, 0),
         acknowledged=status_counts.get(FeedIssueStatus.ACKNOWLEDGED, 0),
         resolved=status_counts.get(FeedIssueStatus.RESOLVED, 0),
-        affected_users=affected_users,
     )
 
 

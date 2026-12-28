@@ -375224,8 +375224,7 @@
                 "for_review",
                 "reopened",
                 "acknowledged",
-                "resolved",
-                "affected_users"
+                "resolved"
             ],
             "type": "object",
             "properties": {
@@ -375251,10 +375250,6 @@
                 },
                 "resolved": {
                     "title": "Resolved",
-                    "type": "integer"
-                },
-                "affected_users": {
-                    "title": "Affected users",
                     "type": "integer"
                 }
             }

@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
     acknowledged: 1,
     forReview: 0,
     resolved: 1,
-    affectedUsers: 12,
   },
 }));
 
