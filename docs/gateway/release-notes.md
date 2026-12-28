@@ -47,6 +47,21 @@ Proof: `TestReachedSpendLimitStopsToolsOnOwnMCPServers`,
 `TestASlowPauseIsHeardForEveryOrganization`, `TestAPauseEndsWithItsOwnMonth`,
 `TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections`.
 
+### A stream under a key policy takes less processor time
+
+- When a guardrail policy for chosen keys checks the request and can block it, the gateway
+  compares the request with what was checked until the first part of the answer goes out.
+  A later change of the request does not reach that answer.
+- The checks on the answer do not change.
+
+**Who notices:** people who run a gateway whose keys have such a policy. **What to do:**
+nothing.
+
+Proof: `TestInspectionWriter_ComparesTheRequestUntilTheAnswerIsOnItsWay`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEarlyAnswer`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEmptyWrite`,
+`TestInspectionWriter_ComparesTheRequestAFixedNumberOfTimes`.
+
 ### A model that only a refused provider serves gets the rule's answer
 
 - When an organization's rules refuse the one provider that lists a model, and another
