@@ -38,6 +38,13 @@ _COUNT_METRICS = frozenset({"count_of_errors"})
 # many periods it asks for and however long a period is.
 MAX_HISTORY_DAYS = 90
 
+# A total over a window longer than this (a 30-day spend) is judged against
+# rolling totals of that window summed from buckets of this size: whole
+# windows before the current one would not fit MIN_HISTORY_PERIODS of them in
+# MAX_HISTORY_DAYS. Rolling totals overlap, so their spread understates how much
+# one window's total varies.
+ROLLING_BUCKET_SECONDS = 24 * 60 * 60
+
 
 @dataclass(frozen=True)
 class AnomalyResult:
@@ -102,6 +109,27 @@ def anomaly_settings(
     if history_periods is not None and history_periods >= MIN_HISTORY_PERIODS:
         periods = int(history_periods)
     return k, min(periods, max_history_periods(period_seconds))
+
+
+def max_rolling_periods(window_seconds: int, bucket_seconds: int) -> int:
+    """Most rolling totals of ``window_seconds`` whose buckets, ending at the
+    bucket boundary at or before the current window's start, all start within
+    MAX_HISTORY_DAYS of now (alignment can cost up to one bucket)."""
+    width = window_seconds // bucket_seconds
+    days = MAX_HISTORY_DAYS * 24 * 60 * 60
+    buckets = (days - window_seconds - bucket_seconds) // bucket_seconds
+    return max(0, buckets - width + 1)
+
+
+def rolling_sums(values, width: int) -> list[float | None]:
+    """Total of each run of ``width`` consecutive values, oldest first. None
+    and non-finite values count as 0; a run that totals 0 is None, as the value
+    query reports a window with no spend."""
+    sums: list[float | None] = []
+    for end in range(width, len(values) + 1):
+        total = sum(_finite(values[end - width : end]))
+        sums.append(total or None)
+    return sums
 
 
 def aligned_history_window(

@@ -1251,3 +1251,97 @@ def test_muted_anomaly_monitor_creates_no_alert(user_alert_monitor) -> None:
     assert UserAlertMonitorLog.objects.count() == 0
     webhook.assert_not_called()
     assert user_alert_monitor.last_evaluation_state == "anomaly"
+
+
+@pytest.mark.parametrize("asked,periods", [(7, 7), (90, 30)])
+def test_monthly_anomaly_reaches_a_verdict_from_daily_totals(
+    user_alert_monitor, asked: int, periods: int
+) -> None:
+    # Checked at ANOMALY_NOW, the 30-day window starts 2025-12-11 12:30, so the
+    # daily buckets end at 2025-12-11 00:00. Every rolling 30-day total of a
+    # steady 100 a day is 3000: band 3000 +/- 3 * 5% = 2550..3450.
+    monthly = MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
+    _set_anomaly(user_alert_monitor, metric_type=monthly, anomaly_history_periods=asked)
+    end = datetime(2025, 12, 11, tzinfo=UTC)
+    days = periods + 29
+    start = end - timedelta(days=days)
+    # Every day read is within the 90 days spans are kept.
+    assert start >= ANOMALY_NOW - timedelta(days=90)
+    rows = [
+        {"timestamp": (start + timedelta(days=day)).replace(tzinfo=None), "value": 100}
+        for day in range(days)
+    ]
+    builder = build_monitor_ch_builder(user_alert_monitor)
+    with (
+        mock.patch.object(
+            monitor_mod, "build_monitor_ch_builder", return_value=builder
+        ),
+        mock.patch.object(
+            builder,
+            "build_time_series_query",
+            wraps=builder.build_time_series_query,
+        ) as series,
+        mock.patch.object(monitor_mod, "_send_webhook_notification"),
+        _patch_ch([_ch_result([{"value": 4000.0}]), _ch_result(rows)]),
+    ):
+        _process_monitor(user_alert_monitor, ANOMALY_NOW)
+    series.assert_called_once_with(monthly, start, end, 86400, null_on_no_spend=True)
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert (
+        f"(2550.00 to 3450.00; mean 3000.00 over the last {periods} periods)"
+        in log.message
+    )
+    user_alert_monitor.refresh_from_db()
+    assert user_alert_monitor.last_evaluation_state == "anomaly"
+
+
+def test_spend_that_stops_fires_a_drop_monitor(user_alert_monitor) -> None:
+    # No spend in the window (the value query is NULL) is judged as 0 against a
+    # steady 100: band 100 +/- 3 * 5% = 85..115.
+    _set_anomaly(user_alert_monitor, operator="less_than", metric_type="token_usage")
+    history = _hourly_history(dict.fromkeys(range(4, 11), 100.0))
+    webhook = _run_anomaly(user_alert_monitor, None, history)
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert log.type == "critical"
+    assert user_alert_monitor.last_evaluation_state == "anomaly"
+    assert webhook.call_args.args[3] == 0.0
+    assert webhook.call_args.args[4] == pytest.approx(85.0)
+
+
+def test_spend_that_stops_without_a_baseline_records_no_data(
+    user_alert_monitor,
+) -> None:
+    _set_anomaly(user_alert_monitor, operator="less_than", metric_type="token_usage")
+    _run_anomaly(user_alert_monitor, None, _hourly_history({9: 100.0, 10: 100.0}))
+    assert UserAlertMonitorLog.objects.count() == 0
+    assert user_alert_monitor.last_evaluation_state == ""
+    assert user_alert_monitor.last_evaluation_at == ANOMALY_NOW
+
+
+def test_spend_that_stops_after_intermittent_spend_is_normal(
+    user_alert_monitor,
+) -> None:
+    # Spend at 04, 06, 08 and 10, none at 05, 07 and 09: against no spend the
+    # quiet hours count as 0 (mean 400 / 7), so the lower edge is below 0.
+    _set_anomaly(user_alert_monitor, operator="less_than", metric_type="token_usage")
+    rows = _hourly_history(dict.fromkeys((4, 6, 8, 10), 100.0)).data + [
+        {"timestamp": datetime(2026, 1, 10, hour, 0), "value": None}
+        for hour in (5, 7, 9)
+    ]
+    rows.sort(key=lambda row: row["timestamp"])
+    _run_anomaly(user_alert_monitor, None, _ch_result(rows))
+    assert UserAlertMonitorLog.objects.count() == 0
+    assert user_alert_monitor.last_evaluation_state == "normal"
+
+
+def test_anomaly_history_is_read_once_until_the_monitor_changes(
+    user_alert_monitor,
+) -> None:
+    _set_anomaly(user_alert_monitor, metric_type=MonitorMetricTypeChoices.DAILY_COST)
+    _run_anomaly(user_alert_monitor, 5.0, _ch_result([]))
+    # A later check in the same period reuses the closed days: one statement.
+    _run_anomaly(user_alert_monitor, 5.0, None)
+    assert user_alert_monitor.last_evaluation_state == "insufficient_history"
+    # An edit to the monitor reads the history again.
+    user_alert_monitor.save()
+    _run_anomaly(user_alert_monitor, 5.0, _ch_result([]))

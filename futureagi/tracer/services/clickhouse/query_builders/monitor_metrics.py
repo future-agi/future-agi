@@ -56,6 +56,16 @@ SESSION_REMAP_TABLE = "trace_session_id_remap"
 ZERO_ON_EMPTY_VALUE_METRICS = frozenset(
     {MonitorMetricTypeChoices.COUNT_OF_ERRORS.value}
 )
+# Metrics whose value query reports a window with no spend as NULL
+# (``_TOKENS_OR_NULL`` / ``_COST_OR_NULL``).
+NULL_ON_NO_SPEND_METRICS = frozenset(
+    {
+        MonitorMetricTypeChoices.TOKEN_USAGE.value,
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value,
+        MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value,
+        MonitorMetricTypeChoices.DAILY_COST.value,
+    }
+)
 # Spend that is NULL for a window or bucket with no spend (v2 total_tokens and
 # cost are non-Nullable, so no spend reads as 0). The value, historical-stats
 # and (when asked) time-series queries all use these.

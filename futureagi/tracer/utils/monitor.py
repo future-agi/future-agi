@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 import structlog
 from clickhouse_driver.errors import ErrorCodes
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, Q
@@ -49,11 +50,15 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
 )
 from tracer.utils.monitor_anomaly import (
     ANOMALY,
+    MIN_HISTORY_PERIODS,
+    ROLLING_BUCKET_SECONDS,
     aligned_history_window,
     anomaly_settings,
     evaluate_anomaly,
     full_period_values,
+    max_rolling_periods,
     metric_floor,
+    rolling_sums,
 )
 from tracer.validators import validate_slack_webhook_url
 
@@ -835,7 +840,20 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
             monitor.threshold_type
             == ThresholdCalculationMethodChoices.ANOMALY_DETECTION
         ):
-            _record_anomaly_state(monitor, "", now)
+            from tracer.services.clickhouse.query_builders.monitor_metrics import (
+                NULL_ON_NO_SPEND_METRICS,
+            )
+
+            if (
+                monitor.metric_type in NULL_ON_NO_SPEND_METRICS
+                and monitor.threshold_operator == ComparisonOperatorChoices.LESS_THAN
+            ):
+                # Spend that stopped is the deepest drop below a spend baseline.
+                _check_anomaly(
+                    monitor, 0.0, time_window_start, now, builder, no_data=True
+                )
+            else:
+                _record_anomaly_state(monitor, "", now)
         return
 
     _check_thresholds_and_alert(monitor, metric_value, time_window_start, now, builder)
@@ -1100,43 +1118,54 @@ def _check_anomaly(
     time_window_start: datetime,
     now: datetime,
     builder: "MonitorMetricsQueryBuilder",
+    *,
+    no_data: bool = False,
 ) -> None:
-    """Judge the value against the band over the monitor's past periods."""
+    """Judge the value against the band over the monitor's past periods.
+
+    ``no_data``: the window had no value and ``current_value`` stands in for
+    it; without a baseline the state stays ``""`` (no data)."""
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
         ZERO_ON_EMPTY_VALUE_METRICS,
     )
 
     metric_type = monitor.metric_type
-    period_seconds = int(_metric_window_duration(monitor).total_seconds())
+    window_seconds = int(_metric_window_duration(monitor).total_seconds())
+    # A 30-day total is judged against 30-day totals ending at each of the
+    # last days before its window (see ROLLING_BUCKET_SECONDS).
+    rolling = metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
+    bucket_seconds = ROLLING_BUCKET_SECONDS if rolling else window_seconds
+    width = window_seconds // bucket_seconds
     fields = UserAlertMonitor._meta
     k, periods = anomaly_settings(
         monitor.anomaly_std_multiplier,
         monitor.anomaly_history_periods,
-        period_seconds,
+        bucket_seconds,
         default_std_multiplier=fields.get_field("anomaly_std_multiplier").default,
         default_history_periods=fields.get_field("anomaly_history_periods").default,
     )
-    start, end = aligned_history_window(time_window_start, period_seconds, periods)
-
-    query, params = builder.build_time_series_query(
-        metric_type, start, end, period_seconds, null_on_no_spend=True
+    if rolling:
+        periods = min(periods, max_rolling_periods(window_seconds, bucket_seconds))
+    start, end = aligned_history_window(
+        time_window_start, bucket_seconds, periods + width - 1
     )
-    result = AnalyticsQueryService().execute_ch_query(
-        query,
-        params,
-        timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
-        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
-        settings=MONITOR_CH_SETTINGS,
-    )
-    if hasattr(builder, "validate_result"):
-        builder.validate_result()
-    history = full_period_values(
-        result.data,
+    history = _anomaly_history(
+        monitor,
+        builder,
         start,
         end,
-        period_seconds,
-        zero_fill=metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
+        bucket_seconds,
+        zero_fill=no_data or rolling or metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
     )
+    if rolling:
+        history = rolling_sums(history, width)
+    if no_data:
+        # Judged only against a baseline with spend, whose quiet periods then
+        # count as 0: otherwise every idle window would be a drop.
+        if sum(1 for value in history if value) < MIN_HISTORY_PERIODS:
+            _record_anomaly_state(monitor, "", now)
+            return
+        history = [value or 0.0 for value in history]
 
     verdict = evaluate_anomaly(
         current_value,
@@ -1165,6 +1194,58 @@ def _check_anomaly(
         current_value=current_value,
         threshold_value=verdict.edge,
     )
+
+
+def _anomaly_history(
+    monitor: UserAlertMonitor,
+    builder: "MonitorMetricsQueryBuilder",
+    start: datetime,
+    end: datetime,
+    bucket_seconds: int,
+    *,
+    zero_fill: bool,
+) -> list[float | None]:
+    """One value per whole bucket in ``[start, end]``, from ClickHouse.
+
+    The buckets are closed, so checks until ``end`` moves reuse them: cached
+    per monitor edit and window for at most one bucket and one day."""
+    edited = monitor.updated_at.timestamp() if monitor.updated_at else ""
+    key = (
+        f"monitor-anomaly-history:{monitor.pk}:{edited}:{bucket_seconds}:"
+        f"{int(start.timestamp())}:{int(end.timestamp())}:{int(zero_fill)}"
+    )
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning(
+            "monitor_anomaly_history_cache_unread", monitor_id=str(monitor.id)
+        )
+        cached = None
+    if cached is not None:
+        return cached
+
+    query, params = builder.build_time_series_query(
+        monitor.metric_type, start, end, bucket_seconds, null_on_no_spend=True
+    )
+    result = AnalyticsQueryService().execute_ch_query(
+        query,
+        params,
+        timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
+        settings=MONITOR_CH_SETTINGS,
+    )
+    if hasattr(builder, "validate_result"):
+        builder.validate_result()
+    history = full_period_values(
+        result.data, start, end, bucket_seconds, zero_fill=zero_fill
+    )
+    try:
+        cache.set(key, history, min(bucket_seconds, 24 * 60 * 60))
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning(
+            "monitor_anomaly_history_cache_unwritten", monitor_id=str(monitor.id)
+        )
+    return history
 
 
 def _record_anomaly_state(monitor: UserAlertMonitor, state: str, now: datetime) -> None:

@@ -20,6 +20,8 @@ from tracer.utils.monitor_anomaly import (
     evaluate_anomaly,
     full_period_values,
     max_history_periods,
+    max_rolling_periods,
+    rolling_sums,
 )
 
 HOUR = 3600
@@ -63,6 +65,18 @@ def test_periods_are_capped_at_the_history_limit() -> None:
     assert _settings(2.0, 500) == (2.0, 90)
     # Three 30-day periods reach the 90-day limit.
     assert _settings(2.0, 7, MONTH) == (2.0, 3)
+
+
+def test_rolling_monthly_totals_fit_the_history_limit() -> None:
+    # The window's 30 days, one day of alignment and 59 daily buckets: 30
+    # rolling totals, at least the three a band needs.
+    assert max_rolling_periods(MONTH, 24 * HOUR) == 30
+
+
+def test_rolling_sums_total_each_run_and_keep_no_spend_unknown() -> None:
+    assert rolling_sums([1, None, 2, 0.0, 3], 3) == [3, 2, 5]
+    assert rolling_sums([0.0, None, 0.0, 4], 3) == [None, 4]
+    assert rolling_sums([1, 2], 3) == []
 
 
 START = datetime(2026, 1, 10, 0, 0, tzinfo=UTC)
