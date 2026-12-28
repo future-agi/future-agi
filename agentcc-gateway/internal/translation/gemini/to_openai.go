@@ -959,7 +959,8 @@ func deterministicToolCallID(name string, seq int) string {
 // the calls. Any other response answers the first call of its function that is still open. One
 // without an id looks first in the answer of the model right before it, when that has an
 // open call for each such response that comes: an older call can have lost its response.
-// A call that a later response names is taken only when there is no other.
+// A call that a later response names is taken only when there is no other, and never by a
+// response that has an id itself. A response before its call finds none.
 type callIDs struct {
 	byName    map[string]*namedCalls
 	given     map[givenID][]*turnCalls // of all functions, for a response without a name
@@ -1132,10 +1133,8 @@ func (c *callIDs) answered(response *geminiFuncResponse) string {
 		if call := named.firstOpen(&named.latest, false); inLatest && call != nil {
 			return call.answer()
 		}
-		for ; named.open < len(named.calls); named.open++ {
-			if call := named.calls[named.open]; !call.answered {
-				return call.answer()
-			}
+		if call := named.firstOpen(&named.open, false); response.ID == "" && call != nil {
+			return call.answer()
 		}
 	}
 	return deterministicToolCallID("orphan_"+response.Name, n)

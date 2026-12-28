@@ -360,8 +360,11 @@ func mapCohereFinishReason(reason string) string {
 	switch reason {
 	case "COMPLETE":
 		return "stop"
-	case "MAX_TOKENS":
+	case "MAX_TOKENS", "ERROR_LIMIT", "USER_CANCEL":
+		// The context was full, or the answer was stopped: it is not whole.
 		return "length"
+	case "ERROR_TOXIC":
+		return "content_filter"
 	case "STOP_SEQUENCE":
 		return "stop"
 	case "TOOL_CALL":
