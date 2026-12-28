@@ -1266,6 +1266,7 @@ class OrgConfig(GatewayAdminContractModel):
 
 
 class CreateKeyRequest(GatewayAdminContractModel):
+    key_type: Literal["platform_sandbox"] | None = Field(None, validation_alias=AliasChoices('key_type', 'keyType'))
     metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str
     owner: str | None = None

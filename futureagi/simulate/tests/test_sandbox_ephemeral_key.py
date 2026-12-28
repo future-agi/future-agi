@@ -60,6 +60,7 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
 
     create_kwargs = fake_client.create_key.call_args.kwargs
     assert create_kwargs["owner"] == "simulate-sandbox"
+    assert create_kwargs["key_type"] == "platform_sandbox"
     assert "*" not in create_kwargs["models"]
     assert "openai/gpt-4o-mini" in create_kwargs["models"]
     assert "openai/gpt-4o-mini" in create_kwargs["models"]

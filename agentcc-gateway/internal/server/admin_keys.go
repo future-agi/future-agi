@@ -200,7 +200,21 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
-	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
+	var key *auth.APIKey
+	var rawKey string
+	switch {
+	case req.KeyType == nil:
+		key, rawKey = h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
+	case *req.KeyType == auth.KeyTypePlatformSandbox:
+		var err error
+		if key, rawKey, err = h.keyStore.CreatePlatformSandbox(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt); err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_key_type", err.Error()))
+			return
+		}
+	default:
+		models.WriteError(w, models.ErrBadRequest("invalid_key_type", "key_type, when set, must be platform_sandbox"))
+		return
+	}
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
