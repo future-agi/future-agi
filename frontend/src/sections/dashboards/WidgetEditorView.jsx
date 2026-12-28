@@ -157,6 +157,7 @@ import {
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
+  getTopSeriesIndices,
   getVisibleIndices,
   getSavedSeriesAxisSide,
   setSavedSeriesAxisSide,
@@ -4361,17 +4362,7 @@ function WidgetEditorBody() {
       if (visibleSeries !== null) setVisibleSeries(null);
       return;
     }
-    // Rank series by total value, select top 10
-    const ranked = previewSeries
-      .map((s, i) => ({
-        i,
-        total: s.data.reduce((sum, pt) => sum + (pt.y || 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-    const topIndices = new Set(
-      ranked.slice(0, MAX_CHART_SERIES).map((r) => r.i),
-    );
-    setVisibleSeries(topIndices);
+    setVisibleSeries(getTopSeriesIndices(previewSeries, MAX_CHART_SERIES));
   }, [previewSeries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Derive ApexCharts type and stacking from our chartType

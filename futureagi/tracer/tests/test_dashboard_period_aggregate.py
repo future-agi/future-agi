@@ -28,6 +28,8 @@ pytestmark = pytest.mark.unit
 PROJECT = "11111111-1111-4111-8111-111111111111"
 OTHER_PROJECT = "44444444-4444-4444-8444-444444444444"
 DAYS = [datetime(2026, 8, day, tzinfo=UTC) for day in (1, 2, 3)]
+EVAL_TEMPLATE = "66666666-6666-4666-8666-666666666666"
+ANNOTATION_LABEL = "77777777-7777-4777-8777-777777777777"
 
 
 def _config(metrics, breakdowns=None, **extra):
@@ -137,6 +139,58 @@ class TestPeriodAggregateSql:
             "GROUP BY GROUPING SETS ((time_bucket, breakdown_value), "
             "(breakdown_value))" in compact
         )
+
+    @pytest.mark.parametrize(
+        "output_type,aggregation",
+        [("SCORE", "avg"), ("PASS_FAIL", "pass_rate")],
+    )
+    def test_eval_metric_adds_the_window_grouping_set(
+        self, monkeypatch, output_type, aggregation
+    ):
+        # Template metadata lives in PostgreSQL, not in this SQL-only check.
+        monkeypatch.setattr(
+            DashboardQueryBuilderV2,
+            "_resolve_eval_template_identity",
+            lambda self, metric, fallback: fallback,
+        )
+        metric = {
+            "id": f"quality_{aggregation}",
+            "name": EVAL_TEMPLATE,
+            "config_id": EVAL_TEMPLATE,
+            "type": "eval_metric",
+            "output_type": output_type,
+            "aggregation": aggregation,
+        }
+        sql, _ = _builder(_config([metric])).build_metric_query(metric)
+        compact = _compact(sql)
+        assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
+        assert "GROUP BY GROUPING SETS ((time_bucket), ())" in compact
+
+        plain, _ = _builder(_config([metric]), period=False).build_metric_query(
+            metric
+        )
+        assert "is_period_aggregate" not in plain
+        assert "GROUPING(time_bucket)" not in plain
+
+    def test_annotation_metric_adds_the_window_grouping_set(self):
+        metric = {
+            "id": "rating",
+            "name": ANNOTATION_LABEL,
+            "label_id": ANNOTATION_LABEL,
+            "type": "annotation_metric",
+            "output_type": "star",
+            "aggregation": "avg",
+        }
+        sql, _ = _builder(_config([metric])).build_metric_query(metric)
+        compact = _compact(sql)
+        assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
+        assert "GROUP BY GROUPING SETS ((time_bucket), ())" in compact
+
+        plain, _ = _builder(_config([metric]), period=False).build_metric_query(
+            metric
+        )
+        assert "is_period_aggregate" not in plain
+        assert "GROUPING(time_bucket)" not in plain
 
     def test_grouped_metrics_keep_one_scan_and_their_breakdown(self):
         metrics = [_custom_attr(agg) for agg in ("avg", "p25", "p50")]

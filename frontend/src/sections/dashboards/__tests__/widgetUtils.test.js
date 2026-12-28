@@ -36,6 +36,7 @@ import {
   getYAxisRangeWarning,
   getAutoYAxisBounds,
   getFittedYAxisBounds,
+  getTopSeriesIndices,
   getVisibleIndices,
   getSavedSeriesAxisSide,
   getSeriesAxisKey,
@@ -51,6 +52,7 @@ import {
   toAxisConfigPayload,
   getTableDateFormat,
 } from "../widgetUtils";
+import { buildWidgetTable } from "../widgetExportFormat";
 import { ALL_AGGREGATIONS } from "../constants";
 
 describe("axis config contract", () => {
@@ -2438,12 +2440,21 @@ describe("buildHorizontalBarRows", () => {
     );
     expect(bucketMeans).toEqual([2, 1]);
 
-    // Metric card, editor preview card, Agg column, CSV and table sort.
+    // Metric card, editor preview card and table sort.
     expect(
       series.map((s) =>
         getSeriesScalar(s.data, s.aggregation, s.aggregateValue),
       ),
     ).toEqual([6, 3]);
+    // Agg column of the preview table, CSV export and copy.
+    const { rows } = buildWidgetTable({
+      previewSeries: series,
+      aggColumnLabel: "Unique count",
+      isDistributionChart: false,
+      formatBucket: (x) => x,
+      getSeriesScalar,
+    });
+    expect(rows.map((r) => r[1])).toEqual([6, 3]);
     // Pie slices.
     expect(groupPieSeries(series)[0].slices).toEqual([
       { name: "gpt", value: 6 },
@@ -2453,6 +2464,32 @@ describe("buildHorizontalBarRows", () => {
     expect(buildHorizontalBarRows(series).rows.map((r) => r.total)).toEqual([
       6, 3,
     ]);
+  });
+
+  it("picks the default visible series by whole-window value, not summed buckets", () => {
+    // Series 0 spans many buckets (sum 30) but its window value is 3; series 1
+    // has one bucket at 9 and a window value of 9.
+    const wide = {
+      aggregation: "count_distinct",
+      data: Array.from({ length: 10 }, (_, x) => ({ x, y: 3 })),
+      aggregateValue: 3,
+    };
+    const narrow = {
+      aggregation: "count_distinct",
+      data: [{ x: 0, y: 9 }],
+      aggregateValue: 9,
+    };
+    expect([...getTopSeriesIndices([wide, narrow], 1)]).toEqual([1]);
+    // Without a window value the summed points still rank (dataset reads).
+    expect([
+      ...getTopSeriesIndices(
+        [
+          { ...wide, aggregateValue: undefined },
+          { ...narrow, aggregateValue: undefined },
+        ],
+        1,
+      ),
+    ]).toEqual([0]);
   });
 
   it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {

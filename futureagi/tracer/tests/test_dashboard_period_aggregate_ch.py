@@ -8,12 +8,17 @@ value is computed without the grouping set.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
+from tracer.services.clickhouse.schema import (
+    CDC_USAGE_APICALLLOG,
+    _to_single_node_engine,
+)
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
@@ -30,6 +35,24 @@ TRACES_PER_DAY = (2, 2, 3)
 # Uneven root latencies, so the window p95 differs from the mean of daily p95s.
 ROOT_LATENCIES = ((100, 900), (200, 250), (300, 350, 5000))
 MODELS = ("gpt", "claude")
+TEMPLATE = "55555555-5555-4555-8555-555555555555"
+# One eval per trace. Daily pass rates 1/2, 2/2, 1/3: their mean (0.61) is not
+# the window pass rate (4/7).
+EVAL_OUTPUTS = (
+    ("passed", "failed"),
+    ("passed", "passed"),
+    ("failed", "failed", "passed"),
+)
+
+
+@pytest.fixture(autouse=True)
+def skip_template_lookup(monkeypatch):
+    # Template metadata lives in PostgreSQL, not in these ClickHouse fixtures.
+    monkeypatch.setattr(
+        DashboardQueryBuilderV2,
+        "_resolve_eval_template_identity",
+        lambda self, metric, fallback: fallback,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -45,7 +68,8 @@ def ch_rows():
             "toStartOfHour(start_time), trace_id, id)"
         )
         client.execute(_TRACES_DDL)
-        traces, spans = [], []
+        client.execute(_to_single_node_engine(CDC_USAGE_APICALLLOG))
+        traces, spans, evals = [], [], []
         for day, count in enumerate(TRACES_PER_DAY):
             for index in range(count):
                 trace_id = str(uuid4())
@@ -79,11 +103,33 @@ def ch_rows():
                         1,
                     )
                 )
+                payload = {
+                    "trace_id": trace_id,
+                    "project_id": PROJECT,
+                    "output": {"output": EVAL_OUTPUTS[day][index]},
+                }
+                evals.append(
+                    (
+                        len(evals),
+                        TEMPLATE,
+                        ORG,
+                        WORKSPACE,
+                        "success",
+                        start,
+                        json.dumps(json.dumps(payload)),
+                        1,
+                    )
+                )
         client.execute("INSERT INTO traces (id, project_id, _version) VALUES", traces)
         client.execute(
             "INSERT INTO spans (id, trace_id, project_id, start_time, "
             "parent_span_id, latency_ms, model, cost, _version) VALUES",
             spans,
+        )
+        client.execute(
+            "INSERT INTO usage_apicalllog (id, source_id, organization_id, "
+            "workspace_id, status, created_at, config, _peerdb_version) VALUES",
+            evals,
         )
         yield client
 
@@ -158,6 +204,28 @@ def test_window_value_matches_a_single_bucket_read(ch_rows, name, aggregation):
     assert daily_buckets == plain_buckets
     assert len(daily_buckets) == len(TRACES_PER_DAY)
     assert "aggregate_value" not in plain["series"][0]
+
+
+def test_eval_pass_rate_window_value_matches_a_single_bucket_read(ch_rows):
+    metric = {
+        "id": "quality",
+        "name": TEMPLATE,
+        "config_id": TEMPLATE,
+        "type": "eval_metric",
+        "output_type": "PASS_FAIL",
+        "aggregation": "pass_rate",
+    }
+
+    daily, daily_buckets = _read(ch_rows, metric, granularity="day", period=True)
+    _plain, plain_buckets = _read(ch_rows, metric, granularity="day", period=False)
+    _whole, whole_buckets = _read(ch_rows, metric, granularity="month", period=False)
+
+    (series,) = daily["series"]
+    (window_value,) = _bucket_values(whole_buckets)
+    assert window_value == pytest.approx(4 / 7)
+    assert series["aggregate_value"] == pytest.approx(window_value, abs=1e-6)
+    assert _bucket_values(daily_buckets) == pytest.approx([1 / 2, 1.0, 1 / 3])
+    assert daily_buckets == plain_buckets
 
 
 def test_trace_count_is_the_window_total_not_the_daily_mean(ch_rows):
