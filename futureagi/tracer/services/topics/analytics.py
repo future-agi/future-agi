@@ -2798,6 +2798,19 @@ def _newest_version(project, lens: str) -> int:
     return versions.aggregate(latest=Max("version"))["latest"] or 0
 
 
+def newest_edit(project, lens: str) -> tuple[Any, ...] | None:
+    """The lens's newest edit as (id, at), read with no workspace bound, or
+    None: a session moved by hand changes no topic row."""
+    from tracer.models.topics import TopicEdit
+
+    return (
+        TopicEdit.no_workspace_objects.filter(project=project, lens=lens)
+        .order_by("-at")
+        .values_list("id", "at")
+        .first()
+    )
+
+
 def topics_stamp(project, lens: str) -> str:
     """A digest of everything about the lens's topics a cached read shows:
     each topic's name, status, parent, merge, position, hand-off, origin,
@@ -2806,7 +2819,7 @@ def topics_stamp(project, lens: str) -> str:
     (a compare names one). It is read from the rows, so it catches changes
     however they were written, queryset.update() included. The topics of a
     night under way are out of sight, and out of it (``night``)."""
-    from tracer.models.topics import Topic, TopicConfig, TopicEdit
+    from tracer.models.topics import Topic, TopicConfig
     from tracer.models.why import ChangeMarker
 
     digest = hashlib.sha1(usedforsecurity=False)
@@ -2829,12 +2842,7 @@ def topics_stamp(project, lens: str) -> str:
     for row in rows:
         digest.update(json.dumps(row, sort_keys=True, default=str).encode())
         digest.update(b"\x1e")
-    edit = (
-        TopicEdit.no_workspace_objects.filter(project=project, lens=lens)
-        .order_by("-at")
-        .values_list("id", "at")
-        .first()
-    )
+    edit = newest_edit(project, lens)
     config = (
         TopicConfig.objects.filter(project=project)
         .values_list("updated_at", flat=True)
