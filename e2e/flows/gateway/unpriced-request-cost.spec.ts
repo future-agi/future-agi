@@ -1,4 +1,5 @@
 import { request, type Locator, type Page } from '@playwright/test';
+import { newBackendRequest } from '../../lib/backend-request';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
@@ -173,19 +174,24 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free one, a
 
     await test.step('the gateway posts the log of a stopped stream before its cost is known', async () => {
       const id = `e2e-gw23-waiting-${suffix}`;
-      const res = await accounts.post(LOGS_WEBHOOK, {
-        headers: { 'X-Webhook-Secret': WEBHOOK_SECRET },
-        // agentcc-gateway/internal/plugins/logging/flusher.go, an entry with CostPending.
-        data: { logs: [{
-          request_id: id, timestamp: new Date().toISOString(), auth_key_id: key.gateway_key_id,
-          model: waitingModel, resolved_model: waitingModel, provider: 'openrouter',
-          status_code: 499, error_code: 'client_cancelled', error_message: 'client cancelled request',
-          is_stream: true, is_error: false, latency_ms: 217,
-          prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost: 0, cost_source: 'unpriced', cost_pending: true,
-          metadata: { org_id: actor.organizationId, billing_mode: 'managed', cost_source: 'unpriced' },
-        }] },
-      });
-      expect(res.status(), await res.text()).toBe(200);
+      const webhook = await newBackendRequest();
+      try {
+        const res = await webhook.post(`${E2E.apiUrl}${LOGS_WEBHOOK}`, {
+          headers: { 'X-Webhook-Secret': WEBHOOK_SECRET },
+          // agentcc-gateway/internal/plugins/logging/flusher.go, an entry with CostPending.
+          data: { logs: [{
+            request_id: id, timestamp: new Date().toISOString(), auth_key_id: key.gateway_key_id,
+            model: waitingModel, resolved_model: waitingModel, provider: 'openrouter',
+            status_code: 499, error_code: 'client_cancelled', error_message: 'client cancelled request',
+            is_stream: true, is_error: false, latency_ms: 217,
+            prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost: 0, cost_source: 'unpriced', cost_pending: true,
+            metadata: { org_id: actor.organizationId, billing_mode: 'managed', cost_source: 'unpriced' },
+          }] },
+        });
+        expect(res.status(), await res.text()).toBe(200);
+      } finally {
+        await webhook.dispose();
+      }
       requestIds[waitingModel] = id;
     });
 
