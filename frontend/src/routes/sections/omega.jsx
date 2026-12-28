@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { Suspense } from "react";
+import PropTypes from "prop-types";
 import { Navigate } from "react-router-dom";
 
 import { AuthGuard } from "src/auth/guard";
@@ -33,7 +34,8 @@ const ConsoleFramePage = lazyWithRetry(
 // again once it answers (routes/sections/index.jsx), as it does for Falcon
 // AI's "pending". With the switch off ("0", or unset and no gateway), the same
 // paths stay registered with the not-enabled page, so a deep link says why
-// instead of a 404; only sign-in's landing ("home") stays Future AGI's.
+// instead of a 404; only sign-in's landing ("home") stays Future AGI's. (On
+// hosted that page is the one of ProductGate: request access, or the 404.)
 // Each product route also renders only when the server admits the org and
 // workspace to that product (READINESS 3.13): otherwise the standard 404, or
 // the paused copy for an admitted org whose product is paused (ProductGate).
@@ -95,6 +97,17 @@ const PostLoginLanding = lazyWithRetry(
 /** Roles that may open Settings → Sandboxes (EE re-checks owner/admin on save). */
 export const SANDBOX_SETTINGS_ROLES = ["Owner", "Admin", "workspace_admin"];
 
+// The app with its menu, for a page at an address outside the dashboard routes.
+function InsideApp({ children }) {
+  return (
+    <Suspense fallback={<LoadingScreen sx={undefined} />}>
+      <DashboardLayout>{children}</DashboardLayout>
+    </Suspense>
+  );
+}
+
+InsideApp.propTypes = { children: PropTypes.node };
+
 const gated = (product, element) =>
   product === OMEGA_PRODUCT.SANDBOXES ? (
     <SandboxesGate adminRoles={SANDBOX_SETTINGS_ROLES}>{element}</SandboxesGate>
@@ -122,19 +135,30 @@ const holdRoute = (route) => ({
   ...(route.children ? { children: route.children.map(holdRoute) } : {}),
 });
 
+// The product of a gated page (`gated` above); undefined for a page of none.
+const productOf = (element) =>
+  element.type === SandboxesGate
+    ? OMEGA_PRODUCT.SANDBOXES
+    : element.props.product;
+
 // The switch is off: the same path (and children), every page swapped for
-// the not-enabled page. No product gate: the product does not run here.
+// the not-enabled page. No product gate: the product does not run here. The
+// page is told the product, for its words on hosted.
 const offRoute = (element) => (route) => ({
   ...route,
-  ...(route.element ? { element } : {}),
+  ...(route.element
+    ? {
+        element: element || (
+          <OmegaNotEnabledPage product={productOf(route.element)} />
+        ),
+      }
+    : {}),
   ...(route.children
     ? { children: route.children.map(offRoute(element)) }
     : {}),
 });
 
-const NOT_ENABLED = <OmegaNotEnabledPage />;
-
-const switched = (enabled, pending, routes, offElement = NOT_ENABLED) => {
+const switched = (enabled, pending, routes, offElement) => {
   if (enabled) return routes;
   if (pending) return routes.map(holdRoute);
   return routes.map(offRoute(offElement));
@@ -219,7 +243,9 @@ export function omegaSettingsRoutes({
 
 // Top-level routes outside DashboardLayout. /dashboard/console/* is a
 // full-width page without the Future AGI sidebar; the framed EE Console draws
-// its own sidebar and its own way back to Future AGI.
+// its own sidebar and its own way back to Future AGI. When the Console may not
+// open, the page that says why stands inside the app like every other page: it
+// can be the first page of somebody who came from the website.
 export function omegaStandaloneRoutes({
   enabled = isOmegaConsoleEnabled(),
   pending = isProbePending(),
@@ -232,14 +258,16 @@ export function omegaStandaloneRoutes({
         path: `${paths.dashboard.console.root}/*`,
         element: (
           <AuthGuard>
-            {gated(
-              OMEGA_PRODUCT.CONSOLE,
+            <ProductGate
+              product={OMEGA_PRODUCT.CONSOLE}
+              refusalFrame={InsideApp}
+            >
               <OmegaConsoleLayout>
                 <Suspense fallback={<LoadingScreen sx={undefined} />}>
                   <ConsoleFramePage />
                 </Suspense>
-              </OmegaConsoleLayout>,
-            )}
+              </OmegaConsoleLayout>
+            </ProductGate>
           </AuthGuard>
         ),
       },
@@ -247,11 +275,9 @@ export function omegaStandaloneRoutes({
     // Off: the page inside the app shell like every other page (sidebar,
     // menu and a way back), still behind sign-in.
     <AuthGuard>
-      <Suspense fallback={<LoadingScreen sx={undefined} />}>
-        <DashboardLayout>
-          <OmegaNotEnabledPage />
-        </DashboardLayout>
-      </Suspense>
+      <InsideApp>
+        <OmegaNotEnabledPage product={OMEGA_PRODUCT.CONSOLE} />
+      </InsideApp>
     </AuthGuard>,
   );
 }

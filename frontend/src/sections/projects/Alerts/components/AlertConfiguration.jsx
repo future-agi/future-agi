@@ -23,6 +23,7 @@ import SvgColor from "src/components/svg-color";
 import AlertsChart from "./AlertsChart";
 import {
   alertChartSeriesName,
+  computeStaticChartBounds,
   getAlertChartXAxisRange,
   getCompareChartConfig,
   getSimpleLineChartConfig,
@@ -34,6 +35,7 @@ import { getDefaultAlertConfigValues } from "./validation";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useAlertStore } from "../store/useAlertStore";
 import {
+  keepPreviousGraphDataForMonitor,
   keepPreviousMonitorGraphData,
   MONITOR_GRAPH_ERROR_MESSAGE,
   monitorGraphDisplayState,
@@ -101,7 +103,7 @@ export default function AlertConfiguration({
     enabled: Boolean(
       openSheetView && !isFormDirty && !isAnomalyPreviewUnsupported,
     ),
-    placeholderData: keepPreviousMonitorGraphData,
+    placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
   });
 
@@ -237,12 +239,10 @@ export default function AlertConfiguration({
       if (selectedThresHoldType === "static") {
         const values =
           fetchedData?.data?.result?.map((res) => res?.value) || [];
-
-        let max = values.length ? Math.max(...values, 100) : 100;
-        max = Math.ceil(max * 1.1);
-
-        let min = values.length ? Math.min(...values) : 0;
-        min = Math.max(0, Math.floor(min * 0.9));
+        const { min, max } = computeStaticChartBounds(values, [
+          criticalValue,
+          warningValue,
+        ]);
 
         const thresholds = staticThresholdBands(theme, {
           thresholdOperator,

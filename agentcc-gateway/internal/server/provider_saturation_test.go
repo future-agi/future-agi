@@ -28,7 +28,7 @@ func TestSaturationOnHealthAndReadiness(t *testing.T) {
 		if err := l.Acquire(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		defer l.Release()
+		defer l.Release(context.Background())
 	}
 	g := newManagedTestGateway(t, managedOptIn())
 	// Saturation is measured after the independent nonce-epoch warm-up gate.

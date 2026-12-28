@@ -119,6 +119,7 @@ def test_agentcc_export_csv_uses_shared_service_and_escapes_cells() -> None:
         user_id="+user-1",
         session_id="sess-1",
         routing_strategy="default",
+        failed_attempt_rows=[],
     )
 
     class _FakeQS:
@@ -127,7 +128,7 @@ def test_agentcc_export_csv_uses_shared_service_and_escapes_cells() -> None:
 
     with (
         patch.object(agentcc_export, "log_cost_source", return_value="estimated"),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=True),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=True),
     ):
         rows = _parse_csv(list(agentcc_export.export_csv(_FakeQS())))
 
@@ -143,12 +144,14 @@ def test_agentcc_export_csv_enforces_max_export_rows() -> None:
     class _FakeQS:
         def iterator(self, chunk_size: int = 1000):
             for idx in range(5):
-                yield SimpleNamespace(request_id=f"req-{idx}", cost=0)
+                yield SimpleNamespace(
+                    request_id=f"req-{idx}", cost=0, failed_attempt_rows=[]
+                )
 
     with (
         patch.object(agentcc_export, "MAX_EXPORT_ROWS", 2),
         patch.object(agentcc_export, "log_cost_source", return_value=""),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=False),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=False),
     ):
         rows = _parse_csv(list(agentcc_export.export_csv(_FakeQS())))
 
@@ -175,6 +178,7 @@ def test_agentcc_export_json_streams_one_array() -> None:
         user_id="u1",
         session_id="s1",
         routing_strategy="primary",
+        failed_attempt_rows=[],
     )
 
     class _FakeQS:
@@ -183,7 +187,7 @@ def test_agentcc_export_json_streams_one_array() -> None:
 
     with (
         patch.object(agentcc_export, "log_cost_source", return_value="reported"),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=False),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=False),
     ):
         chunks = list(agentcc_export.export_json(_FakeQS()))
 

@@ -78,7 +78,7 @@ export default function PortsPanel({ sandbox }) {
             size="small"
             variant="outlined"
             color="inherit"
-            disabled={services.isFetching}
+            disabled={services.isFetching || services.isPaused}
             onClick={() => void services.refetch()}
             startIcon={<SandboxIcon name="refresh" size={14} />}
             data-testid="ports-check-btn"
@@ -125,9 +125,15 @@ export default function PortsPanel({ sandbox }) {
             ? gatewayRefusalCopy("Previewing a sandbox's services")
             : NOT_OFFERED}
         </Typography>
-      ) : failed && list.length === 0 ? null : services.isLoading ? (
-        <Typography typography="s2" color="text.secondary">
-          Checking active sandbox services...
+      ) : failed && list.length === 0 ? null : !services.data ? (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="ports-reading"
+        >
+          {services.isPaused
+            ? "Your browser has no connection. The services show when it is back."
+            : "Checking active sandbox services..."}
         </Typography>
       ) : list.length === 0 ? (
         <Typography

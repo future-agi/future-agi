@@ -94,8 +94,19 @@ vi.mock("src/sections/projects/UsersView/useProjectFilterField", () => ({
 vi.mock("src/sections/projects/LLMTracing/useCursorAttributeInventory", () => ({
   useCursorAttributeInventory: () => ({ data: [] }),
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({
+    isReady: true,
+    currentOrganizationId: "org-1",
+    currentOrganizationRole: "Admin",
+  }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: "workspace-1" }),
+  useWorkspace: () => ({
+    isReady: true,
+    currentWorkspaceId: "workspace-1",
+    currentWorkspaceRole: "workspace_admin",
+  }),
 }));
 vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
   useReplaySessionsStoreShallow: (selector) =>

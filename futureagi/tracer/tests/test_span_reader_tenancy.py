@@ -848,22 +848,23 @@ def test_deep_analysis_reads_and_dispatches_in_the_clusters_project(
     )
     enqueue = Mock()
     monkeypatch.setattr("tracer.tasks.run_deep_analysis_on_demand.delay", enqueue)
-    args = (cluster.cluster_id, trace_id, [str(project.pk)])
-    deep_analysis_state.clear(trace_id)
+    pid = str(project.pk)
+    args = (cluster.cluster_id, trace_id, [pid])
+    deep_analysis_state.clear(trace_id, project_id=pid)
     try:
         assert feed.get_deep_analysis(*args).status == "idle"
         assert feed.dispatch_deep_analysis(*args).status == "running"
-        enqueue.assert_called_once_with(trace_id, False, project_id=str(project.pk))
+        enqueue.assert_called_once_with(trace_id, False, project_id=pid)
     finally:
-        deep_analysis_state.clear(trace_id)
+        deep_analysis_state.clear(trace_id, project_id=pid)
 
 
 @pytest.mark.django_db
 def test_queued_deep_analysis_without_a_project_reads_nothing(monkeypatch, project):
-    """A job queued before the dispatcher sent the project is marked failed;
-    it neither deletes another tenant's analysis nor reads the trace."""
+    """A job queued before the dispatcher sent the project is refused without
+    writing a marker; it neither deletes another tenant's analysis nor reads
+    the trace."""
     from tracer.models.trace_error_analysis import TraceErrorAnalysis
-    from tracer.queries import deep_analysis_state
     from tracer.tasks import error_analysis as task_module
 
     trace_id = str(uuid.uuid4())
@@ -872,15 +873,10 @@ def test_queued_deep_analysis_without_a_project_reads_nothing(monkeypatch, proje
     monkeypatch.setattr(task_module, "analyze_single_trace", analyze)
     # The worker's DB-lifecycle hook would close the test transaction.
     monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
-    deep_analysis_state.clear(trace_id)
-    try:
-        result = task_module.run_deep_analysis_on_demand._original_func(trace_id, True)
-        assert result["success"] is False
-        analyze.assert_not_called()
-        assert TraceErrorAnalysis.objects.filter(pk=kept.pk).exists()
-        assert deep_analysis_state.status(trace_id, has_analysis=False) == "failed"
-    finally:
-        deep_analysis_state.clear(trace_id)
+    result = task_module.run_deep_analysis_on_demand._original_func(trace_id, True)
+    assert result["success"] is False
+    analyze.assert_not_called()
+    assert TraceErrorAnalysis.objects.filter(pk=kept.pk).exists()
 
 
 class _RootIdReader:
@@ -973,25 +969,107 @@ def test_error_analysis_without_a_root_in_the_project_marks_the_run_failed(
     from tracer.tasks import error_analysis as task_module
 
     trace_id = str(uuid.uuid4())
+    pid = str(project.id)
+    other = _foreign_org_project(project)
+    other_pid = str(other.id)
     # The worker's DB-lifecycle hook would close the test transaction.
     monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
     reader = _RootIdReader([])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    deep_analysis_state.clear(trace_id)
+    deep_analysis_state.clear(trace_id, project_id=pid)
+    deep_analysis_state.clear(trace_id, project_id=other_pid)
     try:
-        assert deep_analysis_state.set_running(trace_id) is True
+        assert deep_analysis_state.set_running(trace_id, project_id=pid) is True
+        assert deep_analysis_state.set_running(trace_id, project_id=other_pid) is True
 
         result = task_module.analyze_single_trace(
-            trace_id, None, ingest_embeddings=False, project_id=str(project.id)
+            trace_id, None, ingest_embeddings=False, project_id=pid
         )
 
         assert result["success"] is False
         assert result["error"] == "Trace not found"
-        assert reader.calls == [{"project_ids": [str(project.id)]}]
-        assert deep_analysis_state.status(trace_id, has_analysis=False) == "failed"
-        assert deep_analysis_state.set_running(trace_id) is True
+        assert reader.calls == [{"project_ids": [pid]}]
+        assert (
+            deep_analysis_state.status(trace_id, project_id=pid, has_analysis=False)
+            == "failed"
+        )
+        assert (
+            deep_analysis_state.status(
+                trace_id, project_id=other_pid, has_analysis=False
+            )
+            == "running"
+        )
+        assert deep_analysis_state.set_running(trace_id, project_id=pid) is True
     finally:
-        deep_analysis_state.clear(trace_id)
+        deep_analysis_state.clear(trace_id, project_id=pid)
+        deep_analysis_state.clear(trace_id, project_id=other_pid)
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+@pytest.mark.parametrize("outcome", ["success", "agent_error"])
+def test_error_analysis_outcome_leaves_another_projects_claim(
+    monkeypatch, project, outcome
+):
+    """Completing or failing deep analysis in one project clears or marks
+    failed only that project's state, leaving another project's running claim
+    for the same trace id intact."""
+    import ee.agenthub.traceerroragent.traceerror as agent_module
+    from tracer.queries import deep_analysis_state
+    from tracer.tasks import error_analysis as task_module
+
+    trace_id = str(uuid.uuid4())
+    pid = str(project.id)
+    other_pid = str(_foreign_org_project(project).id)
+    monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
+    reader = _RootIdReader([("own-root", pid)])
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    class _Agent:
+        def __init__(self, **_kwargs):
+            self.cost = {"total_cost": 0}
+
+        def summarize(self):
+            if outcome == "agent_error":
+                raise RuntimeError("agent failed")
+            return {"errors": []}
+
+    monkeypatch.setattr(agent_module, "TraceErrorAnalysisAgent", _Agent)
+    monkeypatch.setattr(
+        "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",
+        lambda *_a, **_kw: Mock(),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_a, **_kw: SimpleNamespace(allowed=True, reason=None),
+    )
+    monkeypatch.setattr("ee.usage.services.emitter.emit", Mock())
+
+    deep_analysis_state.clear(trace_id, project_id=pid)
+    deep_analysis_state.clear(trace_id, project_id=other_pid)
+    try:
+        assert deep_analysis_state.set_running(trace_id, project_id=pid) is True
+        assert deep_analysis_state.set_running(trace_id, project_id=other_pid) is True
+
+        result = task_module.analyze_single_trace(
+            trace_id, None, ingest_embeddings=False, project_id=pid
+        )
+
+        expected_own = "idle" if outcome == "success" else "failed"
+        assert result["success"] is (outcome == "success")
+        assert (
+            deep_analysis_state.status(trace_id, project_id=pid, has_analysis=False)
+            == expected_own
+        )
+        assert (
+            deep_analysis_state.status(
+                trace_id, project_id=other_pid, has_analysis=False
+            )
+            == "running"
+        )
+    finally:
+        deep_analysis_state.clear(trace_id, project_id=pid)
+        deep_analysis_state.clear(trace_id, project_id=other_pid)
 
 
 class _CappedIdsReader(_ScopeRecordingReader):

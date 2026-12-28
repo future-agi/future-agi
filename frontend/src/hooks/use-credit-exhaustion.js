@@ -5,6 +5,7 @@ import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 
 const CREDIT_ERROR_CODES = [
   "FREE_TIER_LIMIT",
+  "DEVELOPER_CREDITS_EXHAUSTED",
   "BUDGET_PAUSED",
   "ENTITLEMENT_LIMIT",
   "ENTITLEMENT_DENIED",
@@ -104,7 +105,12 @@ export function useCreditExhaustion({
   );
 
   const handleUpgradeClick = useCallback(() => {
-    // The pricing route is a frontend concern; don't accept a URL from the
+    // Budgets and the spend limit are on the Billing page, not on Plans & Pricing.
+    const route =
+      extractCreditErrorCode(exhaustionError) === "BUDGET_PAUSED"
+        ? paths.dashboard.settings.billing
+        : paths.dashboard.settings.pricing;
+    // The route is a frontend concern; don't accept a URL from the
     // server — it can rot when routes move, and would be an open-redirect
     // if an attacker-controlled string ever landed in the payload.
     trackPostHogEvent("credits_upgrade_clicked", {
@@ -113,13 +119,9 @@ export function useCreditExhaustion({
       target_plan: exhaustionError?.upgradeCta?.plan,
     });
     if (openUpgradeInNewTab) {
-      window.open(
-        paths.dashboard.settings.pricing,
-        "_blank",
-        "noopener,noreferrer",
-      );
+      window.open(route, "_blank", "noopener,noreferrer");
     } else {
-      navigate(paths.dashboard.settings.pricing);
+      navigate(route);
     }
     setExhaustionError(null);
   }, [exhaustionError, feature, navigate, openUpgradeInNewTab]);

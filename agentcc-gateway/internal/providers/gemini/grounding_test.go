@@ -192,7 +192,7 @@ func TestSearchEntryPointPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, status, err := p.GenerateContent(context.Background(), "gemini-3-pro",
+	body, status, _, err := p.GenerateContent(context.Background(), "gemini-3-pro",
 		[]byte(`{"contents":[{"parts":[{"text":"who won euro 2024"}]}],"tools":[{"google_search":{}}]}`), nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("GenerateContent = %d, %v", status, err)

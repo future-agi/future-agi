@@ -280,7 +280,7 @@ describe("SessionEvalsList existing states", () => {
     render(sessionUI("session-a"));
     expect(screen.getByRole("status")).toHaveTextContent("Loading evaluations");
     await act(async () => initial.resolve(response([], 0)));
-    await screen.findByText("No session-level evaluations yet.");
+    await screen.findByText("No evals of this session yet");
     expect(
       screen.queryByRole("button", { name: "Load more" }),
     ).not.toBeInTheDocument();
@@ -295,7 +295,7 @@ describe("SessionEvalsList existing states", () => {
       "Couldn't do that right now. Try again in a moment.",
     );
     expect(
-      screen.queryByText("No session-level evaluations yet."),
+      screen.queryByText("No evals of this session yet"),
     ).not.toBeInTheDocument();
   });
 

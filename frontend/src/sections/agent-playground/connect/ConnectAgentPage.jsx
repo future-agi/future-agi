@@ -9,6 +9,8 @@ import {
   UploadLockContext,
   useUploadLock,
 } from "src/sections/simulate/environments/components/uploadLock";
+import ReturnToTopicBanner from "src/sections/simulate/environments/workspace/ReturnToTopicBanner";
+import { CONNECTING_AGENT } from "src/sections/simulate/environments/workspace/returnToTopic";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import ConnectSection from "src/sections/simulate/environments/buildDrawer/ConnectSection";
 import BrandLogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
@@ -137,8 +139,13 @@ export default function ConnectAgentPage() {
             </IconButton>
           }
           title="New agent"
-          description="Connect it from where it runs today."
+          description={
+            prefillProjectName
+              ? `Connect the one that sends ${prefillProjectName}'s traces, from where it runs today.`
+              : "Connect it from where it runs today."
+          }
         />
+        <ReturnToTopicBanner environmentId={CONNECTING_AGENT} />
         <DraftStrip
           disabled={uploading}
           sx={{ mb: 2 }}

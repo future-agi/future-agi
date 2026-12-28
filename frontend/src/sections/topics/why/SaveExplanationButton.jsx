@@ -18,7 +18,7 @@ import {
   whyListKeys,
 } from "./whyList";
 
-// Save: keeps a completed explanation in What changed this week, past the
+// Save: keeps a completed explanation in What changed, past the
 // newest ones, with a Saved mark on its card. Clicking "Saved" stops
 // keeping it there. Saving changes nothing in the explanation itself. The
 // toast after a save has "Open", which goes to that list. Its words live in
@@ -73,7 +73,7 @@ export default function SaveExplanationButton({
       onChanged?.();
       setSavedHere(!saved);
       if (saved) {
-        enqueueSnackbar("Removed from What changed this week.", {
+        enqueueSnackbar("Removed from What changed.", {
           variant: "success",
         });
         return;

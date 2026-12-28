@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -52,14 +53,25 @@ func modelPricesGateway(t *testing.T, enabled bool, configure ...func(*config.Co
 	srv.handlers.catalog.Put(&catalog.Snapshot{ProviderID: "synthetic", CatalogSource: catalog.SourceOpenRouter, Source: catalog.OriginBundled, FetchedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Models: all})
 	calls := &atomic.Int32{}
 	old := http.DefaultTransport
-	http.DefaultTransport = priceFeedNoNetwork{calls}
+	http.DefaultTransport = priceFeedNoNetwork{calls, old}
 	t.Cleanup(func() { http.DefaultTransport = old })
 	return srv, calls
 }
 
-type priceFeedNoNetwork struct{ calls *atomic.Int32 }
+// priceFeedNoNetwork counts and refuses each request, except one for the models of a provider
+// on this machine. The gateway of the test has no provider, so that one is from a gateway that
+// an earlier test started: it asks its local providers in the background whether they can be
+// reached.
+type priceFeedNoNetwork struct {
+	calls *atomic.Int32
+	next  http.RoundTripper
+}
 
-func (p priceFeedNoNetwork) RoundTrip(*http.Request) (*http.Response, error) {
+func (p priceFeedNoNetwork) RoundTrip(r *http.Request) (*http.Response, error) {
+	host := r.URL.Hostname()
+	if local := host == "localhost" || net.ParseIP(host).IsLoopback(); local && strings.HasSuffix(r.URL.Path, "/models") {
+		return p.next.RoundTrip(r)
+	}
 	p.calls.Add(1)
 	return nil, fmt.Errorf("public feed must not access the network")
 }
@@ -181,6 +193,9 @@ func TestModelPricesExactOffers(t *testing.T) {
 				continue
 			}
 			for _, e := range offerEndpoints(l, &v) {
+				if len(e.PriceTiers) != 0 || e.Prices.UnknownPrice {
+					continue // sold, but not at one fixed price
+				}
 				want = append(want, m.ID+"|"+e.ID+"|"+strconv.FormatFloat(e.Prices.Prompt, 'f', -1, 64))
 				cards[m.ID+"|"+e.ID] = e.Prices
 			}

@@ -114,6 +114,17 @@ export const paths = {
     knowledge_base: `${ROOTS.DASHBOARD}/knowledge`,
     // observe: `${ROOTS.DASHBOARD}/projects/observe`,
     observe: `${ROOTS.DASHBOARD}/observe`,
+    observeSessions: (projectId) =>
+      `${ROOTS.DASHBOARD}/observe/${projectId}/sessions`,
+    // One session's own address, at one of its turns: that of the trace
+    // `traceId`. `turn`, its number, only saves looking for its page.
+    observeSession: (projectId, sessionId, { traceId, turn } = {}) => {
+      const at = new URLSearchParams({
+        ...(traceId ? { trace: traceId } : {}),
+        ...(turn ? { turn: String(turn) } : {}),
+      }).toString();
+      return `${ROOTS.DASHBOARD}/observe/${projectId}/session/${encodeURIComponent(sessionId)}${at ? `?${at}` : ""}`;
+    },
     alerts: `${ROOTS.DASHBOARD}/alerts`,
     simulate: {
       root: `${ROOTS.DASHBOARD}/simulate`,

@@ -6,6 +6,9 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 // preview, question and edit, and lets them read every result.
 export const VIEWER_CANT_RUN = "Viewers can read results but can't start runs.";
 
+// Said on disabled "Track as a topic" menu items for workspace Viewers.
+export const VIEWER_CANT_ADD_TOPICS = "Viewers can't add topics.";
+
 // Said on the disabled Create alert / New Alert actions: alerts are created
 // only by roles holding OBSERVABILITY.ADD_TASKS_ALERTS, which a Viewer lacks.
 export const VIEWER_CANT_CREATE_ALERTS =
@@ -23,3 +26,6 @@ export function useCanStartRuns() {
     RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role],
   );
 }
+
+/** Whether this person's workspace role lets them create alerts. */
+export const useCanCreateAlerts = useCanStartRuns;

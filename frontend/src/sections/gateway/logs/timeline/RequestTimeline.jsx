@@ -141,7 +141,7 @@ export default function RequestTimeline({ log }) {
               >
                 {event.label}
               </Typography>
-              {(event.detail || event.durationMs != null || event.billable) && (
+              {(event.detail || event.durationMs != null || event.billed) && (
                 <Typography
                   typography="s3"
                   color="text.secondary"
@@ -150,7 +150,7 @@ export default function RequestTimeline({ log }) {
                   {[
                     event.detail,
                     event.durationMs != null && formatMs(event.durationMs),
-                    event.billable && "Billed",
+                    event.billed && "Billed",
                   ]
                     .filter(Boolean)
                     .join(" · ")}

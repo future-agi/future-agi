@@ -385,3 +385,38 @@ func TestConverse_TypelessFunctionDeclaration(t *testing.T) {
 		})
 	}
 }
+
+func parallelOffRequest(choice string) *models.ChatCompletionRequest {
+	req := toolChoiceRequest(choice)
+	off := false
+	req.ParallelToolCalls = &off
+	req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f"}}}
+	return req
+}
+
+func TestTranslateRequest_ParallelOffDoesNotTurnToolChoiceNoneIntoAuto(t *testing.T) {
+	for _, choice := range []string{`"none"`, `{"type":"none"}`} {
+		br, _ := translateRequest(parallelOffRequest(choice))
+		if br.ToolChoice != nil {
+			t.Errorf("%s: tool_choice = %+v, want none sent", choice, br.ToolChoice)
+		}
+	}
+}
+
+func TestTranslateRequest_ParallelOffStillCarriesTheSettingForOtherChoices(t *testing.T) {
+	cases := []struct{ choice, wantType string }{
+		{`"auto"`, "auto"},
+		{`"required"`, "any"},
+		{``, "auto"},
+	}
+	for _, tc := range cases {
+		req := parallelOffRequest(tc.choice)
+		if tc.choice == "" {
+			req.ToolChoice = nil
+		}
+		br, _ := translateRequest(req)
+		if br.ToolChoice == nil || br.ToolChoice.Type != tc.wantType || !br.ToolChoice.DisableParallelToolUse {
+			t.Errorf("choice %q: tool_choice = %+v, want %s with disable_parallel_tool_use", tc.choice, br.ToolChoice, tc.wantType)
+		}
+	}
+}

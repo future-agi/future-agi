@@ -78,13 +78,15 @@ def _side(found: dict | None) -> dict:
 
 
 def answer(found: dict) -> dict:
-    """The parts of a same-days comparison the chip shows."""
+    """The parts of a same-days comparison the chip shows; with no day on
+    which both groups ran, neither group has a same-days value."""
+    days = int(found.get("days") or 0)
     return {
-        "with": _side(found.get("with")),
-        "without": _side(found.get("without")),
+        "with": _side(found.get("with") if days else None),
+        "without": _side(found.get("without") if days else None),
         "effect": found.get("effect"),
         "p": found.get("p"),
-        "days": int(found.get("days") or 0),
+        "days": days,
         "unit": str(found.get("unit") or ""),
     }
 
