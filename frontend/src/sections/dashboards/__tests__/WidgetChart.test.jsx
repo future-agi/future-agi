@@ -141,6 +141,35 @@ describe("WidgetChart — empty time-range state", () => {
     ]);
   });
 
+  it("shows the top series by whole-window value by default, not by summed buckets", () => {
+    // 11 series, one more than the chart shows. "narrow" has the highest
+    // whole-window value but the lowest bucket sum; summing buckets hides it.
+    const response = queryResult([]);
+    response.data.result.metrics[0].series = [
+      {
+        name: "narrow",
+        aggregate_value: 99,
+        data: [{ timestamp: "2026-07-09T00:00:00Z", value: 99 }],
+      },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        name: `wide-${i + 1}`,
+        aggregate_value: 50,
+        data: [
+          { timestamp: "2026-07-09T00:00:00Z", value: 50 },
+          { timestamp: "2026-07-09T01:00:00Z", value: 50 },
+        ],
+      })),
+    ];
+    h.query.data = response;
+
+    render(<WidgetChart widget={baseWidget} globalDateRange={null} />);
+
+    const drawn = h.apex.mock.calls.at(-1)[0].series.map(({ name }) => name);
+    expect(drawn).toHaveLength(10);
+    expect(drawn).toContain("narrow");
+    expect(drawn).not.toContain("wide-10");
+  });
+
   it("connects exact line points across null buckets without coercing zeroes", () => {
     h.query.data = queryResult([
       { timestamp: "2026-07-09T00:00:00Z", value: 12 },
