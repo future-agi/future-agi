@@ -2353,11 +2353,11 @@ describe("What to fix first, by the kind of fix", () => {
         name: "Copy feature request: Change delivery address",
       }),
     ).toBeInTheDocument();
-    // Always low and High volume say what kind of fix it is.
+    // Below average and High volume say what kind of fix it is.
     const track = screen.getByRole("button", {
       name: /^Track an order: 100 unresolved/,
     });
-    expect(within(track).getByText("Always low")).toBeVisible();
+    expect(within(track).getByText("Below average")).toBeVisible();
     // Those in none of these topics add up in one Other row.
     expect(
       screen.getByRole("button", {

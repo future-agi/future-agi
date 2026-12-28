@@ -140,6 +140,7 @@ export default function RlCompareView({
         {data ? (
           <RlCompareChips
             runs={data.runs}
+            showRewardVersions={data.rewardVersionsDiffer}
             candidates={candidates}
             removable={runIds.length > 2}
             full={runIds.length >= RL_COMPARE_MAX}
@@ -174,6 +175,9 @@ export default function RlCompareView({
           <RlCompareTable
             runs={data.runs}
             counts={data.counts}
+            comparable={
+              data.headline.training.verdictReason !== "reward_versions_differ"
+            }
             scenarios={data.scenarios}
           />
         ) : (

@@ -1,3 +1,4 @@
+import { problemInWords } from "src/sections/topics/explore/track/problemAnswer";
 import {
   ERROR_ANSWER,
   LOW_CONFIDENCE,
@@ -89,6 +90,27 @@ export function problemAnswer(question) {
     [question.question, question.fullQuestion],
     labels,
   );
+}
+
+/**
+ * The answer you want less of, as the hub marks it on the run's page and on
+ * its card alike: the one the run's origin names for it (`named`), else the
+ * one the question names, else, for a Yes/No question, the one its words
+ * leave no doubt about. Null for a neutral question ("Is this a repeat
+ * customer?").
+ */
+export function unwantedAnswer(question, named = null) {
+  if (!question) return null;
+  if (named && questionLabels(question).includes(named)) return named;
+  const own = problemAnswer(question);
+  if (own || question.answerType !== ANSWER_TYPES.YES_NO) return own;
+  return problemInWords(question.fullQuestion || question.question);
+}
+
+/** The question with the answer you want less of, where there is one. */
+export function withUnwanted(question, named = null) {
+  const unwanted = unwantedAnswer(question, named);
+  return unwanted ? { ...question, problemAnswer: unwanted } : question;
 }
 
 /** The question being coloured, and the answer in focus (or the default). */

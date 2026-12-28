@@ -15032,10 +15032,16 @@ export interface QueueAssignItemsResponseApi {
 export interface BulkRemoveItemsApi {
   /** @minItems 1 */
   item_ids: string[];
+  /** Only count the items and answers a removal takes; remove nothing. */
+  dry_run?: boolean;
 }
 
 export interface QueueBulkRemoveItemsResultApi {
   removed: number;
+  /** Answers given in this queue, which go with their items. */
+  answers_removed: number;
+  /** Answers that stay on their trace, session or row. */
+  answers_kept: number;
 }
 
 export interface QueueBulkRemoveItemsResponseApi {
@@ -16780,6 +16786,8 @@ export interface DatasetColumnDetailItemApi {
   name: string;
   data_type?: string;
   source?: string;
+  /** @minLength 1 */
+  role?: string;
 }
 
 export interface DatasetColumnDetailResultApi {
@@ -22659,6 +22667,8 @@ export interface DatasetTableMetadataApi {
   /** @minLength 1 */
   experiment_name?: string;
   total_rows?: number;
+  /** How many rows there will be, only while more are on their way. */
+  expected_rows?: number;
   total_pages?: number;
   /** Row limit used for this page. */
   page_size?: number;
@@ -85011,6 +85021,14 @@ export interface ScoreWhereApi {
   /** The attribute with what stands out most first. */
   keys: ScoreWhereKeyApi[];
   top: ScoreWhereTopApi;
+  /** How many scored traces were sorted. */
+  traces?: number;
+  /** How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then. */
+  scored_traces?: number;
+  /** Since when the sorted ones were scored, where those are not all. */
+  counted_from?: string;
+  /** Whether the period before is not compared because both together are too many to read. */
+  before_left_out?: boolean;
 }
 
 export interface ScoreWrittenPageApi {
@@ -87345,6 +87363,7 @@ export interface TopicMapClusterApi {
   color_index: number;
   parts?: TopicMapPartApi[];
   subtopics?: TopicMapSubtopicApi[];
+  quiet?: number;
 }
 
 export interface TopicMapResultApi {

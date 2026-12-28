@@ -152479,7 +152479,7 @@
         "/tracer/topics/alerts/level/": {
             "get": {
                 "operationId": "tracer_topics_alerts_level_list",
-                "description": "What an alert on the topic would judge if it was saved now: the\nmeasure as the hourly check reads it, on how many days and how far from\nits line it must be, or that the topic holds too few sessions to judge.\nWithout a line, also the goal to start one from.",
+                "description": "What an alert on the topic would judge if it was saved now: the\nmeasure as the hourly check reads it, on how many days and how far from\nits line it must be, or that the topic holds too few sessions to judge.\nFor a count, and for a rate without a line, also the goal to start one\nfrom.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -221964,17 +221964,35 @@
                         "format": "uuid"
                     },
                     "minItems": 1
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "description": "Only count the items and answers a removal takes; remove nothing.",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
         "QueueBulkRemoveItemsResult": {
             "required": [
-                "removed"
+                "removed",
+                "answers_removed",
+                "answers_kept"
             ],
             "type": "object",
             "properties": {
                 "removed": {
                     "title": "Removed",
+                    "type": "integer"
+                },
+                "answers_removed": {
+                    "title": "Answers removed",
+                    "description": "Answers given in this queue, which go with their items.",
+                    "type": "integer"
+                },
+                "answers_kept": {
+                    "title": "Answers kept",
+                    "description": "Answers that stay on their trace, session or row.",
                     "type": "integer"
                 }
             }
@@ -226566,6 +226584,11 @@
                     "title": "Source",
                     "type": "string",
                     "x-nullable": true
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -242480,6 +242503,11 @@
                 },
                 "total_rows": {
                     "title": "Total rows",
+                    "type": "integer"
+                },
+                "expected_rows": {
+                    "title": "Expected rows",
+                    "description": "How many rows there will be, only while more are on their way.",
                     "type": "integer"
                 },
                 "total_pages": {
@@ -394277,6 +394305,27 @@
                 },
                 "top": {
                     "$ref": "#/definitions/ScoreWhereTop"
+                },
+                "traces": {
+                    "title": "Traces",
+                    "description": "How many scored traces were sorted.",
+                    "type": "integer"
+                },
+                "scored_traces": {
+                    "title": "Scored traces",
+                    "description": "How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then.",
+                    "type": "integer"
+                },
+                "counted_from": {
+                    "title": "Counted from",
+                    "description": "Since when the sorted ones were scored, where those are not all.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "before_left_out": {
+                    "title": "Before left out",
+                    "description": "Whether the period before is not compared because both together are too many to read.",
+                    "type": "boolean"
                 }
             }
         },
@@ -400284,6 +400333,10 @@
                     "items": {
                         "$ref": "#/definitions/TopicMapSubtopic"
                     }
+                },
+                "quiet": {
+                    "title": "Quiet",
+                    "type": "integer"
                 }
             }
         },

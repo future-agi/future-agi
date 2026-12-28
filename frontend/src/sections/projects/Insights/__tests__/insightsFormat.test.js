@@ -26,7 +26,7 @@ import {
   attributeError,
   facetChips,
 } from "../insightsLenses";
-import { sessionTracesLink, unitLink, userPageLink } from "../insightsLinks";
+import { unitLink, userPageLink } from "../insightsLinks";
 
 describe("a run that ended without a report", () => {
   it("accounts for every unit it read", () => {
@@ -288,24 +288,11 @@ describe("unit facets and links", () => {
     expect(
       unitLink("p1", "users", { unit_id: "uuid", user_id: "cust 1" }).href,
     ).toBe("/dashboard/users/cust%201?userTab=sessions");
-    const session = new URL(
-      sessionTracesLink("p1", "s1", "2026-10-09T10:31:29Z"),
-      "https://app.test",
-    );
-    expect(session.pathname).toBe("/dashboard/observe/p1/llm-tracing");
-    expect(JSON.parse(session.searchParams.get("observeLinkFilter"))).toEqual([
-      {
-        column_id: "session_id",
-        filter_config: {
-          filter_type: "text",
-          filter_op: "equals",
-          filter_value: "s1",
-        },
-      },
-    ]);
-    expect(session.searchParams.get("primaryTraceDateFilter")).toContain(
-      "Custom",
-    );
+    // A session on its own page, as everywhere else a session opens.
+    expect(unitLink("p1", "sessions", { unit_id: "s1" })).toEqual({
+      href: "/dashboard/observe/p1/session/s1",
+      label: "Open session",
+    });
     expect(unitLink("p1", "users", { unit_id: "uuid" })).toBeNull();
   });
 

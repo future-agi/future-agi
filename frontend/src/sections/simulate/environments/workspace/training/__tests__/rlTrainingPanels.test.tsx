@@ -149,8 +149,8 @@ describe("HeldOutPanel & CompareCard", () => {
             held_out: null,
             reward_versions: [],
             compare_with: {
-              run_ref: "run-prev",
-              name: "Previous",
+              run_ref: "run-earlier",
+              name: "Earlier",
               basis: "previous",
               lock_id: null,
             },
