@@ -81,6 +81,7 @@ import {
 } from "./newSpendLimit";
 import {
   LATE_AFTER_MS,
+  forgetOpenCharge,
   forgetPurchase,
   hasOpenCharge,
   isBoughtPlan,
@@ -1835,7 +1836,6 @@ export default function PricingPage() {
           before: String(data?.plan_v2 || "").toLowerCase(),
         };
         savePurchase({ ...bought, cap: data?.hard_cap_usd });
-        noteOpenCharge();
         if (!handlePaymentConfirmation(result, bought)) {
           window.location.href = result.checkout_url;
         }
@@ -1844,8 +1844,15 @@ export default function PricingPage() {
       return result;
     },
     meta: { errorHandled: true },
-    onMutate: () => setCardProblem(null),
-    onSuccess: (result) => {
+    // Noted before the request leaves: the page can be loaded again before the
+    // answer. It stays after a refusal, because the bank can still wait then.
+    onMutate: () => {
+      setCardProblem(null);
+      const hadOpenCharge = hasOpenCharge();
+      noteOpenCharge();
+      return { hadOpenCharge };
+    },
+    onSuccess: (result, _choice, { hadOpenCharge }) => {
       if (result?.checkout_url) {
         if (result.requires_action === true) closeUpgradeDialog();
         return;
@@ -1870,8 +1877,8 @@ export default function PricingPage() {
         !purchase &&
         !bankPayment &&
         !isPlanDue &&
-        !hasOpenCharge();
-      if (result?.action !== "unchanged") noteOpenCharge();
+        !hadOpenCharge;
+      if (isPaidByAnother) forgetOpenCharge();
       // Chosen again, or another plan, while the page still waited.
       endPurchase();
       endBankPayment(result);
@@ -1889,7 +1896,6 @@ export default function PricingPage() {
     onError: (err) => {
       if (!isRefusal(err)) {
         // No answer, or a fault in the middle: it can have been changed and paid.
-        noteOpenCharge();
         enqueueSnackbar(errorReason({ result: err?.result }, PLAN_UNKNOWN), {
           variant: "warning",
         });

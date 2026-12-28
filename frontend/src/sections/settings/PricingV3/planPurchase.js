@@ -53,6 +53,15 @@ export function noteOpenCharge() {
   }
 }
 
+/** Nothing was charged by what was noted last, and nothing was open before it. */
+export function forgetOpenCharge() {
+  try {
+    sessionStorage.removeItem(OPEN_CHARGE_KEY);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
 /** True also when the storage cannot be read. */
 export function hasOpenCharge() {
   try {

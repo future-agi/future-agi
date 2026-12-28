@@ -12,7 +12,7 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -928,6 +928,7 @@ export default function BillingPageV2() {
   } = useCentralBilling();
   const {
     data: billingData,
+    dataUpdatedAt: overviewReadAt,
     isLoading,
     refetch: refetchOverview,
     isRefetching: isRefetchingOverview,
@@ -957,8 +958,17 @@ export default function BillingPageV2() {
   );
 
   const [dismissedBanners, setDismissedBanners] = useState(new Set());
-  // Without the plans the list of invoices tells when the payment is over.
-  const { payment: bankPayment } = useBankPayment();
+  // While the amounts cannot be read, the plan beside them can be a guess.
+  const { payment: bankPayment } = useBankPayment(
+    billingData?.amounts_unavailable === true ? undefined : billingData,
+    overviewReadAt,
+  );
+  const isBankAwaited = Boolean(bankPayment);
+  useEffect(() => {
+    if (!isBankAwaited) return undefined;
+    const timer = setInterval(refetchOverview, 30_000);
+    return () => clearInterval(timer);
+  }, [isBankAwaited, refetchOverview]);
 
   if (isLoading) {
     return (

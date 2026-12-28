@@ -463,6 +463,61 @@ describe("a plan that the company has already", () => {
     expect(messages().join(" ")).not.toContain("not charged");
   });
 
+  // The page was loaded again while the first try was on its way: it can have been
+  // charged since. A refusal of a later try tells nothing about it.
+  it.each([
+    ["", []],
+    [
+      ", also when another try is refused in between",
+      [
+        () =>
+          Promise.reject({
+            statusCode: 409,
+            result: "Another billing change is in progress.",
+          }),
+      ],
+    ],
+  ])(
+    "says nothing about a charge while an earlier try has no answer%s",
+    async (_name, between) => {
+      at("");
+      for (const answer of [() => new Promise(() => {}), ...between]) {
+        await renderPlans("team");
+        await chooseBusiness(answer);
+        await waitFor(() =>
+          expect(
+            mockPost.mock.calls.filter(([url]) => url.includes("upgrade")),
+          ).not.toHaveLength(0),
+        );
+        cleanup();
+        mockPost.mockClear();
+      }
+      enqueueSnackbar.mockClear();
+      await renderPlans("team");
+      await chooseBusiness(unchanged);
+
+      await waitFor(() =>
+        expect(messages()).toEqual(["Your company has this plan now."]),
+      );
+    },
+  );
+
+  it("says so again when it is asked again, as nothing was charged here", async () => {
+    at("");
+    await renderPlans("team");
+    await chooseBusiness(unchanged);
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    cleanup();
+    await renderPlans("team");
+
+    await chooseBusiness(unchanged);
+
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    expect(messages()[1]).toBe(
+      "Your company already has this plan. You were not charged.",
+    );
+  });
+
   // The page still shows the plan from before the change.
   it("says nothing about a charge after a change that went through", async () => {
     at("");

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -45,24 +46,26 @@ const keepPayment = (payment) =>
     }),
   );
 
-async function openPage(invoiceStatus = "open") {
+const invoice = (id, status) => ({
+  id,
+  status,
+  total: 1,
+  period_start: "2026-12-01",
+  period_end: "2026-12-31",
+});
+
+const serverSays = (overview, invoices) => {
   const answers = {
-    "/usage/v2/billing-overview/": { plan: "team", line_items: [] },
-    "/usage/v2/invoices/": {
-      invoices: [
-        {
-          id: "in_1",
-          status: invoiceStatus,
-          total: 1,
-          period_start: "2026-12-01",
-          period_end: "2026-12-31",
-        },
-      ],
-    },
+    "/usage/v2/billing-overview/": { line_items: [], ...overview },
+    "/usage/v2/invoices/": { invoices },
   };
   mockGet.mockImplementation((url) =>
     Promise.resolve({ data: { result: answers[url] ?? {} } }),
   );
+};
+
+async function openPage(invoiceStatus = "open") {
+  serverSays({ plan: "team" }, [invoice("in_1", invoiceStatus)]);
   render(<BillingPageV2 />);
   await screen.findByText("Current Period");
   await screen.findByText(invoiceStatus === "open" ? "Due" : "Paid");
@@ -103,6 +106,63 @@ describe("a payment that waits for the bank, on the billing page", () => {
     await openPage();
 
     expect(notice()).not.toBeInTheDocument();
+  });
+
+  // Another invoice of the company, a late one for example, is open all the time.
+  describe("beside another open invoice", () => {
+    const TEAM = { plan: "team", plan_v2: "team" };
+    const BUSINESS = { plan: "business", plan_v2: "business" };
+    const PAID = [invoice("in_1", "paid"), invoice("in_other", "open")];
+    const WAITS = [invoice("in_1", "open"), invoice("in_other", "open")];
+    const openWith = async (overview, invoices) => {
+      serverSays(overview, invoices);
+      render(<BillingPageV2 />);
+      await screen.findByText("Invoice History");
+      await screen.findAllByText("Due");
+    };
+
+    it.each([
+      ["plan", {}, BUSINESS],
+      [
+        "Security Pack",
+        { plan: undefined, addon: "security_pack", before: "business" },
+        { ...BUSINESS, security_pack_enabled: true },
+      ],
+    ])("says nothing once the %s is there", async (_name, kept, overview) => {
+      keepPayment(kept);
+      await openWith(overview, PAID);
+
+      expect(notice()).not.toBeInTheDocument();
+      expect(sessionStorage.getItem("payment-at-the-bank")).toBeNull();
+    });
+
+    it("finds out by itself that the plan is there", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        keepPayment();
+        await openWith(TEAM, WAITS);
+        expect(notice()).toBeInTheDocument();
+
+        serverSays(BUSINESS, PAID);
+        await act(() => vi.advanceTimersByTimeAsync(31_000));
+
+        expect(notice()).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The server names a plan then too, but it is a guess.
+    it("goes on while the plan cannot be read", async () => {
+      keepPayment();
+      await openWith(
+        { plan: "free", plan_v2: "developer", amounts_unavailable: true },
+        WAITS,
+      );
+
+      expect(notice()).toBeInTheDocument();
+      expect(sessionStorage.getItem("payment-at-the-bank")).not.toBeNull();
+    });
   });
 
   it("can be closed", async () => {
