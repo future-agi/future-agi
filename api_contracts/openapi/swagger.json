@@ -391678,6 +391678,16 @@
                     "title": "Created by id",
                     "type": "string",
                     "readOnly": true
+                },
+                "is_owner": {
+                    "title": "Is owner",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },

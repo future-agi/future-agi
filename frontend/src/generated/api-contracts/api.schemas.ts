@@ -84074,6 +84074,8 @@ export interface SQLSavedApi {
   readonly window_hours?: number;
   readonly created_at?: string;
   readonly created_by_id?: string;
+  readonly is_owner?: boolean;
+  readonly can_manage?: boolean;
 }
 
 export interface SQLSavedListApi {
