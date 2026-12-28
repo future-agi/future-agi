@@ -17,6 +17,7 @@ import ForkChart, {
   END_LABEL_ROOM,
   MARKED_NOTE,
   MARKED_NOTE_DROP,
+  PLOT_END_ROOM,
   chartLabel,
   cohortDays,
   counterfactualLevel,
@@ -34,7 +35,14 @@ import ForkChart, {
   withCounterfactual,
   withReference,
 } from "../ForkChart";
-import { countWords, formatValue, mixLevelDigits } from "../whyApi";
+import {
+  countWords,
+  formatValue,
+  headlineOf,
+  mixLevelDigits,
+  oddsTiles,
+  withRangeThatSays,
+} from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 // The fixture's series runs Nov 23 to Nov 26 (72 hours); the onset is 46
@@ -647,7 +655,9 @@ describe("ForkChart", () => {
     }
     renderChart(long);
     // No room is kept for labels that would sit past where the levels end.
-    expect(state.apex.at(-1).options.grid.padding).toBeUndefined();
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: PLOT_END_ROOM,
+    });
     measure();
     expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
     const legend = screen.getByTestId("why-fork-legend");
@@ -662,7 +672,47 @@ describe("ForkChart", () => {
     });
     state.apex = [];
     renderChart(noise());
-    expect(state.apex.at(-1).options.grid.padding).toBeUndefined();
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: PLOT_END_ROOM,
+    });
+  });
+
+  it("gives that room back on a narrow page, where the legend names the levels", () => {
+    renderChart(explanation().result);
+    // The first draw keeps the room, before the chart says how wide it is.
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: END_LABEL_ROOM,
+    });
+    measure({ ...GLOBALS, gridWidth: 160, svgWidth: 390 });
+    expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
+    // An update merges into the options drawn, so the room is set, not left out.
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: PLOT_END_ROOM,
+    });
+  });
+
+  it("leaves the day out of a long release name a narrow chart would cut", () => {
+    const name = "gpt-3.5-turbo-0301 → 0613";
+    const draw = (globals) => {
+      state.apex = [];
+      const { unmount } = render(
+        <ThemeProvider theme={themeFor("light")}>
+          <ForkChart
+            result={explanation().result}
+            bucket="hour"
+            releases={[{ id: "m", name, t: ONSET + 3600 * 1000 }]}
+          />
+        </ThemeProvider>,
+      );
+      measure(globals);
+      const { xaxis } = state.apex.at(-1).options.annotations;
+      unmount();
+      return xaxis.map((line) => line.label?.text);
+    };
+    const phone = { ...GLOBALS, translateX: 60, gridWidth: 304, svgWidth: 390 };
+    expect(draw(phone)).toContain(name);
+    const desk = { ...GLOBALS, translateX: 60, gridWidth: 900, svgWidth: 1130 };
+    expect(draw(desk)).toContain(`${name} · Nov 24`);
   });
 
   it("gives the likely range in the end label's tooltip", async () => {
@@ -688,6 +738,39 @@ describe("ForkChart", () => {
     // The onset is 46 of the plot's 72 hours in.
     expect(px(after, "left")).toBeCloseTo(40 + (46 / 72) * 360 + 6);
     expect(px(after, "top")).toBe(2);
+  });
+
+  it("ends Before where the earlier day did, and says the days between are not compared", () => {
+    // Two stretches of days, the earlier one Nov 23 alone.
+    const base = explanation().result;
+    const [was, now] = base.change.segments;
+    const across = (end) => ({
+      ...base,
+      change: {
+        ...base.change,
+        segments: [
+          { ...was, end, n: 90 },
+          { ...now, n: 80 },
+        ],
+      },
+    });
+    const day = across("2026-11-23T23:59:59+00:00");
+    renderChart(day);
+    measure();
+    expect(screen.getByTestId("why-fork-before")).toBeInTheDocument();
+    const between = screen.getByTestId("why-fork-between");
+    expect(between).toHaveTextContent(/^Not compared$/);
+    expect(px(between, "left")).toBeCloseTo(40 + (24 / 72) * 360 + 6);
+    const side = (result, t) =>
+      readoutAt(forkChartModel(result, { bucket: "hour" }), t, "%").side;
+    expect([at(23), at(24), at(25)].map((t) => side(day, t))).toEqual([
+      "Before",
+      "Not compared",
+      "After",
+    ]);
+    // Two stretches that meet have no days between.
+    const week = across("2026-11-24T21:59:59+00:00");
+    expect(side(week, at(24))).toBe("Before");
   });
 
   it("leaves out Before when the onset is too near the plot's left edge", () => {
@@ -794,7 +877,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Earlier versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
+      "Earlier versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Possible: refund_lookup slower, Nov 25.",
     );
   });
 
@@ -1348,6 +1431,153 @@ describe("ForkChart", () => {
     expect(
       screen.getByRole("img", { name: /Nov 26, 00:00 UTC: 61%$/ }),
     ).toBeInTheDocument();
+  });
+
+  // One session reads 0% or 100%: such a day is a ring of its own, and the
+  // line and the last day's dot are those of the days with enough.
+  it("marks a rate's day of a few sessions instead of drawing it as a level", () => {
+    const DAY = 24 * 3600 * 1000;
+    const base = noise();
+    const levels = [
+      ["21", 60, 40],
+      ["22", 0, 2],
+      ["23", 64, 40],
+      ["24", 62, 5],
+      ["25", 100, 1],
+    ];
+    const result = {
+      ...base,
+      series: {
+        unit: "%",
+        points: levels.map(([d, value, n]) => ({
+          t: `2026-11-${d}T00:00:00+00:00`,
+          value,
+          n,
+        })),
+      },
+    };
+    const metric = { type: "topic_measure", unit: "sessions" };
+    const model = forkChartModel(result, { bucket: "day", metric });
+    const line = model.path.filter((p, i) => i % 2 === 0);
+    expect(line.map((p) => p.y)).toEqual([60, null, 64, 62, null]);
+    expect(model.to).toBe(at(26));
+    expect(model.lastPoint).toEqual({ x: at(25), y: 62 });
+    expect(readoutAt(model, at(25) + DAY / 2, "%").rows.slice(0, 2)).toEqual([
+      { key: "overall", label: "Overall", text: "100%" },
+      { key: "thin", label: "Too few to read", text: "1 session" },
+    ]);
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} bucket="day" metric={metric} />
+      </ThemeProvider>,
+    );
+    const { points } = state.apex.at(-1).options.annotations;
+    expect(points.map((p) => [p.x, p.y])).toEqual([
+      [at(22) + DAY / 2, 0],
+      [at(25) + DAY / 2, 100],
+      [at(25), 62],
+    ]);
+    // The axis still holds the rings.
+    expect(state.apex.at(-1).options.yaxis).toMatchObject({ min: 0, max: 100 });
+    expect(screen.getByTestId("why-thin-legend")).toHaveTextContent(
+      "Days of fewer than 5 sessions: too few to read",
+    );
+    // An hourly rate, and any count or cost, keeps every point.
+    expect(forkChartModel(result, { bucket: "hour" }).thinDays).toEqual([]);
+    const usd = { ...result, series: { ...result.series, unit: "USD" } };
+    expect(forkChartModel(usd, { bucket: "day" }).thinDays).toEqual([]);
+  });
+
+  // Three sessions a day, 87% of them before and 13% after: the change is
+  // read from all of a side's sessions, so no day of it is called unread.
+  it("says that days of a few sessions were read together when the change was", () => {
+    const base = explanation().result;
+    const days = ["21", "22", "23", "24", "25", "26"];
+    const drop = (pooled) => ({
+      ...base,
+      comparisons: {},
+      series: {
+        unit: "%",
+        points: days.map((d, i) => ({
+          t: `2026-11-${d}T00:00:00+00:00`,
+          value: i < 3 ? 100 : 0,
+          n: 3,
+        })),
+      },
+      change: {
+        ...base.change,
+        onset: {
+          t: "2026-11-24T00:00:00+00:00",
+          direction: "down",
+          delta: -74,
+          p: 1e-6,
+        },
+        ...(pooled && { pooled }),
+      },
+    });
+    const metric = { type: "topic_measure", unit: "sessions" };
+    const legend = (pooled) => {
+      const { unmount } = render(
+        <ThemeProvider theme={themeFor("light")}>
+          <ForkChart result={drop(pooled)} bucket="day" metric={metric} />
+        </ThemeProvider>,
+      );
+      const text = screen.getByTestId("why-thin-legend").textContent;
+      unmount();
+      return text;
+    };
+    expect(legend(true)).toBe(
+      "Days of fewer than 5 sessions: read together, not one by one",
+    );
+    // Snapshots from before runs said so keep the words they had.
+    expect(legend(false)).toBe(
+      "Days of fewer than 5 sessions: too few to read",
+    );
+    const model = forkChartModel(drop(true), { bucket: "day", metric });
+    expect(readoutAt(model, at(25), "%").rows).toContainEqual({
+      key: "thin",
+      label: "Read with the other days",
+      text: "3 sessions",
+    });
+  });
+
+  it("draws no range that nearly any value sits in, and says why", () => {
+    const base = noise();
+    const wide = withRangeThatSays({
+      result: {
+        ...base,
+        odds: { bucket: "1 in 10", lo: 3.6, hi: 100, inside: true },
+        verdict: {
+          kind: "noise",
+          headline: "Not a real change",
+          sentence: "It is inside its normal range, 3.6% to 100%.",
+        },
+        change: {
+          ...base.change,
+          normal_band: { lo: 3.6, hi: 109.7, method: "before_change" },
+        },
+      },
+    }).result;
+    expect(forkChartModel(wide, { bucket: "day" }).band).toBeNull();
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={wide} bucket="day" />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByTestId("why-band-legend")).toBeNull();
+    expect(screen.getByTestId("why-no-range")).toHaveTextContent(
+      "No normal range: it swings too widely from day to day",
+    );
+    expect(headlineOf(wide).text).toBe("No lasting change");
+    expect(oddsTiles(wide)).toEqual([]);
+    expect(wide.verdict.sentence).not.toMatch(/3\.6/);
+    // A range that says something, and any other unit's, stays.
+    const kept = { result: noise() };
+    expect(withRangeThatSays(kept)).toBe(kept);
+    const cost = {
+      result: { ...wide, series: { ...base.series, unit: "USD" } },
+    };
+    expect(withRangeThatSays(cost)).toBe(cost);
   });
 
   it("writes the axis's days as the page does", () => {

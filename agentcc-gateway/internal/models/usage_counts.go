@@ -1,5 +1,12 @@
 package models
 
+import (
+	"encoding/json"
+	"math"
+	"strconv"
+	"strings"
+)
+
 // NewUsage preserves the provider's counter presence, including explicit zero.
 // A nil or negative counter is not a measurement. Total-only, cache-only and
 // unflagged Usage literals cannot establish either input/output dimension.
@@ -85,4 +92,45 @@ func MaxTokenCount(previous, next *int) *int {
 		return previous
 	}
 	return next
+}
+
+// ReportedCount is a token count as a provider wrote it: 1200, 1200.0 or "1200". Any
+// other value is no count, and never an error: a usage that cannot be read does not cost
+// the answer beside it.
+type ReportedCount struct{ value *int }
+
+func (c *ReportedCount) UnmarshalJSON(data []byte) error {
+	c.value = nil
+	text := string(data)
+	var quoted string
+	if json.Unmarshal(data, &quoted) == nil {
+		text = strings.TrimSpace(quoted)
+	}
+	n, err := strconv.ParseFloat(text, 64)
+	if err != nil || n != math.Trunc(n) || math.Abs(n) > 1<<53 {
+		return nil
+	}
+	count := int(n)
+	c.value = &count
+	return nil
+}
+
+// Pointer is the count, or nil when there is none.
+func (c ReportedCount) Pointer() *int { return c.value }
+
+// Int is the count, or 0 when there is none.
+func (c ReportedCount) Int() int {
+	if c.value == nil || *c.value < 0 {
+		return 0
+	}
+	return *c.value
+}
+
+// ReportedUsage is the usage with these counts, and with total when that is more than 0.
+func ReportedUsage(prompt, completion, total ReportedCount) *Usage {
+	u := NewUsage(prompt.Pointer(), completion.Pointer())
+	if total.Int() > 0 {
+		u.TotalTokens = total.Int()
+	}
+	return u
 }

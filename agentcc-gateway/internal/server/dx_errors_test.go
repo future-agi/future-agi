@@ -319,7 +319,13 @@ func TestDXUnknownEndpointHintsAtBaseURL(t *testing.T) {
 		`{"error":{"message":"Unknown endpoint: /v1/v1/messages. The path has /v1 twice: the Anthropic SDK adds /v1 itself, so set its base_url to the gateway URL without /v1.","type":"not_found","param":null,"code":"not_found"}}`)
 	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1/v1/chat/completions", chatBody("gpt-4o"), auth), http.StatusNotFound,
 		`{"error":{"message":"Unknown endpoint: /v1/v1/chat/completions. The path has /v1 twice: did you mean /v1/chat/completions? Set your SDK's base_url so it ends in /v1 only once.","type":"not_found","param":null,"code":"not_found"}}`)
+	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1beta/groq/openai/gpt-oss-20b:free:generateContent", "{}", auth), http.StatusNotFound,
+		`{"error":{"message":"Unknown endpoint: /v1beta/groq/openai/gpt-oss-20b:free:generateContent. Did you mean /v1beta/models/groq/openai/gpt-oss-20b:free:generateContent? Give your Gemini SDK the model name with models/ in front: models/groq/openai/gpt-oss-20b:free.","type":"not_found","param":null,"code":"not_found"}}`)
 	// A path no route is near keeps the plain answer.
+	for _, path := range []string{"/v1beta/groq/llama:unknownAction", "/v1beta/tunedModels/mine:generateContent", "/v1beta/files"} {
+		expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, path, "{}", auth), http.StatusNotFound,
+			`{"error":{"message":"Unknown endpoint: `+path+`.","type":"not_found","param":null,"code":"not_found"}}`)
+	}
 	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1/nothing-here", "{}", auth), http.StatusNotFound,
 		`{"error":{"message":"Unknown endpoint: /v1/nothing-here.","type":"not_found","param":null,"code":"not_found"}}`)
 }

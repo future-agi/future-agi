@@ -1,11 +1,13 @@
 import React from "react";
 import {
+  act,
   configure,
   fireEvent,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import { Link } from "react-router-dom";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
@@ -202,6 +204,106 @@ describe("a publisher takes back what they published", () => {
       expect(
         within(menu).queryByRole("menuitem", { name: /^Yank version/ }),
       ).toBeNull();
+    },
+  );
+
+  it.each([
+    ["the publisher", OWNER, `${ENTRY}/versions/1.1.0/yank`],
+    ["a maintainer", meMaintainer, `${REVIEW_ALL}/1.1.0/yank`],
+  ])(
+    "reads the page again when somebody was faster than %s, and keeps the box",
+    async (_who, me, path) => {
+      const newest = { ...official.latest, version: "1.1.0" };
+      let yanked = false;
+      serve({
+        me,
+        extra: [
+          [
+            "post",
+            path,
+            () => {
+              yanked = true;
+              throw Object.assign(new Error("refused"), {
+                error: {
+                  code: "OMEGA_HUB_BAD_STATE",
+                  message: "This version is already yanked.",
+                },
+                statusCode: 409,
+              });
+            },
+          ],
+          [
+            "get",
+            ENTRY,
+            () => ({ ...official, latest: yanked ? official.latest : newest }),
+          ],
+          ["get", `${ENTRY}/versions/1.1.0`, newest],
+        ],
+      });
+      open();
+      const dialog = await pick("Yank version 1.1.0");
+      fireEvent.change(within(dialog).getByLabelText("Public reason"), {
+        target: { value: "It holds a key." },
+      });
+      const button = within(dialog).getByRole("button", { name: "Yank" });
+      fireEvent.click(button);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "This version is already yanked.",
+      );
+      // Behind the box the page is on the version that is left.
+      await waitFor(() =>
+        expect(screen.getByTestId("hub-entry")).not.toHaveTextContent("1.1.0"),
+      );
+      expect(dialog).toHaveTextContent("first-agent@1.1.0?");
+      fireEvent.click(button);
+      await waitFor(() => expect(posts()).toHaveLength(2));
+      expect(posts().map((call) => call.path)).toEqual([path, path]);
+    },
+  );
+
+  it.each([
+    ["the Hub", "/dashboard/hub?kind=agent", "/dashboard/hub?kind=agent"],
+    ["another tab", `${AT}/files`, `${AT}/files?version=1.0.0`],
+  ])(
+    "leaves a person where they are who went to %s before the answer",
+    async (_where, to, after) => {
+      let answer;
+      serve({
+        me: OWNER,
+        extra: [
+          [
+            "post",
+            `${ENTRY}/versions/1.0.0/yank`,
+            () =>
+              new Promise((resolve) => {
+                answer = () => resolve({ status: "yanked" });
+              }),
+          ],
+        ],
+      });
+      renderAt(
+        <>
+          <HubEntryPage />
+          <Link to={to}>Go away</Link>
+        </>,
+        { path: "/dashboard/hub/:publisher/:name/:tab?", at: `${AT}/versions` },
+      );
+      const dialog = await pick("Yank version 1.0.0");
+      fireEvent.change(within(dialog).getByLabelText("Public reason"), {
+        target: { value: "It holds a key." },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Yank" }));
+      await waitFor(() => expect(answer).toBeTypeOf("function"));
+      fireEvent.click(screen.getByText("Go away"));
+      const address = () => screen.getByTestId("location").textContent;
+      await waitFor(() => expect(address()).toBe(to));
+      await act(async () => {
+        answer();
+        await new Promise((resolve) => {
+          setTimeout(resolve, 300);
+        });
+      });
+      expect(address()).toBe(after);
     },
   );
 

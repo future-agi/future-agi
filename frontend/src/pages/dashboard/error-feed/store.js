@@ -83,12 +83,19 @@ export const useErrorFeedStore = create((set, get) => ({
   setSortBy: (col) => {
     const { sortBy, sortDir } = get();
     if (sortBy === col) {
-      set({ sortDir: sortDir === "asc" ? "desc" : "asc" });
+      set({ sortDir: sortDir === "asc" ? "desc" : "asc", page: 0 });
     } else {
-      set({ sortBy: col, sortDir: "desc" });
+      set({ sortBy: col, sortDir: "desc", page: 0 });
     }
   },
   setPage: (p) => set({ page: p }),
+  // Moves page back to the last page that exists when the list shrank under it
+  // (e.g. issues on the last page were resolved). Never moves it forward.
+  clampPageToTotal: (total) =>
+    set((s) => {
+      const lastPage = Math.max(0, Math.ceil(total / s.pageSize) - 1);
+      return s.page > lastPage ? { page: lastPage } : {};
+    }),
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   toggleClusterAnalysisCollapsed: () =>

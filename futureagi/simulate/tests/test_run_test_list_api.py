@@ -553,6 +553,126 @@ class TestRunTestRuntimeContracts:
         run_test = RunTest.objects.get(id=response.json()["id"])
         assert run_test.agent_version_id == agent_version.id
 
+    def _create_latency_eval_template(self, eval_id: int) -> EvalTemplate:
+        return EvalTemplate.objects.create(
+            name=f"latency-check-{eval_id}",
+            eval_id=eval_id,
+            config={
+                "required_keys": ["text"],
+                "function_params_schema": {
+                    "max_latency_ms": {
+                        "type": "number",
+                        "required": True,
+                        "default": None,
+                        "minimum": 0,
+                    }
+                },
+            },
+        )
+
+    def test_create_rejects_missing_required_function_param(
+        self, auth_client, agent_definition, scenario_with_prompt_version
+    ):
+        template = self._create_latency_eval_template(99011)
+        run_count_before = RunTest.objects.count()
+        eval_count_before = SimulateEvalConfig.objects.count()
+
+        response = auth_client.post(
+            "/simulate/run-tests/create/",
+            {
+                "name": "Missing Function Param Run",
+                "agent_definition_id": str(agent_definition.id),
+                "scenario_ids": [str(scenario_with_prompt_version.id)],
+                "evaluations_config": [
+                    {
+                        "name": "Latency Check",
+                        "template_id": str(template.id),
+                        "mapping": {"text": "col"},
+                        "config": {
+                            "mapping": {"text": "col"},
+                            "config": {},
+                            "reasonColumn": True,
+                        },
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "max_latency_ms is required" in response.content.decode()
+        assert RunTest.objects.count() == run_count_before
+        assert SimulateEvalConfig.objects.count() == eval_count_before
+
+    def test_create_stores_function_params_from_config(
+        self, auth_client, agent_definition, scenario_with_prompt_version
+    ):
+        template = self._create_latency_eval_template(99012)
+
+        response = auth_client.post(
+            "/simulate/run-tests/create/",
+            {
+                "name": "Valid Function Param Run",
+                "agent_definition_id": str(agent_definition.id),
+                "scenario_ids": [str(scenario_with_prompt_version.id)],
+                "evaluations_config": [
+                    {
+                        "name": "Latency Check",
+                        "template_id": str(template.id),
+                        "mapping": {"text": "col"},
+                        "config": {
+                            "mapping": {"text": "col"},
+                            "config": {},
+                            "params": {"max_latency_ms": 2000},
+                            "reasonColumn": True,
+                        },
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        eval_cfg = SimulateEvalConfig.objects.get(
+            run_test_id=response.json()["id"],
+            eval_template=template,
+        )
+        assert eval_cfg.config["params"] == {"max_latency_ms": 2000.0}
+
+    def test_create_rejects_unknown_function_param(
+        self, auth_client, agent_definition, scenario_with_prompt_version
+    ):
+        template = self._create_latency_eval_template(99013)
+        run_count_before = RunTest.objects.count()
+        eval_count_before = SimulateEvalConfig.objects.count()
+
+        response = auth_client.post(
+            "/simulate/run-tests/create/",
+            {
+                "name": "Unknown Function Param Run",
+                "agent_definition_id": str(agent_definition.id),
+                "scenario_ids": [str(scenario_with_prompt_version.id)],
+                "evaluations_config": [
+                    {
+                        "name": "Latency Check",
+                        "template_id": str(template.id),
+                        "mapping": {"text": "col"},
+                        "config": {
+                            "mapping": {"text": "col"},
+                            "config": {},
+                            "params": {"bogus": 1},
+                            "reasonColumn": True,
+                        },
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert RunTest.objects.count() == run_count_before
+        assert SimulateEvalConfig.objects.count() == eval_count_before
+
     def test_create_persists_request_workspace(
         self, auth_client, agent_definition, scenario_with_prompt_version, workspace
     ):

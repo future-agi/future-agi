@@ -526,6 +526,10 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
         patch(
+            "agentcc.services.key_budget_follow.active_org_budgets",
+            return_value={},
+        ),
+        patch(
             "agentcc.views.api_key.auth_bridge.provision_key",
             return_value=(fake_key, "fagi_gw_secret_never_log_me"),
         ),
@@ -547,6 +551,10 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
         patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
+        patch(
+            "agentcc.services.key_budget_follow.active_org_budgets",
+            return_value={},
+        ),
         patch(
             "agentcc.views.api_key.auth_bridge.update_key",
             side_effect=lambda key, **fields: SimpleNamespace(

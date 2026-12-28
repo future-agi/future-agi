@@ -157,13 +157,79 @@ describe("the map's Explore card", () => {
       screen.getByRole("button", { name: "Add to dashboard" }),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
-    expect(onOpenFull).toHaveBeenCalled();
-    // A grouping the map can't draw reads What users want, as the full
-    // map's read does.
+    // A grouping the map can't draw reads What users want, and the full view
+    // opens on it.
+    expect(onOpenFull).toHaveBeenLastCalledWith("want");
     const asked = reads.asked.at(-1);
     expect(asked.kind).toBe("map");
     expect(asked.enabled).toBe(true);
     expect(asked.params).toMatchObject({ lens: "want", max_points: 6000 });
+  });
+
+  // With country = China the table counted 115 sessions while the card's
+  // headline spoke of everybody.
+  it("reads the page's filters and says how many sessions match them", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    const filters = [{ column_id: "country" }];
+    const matching = { ...payload.meta, matched: 115 };
+    reads.map = {
+      data: { ...payload, meta: matching },
+      isLoading: false,
+      isError: false,
+    };
+    card({ filters });
+    for (const { params } of reads.asked.slice(-2))
+      expect(params.filters).toEqual(filters);
+    expect(
+      screen.getByText(
+        "115 of 1,800 sessions match the filters · 7 days to Dec 14. The others are faded, and still counted in the number beside each name.",
+      ),
+    ).toBeVisible();
+    // Its answer is every session's: not said over some of them.
+    expect(screen.queryByText("● 33% unresolved")).toBeNull();
+  });
+
+  it("keeps its answer, and says so, where the map can't draw a filter", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    const note = "Filter on Plan isn't drawn on the map yet";
+    reads.map = {
+      data: { ...payload, meta: { ...payload.meta, filter_note: note } },
+      isLoading: false,
+      isError: false,
+    };
+    card({ filters: [{ column_id: "plan" }] });
+    expect(screen.getByText("● 33% unresolved")).toBeVisible();
+    expect(screen.getByText(note)).toBeVisible();
+  });
+
+  // The card said "29 sessions" on a page of 807.
+  it("says how many showed no feeling, on How users feel", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    const caption = "778 of 807 sessions showed no feeling, not drawn";
+    reads.map = {
+      data: { ...payload, meta: { ...payload.meta, lens: "feel", caption } },
+      isLoading: false,
+      isError: false,
+    };
+    card({ lens: "feel" });
+    expect(screen.getByText(caption)).toBeVisible();
+    cleanup();
+    // Another grouping's caption belongs to the full map.
+    card({ lens: "want" });
+    expect(screen.queryByText(caption)).toBeNull();
+  });
+
+  it("names its seven days where the page shows another period", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    card({ otherDays: true });
+    expect(screen.getByText(/7 days to Dec 14/)).toBeVisible();
+    cleanup();
+    card({ otherDays: true, end: new Date().toISOString() });
+    expect(screen.getByText(/last 7 days/)).toBeVisible();
+    cleanup();
+    card();
+    expect(screen.queryByText(/7 days/)).toBeNull();
   });
 
   // QA: under load the small read's "1 dot ≈ 1,991" showed for a while
@@ -192,7 +258,7 @@ describe("the map's Explore card", () => {
     expect(items.map((item) => item.textContent)).toEqual([
       "What users wantEvery session, grouped by what the user came to do",
       "Where AI falls shortOnly sessions where something went wrong",
-      "How users feelEvery session, grouped by how the user felt at the end",
+      "How users feelOnly sessions where the user showed a feeling",
       "What the AI didEvery session, grouped by the agent's own steps: tools, retries, hand-oversNew",
     ]);
     reads.map = {
@@ -212,6 +278,24 @@ describe("the map's Explore card", () => {
     expect(
       screen.getByRole("button", { name: "Map of: Where AI falls short" }),
     ).toBeVisible();
+  });
+
+  it("opens the full view on the grouping Map of draws", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    const onOpenFull = vi.fn();
+    card({ lens: "want", onOpenFull });
+    const openFull = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
+    // The page's own grouping: nothing picked.
+    openFull();
+    expect(onOpenFull).toHaveBeenLastCalledWith(null);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Map of: What users want" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: /What the AI did/ }));
+    openFull();
+    expect(onOpenFull).toHaveBeenLastCalledWith("did");
   });
 
   it("leaves itself out when there is no map to draw", () => {

@@ -14,6 +14,7 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
     prompt_unlinked_query,
 )
 from tracer.services.why import lanes
+from tracer.utils.prompt_linking import prompt_template_scope
 
 FROM_PROMPTS = "from Prompts"
 FROM_ATTRIBUTE = "from span attribute gen_ai.prompt.template.version"
@@ -196,17 +197,8 @@ def _add_diffs(events: list[dict], template_ids) -> None:
 
 
 def _template_scope(project) -> Q:
-    """Templates the project's workspace sees, by the rule the Prompts
-    managers apply: a workspace that is not the default one sees only its own
-    templates; the default one (or a project without a workspace) sees the
-    organization's default-workspace templates and those without one."""
-    workspace = project.workspace
-    if workspace is not None and not workspace.is_default:
-        return Q(original_template__workspace_id=workspace.id)
-    return Q(original_template__workspace__isnull=True) | Q(
-        original_template__workspace__is_default=True,
-        original_template__workspace__organization_id=project.organization_id,
-    )
+    """Templates the project's workspace sees, matching the Prompts managers."""
+    return prompt_template_scope(project.workspace, project.organization_id)
 
 
 def _known_versions(project, linked, pairs) -> dict:

@@ -126,14 +126,38 @@ func IsUnknownKindCheck(g Guardrail) bool {
 	return ok && u.KindUnknown()
 }
 
+// RawAnswerCheck is implemented by a check that sends the answer on as the
+// provider gave it (a webhook), so the parts of its content all stay in it.
+type RawAnswerCheck interface {
+	ReadsRawAnswer() bool
+}
+
+// answerCut gives a choice's content as a check that does not read every text
+// of the answer reads it, and the texts left out. A nil one leaves it whole.
+type answerCut func(content json.RawMessage) (json.RawMessage, []string)
+
+// answerCutFor is g's answerCut. A shape check judges the answer itself, its
+// text parts; a check of unknown kind reads no refusal part.
+func answerCutFor(g Guardrail, shape bool) answerCut {
+	if r, ok := g.(RawAnswerCheck); ok && r.ReadsRawAnswer() {
+		return nil
+	}
+	if shape {
+		return models.TextPartsOnly
+	}
+	return models.WithoutRefusals
+}
+
 // answerInputFor is input as check g reads the answer. A shape check and a
 // check of unknown kind read the answer without its refusals
 // (withoutRefusals): each choice's content and every other choice as
 // production gave them to the checks, which kept no refusal; the rest of
-// what they read (the request) is unchanged. A shape check also gets the
-// refusals' text apart (CheckInput.Refusals), for its rules that judge what
-// the text says. Every other check reads input as it is. When a refusal is withheld from a check, a log line says so,
-// with ids and the check's kind only.
+// what they read (the request) is unchanged. Of a content that is a list,
+// they read what answerCutFor keeps. A shape check also gets the text of the
+// refusals and of the other parts apart (CheckInput.Refusals), for its rules
+// that judge what the text says. Every other check reads input as it is.
+// When a refusal is withheld from a check, a log line says so, with ids and
+// the check's kind only.
 func answerInputFor(ctx context.Context, g Guardrail, input *CheckInput) *CheckInput {
 	if input == nil || input.Response == nil {
 		return input
@@ -146,70 +170,83 @@ func answerInputFor(ctx context.Context, g Guardrail, input *CheckInput) *CheckI
 	if !ok || v == nil || input.Response != v.resp {
 		return input
 	}
-	answer, withheld := v.withoutRefusals(shape)
-	if withheld == 0 {
+	cut := answerCutFor(g, shape)
+	answer, withheld := v.withoutRefusals(shape, cut)
+	if answer == v.resp {
 		return input
 	}
 	kind := "unknown"
 	if shape {
 		kind = "shape"
 	}
-	slog.InfoContext(ctx, "model refusal withheld from an output check",
-		"request_id", models.GetRequestID(ctx),
-		"org_id", input.Metadata["org_id"],
-		"check", g.Name(),
-		"check_kind", kind,
-		"refusals", withheld,
-	)
+	if withheld > 0 {
+		slog.InfoContext(ctx, "model refusal withheld from an output check",
+			"request_id", models.GetRequestID(ctx),
+			"org_id", input.Metadata["org_id"],
+			"check", g.Name(),
+			"check_kind", kind,
+			"refusals", withheld,
+		)
+	}
 	cp := *input
 	cp.Response = answer
 	if shape {
-		cp.Refusals = v.refusals()
+		cp.Refusals = v.refusals(cut)
 	}
 	return &cp
 }
 
-// refusals are the texts of the answer's refusals, in choice order.
-func (v *answerView) refusals() []string {
+// refusals are the texts of the answer's refusals and those that cut leaves
+// out, in choice order.
+func (v *answerView) refusals(cut answerCut) []string {
 	var out []string
 	for _, c := range v.resp.Choices[:v.ownCount()] {
 		if r := c.Message.Refusal; r != nil && *r != "" {
 			out = append(out, *r)
+		}
+		if cut != nil {
+			_, texts := cut(c.Message.Content)
+			out = append(out, texts...)
 		}
 	}
 	return out
 }
 
 // withoutRefusals is the answer without its refusals, as production (which
-// kept no refusal) gave it to the checks, and how many refusals it leaves
-// out: the answer's own choices, each with its refusal left out of a copy
-// (the answer keeps it) and its content kept, and the transcripts the view
-// adds. When dropEmpty is set (a shape check), a choice that carries a
-// refusal and no content is left out too, with its transcript. The view
-// itself, and 0, when no choice carries a refusal.
-func (v *answerView) withoutRefusals(dropEmpty bool) (*models.ChatCompletionResponse, int) {
-	refused := func(c models.Choice) bool { return c.Message.Refusal != nil && *c.Message.Refusal != "" }
-	withheld := 0
-	for _, c := range v.resp.Choices[:v.ownCount()] {
-		if refused(c) {
-			withheld++
-		}
-	}
-	if withheld == 0 {
-		return v.resp, 0
-	}
+// kept no refusal) gave it to the checks, and how many choices with a refusal
+// it has: the answer's own choices, each with its refusal left out of a copy
+// (the answer keeps it) and with what cut keeps of its content, and the
+// transcripts the view adds. When dropEmpty is set (a shape check), a choice
+// that carries a refusal and no other content is left out too, with its
+// transcript. The view itself, and 0, when there is nothing to leave out.
+func (v *answerView) withoutRefusals(dropEmpty bool, cut answerCut) (*models.ChatCompletionResponse, int) {
 	out := *v.resp
 	out.Choices = nil
 	kept := make(map[int]bool, v.ownCount())
+	withheld, leftOut := 0, false
 	for i, c := range v.resp.Choices[:v.ownCount()] {
-		if refused(c) {
-			if dropEmpty && !hasContent(c.Message.Content) {
+		refused := c.Message.Refusal != nil && *c.Message.Refusal != ""
+		content, rest := c.Message.Content, c.Message.Content
+		if cut != nil {
+			var refusals, texts []string
+			rest, refusals = models.WithoutRefusals(content)
+			content, texts = cut(content)
+			refused = refused || len(refusals) > 0
+			leftOut = leftOut || len(texts) > 0
+		}
+		if refused {
+			withheld++
+			if dropEmpty && !hasContent(rest) {
 				continue
 			}
 			c.Message.Refusal = nil // c is a copy: the answer keeps its refusal
 		}
+		c.Message.Content = content
 		kept[i] = true
 		out.Choices = append(out.Choices, c)
+	}
+	if withheld == 0 && !leftOut {
+		return v.resp, 0
 	}
 	for k, t := range v.texts {
 		if t.transcript && kept[t.choice] {
