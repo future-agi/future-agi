@@ -2802,6 +2802,95 @@ describe("useDashboardQuery error boundary", () => {
     expect(body.time_range).not.toHaveProperty("timezone");
   });
 
+  describe("server that predates the zone field", () => {
+    const today = {
+      metrics: [{ name: "Latency" }],
+      time_range: { preset: "today" },
+    };
+    const zoned = {
+      metrics: [{ name: "Latency" }],
+      time_range: { preset: "today", timezone: "America/Los_Angeles" },
+    };
+
+    it("retries a rejected zoned request once without the zone", async () => {
+      const { result } = renderDashboardQuery();
+      mocks.post.mockRejectedValueOnce({ statusCode: 400 });
+
+      let response;
+      await act(async () => {
+        response = await result.current.mutateAsync({
+          queryConfig: today,
+          refresh: true,
+        });
+      });
+
+      expect(response).toEqual({ data: { result: { metrics: [] } } });
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", zoned, { params: { refresh: true } }],
+        ["/tracer/dashboard/query/", today, { params: { refresh: true } }],
+      ]);
+    });
+
+    it("rejects after the one retry when the plain request is also refused", async () => {
+      const { result } = renderDashboardQuery();
+      mocks.post
+        .mockRejectedValueOnce({ statusCode: 400 })
+        .mockRejectedValueOnce({ statusCode: 400 });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync(today)).rejects.toEqual({
+          statusCode: 400,
+        });
+      });
+
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", zoned],
+        ["/tracer/dashboard/query/", today],
+      ]);
+    });
+
+    it("does not retry a zoned request that failed for another reason", async () => {
+      const { result } = renderDashboardQuery();
+      mocks.post.mockRejectedValueOnce({ statusCode: 503 });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync(today)).rejects.toEqual({
+          statusCode: 503,
+        });
+      });
+
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", zoned],
+      ]);
+    });
+
+    it.each([
+      ["a rolling preset", { preset: "7D" }],
+      [
+        "custom bounds",
+        {
+          preset: "today",
+          custom_start: "2026-01-14T08:00:00.000Z",
+          custom_end: "2026-01-15T01:00:00.000Z",
+        },
+      ],
+    ])("does not retry a rejected request with %s", async (_, timeRange) => {
+      const config = { metrics: [{ name: "Latency" }], time_range: timeRange };
+      const { result } = renderDashboardQuery();
+      mocks.post.mockRejectedValueOnce({ statusCode: 400 });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync(config)).rejects.toEqual({
+          statusCode: 400,
+        });
+      });
+
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", config],
+      ]);
+    });
+  });
+
   it("forwards saved-widget cancellation to the dashboard transport", async () => {
     mocks.post.mockResolvedValue({ data: { result: { metrics: [] } } });
     const queryClient = new QueryClient({

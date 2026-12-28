@@ -168,11 +168,11 @@ describe("skill filter scope, operators and lookup window", () => {
     expect(resolveDashboardSkillWindow("yesterday", null, tenSecondsPastMidnight)).toEqual(yesterday);
   });
 
-  it("ends a complete yesterday at its last local millisecond", () => {
+  it("ends a complete yesterday where the widget query's window ends", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
     expect(resolveDashboardSkillWindow("yesterday", null, NOW)).toEqual({
       from: "2026-02-01T08:00:00.000Z",
-      to: "2026-02-02T07:59:59.999Z",
+      to: "2026-02-02T07:59:59.999999Z",
     });
   });
 });

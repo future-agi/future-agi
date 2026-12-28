@@ -33,7 +33,7 @@ describe("getDateRange", () => {
     });
   });
 
-  it("yesterday → full previous local day (00:00 → 23:59:59.999)", () => {
+  it("yesterday → full previous local day (00:00 → 23:59:59.999999)", () => {
     const expStart = new Date(NOW);
     expStart.setDate(expStart.getDate() - 1);
     expStart.setHours(0, 0, 0, 0);
@@ -42,7 +42,7 @@ describe("getDateRange", () => {
     expEnd.setHours(23, 59, 59, 999);
     expect(getDateRange("yesterday", NOW)).toEqual({
       start: expStart.toISOString(),
-      end: expEnd.toISOString(),
+      end: expEnd.toISOString().replace(/Z$/, "999Z"),
     });
   });
 
@@ -54,28 +54,28 @@ describe("getDateRange", () => {
       "America/Los_Angeles",
       "2026-01-14T08:00:00.000Z",
       "2026-01-13T08:00:00.000Z",
-      "2026-01-14T07:59:59.999Z",
+      "2026-01-14T07:59:59.999999Z",
     ],
     [
       "2026-03-09T12:00:00.000Z",
       "America/New_York",
       "2026-03-09T04:00:00.000Z",
       "2026-03-08T05:00:00.000Z",
-      "2026-03-09T03:59:59.999Z",
+      "2026-03-09T03:59:59.999999Z",
     ],
     [
       "2026-11-02T12:00:00.000Z",
       "America/New_York",
       "2026-11-02T05:00:00.000Z",
       "2026-11-01T04:00:00.000Z",
-      "2026-11-02T04:59:59.999Z",
+      "2026-11-02T04:59:59.999999Z",
     ],
     [
       "2026-01-15T20:00:00.000Z",
       "Asia/Kolkata",
       "2026-01-15T18:30:00.000Z",
       "2026-01-14T18:30:00.000Z",
-      "2026-01-15T18:29:59.999Z",
+      "2026-01-15T18:29:59.999999Z",
     ],
   ])(
     "local calendar day at %s in %s",

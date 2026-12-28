@@ -351,8 +351,9 @@ export function resolveDashboardSkillWindow(preset, range, now = Date.now()) {
     // The viewer's local day, the same window the widget query covers.
     const day = getDateRange(preset, new Date(now));
     start = Date.parse(day.start);
-    if (preset === "yesterday" && safeEnd > Date.parse(day.end)) {
-      // Yesterday is complete: end it at its last local millisecond.
+    const dayEndMs = parseInstant(day.end).date.getTime();
+    if (preset === "yesterday" && safeEnd > dayEndMs) {
+      // Yesterday is complete: end it where the widget query's window ends.
       return { from: day.start, to: day.end };
     }
   } else if (Object.hasOwn(ROLLING_PRESET_MS, preset)) {
