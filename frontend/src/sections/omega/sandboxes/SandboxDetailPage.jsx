@@ -17,7 +17,12 @@ import {
   SIGN_IN_EXPIRED_TITLE,
 } from "src/sections/omega/shared";
 
-import { useActivity, useSandbox, useSandboxList } from "./api/queries";
+import {
+  useActivity,
+  useSandbox,
+  useSandboxList,
+  useSnapshots,
+} from "./api/queries";
 import CopyIdButton from "./components/CopyIdButton";
 import RelativeTime from "./components/RelativeTime";
 import SandboxErrorState from "./components/SandboxErrorState";
@@ -59,6 +64,11 @@ const DESTROYED_TABS = [
   { key: "overview", label: "Overview" },
   { key: "activity", label: "Activity" },
 ];
+// The server keeps the snapshots of a deleted sandbox for as long as its record.
+const DESTROYED_TABS_WITH_SNAPSHOTS = LIVE_TABS.filter(({ key }) =>
+  ["overview", "snapshots", "activity"].includes(key),
+);
+
 const BACK = { href: sandboxesPath(), label: "Sandboxes" };
 
 const ROUTE_REFUSALS = new Set(["route_not_in_manifest", "path_refused"]);
@@ -215,6 +225,9 @@ function DetailBody({ id, tab }) {
   };
   const sandbox = query.data;
   const current = tab || "overview";
+  const destroyed = sandbox?.state === "destroyed";
+  const left = useSnapshots(id, destroyed && !sandbox.readOnly);
+  const leftCount = left.data?.length ?? 0;
 
   if (query.fetchStatus === "paused" && !sandbox) {
     return (
@@ -287,13 +300,16 @@ function DetailBody({ id, tab }) {
     );
   }
 
-  const destroyed = sandbox.state === "destroyed";
-  const tabs = destroyed ? DESTROYED_TABS : LIVE_TABS;
+  let tabs = LIVE_TABS;
+  if (destroyed)
+    tabs = leftCount > 0 ? DESTROYED_TABS_WITH_SNAPSHOTS : DESTROYED_TABS;
+  const isLooking = current === "snapshots" && left.isLoading;
   if (
     destroyed &&
     !leaving &&
     !leavingRef.current &&
-    !DESTROYED_TABS.some((item) => item.key === current)
+    !isLooking &&
+    !tabs.some((item) => item.key === current)
   ) {
     return <Navigate to={sandboxPath(sandbox.id, "activity")} replace />;
   }
@@ -408,6 +424,15 @@ function DetailBody({ id, tab }) {
       {!destroyed && operateRefusal(sandbox) && (
         <Alert severity="info" sx={{ mb: 2 }} data-testid="sandbox-not-yours">
           {operateRefusal(sandbox)}
+        </Alert>
+      )}
+      {destroyed && leftCount > 0 && (
+        <Alert severity="info" sx={{ mb: 2 }} data-testid="sandbox-left">
+          {leftCount === 1
+            ? "1 snapshot of its files is still stored"
+            : `${leftCount} snapshots of its files are still stored`}
+          , at the latest until this record goes. To remove those files now,
+          delete what is under Snapshots.
         </Alert>
       )}
       {sandbox.state === "hibernated" && <NotSavedNotice sandbox={sandbox} />}
