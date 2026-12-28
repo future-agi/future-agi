@@ -50,7 +50,8 @@ type ModelInfo struct {
 	// undated is the stored entry a dated copy was made from, whose prices
 	// the bundled extended prices are matched against.
 	undated *ModelInfo
-	// copyOf is the id of the entry listUnderVendor made this one from.
+	// copyOf is the id of the entry whose price this one repeats
+	// (listUnderVendor, priceFromRow).
 	copyOf string
 }
 

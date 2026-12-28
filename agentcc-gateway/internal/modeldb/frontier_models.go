@@ -21,9 +21,12 @@ type FrontierModelSpec struct {
 	InputPerMTok      float64
 	OutputPerMTok     float64
 	CachedInputPerM   float64
-	DeprecationDate   string
-	SourceURL         string
-	Capabilities      CapabilityFlags
+	// PriceRow is the price list row with this model's price at Provider, for a
+	// vendor whose rows the list files under another name.
+	PriceRow        string
+	DeprecationDate string
+	SourceURL       string
+	Capabilities    CapabilityFlags
 }
 
 var frontierModelSpecs = []FrontierModelSpec{
@@ -447,6 +450,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"vertex", "openrouter"},
 		MaxInputTokens:    1048576, MaxOutputTokens: 65536,
 		InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerM: 0.3125,
+		PriceRow:        "gemini/gemini-2.5-pro",
 		DeprecationDate: "2026-10-20",
 		SourceURL:       "https://ai.google.dev/gemini-api/docs/deprecations",
 		Capabilities: CapabilityFlags{
@@ -787,7 +791,12 @@ func addFrontierModels(bundled map[string]*ModelInfo) {
 	for _, spec := range frontierModelSpecs {
 		upsertFrontierModel(bundled, spec.ID, spec.Provider, spec)
 		listUnderVendor(bundled, spec.ID, spec.Provider)
-		upsertFrontierModel(bundled, spec.Provider+"/"+spec.ID, spec.Provider, spec)
+		key := spec.Provider + "/" + spec.ID
+		_, listed := bundled[key]
+		upsertFrontierModel(bundled, key, spec.Provider, spec)
+		if !listed {
+			priceFromRow(bundled, key, spec.PriceRow)
+		}
 		for _, alias := range spec.Aliases {
 			if alias == "" {
 				continue
@@ -813,6 +822,19 @@ func listUnderVendor(bundled map[string]*ModelInfo, id, vendor string) {
 	}
 	own := *listed
 	own.ID, own.copyOf = key, id
+	bundled[key] = &own
+}
+
+// priceFromRow gives the entry under key the whole price of row, tiers
+// included, and marks it as a copy, so a fetched price of row moves it too.
+// Where the list has no such row, the entry keeps the spec's price.
+func priceFromRow(bundled map[string]*ModelInfo, key, row string) {
+	from, ok := bundled[row]
+	if !ok || !from.Pricing.HasPricing() {
+		return
+	}
+	own := *bundled[key]
+	own.Pricing, own.copyOf = from.Pricing, row
 	bundled[key] = &own
 }
 
@@ -892,6 +914,10 @@ func FrontierCatalog() []*ModelInfo {
 			if existing.DeprecationDate != "" {
 				info.DeprecationDate = existing.DeprecationDate
 			}
+		}
+		// The bare row can be another service's (Vertex AI's Gemini).
+		if row := base[spec.PriceRow]; row != nil && row.Pricing.HasPricing() {
+			info.Pricing = row.Pricing
 		}
 		// The vendored table keys some vendors' models only under their
 		// provider prefix ("xai/grok-4"), so a retirement it records there
