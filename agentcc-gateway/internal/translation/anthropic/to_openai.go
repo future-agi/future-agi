@@ -83,6 +83,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 					Parameters:  at.InputSchema,
 					Strict:      at.Strict,
 				},
+				CacheMark: at.CacheControl.mark(models.CacheMark{}),
 			})
 		}
 		out.Tools = oaiTools
@@ -123,10 +124,6 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	// ── thinking config ────────────────────────────────────────────────────────
-	// For gemini-4-* targets, map caller-supplied output_config.effort or
-	// thinking config into Extra["reasoning_effort"] so the Gemini translator
-	// forwards it as thinkingLevel. All other models keep the existing behavior
-	// (Extra is forwarded verbatim to OpenAI-format upstreams).
 	if IsGemini4Model(req.Model) {
 		if level, ok := Gemini4ThinkingLevel(req.Thinking, req.OutputConfig); ok {
 			levelJSON, err := json.Marshal(level)
@@ -135,8 +132,19 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			}
 			out.Extra["reasoning_effort"] = levelJSON
 		}
-	} else if req.Thinking != nil {
-		drops = append(drops, "thinking_unsupported")
+	} else {
+		if IsGemini3TextModel(req.Model) {
+			if level, ok := Gemini3ThinkingLevel(req.OutputConfig); ok {
+				levelJSON, err := json.Marshal(level)
+				if err != nil {
+					return nil, nil, fmt.Errorf("anthropic: marshal reasoning_effort: %w", err)
+				}
+				out.Extra["reasoning_effort"] = levelJSON
+			}
+		}
+		if req.Thinking != nil {
+			drops = append(drops, "thinking_unsupported")
+		}
 	}
 
 	// ── Build messages slice ───────────────────────────────────────────────────
@@ -158,6 +166,14 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			return nil, nil, fmt.Errorf("anthropic: convert message role=%q: %w", am.Role, err)
 		}
 		msgs = append(msgs, converted...)
+	}
+
+	// A mark on the request is one on its last block, wherever that is.
+	var whole *CacheControl
+	_ = json.Unmarshal(req.CacheControl, &whole)
+	if mark := whole.mark(models.CacheMark{End: true}); mark != nil && len(msgs) > 0 {
+		last := &msgs[len(msgs)-1]
+		last.CacheMarks = append(last.CacheMarks, *mark)
 	}
 
 	out.Messages = msgs
@@ -212,18 +228,22 @@ func flattenSystem(raw json.RawMessage) (models.Message, error) {
 		CacheControl *CacheControl `json:"cache_control,omitempty"`
 	}
 	parts := make([]textPart, 0, len(blocks))
-	for _, b := range blocks {
-		parts = append(parts, textPart{
-			Type:         "text",
-			Text:         b.Text,
-			CacheControl: b.CacheControl,
-		})
+	var marks []models.CacheMark
+	for i, b := range blocks {
+		part := textPart{Type: "text", Text: b.Text}
+		if b.CacheControl != nil {
+			part.CacheControl = &CacheControl{Type: b.CacheControl.Type}
+		}
+		if mark := b.CacheControl.mark(models.CacheMark{Part: i}); mark != nil {
+			marks = append(marks, *mark)
+		}
+		parts = append(parts, part)
 	}
 	content, err := json.Marshal(parts)
 	if err != nil {
 		return models.Message{}, err
 	}
-	return models.Message{Role: "system", Content: content}, nil
+	return models.Message{Role: "system", Content: content, CacheMarks: marks}, nil
 }
 
 // convertMessage converts one Anthropic message into zero or more OpenAI
@@ -297,11 +317,11 @@ func convertUserMessage(blocks []ContentBlock) ([]models.Message, error) {
 
 	// Emit the user message if there are non-tool blocks.
 	if len(regularBlocks) > 0 {
-		content, err := convertContentParts(regularBlocks)
+		content, marks, err := convertContentParts(regularBlocks)
 		if err != nil {
 			return nil, err
 		}
-		msgs = append(msgs, models.Message{Role: "user", Content: content})
+		msgs = append(msgs, models.Message{Role: "user", Content: content, CacheMarks: marks})
 	}
 
 	return msgs, nil
@@ -321,11 +341,16 @@ func buildToolMessage(toolUseID string, results []ContentBlock) (models.Message,
 		texts = append(texts, text)
 		blocks = append(blocks, nested...)
 		pictures = pictures || slices.ContainsFunc(nested, func(b ContentBlock) bool { return b.Type == "image" })
+		for _, b := range append([]ContentBlock{r}, nested...) { // a provider marks a result as a whole
+			if mark := b.CacheControl.mark(models.CacheMark{End: true}); mark != nil && msg.CacheMarks == nil {
+				msg.CacheMarks = []models.CacheMark{*mark}
+			}
+		}
 	}
 	var err error
 	if pictures {
 		blocks = slices.DeleteFunc(blocks, func(b ContentBlock) bool { return b.Type == "text" && b.Text == "" })
-		msg.Content, err = convertContentParts(blocks)
+		msg.Content, _, err = convertContentParts(blocks)
 	} else {
 		msg.Content, err = json.Marshal(strings.Join(texts, "\n"))
 	}
@@ -350,15 +375,15 @@ func toolResultBlocks(b ContentBlock) (string, []ContentBlock) {
 //   - converts tool_use blocks into message.tool_calls
 //   - skips thinking blocks (those are already in the response path)
 func convertAssistantMessage(blocks []ContentBlock) ([]models.Message, error) {
-	var textParts []string
+	var text strings.Builder
 	var toolCalls []models.ToolCall
+	var marks []models.CacheMark
 
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if b.Text != "" {
-				textParts = append(textParts, b.Text)
-			}
+			text.WriteString(b.Text)
+			marks = b.CacheControl.after(text.Len(), marks)
 		case "tool_use":
 			args, err := toolUseArguments(b.Input)
 			if err != nil {
@@ -372,22 +397,25 @@ func convertAssistantMessage(blocks []ContentBlock) ([]models.Message, error) {
 					Arguments: args,
 				},
 			})
+			if mark := b.CacheControl.mark(models.CacheMark{Call: len(toolCalls)}); mark != nil {
+				marks = append(marks, *mark)
+			}
 		case "thinking":
 			// thinking blocks in assistant messages are carried forward via the
 			// response path; skip silently in the request direction.
 		}
 	}
 
-	text := strings.Join(textParts, "")
 	var content json.RawMessage
-	if text != "" {
-		content, _ = json.Marshal(text)
+	if text.Len() > 0 {
+		content, _ = json.Marshal(text.String())
 	}
 
 	msg := models.Message{
-		Role:      "assistant",
-		Content:   content,
-		ToolCalls: toolCalls,
+		Role:       "assistant",
+		Content:    content,
+		ToolCalls:  toolCalls,
+		CacheMarks: ofText(marks, text.Len()),
 	}
 	return []models.Message{msg}, nil
 }
@@ -480,9 +508,11 @@ func asksForCitations(msgs []AnthropicMsg) bool {
 // an OpenAI content field. Returns a JSON string if there's only plain text;
 // returns a JSON array of content parts when any multimodal part is present.
 // Inline base64 document blocks map onto OpenAI file parts, and text documents
-// onto text parts of their own. Documents with another source are left out: the
-// Messages handler refuses them before translation.
-func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
+// onto text parts of their own. Documents with another source are left out, and the
+// Messages handler names them in a header. The cache marks say where each marked block
+// is in the content.
+func convertContentParts(blocks []ContentBlock) (json.RawMessage, []models.CacheMark, error) {
+	var marks []models.CacheMark
 
 	// Check if we have any multimodal blocks that this translator converts.
 	hasMultimodal := false
@@ -499,14 +529,17 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 		for _, b := range blocks {
 			if b.Type == "text" {
 				sb.WriteString(b.Text)
+				marks = b.CacheControl.after(sb.Len(), marks)
 			}
 		}
-		return json.Marshal(sb.String())
+		content, err := json.Marshal(sb.String())
+		return content, ofText(marks, sb.Len()), err
 	}
 
 	// Mixed content — return parts array.
 	var parts []interface{}
 	for _, b := range blocks {
+		before := len(parts)
 		switch b.Type {
 		case "text":
 			if b.Text != "" {
@@ -518,7 +551,7 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 			}
 			url, err := imageSourceToURL(b.Source)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			parts = append(parts, oaiImageURLPart{
 				Type:     "image_url",
@@ -534,19 +567,54 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 				if b.Source.Data != "" {
 					parts = append(parts, oaiTextPart{Type: "text", Text: textDocument(b)})
 				}
-				continue
+				break
 			}
 			if b.Source.Type != "base64" {
 				continue
 			}
 			filePart, err := documentSourceToFilePart(b.Source)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			parts = append(parts, filePart)
 		}
+		if mark := b.CacheControl.mark(models.CacheMark{Part: before}); mark != nil && len(parts) > before {
+			marks = append(marks, *mark)
+		}
 	}
-	return json.Marshal(parts)
+	if len(parts) == 0 {
+		return json.RawMessage(`""`), nil, nil // null is no content of a message
+	}
+	content, err := json.Marshal(parts)
+	return content, marks, err
+}
+
+// mark is c as the mark of the block at that place, nil when there is none.
+func (c *CacheControl) mark(place models.CacheMark) *models.CacheMark {
+	if c == nil || c.Type != "ephemeral" { // the only one there is
+		return nil
+	}
+	place.TTL = c.TTL
+	return &place
+}
+
+// after is marks with c, if there is one, as the mark of a block of text that ends
+// after so many bytes.
+func (c *CacheControl) after(end int, marks []models.CacheMark) []models.CacheMark {
+	if mark := c.mark(models.CacheMark{After: end}); mark != nil && end > 0 {
+		return append(marks, *mark)
+	}
+	return marks
+}
+
+// ofText completes the marks within a text of so many bytes.
+func ofText(marks []models.CacheMark, bytes int) []models.CacheMark {
+	for i := range marks {
+		if marks[i].After > 0 {
+			marks[i].Of = bytes
+		}
+	}
+	return marks
 }
 
 // documentSourceToFilePart converts an inline base64 Anthropic document source
@@ -703,15 +771,47 @@ func IsGemini4Model(model string) bool {
 	return strings.HasPrefix(strings.ToLower(bare), "gemini-4-")
 }
 
+// IsGemini3TextModel reports whether model (with or without one or more
+// provider prefixes) targets a Gemini 3 text model.
+func IsGemini3TextModel(model string) bool {
+	bare := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(bare, "/"); idx >= 0 {
+		bare = bare[idx+1:]
+	}
+	if !strings.HasPrefix(bare, "gemini-3-") && !strings.HasPrefix(bare, "gemini-3.") {
+		return false
+	}
+	for _, excluded := range []string{"-image", "-tts", "-transcribe", "-live"} {
+		if strings.Contains(bare, excluded) {
+			return false
+		}
+	}
+	return true
+}
+
+// Gemini3ThinkingLevel maps caller-provided output_config.effort for Gemini 3
+// text models. Only "low" is forwarded so other callers stay unchanged.
+func Gemini3ThinkingLevel(outputConfig *OutputConfig) (string, bool) {
+	if outputConfig == nil {
+		return "", false
+	}
+	if strings.ToLower(strings.TrimSpace(outputConfig.Effort)) == "low" {
+		return "low", true
+	}
+	return "", false
+}
+
 // Gemini4ThinkingLevel maps caller-provided Anthropic thinking or
 // output_config.effort settings to a Gemini 4 thinkingLevel
 // ("minimal" | "low" | "medium" | "high"). Returns ("", false) when the caller
 // did not specify a mappable level so the gateway never injects a default.
 func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) (string, bool) {
 	if outputConfig != nil {
-		switch strings.ToLower(strings.TrimSpace(outputConfig.Effort)) {
-		case "minimal", "low", "medium", "high":
-			return strings.ToLower(strings.TrimSpace(outputConfig.Effort)), true
+		effort := strings.ToLower(strings.TrimSpace(outputConfig.Effort))
+		if models.IsMessagesThinkingLevel(effort) {
+			return effort, true
+		}
+		switch effort {
 		case "max", "xhigh":
 			return "high", true
 		}
@@ -740,52 +840,83 @@ func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) 
 	}
 }
 
-// ApplyGemini4Thinking reconciles Anthropic thinking / output_config.effort
-// against the resolved upstream targetModel after routing/alias resolution.
-// For gemini-4-* targets it forwards caller-supplied settings into
-// req.Extra["reasoning_effort"] and removes "thinking_unsupported" from drops;
-// for non-gemini-4-* targets it ensures no reasoning_effort was added by
-// RequestToCanonical and preserves the "thinking_unsupported" drop.
-func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) []string {
+// SettleMessagesThinking reconciles Anthropic thinking and output_config.effort
+// against targetModel after routing/alias resolution, returning updated drops
+// and the caller intent needed to re-settle on later attempts.
+func SettleMessagesThinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) ([]string, models.MessagesThinkingIntent) {
 	if req == nil {
-		return drops
+		return drops, models.MessagesThinkingIntent{}
 	}
 	var parsed struct {
 		Thinking     *ThinkingConfig `json:"thinking,omitempty"`
 		OutputConfig *OutputConfig   `json:"output_config,omitempty"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return drops
+		return drops, models.MessagesThinkingIntent{}
 	}
 
-	if IsGemini4Model(targetModel) {
-		level, ok := Gemini4ThinkingLevel(parsed.Thinking, parsed.OutputConfig)
-		if !ok {
-			return drops
+	_, askedLow := Gemini3ThinkingLevel(parsed.OutputConfig)
+	sentThinking := parsed.Thinking != nil
+	var nonGemini3Level string
+
+	switch {
+	case IsGemini4Model(targetModel):
+		if level, ok := Gemini4ThinkingLevel(parsed.Thinking, parsed.OutputConfig); ok {
+			if levelJSON, err := json.Marshal(level); err == nil {
+				if req.Extra == nil {
+					req.Extra = make(map[string]json.RawMessage)
+				}
+				req.Extra["reasoning_effort"] = levelJSON
+				drops = removeDrop(drops, "thinking_unsupported")
+				nonGemini3Level = level
+			}
+		} else {
+			clearReasoningEffort(req)
 		}
-		levelJSON, err := json.Marshal(level)
-		if err != nil {
-			return drops
+	case IsGemini3TextModel(targetModel):
+		if askedLow {
+			if req.Extra == nil {
+				req.Extra = make(map[string]json.RawMessage)
+			}
+			req.Extra["reasoning_effort"] = json.RawMessage(`"low"`)
+		} else {
+			clearReasoningEffort(req)
 		}
-		if req.Extra == nil {
-			req.Extra = make(map[string]json.RawMessage)
+		if sentThinking && !hasDrop(drops, "thinking_unsupported") {
+			drops = append(drops, "thinking_unsupported")
 		}
-		req.Extra["reasoning_effort"] = levelJSON
-		return removeDrop(drops, "thinking_unsupported")
+	default:
+		clearReasoningEffort(req)
+		if sentThinking && !hasDrop(drops, "thinking_unsupported") {
+			drops = append(drops, "thinking_unsupported")
+		}
 	}
 
-	// Non-gemini-4 target: if the inbound model name was gemini-4-* before
-	// routing/aliasing, undo any reasoning_effort set during RequestToCanonical.
-	if req.Extra != nil {
-		delete(req.Extra, "reasoning_effort")
-		if len(req.Extra) == 0 {
-			req.Extra = nil
-		}
+	intent := models.MessagesThinkingIntent{
+		Active:               true,
+		AskedLow:             askedLow,
+		SentThinking:         sentThinking,
+		NonGemini3Level:      nonGemini3Level,
+		FirstHadThinkingDrop: hasDrop(drops, "thinking_unsupported"),
 	}
-	if parsed.Thinking != nil && !hasDrop(drops, "thinking_unsupported") {
-		drops = append(drops, "thinking_unsupported")
-	}
+	return drops, intent
+}
+
+// ApplyGemini4Thinking reconciles Anthropic thinking / output_config.effort
+// against targetModel after routing/alias resolution.
+func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) []string {
+	drops, _ = SettleMessagesThinking(body, targetModel, req, drops)
 	return drops
+}
+
+func clearReasoningEffort(req *models.ChatCompletionRequest) {
+	if req.Extra == nil {
+		return
+	}
+	delete(req.Extra, "reasoning_effort")
+	if len(req.Extra) == 0 {
+		req.Extra = nil
+	}
 }
 
 func hasDrop(drops []string, target string) bool {

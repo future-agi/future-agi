@@ -28,12 +28,27 @@ type Caller struct {
 	room       Room   // nil when nothing is counted
 }
 
-// Room is what the gateway counts for the memory of one open batch.
+// Room is what the gateway counts for the memory of one batch.
 type Room interface {
 	// GiveBack ends what the batch holds since its submit. A second call does nothing.
 	GiveBack()
 	// ForItems marks the context of the batch's items, which need no room of their own.
 	ForItems(ctx context.Context) context.Context
+	// Keep counts n more bytes of results that the batch keeps in memory, and Forget
+	// ends that: memory no longer has the batch.
+	Keep(n int64)
+	Forget()
+	// Start waits until the results in memory leave room for that of one more item, or ctx
+	// or stop ends. When ok, the item has that room until Ended, which counts the n bytes
+	// of its result instead. When full, there is no room and there will be none.
+	Start(ctx context.Context, stop <-chan struct{}) (ok, full bool)
+	Ended(n int64)
+	// StillFits is Start without the wait, for an item that has started and did not run
+	// yet. When false, the item has no room any more.
+	StillFits() bool
+	// WasRead says that the caller has got all results of the batch, or, when all is
+	// false, asks for them. When memory is short later, drop removes the batch.
+	WasRead(all bool, drop func())
 }
 
 // WithRoom is c for a submit whose batch holds room. The submit passes it to the batch,

@@ -114,6 +114,24 @@ export function loadTopicsForUnits(projectId, unitIds) {
   return Promise.all(sent).then(() => undefined);
 }
 
+/**
+ * Reads the topics of these units again, as after a move or its Undo, where
+ * somebody asked for them before. What was known stays until the answer is
+ * here.
+ */
+export function rereadTopics(projectId, unitIds) {
+  const { entries, unavailable } = useTopicLookupStore.getState();
+  if (!projectId || unavailable[projectId]) return Promise.resolve();
+  const known = [...new Set((unitIds || []).map(String))].filter(
+    (id) => entries[keyOf(projectId, id)] !== undefined,
+  );
+  const sent = [];
+  for (let i = 0; i < known.length; i += LOOKUP_BATCH) {
+    sent.push(lookupBatch(projectId, known.slice(i, i + LOOKUP_BATCH)));
+  }
+  return Promise.all(sent).then(() => undefined);
+}
+
 function flush() {
   flushScheduled = false;
   const asked = queued;
@@ -166,17 +184,13 @@ export function pickTopicEntry(entries, lens) {
 /** The unit id a list's row is looked up by, as Topics counts units. */
 export function topicUnitIdOf(row, { list, unit }) {
   if (!row) return null;
-  if (list === "sessions") return sessionIdOf(row);
+  if (list === "sessions") return row.session_id || null;
   // A Trace row on a project whose Topics counts sessions shows its
-  // session's topic.
-  if (unit === "sessions") return sessionIdOf(row);
+  // session's topic. Topics knows the session by its id; the row's
+  // `session.id` (and any `session_id`) is an attribute with the customer's
+  // own name for it.
+  if (unit === "sessions") return row.trace_session_id || null;
   return row.trace_id || null;
-}
-
-// A row's session: Sessions rows say `session_id`, while Trace's rows
-// (list_traces_of_session) carry the span attribute's dotted `session.id`.
-function sessionIdOf(row) {
-  return row.session_id || row["session.id"] || null;
 }
 
 const visibilityKey = (list) => `observe-topic-column:${list}`;

@@ -193,7 +193,7 @@ func (p *Provider) onEitherEndpoint(ctx context.Context, req *models.ChatComplet
 		return refusal
 	case refusesModel(refusal):
 		shown = openai.NotOnChat
-	case !refusesTools(refusal) || !openai.HasFunctionTool(req):
+	case !refusesTools(refusal) || !openai.HasOwnTool(req):
 		return refusal
 	}
 	err := send(models.NextRequest(ctx), true)

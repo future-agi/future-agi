@@ -35,23 +35,37 @@ var sharedDownloadClient = &http.Client{
 // These types mirror the Anthropic format used by Bedrock's Messages API.
 
 type bedrockRequest struct {
-	AnthropicVersion string               `json:"anthropic_version"`
-	Model            string               `json:"-"` // Used in URL path, not body.
-	Messages         []bedrockMessage     `json:"messages"`
-	System           string               `json:"system,omitempty"`
-	MaxTokens        int                  `json:"max_tokens"`
-	Temperature      *float64             `json:"temperature,omitempty"`
-	TopP             *float64             `json:"top_p,omitempty"`
-	StopSequences    []string             `json:"stop_sequences,omitempty"`
-	Stream           bool                 `json:"-"` // Determined by endpoint, not body field.
-	Tools            []bedrockTool        `json:"tools,omitempty"`
-	ToolChoice       *bedrockToolChoice   `json:"tool_choice,omitempty"`
-	OutputConfig     *bedrockOutputConfig `json:"output_config,omitempty"`
+	AnthropicVersion string                `json:"anthropic_version"`
+	Model            string                `json:"-"` // Used in URL path, not body.
+	Messages         []bedrockMessage      `json:"messages"`
+	System           string                `json:"system,omitempty"`
+	SystemBlocks     []bedrockContentBlock `json:"-"` // the system text when a part of it has a cache mark
+	MaxTokens        int                   `json:"max_tokens"`
+	Temperature      *float64              `json:"temperature,omitempty"`
+	TopP             *float64              `json:"top_p,omitempty"`
+	StopSequences    []string              `json:"stop_sequences,omitempty"`
+	Stream           bool                  `json:"-"` // Determined by endpoint, not body field.
+	Tools            []bedrockTool         `json:"tools,omitempty"`
+	ToolChoice       *bedrockToolChoice    `json:"tool_choice,omitempty"`
+	OutputConfig     *bedrockOutputConfig  `json:"output_config,omitempty"`
 
 	leftOut []string // of its messages
 }
 
+// MarshalJSON writes the system text as blocks when one of them has a cache mark.
+func (r bedrockRequest) MarshalJSON() ([]byte, error) {
+	type plain bedrockRequest
+	if len(r.SystemBlocks) == 0 {
+		return json.Marshal(plain(r))
+	}
+	return json.Marshal(struct {
+		plain
+		System []bedrockContentBlock `json:"system"`
+	}{plain(r), r.SystemBlocks})
+}
+
 type bedrockOutputConfig struct {
+	Effort string               `json:"effort,omitempty"`
 	Format *bedrockOutputFormat `json:"format,omitempty"`
 }
 
@@ -105,6 +119,8 @@ type bedrockContentBlock struct {
 	Content   json.RawMessage `json:"content,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
 	Source    *imageSource    `json:"source,omitempty"`
+
+	CacheControl json.RawMessage `json:"cache_control,omitempty"`
 }
 
 type imageSource struct {
@@ -119,6 +135,8 @@ type bedrockTool struct {
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema"`
 	Strict      *bool           `json:"strict,omitempty"`
+
+	CacheControl json.RawMessage `json:"cache_control,omitempty"`
 }
 
 type bedrockToolChoice struct {
@@ -144,7 +162,10 @@ type bedrockUsage struct {
 	InputTokens              *int `json:"input_tokens"`
 	CacheReadInputTokens     int  `json:"cache_read_input_tokens,omitempty"`
 	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
-	OutputTokens             *int `json:"output_tokens"`
+	// CacheCreation splits the cache writes by lifetime: one of an hour costs more.
+	// It is read apart, so a malformed split does not fail the answer.
+	CacheCreation json.RawMessage `json:"cache_creation,omitempty"`
+	OutputTokens  *int            `json:"output_tokens"`
 }
 
 // toUsage maps the usage to the OpenAI shape: prompt tokens count every
@@ -158,6 +179,9 @@ func (u *bedrockUsage) toUsage() *models.Usage {
 	usage := models.NewUsage(prompt, u.OutputTokens)
 	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
 	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	if json.Unmarshal(u.CacheCreation, &usage.CacheCreation) != nil {
+		usage.CacheCreation = nil // the writes are priced as those of five minutes
+	}
 	usage.MergeDetails()
 	return usage
 }
@@ -198,6 +222,7 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
+	var systemBlocks []bedrockContentBlock
 	merged := false // the last message holds several, and its Content is ours to extend
 	messages := models.MessagesFor(models.RouteBedrock, req)
 	for _, msg := range messages {
@@ -205,6 +230,7 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 			text := extractTextContent(msg.Content)
 			if text != "" {
 				systemParts = append(systemParts, text)
+				systemBlocks = append(systemBlocks, textBlocks(msg.Content)...)
 			}
 			continue
 		}
@@ -252,7 +278,9 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 		br.Messages[last].Content, merged = existing, true
 	}
 
-	if len(systemParts) > 0 {
+	if slices.ContainsFunc(systemBlocks, func(b bedrockContentBlock) bool { return b.CacheControl != nil }) {
+		br.SystemBlocks = systemBlocks
+	} else if len(systemParts) > 0 {
 		br.System = strings.Join(systemParts, "\n\n")
 	}
 
@@ -265,9 +293,10 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 			br.Tools = append(br.Tools, bedrockTool{
 				Name:        t.Function.Name,
 				Description: t.Function.Description,
-				InputSchema: t.Function.Parameters,
+				InputSchema: models.FunctionSchema(t.Function.Parameters, t.Function.Strict),
 				Strict:      t.Function.Strict,
 			})
+			br.Tools[len(br.Tools)-1].CacheControl = models.BedrockToolMark(req, t)
 		}
 	}
 
@@ -299,6 +328,12 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 			},
 		}
 	}
+	if effort := models.BedrockClaudeEffort(req); effort != "" {
+		if br.OutputConfig == nil {
+			br.OutputConfig = &bedrockOutputConfig{}
+		}
+		br.OutputConfig.Effort = effort
+	}
 
 	return br, modelID
 }
@@ -326,16 +361,15 @@ func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 	if msg.Role == "tool" {
 		bm.Role = "user"
 		block := bedrockContentBlock{
-			Type:      "tool_result",
-			ToolUseID: msg.ToolCallID,
+			Type:         "tool_result",
+			ToolUseID:    msg.ToolCallID,
+			CacheControl: msg.BlockMark(0).Control(),
 		}
 		blocks, leftOut := f.mediaBlocks(msg.Content)
 		bm.leftOut = leftOut
 		blocks = slices.DeleteFunc(blocks, func(b bedrockContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
-			if text := extractTextContent(msg.Content); text != "" {
-				blocks = []bedrockContentBlock{{Type: "text", Text: text}}
-			}
+			blocks = textBlocks(msg.Content)
 		}
 		if msg.IsError {
 			// A result with is_error has to have content, and text only.
@@ -356,11 +390,8 @@ func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 	// Handle assistant messages with tool calls.
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
 		var blocks []bedrockContentBlock
-		text := extractTextContent(msg.Content)
-		if text != "" {
-			blocks = append(blocks, bedrockContentBlock{Type: "text", Text: text})
-		}
-		for _, tc := range msg.ToolCalls {
+		blocks = append(blocks, textBlocks(msg.Content)...)
+		for i, tc := range msg.ToolCalls {
 			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
 			if !json.Valid(input) || string(input) == "null" {
 				input = json.RawMessage("{}")
@@ -370,6 +401,8 @@ func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 				ID:    tc.ID,
 				Name:  tc.Function.Name,
 				Input: input,
+
+				CacheControl: msg.BlockMark(i + 1).Control(),
 			})
 		}
 		content, _ := json.Marshal(blocks)
@@ -384,8 +417,7 @@ func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 	if blocks != nil {
 		content, _ := json.Marshal(blocks)
 		bm.Content = content
-	} else if text := extractTextContent(msg.Content); text != "" {
-		blocks := []bedrockContentBlock{{Type: "text", Text: text}}
+	} else if blocks := textBlocks(msg.Content); len(blocks) > 0 {
 		content, _ := json.Marshal(blocks)
 		bm.Content = content
 	} else {
@@ -404,9 +436,10 @@ func (f *namedFiles) mediaBlocks(content json.RawMessage) (blocks []bedrockConte
 	}
 
 	var parts []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL *struct {
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		CacheControl json.RawMessage `json:"cache_control"`
+		ImageURL     *struct {
 			URL string `json:"url"`
 		} `json:"image_url"`
 		InputAudio *struct {
@@ -437,6 +470,7 @@ func (f *namedFiles) mediaBlocks(content json.RawMessage) (blocks []bedrockConte
 	}
 
 	for _, p := range parts {
+		before := len(blocks)
 		switch p.Type {
 		case "text":
 			blocks = append(blocks, bedrockContentBlock{Type: "text", Text: p.Text})
@@ -483,8 +517,49 @@ func (f *namedFiles) mediaBlocks(content json.RawMessage) (blocks []bedrockConte
 				},
 			})
 		}
+		if len(blocks) > before {
+			blocks[before].CacheControl = cacheControl(p.CacheControl)
+		}
 	}
 	return blocks, leftOut
+}
+
+// cacheControl is the mark on a part of a content, nil for none. MessagesFor puts it
+// there, and takes it away where the model has none.
+func cacheControl(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	return raw
+}
+
+// textBlocks is the text of a content: one block for each part when one of them has a
+// cache mark, else one for all, or none for an empty one.
+func textBlocks(content json.RawMessage) []bedrockContentBlock {
+	var parts []struct {
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		CacheControl json.RawMessage `json:"cache_control"`
+	}
+	var blocks []bedrockContentBlock
+	marked := false
+	if json.Unmarshal(content, &parts) == nil {
+		for _, p := range parts {
+			if p.Type != "text" || p.Text == "" {
+				continue // an empty one is refused, also without a mark
+			}
+			mark := cacheControl(p.CacheControl)
+			marked = marked || mark != nil
+			blocks = append(blocks, bedrockContentBlock{Type: "text", Text: p.Text, CacheControl: mark})
+		}
+	}
+	if marked {
+		return blocks
+	}
+	if text := extractTextContent(content); text != "" {
+		return []bedrockContentBlock{{Type: "text", Text: text}}
+	}
+	return nil
 }
 
 func convertImageToBedrock(imageURL string) *bedrockContentBlock {
@@ -739,7 +814,8 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.toUsage(),
+		Usage:      resp.Usage.toUsage(),
+		CallsWhole: len(toolCalls) > 0 && resp.Content[len(resp.Content)-1].Type != "tool_use",
 	}
 }
 

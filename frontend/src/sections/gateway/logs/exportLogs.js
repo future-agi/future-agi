@@ -1,4 +1,5 @@
 import axiosInstance, { endpoints } from "src/utils/axios";
+import { readBlobText } from "src/utils/readBlob";
 
 import { requestLogQueryParams } from "./hooks/useRequestLogs";
 
@@ -34,23 +35,12 @@ const textOf = (body) => {
   return null;
 };
 
-// Blob.text() is missing in some browsers (and jsdom); FileReader is not.
-function readBlob(blob) {
-  if (typeof blob.text === "function") return blob.text();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(blob);
-  });
-}
-
 /** The message to show for a failed export (an error, or a response with a blob body). */
 export async function exportErrorMessage(failure) {
   const data = failure?.response?.data ?? failure?.data;
   if (data && typeof Blob !== "undefined" && data instanceof Blob) {
     try {
-      const raw = await readBlob(data);
+      const raw = await readBlobText(data);
       try {
         return textOf(JSON.parse(raw)) || FALLBACK;
       } catch {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/meter"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -191,6 +192,10 @@ func (s *Server) buildRecord(cc *CallContext, respondedAt, now time.Time) ToolCa
 	redactor := meter.Default().Redactor(cc.Principal.OrgID)
 	latency, upstream := callLatencies(cc, respondedAt)
 	b := cc.Billing
+	var result json.RawMessage
+	if mode == meter.ModeFull {
+		answer.InTurn(cc.Context(), len(cc.Result), func() { result = meter.Content(cc.Result, mode, redactor) })
+	}
 	rec := ToolCallRecord{
 		V: 1, EventID: cc.ToolCallID, ToolCallID: cc.ToolCallID, OrgID: cc.Principal.OrgID, RequestID: cc.RequestID,
 		TsMs: now.UnixMilli(), StartedAt: cc.Timings.Started.UTC(),
@@ -212,7 +217,7 @@ func (s *Server) buildRecord(cc *CallContext, respondedAt, now time.Time) ToolCa
 			Masked: cc.Guardrail.Masked, Shadow: cc.Guardrail.Shadow},
 		ContentMode: mode,
 		Arguments:   meter.Content(cc.Args, mode, redactor),
-		Result:      meter.Content(cc.Result, mode, redactor),
+		Result:      result,
 	}
 	// A call refused before its tool was called keeps only the withheld
 	// marker (with a keyed digest only under effective mode full and a key).

@@ -138,6 +138,7 @@ import {
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getBucketDateFormat,
   getAutoDecimals,
   getDistributionConfigError,
   getExactDashboardResult,
@@ -162,7 +163,6 @@ import {
   resolveWidgetAxisPlan,
   resolveSavedSelection,
   toAxisConfigPayload,
-  getTableDateFormat,
 } from "./widgetUtils";
 import {
   AGGREGATION_PREPARING_MESSAGE,
@@ -191,16 +191,13 @@ import {
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { OBSERVE_SKILL_COPY } from "src/sections/projects/LLMTracing/skillFilters";
+import {
+  buildWidgetCopyTsv,
+  buildWidgetExportCsv,
+  buildWidgetTable,
+} from "./widgetExportFormat";
 
 const WIDGET_PREVIEW_REQUEST_TIMEOUT_MS = INTERACTIVE_REQUEST_TIMEOUT_MS;
-
-const escapeCsvField = (field) => {
-  const str = String(field ?? "");
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-};
 
 const SAVED_NAV_DELAY_MS = 400;
 const AXIS_LABEL_MAX_LENGTH = 50;
@@ -4912,7 +4909,11 @@ function WidgetEditorBody() {
             theme: theme.palette.mode,
             style: { fontSize: "11px" },
             x: {
-              format: "MMM dd, yyyy",
+              formatter: (val) =>
+                formatUtcBucketTimestamp(
+                  val,
+                  getBucketDateFormat(previewResult?.granularity),
+                ),
             },
             y: {
               formatter: (val, { seriesIndex, dataPointIndex, w } = {}) =>
@@ -4941,7 +4942,10 @@ function WidgetEditorBody() {
                   : null;
               const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
               const dateStr = ts
-                ? formatUtcBucketTimestamp(ts, "MMM dd, yyyy")
+                ? formatUtcBucketTimestamp(
+                    ts,
+                    getBucketDateFormat(previewResult?.granularity),
+                  )
                 : "";
               const fmtVal = formatVal(val);
               const bg = theme.palette.background.paper;
@@ -4988,6 +4992,7 @@ function WidgetEditorBody() {
     autoDecimals,
     isDark,
     leftAxisFormatConfig,
+    previewResult?.granularity,
   ]);
 
   // Horizontal bar / stacked bar: shared row builder
@@ -5304,6 +5309,7 @@ function WidgetEditorBody() {
             size="small"
             variant="outlined"
             placeholder="Untitled widget"
+            inputProps={{ maxLength: 255 }}
             sx={{
               minWidth: 200,
               maxWidth: 350,
@@ -5484,7 +5490,7 @@ function WidgetEditorBody() {
                   (w) => w.id === widgetId,
                 );
                 const dupData = {
-                  name: `${chartName || "Untitled widget"} (copy)`,
+                  name: `${(chartName || "Untitled widget").slice(0, 255 - " (copy)".length)} (copy)`,
                   description: trimmedDescription,
                   // Carry the source widget's own layout and sit the copy next
                   // to it, as the backend's duplicate endpoint does. The
@@ -5525,29 +5531,20 @@ function WidgetEditorBody() {
             onClick={() => {
               setMoreMenuAnchor(null);
               if (!previewSeries.length) return;
-              const header = [
-                "Metric",
+              const { header, rows } = buildWidgetTable({
+                previewSeries,
                 aggColumnLabel,
-                // Distribution columns are score ranges, not dates.
-                ...(previewSeries[0]?.data || []).map((pt) =>
-                  isDistributionChart
-                    ? pt.x
-                    : formatUtcBucketTimestamp(pt.x, "yyyy-MM-dd"),
-                ),
-              ];
-              const rows = previewSeries.map((s) => {
-                // Agg column header is aggregation-derived, so the value must
-                // honour that aggregation too.
-                const avg = getSeriesScalar(s.data, s.aggregation);
-                return [
-                  s.name,
-                  avg == null ? "—" : avg.toFixed(2),
-                  ...s.data.map((pt) => (pt.y != null ? pt.y : "")),
-                ];
+                isDistributionChart,
+                formatBucket: (x) =>
+                  formatUtcBucketTimestamp(
+                    x,
+                    getBucketDateFormat(previewResult?.granularity, {
+                      variant: "export",
+                    }),
+                  ),
+                getSeriesScalar,
               });
-              const csv = [header, ...rows]
-                .map((r) => r.map(escapeCsvField).join(","))
-                .join("\n");
+              const csv = buildWidgetExportCsv(header, rows);
               const blob = new Blob([csv], { type: "text/csv" });
               const url = URL.createObjectURL(blob);
               const a = document.createElement("a");
@@ -5566,27 +5563,20 @@ function WidgetEditorBody() {
             onClick={async () => {
               setMoreMenuAnchor(null);
               if (!previewSeries.length) return;
-              const header = [
-                "Metric",
+              const { header, rows } = buildWidgetTable({
+                previewSeries,
                 aggColumnLabel,
-                // Distribution columns are score ranges, not dates.
-                ...(previewSeries[0]?.data || []).map((pt) =>
-                  isDistributionChart
-                    ? pt.x
-                    : formatUtcBucketTimestamp(pt.x, "yyyy-MM-dd"),
-                ),
-              ];
-              const rows = previewSeries.map((s) => {
-                // Agg column header is aggregation-derived, so the value must
-                // honour that aggregation too.
-                const avg = getSeriesScalar(s.data, s.aggregation);
-                return [
-                  s.name,
-                  avg == null ? "—" : avg.toFixed(2),
-                  ...s.data.map((pt) => (pt.y != null ? pt.y : "")),
-                ];
+                isDistributionChart,
+                formatBucket: (x) =>
+                  formatUtcBucketTimestamp(
+                    x,
+                    getBucketDateFormat(previewResult?.granularity, {
+                      variant: "export",
+                    }),
+                  ),
+                getSeriesScalar,
               });
-              const csv = [header, ...rows].map((r) => r.join("\t")).join("\n");
+              const csv = buildWidgetCopyTsv(header, rows);
               const ok = await copyToClipboard(csv);
               enqueueSnackbar(
                 ok ? "Copied to clipboard" : "Couldn't copy to clipboard",
@@ -6388,8 +6378,9 @@ function WidgetEditorBody() {
                         // minute granularity, so empty buckets are dropped and
                         // the remainder capped (TH-7757).
                         const bucketPlan = getTableBucketPlan(chartSeries);
-                        const dateFmt = getTableDateFormat(
+                        const dateFmt = getBucketDateFormat(
                           previewResult?.granularity || granularity,
+                          { variant: "compact" },
                         );
                         return (
                           <Box
@@ -7027,11 +7018,12 @@ function WidgetEditorBody() {
                               >
                                 {isDistributionChart
                                   ? pt.x
-                                  : format(
-                                      new Date(pt.x),
-                                      getTableDateFormat(
+                                  : formatUtcBucketTimestamp(
+                                      pt.x,
+                                      getBucketDateFormat(
                                         previewResult?.granularity ||
                                           granularity,
+                                        { variant: "compact" },
                                       ),
                                     )}
                               </th>

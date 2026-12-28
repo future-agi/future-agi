@@ -157,26 +157,38 @@ CREATE TABLE tracer_eval_logger_v2 (
 ) ENGINE = ReplacingMergeTree(_version, is_deleted)
 ORDER BY (custom_eval_config_id, created_at, id)
 """
+# Its layout is the product's own (``schema.CDC_EVAL_LOGGER``), which FINAL
+# merges by: the sort key, the partitions and the config's bloom index.
 EVAL_LEGACY_DDL = """
 CREATE TABLE tracer_eval_logger (
     id UUID,
-    custom_eval_config_id UUID,
+    trace_id Nullable(UUID),
+    custom_eval_config_id UUID DEFAULT '00000000-0000-0000-0000-000000000000',
     created_at DateTime64(6, 'UTC'),
     updated_at DateTime64(6, 'UTC') DEFAULT created_at,
     config_hash Nullable(String),
-    status Nullable(String),
+    status LowCardinality(String) DEFAULT 'completed',
     error UInt8 DEFAULT 0,
     output_str Nullable(String),
     deleted UInt8 DEFAULT 0,
     _peerdb_is_deleted UInt8 DEFAULT 0,
-    _peerdb_version Int64
+    _peerdb_version Int64,
+    INDEX idx_custom_eval_config_id custom_eval_config_id
+        TYPE bloom_filter GRANULARITY 1
 ) ENGINE = ReplacingMergeTree(_peerdb_version)
-ORDER BY (custom_eval_config_id, created_at, id)
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (trace_id, custom_eval_config_id, id)
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 
 def eval_id(n):
     return uuid.UUID(f"00000000-0000-4000-8000-0000000001{n:02d}")
+
+
+def trace_of(n):
+    """The trace row ``n`` scored; none for a session's rows (even ones)."""
+    return None if n % 2 == 0 else uuid.UUID(int=0xB00 + n)
 
 
 def has_hash_column(client, table):
@@ -272,51 +284,58 @@ def test_eval_hash_reads_on_the_v2_table(ch):
 def test_eval_hash_reads_on_the_legacy_table(ch):
     table = "tracer_eval_logger"
     ch.execute(EVAL_LEGACY_DDL)
+    # Every version stays in its own part: the read keeps the newest one.
+    ch.execute(f"SYSTEM STOP MERGES {table}")
     assert has_hash_column(ch, table) == len(why_events.EVAL_HASH_COLUMNS)
     later = H0 + timedelta(hours=1, minutes=5)
-    insert = (
-        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, config_hash,"
-        " deleted, _peerdb_is_deleted, _peerdb_version) VALUES"
-    )
-    ch.execute(
-        insert,
+
+    def insert(columns, rows):
+        """One part of ``rows``: (row number, its other columns...)."""
+        ch.execute(
+            f"INSERT INTO {table} (id, trace_id, custom_eval_config_id, created_at,"
+            f" config_hash, {columns}, _peerdb_version) VALUES",
+            [(eval_id(n), trace_of(n), *rest) for n, *rest in rows],
+        )
+
+    removed = "deleted, _peerdb_is_deleted"
+    insert(
+        removed,
         [
-            (eval_id(1), CONFIG, H0, "aaa", 0, 0, 1),
-            (eval_id(2), CONFIG, H0, "aaa", 0, 0, 1),
-            (eval_id(3), CONFIG, later, "bbb", 0, 0, 1),
-            (eval_id(4), CONFIG, later, None, 0, 0, 1),
-            (eval_id(5), CONFIG, H0, "aaa", 0, 0, 1),
-            (eval_id(6), CONFIG, H0, "aaa", 0, 0, 1),
-            (eval_id(7), OTHER_CONFIG, H0, "aaa", 0, 0, 1),
+            (1, CONFIG, H0, "aaa", 0, 0, 1),
+            (2, CONFIG, H0, "old", 0, 0, 1),
+            (3, CONFIG, later, "bbb", 0, 0, 1),
+            (4, CONFIG, later, None, 0, 0, 1),
+            (5, CONFIG, H0, "aaa", 0, 0, 1),
+            (6, CONFIG, H0, "aaa", 0, 0, 1),
+            (7, OTHER_CONFIG, H0, "aaa", 0, 0, 1),
         ],
     )
-    # Newer versions in their own part: row 5 deleted in the app, row 6
-    # removed by the sync. Neither counts.
-    ch.execute(
-        insert,
+    # Another config's rows alone: a part the config's index skips.
+    insert(removed, [(n, OTHER_CONFIG, H0, "aaa", 0, 0, 1) for n in (10, 11)])
+    # Newer versions in their own part: row 2, a session's, scored with
+    # another definition, row 5 deleted in the app, row 6 removed by the
+    # sync. Neither of the last two counts.
+    insert(
+        removed,
         [
-            (eval_id(5), CONFIG, H0, "aaa", 1, 0, 2),
-            (eval_id(6), CONFIG, H0, "aaa", 0, 1, 2),
+            (2, CONFIG, H0, "aaa", 0, 0, 2),
+            (5, CONFIG, H0, "aaa", 1, 0, 2),
+            (6, CONFIG, H0, "aaa", 0, 1, 2),
         ],
     )
     # Rows not scored, earlier in the hour: a hash only a skipped row carries,
     # and a failed row of a hash that was scored later in the hour.
     hour = H0 + timedelta(hours=1)
-    ch.execute(
-        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, config_hash,"
-        " status, error, deleted, _peerdb_is_deleted, _peerdb_version) VALUES",
+    insert(
+        "status, error",
         [
-            (eval_id(8), CONFIG, hour, "ccc", "skipped", 0, 0, 0, 1),
-            (eval_id(9), CONFIG, hour, "bbb", "", 1, 0, 0, 1),
+            (8, CONFIG, hour, "ccc", "skipped", 0, 1),
+            (9, CONFIG, hour, "bbb", "", 1, 1),
         ],
     )
     # Row 3 was queued at ``later`` and scored after: when bbb was first scored.
     scored = later + timedelta(minutes=10)
-    ch.execute(
-        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, updated_at,"
-        " config_hash, deleted, _peerdb_is_deleted, _peerdb_version) VALUES",
-        [(eval_id(3), CONFIG, later, scored, "bbb", 0, 0, 2)],
-    )
+    insert("updated_at", [(3, CONFIG, later, "bbb", scored, 2)])
     assert hash_counts(ch, table) == EXPECTED_COUNTS
     assert first_scored(ch, table, "bbb") == scored
 

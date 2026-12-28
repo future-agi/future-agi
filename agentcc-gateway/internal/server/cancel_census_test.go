@@ -111,12 +111,16 @@ var cancelCensus = map[string]int{
 	"server/attempt_budget.go withRequestDeadline time limit":  1,
 	"server/attempt_budget.go streamAttemptContext time limit": 1,
 	"server/attempt_budget.go streamAttemptContext cancel":     1,
+	// The wait for the first words of a stream: a child of the stream's context that
+	// only this wait reads. It ends with the wait, and the stream's context goes on.
+	"server/managed_stream_start.go waitForStreamStart time limit": 1,
 	// Stream contexts: children made after the routing run that records, or
 	// around calls that record nothing.
-	"server/chat_stream.go Handlers.handleStream cancel":                             1,
-	"server/handlers_completion.go Handlers.handleCompletionStream cancel":           1,
-	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel": 1,
-	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":         1,
+	"server/chat_stream.go Handlers.handleStream cancel":                                      1,
+	"server/handlers_completion.go Handlers.handleCompletionStream cancel":                    1,
+	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel":          1,
+	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":                  1,
+	"server/handlers_responses_canonical.go Handlers.handleResponseStreamViaCanonical cancel": 1,
 	// Idempotency store calls on the trusted service path: each time limit
 	// bounds one Redis claim, release or finish and is never the request's
 	// context or an ancestor of it, so no provider record site reads it.
@@ -135,8 +139,9 @@ var cancelCensus = map[string]int{
 
 	// The first of the two streams of an attempt that carries a schema the gateway
 	// added: a child of the attempt's context, which the record sites read. It is
-	// ended when the provider refused it, and the attempt's error is the second's.
-	"server/added_parts.go Handlers.startStream cancel": 1,
+	// ended when the provider refused it, and the attempt's error is the second's. The
+	// next call gets the attempt's context, and not this child.
+	"server/added_parts.go Handlers.streamForms cancel": 1,
 	// The readiness check's one read of the usage pauses: only /readyz runs
 	// it, and no request to a provider runs under it.
 	"server/usage_state_ready.go Server.usageStateReady time limit": 1,

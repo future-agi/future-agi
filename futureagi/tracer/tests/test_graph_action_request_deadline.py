@@ -159,6 +159,19 @@ def _call_graph_action(
             "filter",
             lambda **_kwargs: eval_scope,
         )
+    elif metric_type == "ANNOTATION":
+        label_scope = MagicMock()
+
+        def label_exists():
+            events.append("config_read")
+            return True
+
+        label_scope.filter.return_value.exists.side_effect = label_exists
+        monkeypatch.setattr(
+            graph_view,
+            "get_annotation_labels_for_project",
+            lambda _project_id: label_scope,
+        )
 
     def fetch(**kwargs):
         events.append("graph_dispatch")
@@ -177,6 +190,11 @@ def _call_graph_action(
         "ANNOTATION": "fetch_annotation_graph_ch",
     }[metric_type]
     monkeypatch.setattr(graph_view, fetch_name, fetch)
+    metric_id = (
+        "22222222-2222-4222-8222-222222222222"
+        if metric_type == "ANNOTATION"
+        else "latency"
+    )
     request = SimpleNamespace(
         validated_query_data={"allow_sampled": False},
         validated_data={
@@ -184,7 +202,7 @@ def _call_graph_action(
             "filters": [],
             "property": "average",
             "interval": "day",
-            "req_data_config": {"id": "latency", "type": metric_type},
+            "req_data_config": {"id": metric_id, "type": metric_type},
         },
         workspace=None,
     )
@@ -196,9 +214,8 @@ def _call_graph_action(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("view_kind", ["trace", "span"])
-@pytest.mark.parametrize("metric_type", ["SYSTEM_METRIC", "ANNOTATION"])
 def test_graph_action_starts_before_pg_and_passes_only_remaining_wall(
-    monkeypatch, view_kind, metric_type
+    monkeypatch, view_kind
 ):
     deadline = _SequencedDeadline([4_321, 4_000])
 
@@ -206,7 +223,7 @@ def test_graph_action_starts_before_pg_and_passes_only_remaining_wall(
         monkeypatch,
         view_kind,
         deadline=deadline,
-        metric_type=metric_type,
+        metric_type="SYSTEM_METRIC",
     )
 
     assert response.status_code == 200
@@ -222,14 +239,17 @@ def test_graph_action_starts_before_pg_and_passes_only_remaining_wall(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("view_kind", ["trace", "span"])
-def test_eval_config_read_reuses_the_same_pg_deadline(monkeypatch, view_kind):
+@pytest.mark.parametrize("metric_type", ["EVAL", "ANNOTATION"])
+def test_eval_config_read_reuses_the_same_pg_deadline(
+    monkeypatch, view_kind, metric_type
+):
     deadline = _SequencedDeadline([3_500, 3_000])
 
     response, events, dispatched = _call_graph_action(
         monkeypatch,
         view_kind,
         deadline=deadline,
-        metric_type="EVAL",
+        metric_type=metric_type,
     )
 
     assert response.status_code == 200

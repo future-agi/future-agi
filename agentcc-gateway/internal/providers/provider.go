@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -75,6 +76,20 @@ func PriceTableName(p Provider) string {
 	return ""
 }
 
+// ThoughtSignatureFallbackProvider is implemented by native Gemini/Vertex
+// adapters that synthesize Google's documented skip_thought_signature_validator
+// sentinel when an earlier assistant tool call carries no thought signature.
+type ThoughtSignatureFallbackProvider interface {
+	SupportsThoughtSignatureFallback() bool
+}
+
+// SupportsThoughtSignatureFallback reports whether p synthesizes a fallback
+// thought signature sentinel on unsigned earlier assistant tool calls.
+func SupportsThoughtSignatureFallback(p Provider) bool {
+	f, ok := p.(ThoughtSignatureFallbackProvider)
+	return ok && f.SupportsThoughtSignatureFallback()
+}
+
 // ReportedCostSource is implemented by providers whose responses may state
 // what the request cost: the OpenAI-format provider. It says what the
 // provider was configured as and where it sends requests, which is what
@@ -126,6 +141,33 @@ func ReportedCostVendor(p Provider, providerID string) string {
 	}
 	return vendor
 }
+
+// Vendor is the vendor whose own API p calls: the preset with the host of p's
+// base URL, else the type its config records. It is "" when neither says, and for
+// the type "openai", which is also that of any server with OpenAI's API.
+func Vendor(p Provider) string {
+	s, ok := p.(ReportedCostSource)
+	if !ok {
+		return ""
+	}
+	if vendor := vendorsByHost()[strings.ToLower(s.BaseURLHost())]; vendor != "" {
+		return vendor
+	}
+	if kind := s.ConfiguredType(); kind != "openai" {
+		return kind
+	}
+	return ""
+}
+
+var vendorsByHost = sync.OnceValue(func() map[string]string {
+	hosts := make(map[string]string, len(config.KnownProviders))
+	for vendor := range config.KnownProviders {
+		if host := officialHost(vendor); host != "" {
+			hosts[host] = vendor
+		}
+	}
+	return hosts
+})
 
 // OutputLimitVendor is the maker whose own API p sends its requests to ("openai",
 // "anthropic" or "google"), which ends an answer at the request's output limit and

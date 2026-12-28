@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -17,6 +18,10 @@ const (
 	// text. Assumed: OpenAI's one public template adds 68 tokens to a call with
 	// one message, and no other maker publishes its own.
 	templateTokens, messageTokens, toolTokens = 512, 16, 1_024
+	// Additional hidden system-prompt tokens added by provider-defined
+	// computer and browser toolsets above the baseline toolTokens allowance.
+	computerToolsetTokens = 4_500
+	browserToolsetTokens  = 6_600
 	// unknownImageTokens is the image of a model without a published size.
 	// Calculated, December 2026: 30,000 patches, the most OpenAI's API takes,
 	// times 2.46, its highest factor for a model.
@@ -282,7 +287,7 @@ func CountPDFs(b *models.BillingState) func(data []byte) (pages int, known bool)
 // mostPrompt is the most tokens that req's prompt can count as, at most the
 // model's context: a provider refuses a longer one. count is as Hop.Pages.
 func mostPrompt(req *models.ChatCompletionRequest, row mediabound.ModelRow, count func(data []byte) (int, bool)) promptSize {
-	size := promptSize{text: templateTokens + messageTokens*len(req.Messages)}
+	size := promptSize{text: templateTokens + messageTokens*len(req.Messages), hourWrite: req.AsksHourWrite()}
 	add := func(part models.ContentPartSummary, content json.RawMessage) {
 		b, known := mediabound.MediaBound(part, row)
 		if !known {
@@ -339,9 +344,7 @@ func mostPrompt(req *models.ChatCompletionRequest, row mediabound.ModelRow, coun
 			size.text += tokenizer.MostTokensJSON(row.ID, string(m.Content))
 		}
 	}
-	if len(req.Tools) > 0 || len(req.Extra["functions"]) > 0 || req.ResponseFormat != nil {
-		size.text += toolTokens
-	}
+	size.text += toolOverheadTokens(req)
 	body, err := json.Marshal(rest)
 	if err != nil {
 		size.text = math.MaxInt32
@@ -366,6 +369,33 @@ var halfDay = regexp.MustCompile(`"(?:1|\\u0031)(?:2|\\u0032)(?:h|\\u0068)"`)
 
 // document is a media type whose file is billed as text.
 var document = regexp.MustCompile(`^(?:text/|image/|document/|application/(?:pdf|json|xml|rtf|msword|vnd\.(?:ms-(?:excel|powerpoint|word)|openxmlformats|oasis)))`)
+
+// toolOverheadTokens returns the hidden prompt token allowance for tools,
+// legacy functions, or response_format on req. Provider-defined computer and
+// browser toolsets add larger system definitions than standard function tools.
+func toolOverheadTokens(req *models.ChatCompletionRequest) int {
+	if len(req.Tools) == 0 && len(req.Extra["functions"]) == 0 && req.ResponseFormat == nil {
+		return 0
+	}
+	overhead := toolTokens
+	var hasComputer, hasBrowser bool
+	for _, t := range req.Tools {
+		kind := strings.ToLower(t.Type)
+		if strings.HasPrefix(kind, "computer_") || kind == "computer" {
+			hasComputer = true
+		}
+		if strings.HasPrefix(kind, "browser_") || kind == "browser" || strings.HasPrefix(kind, "web_browser_") {
+			hasBrowser = true
+		}
+	}
+	if hasComputer {
+		overhead += computerToolsetTokens
+	}
+	if hasBrowser {
+		overhead += browserToolsetTokens
+	}
+	return overhead
+}
 
 // unknownPart is the one place for a part without a published size. What can
 // carry sound is priced as audio too: a video, and a file or a part of a type

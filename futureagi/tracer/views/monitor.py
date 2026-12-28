@@ -42,6 +42,8 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
@@ -824,6 +826,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
 
+        if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
+            return self._gm.bad_request(
+                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
+            )
+
         new_name = data["name"]
         if (
             self._base_monitor_queryset()
@@ -933,6 +940,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
+                    *UNSUPPORTED_ALERT_METRIC_TYPES,
                 }
             ]
 

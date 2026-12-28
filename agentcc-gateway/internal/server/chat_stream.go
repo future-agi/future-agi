@@ -87,7 +87,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	checkerBlocks := streamChecker.Blocks()
 	var held *heldStream
 	if chatStreamHolds(rc, streamChecker, checkerBlocks) {
-		if held = newHeldStream(w); held != nil {
+		if held = newHeldStream(rc, w, &h.held); held != nil {
 			sseWriter = streaming.NewSSEWriter(held)
 		}
 	}
@@ -186,10 +186,12 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// estimate of what was received, unless its cost could be asked for
 	// (credits waitForCost).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
+		sseWriter.Rest()
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
 			effectiveUsage = provisionalUsage
 		}
+		effectiveUsage = streamed.atTier(effectiveUsage)
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, effectiveUsage)
 		markStreamCallEnd(rc, upstreamEnded, ctx, upstreamStreamCtx, clientWriteFailed, streamFailure)
 		if callerStoppedStream(ctx, clientWriteFailed) {
@@ -237,14 +239,14 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	send := func(chunk models.StreamChunk) error {
 		release, held := hold.take(chunk)
 		for _, c := range release {
-			if err := sseWriter.WriteChunk(c); err != nil {
+			if err := sseWriter.RelayChunk(c); err != nil {
 				return err
 			}
 		}
 		if held {
 			return nil
 		}
-		return sseWriter.WriteChunk(chunk)
+		return sseWriter.RelayChunk(chunk)
 	}
 	writeHeld := func(usage *models.Usage) {
 		for _, c := range hold.drain(usage) {
@@ -313,6 +315,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if apiErr.BillingEvidence != nil {
 			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
 			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+			streamed.nameTier(apiErr.BillingEvidence.Usage)
 			if provider := apiErr.BillingEvidence.Generation.Provider; provider != "" {
 				streamed.provider = provider
 			}
@@ -358,6 +361,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	var terminalErr *models.APIError
 	var pendingDisclaimer string
 	for {
+		if len(chunks) == 0 {
+			sseWriter.Rest()
+		}
 		// After observing a terminal error, consume queued chunks before
 		// settlement. Their identity and usage precede that error upstream.
 		// Never wait for more data once the ready queue is exhausted.
@@ -401,6 +407,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			streamed.observe(chunk)
 
 			if streamChecker != nil {
+				sseWriter.Rest()
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res))
 					return
@@ -575,6 +582,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 			// Run streaming guardrail check.
 			if streamChecker != nil {
+				sseWriter.Rest()
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res))
 					return
@@ -762,9 +770,30 @@ type streamedOutput struct {
 	chars      int
 	provider   string
 	generation models.GenerationEvidence
+	tier       string // the service tier that the last chunk to name one named
+}
+
+// atTier is u with the service tier that the stream named.
+func (o *streamedOutput) atTier(u *models.Usage) *models.Usage {
+	if u == nil || o.tier == "" {
+		return u
+	}
+	named := *u // the provider may still hold u
+	named.ServiceTier = o.tier
+	return &named
+}
+
+// nameTier takes the service tier of u, the usage of the error that ended the stream.
+func (o *streamedOutput) nameTier(u *models.Usage) {
+	if u != nil && u.ServiceTier != "" {
+		o.tier = u.ServiceTier
+	}
 }
 
 func (o *streamedOutput) observe(chunk models.StreamChunk) {
+	if tier := chunk.AnsweredTier(); tier != "" {
+		o.tier = tier
+	}
 	o.generation.Observe(models.GenerationFromResponse(&chunk))
 	if chunk.UpstreamProvider != "" {
 		o.provider = chunk.UpstreamProvider
@@ -829,7 +858,7 @@ func estimatedStreamUsage(rc *models.RequestContext, o *streamedOutput, budgeted
 	if (rc.Metadata["billing_mode"] != billingManaged && !budgetedKey) || rc.Request == nil {
 		return nil
 	}
-	return billing.EstimateUsage(rc.SentRequest(), o.chars)
+	return o.atTier(billing.EstimateUsage(rc.SentRequest(), o.chars))
 }
 
 // relayedStreamUsage is the estimate a stream that ended without the
@@ -857,7 +886,7 @@ func relayedStreamUsage(rc *models.RequestContext, reported *models.Usage, o *st
 	if reported != nil && !usageOnlyCarriesMedia(reported) && !reported.OutputPending() {
 		return nil
 	}
-	return billing.EstimateUsage(rc.SentRequest(), o.chars)
+	return o.atTier(billing.EstimateUsage(rc.SentRequest(), o.chars))
 }
 
 // usageOnlyCarriesMedia reports a usage object that exists only to carry

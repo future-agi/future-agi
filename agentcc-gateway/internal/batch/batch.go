@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -35,6 +37,9 @@ type Processor struct {
 	handler     BatchHandler
 	retention   time.Duration
 	stopCh      chan struct{}
+	ends        context.Context // ends when what still runs has to end (StopWithin)
+	end         context.CancelCauseFunc
+	left        atomic.Int64 // the time between that and the end of the gateway
 	stopOnce    sync.Once
 	// done is closed once the retention loop has returned.
 	done chan struct{}
@@ -105,7 +110,11 @@ type Batch struct {
 	keyPrint    string // see submittedBy
 
 	cancel    context.CancelFunc
+	cut       context.CancelCauseFunc // cancel with a cause (models.ErrBatchCut), or nil
 	mu        sync.Mutex
+	running   []bool        // the items that may have been sent; under mu
+	halted    bool          // it starts no more items (halt); under mu
+	halts     chan struct{} // closed by halt, nil for a batch that nobody halts
 	completed atomic.Int32
 	failed    atomic.Int32
 	cancelled atomic.Int32
@@ -127,6 +136,7 @@ type Batch struct {
 	// stored reads the results that Results does not have, for EachResult; nil
 	// when no store has the batch.
 	stored *resultSteps
+	room   Room // counts the results that memory keeps; nil when nothing is counted
 }
 
 // Result is the outcome of a single sub-request.
@@ -189,12 +199,14 @@ func NewProcessor(handler BatchHandler, opts ...Option) *Processor {
 		retention:  defaultBatchRetention,
 		stopCh:     make(chan struct{}),
 		done:       make(chan struct{}),
+		drained:    make(chan struct{}),
 		lease:      defaultOwnerLease,
 		renewEvery: defaultLeaseRenew,
 		clock:      realClock{},
 		reads:      readTurns{all: make(chan struct{}, largeReads)},
 		refused:    make(statedir.Refused),
 	}
+	p.ends, p.end = context.WithCancelCause(context.Background())
 	for _, opt := range opts {
 		opt(p)
 	}
@@ -203,20 +215,40 @@ func NewProcessor(handler BatchHandler, opts ...Option) *Processor {
 }
 
 // Stop halts the background cleanup goroutine. It is safe to call more than
-// once. With a shared store, a batch this replica still runs ends as failed
-// (OwnerLost) and stops starting items, and every replica reads it so.
+// once. With a shared store, a batch this replica still runs starts no more
+// items: those that have not started are cancelled, those that run may end, and
+// then the batch has failed (OwnerLost), unless every item had started.
 func (p *Processor) Stop() {
 	p.stopOnce.Do(func() {
 		p.admissionMu.Lock()
 		close(p.stopCh)
 		p.admissionMu.Unlock()
-		if p.drained != nil {
-			go func() {
-				p.work.Wait()
-				close(p.drained)
-			}()
-		}
+		go func() {
+			p.work.Wait()
+			close(p.drained)
+		}()
 	})
+}
+
+// longestCut is the time that StopWithin leaves at most for the results of what it cuts.
+// A batch waits for them for half of it, and at least for shortestCut.
+const (
+	longestCut  = 3 * time.Second
+	shortestCut = 100 * time.Millisecond
+)
+
+// StopWithin is Stop for a gateway that ends with ctx: the items that still run
+// shortly before are cut, so that their results are stored.
+func (p *Processor) StopWithin(ctx context.Context) {
+	p.Stop()
+	if ends, ok := ctx.Deadline(); ok {
+		all := time.Until(ends)
+		left := min(all/10, longestCut)
+		time.AfterFunc(all-left, func() {
+			p.left.CompareAndSwap(0, int64(left))
+			p.end(models.ErrBatchCut)
+		})
+	}
 }
 
 // Done is closed once the background cleanup goroutine has returned.
@@ -255,14 +287,10 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 	if p.shared != nil {
 		keep = min(keep, maxLocalCopyAge)
 	}
-	p.batches.Range(func(key, val any) bool {
+	p.batches.Range(func(_, val any) bool {
 		b := val.(*Batch)
 		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > keep {
-			defer p.lockKeyed(b.ID)()
-			if stored := p.onDisk(b); !stored && b.requestHash != "" {
-				p.expiredKeys.Store(b.ID, now)
-			}
-			p.batches.Delete(key)
+			p.expire(b, now)
 		}
 		return true
 	})
@@ -289,6 +317,53 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 		kept++
 		return true
 	})
+}
+
+// expire removes b, which has ended, from memory. Its idempotency key stays used.
+func (p *Processor) expire(b *Batch, now time.Time) {
+	defer p.lockKeyed(b.ID)()
+	if stored := p.onDisk(b); !stored && b.requestHash != "" {
+		p.expiredKeys.Store(b.ID, now)
+	}
+	p.forget(b)
+}
+
+// forget takes b out of memory, and what its results count for out of its room.
+func (p *Processor) forget(b *Batch) {
+	p.batches.CompareAndDelete(b.ID, b)
+	if b.room != nil {
+		b.room.Forget()
+	}
+}
+
+// resultMemory is what each result of a batch takes on top of its JSON, for which memory
+// needs a tenth more than its length.
+const resultMemory = 512
+
+// roomForResults is the room of caller's batch, nil when Redis keeps the results.
+func (p *Processor) roomForResults(caller Caller) Room {
+	if p.shared != nil && p.disk == nil {
+		return nil
+	}
+	return caller.room
+}
+
+func (b *Batch) keep(bytes int) {
+	if b.room != nil {
+		b.room.Keep(int64(bytes))
+	}
+}
+
+// errResultsFull is the result of an item that was not sent: see Room.Start.
+var errResultsFull = errors.New("The gateway has no memory left for more results of this batch. Send the remaining requests as smaller batches.")
+
+// WasRead says that the client that submitted b has got all of its results, or, when all
+// is false, asks for them. On a gateway that has them in memory alone, b can go some time
+// after that, before its retention ends.
+func (p *Processor) WasRead(b *Batch, all bool) {
+	if b.room != nil && p.shared == nil {
+		b.room.WasRead(all, func() { p.expire(b, time.Now()) })
+	}
 }
 
 // Submit creates and starts processing a batch. Returns immediately.
@@ -330,7 +405,8 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	}()
 	maxConc = AtOnce(maxConc, len(requests))
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cut := context.WithCancelCause(context.Background())
+	cancel := func() { cut(nil) }
 	if traceID != "" {
 		ctx = models.WithTraceID(ctx, traceID)
 	}
@@ -346,7 +422,9 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 		MaxConc:   maxConc,
 		CreatedAt: time.Now(),
 		cancel:    cancel,
+		cut:       cut,
 		keyPrint:  caller.keyPrint,
+		room:      p.roomForResults(caller),
 	}
 
 	// Pre-initialize results.
@@ -363,8 +441,11 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	if p.disk == nil { // admitToDisk has done it
 		p.batches.Store(b.ID, b)
 		if p.refuses(b.OrgID) {
-			p.batches.Delete(b.ID)
+			p.forget(b)
 			cancel()
+			if b.finished != nil {
+				p.work.Done()
+			}
 			return nil, errOrgRemoved
 		}
 	}
@@ -388,24 +469,26 @@ func (p *Processor) admit(b *Batch) error {
 		return nil
 	case p.disk != nil:
 		return p.admitToDisk(b)
+	case !p.beginWork(): // until its end is stored (launch)
+		return errStopping
 	}
 	if err := p.createShared(b); err != nil {
+		p.work.Done()
 		return err
 	}
-	b.finished = make(chan struct{})
+	b.finished, b.halts = make(chan struct{}), make(chan struct{})
 	return nil
 }
 
 // launch runs b, which admit has accepted.
 func (p *Processor) launch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest, leased time.Time) {
+	b.keep(b.Total * resultMemory)
 	go p.processBatch(ctx, b, requests)
 	if b.finished == nil {
 		return
 	}
 	go func() {
-		if p.disk != nil {
-			defer p.work.Done()
-		}
+		defer p.work.Done()
 		p.ownBatch(b, leased)
 	}()
 }
@@ -461,14 +544,105 @@ func (p *Processor) stop(b *Batch, status, code string) {
 	if changed {
 		b.Status = status
 		b.ErrorCode = code
+		b.cancelTheRest()
 	}
 	// Publish the reason before waking queued items; repeated cancels must
 	// not erase it. No grant or person claims are included in this code.
 	b.mu.Unlock()
 	// Signal outside the lock so workers can finish and record their results.
+	if status == "failed" {
+		b.cutOff()
+	}
 	b.cancel()
 	if changed {
 		p.publishProgress(b, nil)
+	}
+}
+
+// cutOff ends the calls that still run because this gateway stops or has lost b.
+func (b *Batch) cutOff() {
+	if b.cut != nil {
+		b.cut(models.ErrBatchCut)
+	}
+}
+
+// halt lets b start no more items: the gateway stops. Those that run go on, and the
+// others are cancelled.
+func (b *Batch) halt() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.halted && b.Status == "processing" {
+		b.halted = true
+		b.cancelTheRest()
+		close(b.halts)
+	}
+}
+
+// begins reports whether item idx may be sent now. Once b has ended or halts, the item is
+// cancelled instead, in the step that decides it: no last write finds it undecided.
+func (b *Batch) begins(ctx context.Context, idx int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ctx.Err() != nil || b.halted || b.Status != "processing" {
+		b.cancelItem(idx)
+		return false
+	}
+	if b.running == nil {
+		b.running = make([]bool, b.Total)
+	}
+	b.running[idx] = true
+	return true
+}
+
+// waits says that item idx was not sent and waits to be sent again.
+func (b *Batch) waits(idx int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.running[idx] = false
+}
+
+// takes makes result that of its item, unless b has ended without it (interrupt).
+func (b *Batch) takes(result *Result) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.Results[result.Index].Status != "pending" {
+		return false
+	}
+	b.Results[result.Index] = result
+	if result.Status == "error" {
+		b.failed.Add(1)
+	} else {
+		b.completed.Add(1)
+	}
+	return true
+}
+
+// interrupt ends b and its items that were cut and have not come back: b is stored now,
+// and kept for retention.
+func (b *Batch) interrupt(retention time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.endsAt(time.Now(), retention)
+	for i, r := range b.Results {
+		if r.Status == "pending" {
+			b.Results[i] = &Result{Index: i, Status: "error", Error: interruptedMessage}
+			b.failed.Add(1)
+		}
+	}
+}
+
+// cancelTheRest cancels the items that do not run. b.mu is held.
+func (b *Batch) cancelTheRest() {
+	for i := range b.Results {
+		b.cancelItem(i)
+	}
+}
+
+// cancelItem cancels item idx, unless it runs or has a result. b.mu is held.
+func (b *Batch) cancelItem(idx int) {
+	if b.Results[idx].Status == "pending" && (b.running == nil || !b.running[idx]) {
+		b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
+		b.cancelled.Add(1)
 	}
 }
 
@@ -477,99 +651,106 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		defer caller.giveRoomBack()
 	}
 	free := newPlaces(b.MaxConc, p.creditWait)
-	free.gate, free.tenant = p.items, cmp.Or(b.OrgID, b.KeyID)
-	var wg sync.WaitGroup
-
-	for i, req := range requests {
-		wg.Add(1)
-		go func(idx int, r *models.ChatCompletionRequest) {
-			defer wg.Done()
-
-			row := &itemLog{}
-			defer row.end()
-			itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
-			var resp *models.ChatCompletionResponse
-			var metadata map[string]string
-			var err error
-			var stop <-chan struct{} // ends the wait of a refused item only
-			for {
-				placed := free.take(ctx, stop)
-				// Check after acquiring capacity, not when the item was enqueued.
-				// A dropped cancel RPC cannot let revoked or expired people keep
-				// starting items. A stale/missing sync is also fail-closed.
-				if placed {
-					if reason := p.callerRejection(ctx); reason != "" {
-						p.cancelWithReason(b.ID, string(reason))
-					}
-				}
-				if ctx.Err() != nil {
-					b.mu.Lock()
-					b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-					b.mu.Unlock()
-					b.cancelled.Add(1)
-					if placed {
-						free.release(false)
-					}
-					return
-				}
-				if !placed {
-					break // the gateway stops: the refusal is the result
-				}
-				row.drop()
-				resp, metadata, err = p.handler(itemCtx, r)
-				if metadata[metaCreditHeld] == "" || !free.refused() {
-					// Held until the write of the result ends, so the places also limit the
-					// answers that wait for it.
-					defer free.release(metadata[metaCreditPaid] != "")
-					break
-				}
-				row.wait()
-				stop = p.stopCh
-			}
-
-			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
-			if costStr, ok := metadata["cost"]; ok {
-				if cost, err := strconv.ParseFloat(costStr, 64); err == nil && !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0 {
-					result.Cost = cost
-					result.CostKnown = metadata["cost_known"] == "true"
-				}
-			}
-			if err != nil {
-				result.Status = "error"
-				// Kept with the batch and served until it expires: no
-				// credential the upstream quoted back.
-				stopped := cancelledRunningMessage
-				if b.GetStatus() == "failed" { // this replica lost the batch
-					stopped = interruptedMessage
-				}
-				result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, stopped))
-			} else {
-				result.Status = "success"
-				result.Response = resp
-				if resp != nil && resp.Usage != nil {
-					result.InputTokens = resp.Usage.PromptTokens
-					result.OutputTokens = resp.Usage.CompletionTokens
-				}
-			}
-			result.keepJSON()
-			if result.Status == "error" {
-				b.failed.Add(1)
-			} else {
-				b.completed.Add(1)
-			}
-
-			b.mu.Lock()
-			b.Results[idx] = result
-			b.mu.Unlock()
-			p.publishProgress(b, result)
-		}(i, req)
+	free.room, free.gate, free.tenant = b.room, p.items, cmp.Or(b.OrgID, b.KeyID)
+	items := make([]int, len(requests))
+	for i := range items {
+		items[i] = i
 	}
 
-	wg.Wait()
+	if b.halts != nil { // the items that run may end, and this processor cuts them
+		ctx = models.WithServerStop(ctx, p.ends)
+	}
+	requests = slices.Clone(requests)
+	free.runAll(ctx, b.halts, items, func(idx int) {
+		r := requests[idx]
+		requests[idx] = nil // its text goes when the item ends, not with the batch
+
+		row := &itemLog{}
+		defer row.end()
+		itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
+		var resp *models.ChatCompletionResponse
+		var metadata map[string]string
+		var err error
+		stop := (<-chan struct{})(b.halts)
+		var placed bool
+		take := free.first
+		for {
+			placed = take(ctx, stop)
+			// Check after acquiring capacity, not when the item was enqueued.
+			// A dropped cancel RPC cannot let revoked or expired people keep
+			// starting items. A stale/missing sync is also fail-closed.
+			if placed {
+				if reason := p.callerRejection(ctx); reason != "" {
+					p.cancelWithReason(b.ID, string(reason))
+				}
+			}
+			if !placed && ctx.Err() == nil && free.full.Load() {
+				resp, metadata, err = nil, map[string]string{"cost": "0", "cost_known": "true"}, errResultsFull
+				break
+			}
+			if !placed && err != nil && b.halts == nil && ctx.Err() == nil {
+				break // the gateway stops, and nobody keeps b: the refusal is the result
+			}
+			if !b.begins(ctx, idx) {
+				if placed {
+					free.noResult()
+					free.release(false)
+				}
+				return
+			}
+			row.drop()
+			resp, metadata, err = p.handler(itemCtx, r)
+			if metadata[metaCreditHeld] == "" || !free.refused() {
+				// Held until the write of the result ends, so the places also limit the
+				// answers that wait for it.
+				defer free.release(metadata[metaCreditPaid] != "")
+				break
+			}
+			row.wait()
+			b.waits(idx)
+			if take = free.take; b.halts == nil {
+				stop = p.stopCh
+			}
+		}
+
+		result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
+		if costStr, ok := metadata["cost"]; ok {
+			if cost, err := strconv.ParseFloat(costStr, 64); err == nil && !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0 {
+				result.Cost = cost
+				result.CostKnown = metadata["cost_known"] == "true"
+			}
+		}
+		if err != nil {
+			result.Status = "error"
+			// Kept with the batch and served until it expires: no
+			// credential the upstream quoted back.
+			result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown))
+		} else {
+			result.Status = "success"
+			result.Response = resp
+			if resp != nil && resp.Usage != nil {
+				result.InputTokens = resp.Usage.PromptTokens
+				result.OutputTokens = resp.Usage.CompletionTokens
+			}
+		}
+		result.keepJSON()
+		if size := len(result.text) + len(result.text)/10; placed && b.room != nil {
+			b.room.Ended(int64(size))
+		} else {
+			b.keep(size)
+		}
+		if b.takes(result) {
+			p.publishProgress(b, result)
+		}
+	})
 	free.logTries(b.ID)
 
 	b.mu.Lock()
-	if b.Status == "processing" {
+	switch {
+	case b.Status != "processing":
+	case b.halted && b.cancelled.Load() > 0:
+		b.Status, b.ErrorCode = "failed", OwnerLost
+	default:
 		b.Status = endStatus("completed", int(b.failed.Load()), b.Total)
 	}
 	now := time.Now()

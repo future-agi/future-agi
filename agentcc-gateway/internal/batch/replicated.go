@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -157,26 +157,29 @@ func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, h
 		reapEvery:  reapEvery,
 		maxAge:     defaultBatchMaxAge,
 	}
+	p.ends, p.end = context.WithCancelCause(context.Background())
 	p.unheldGrace = 3 * leaseTTL
 	go p.cleanupLoop()
 	go p.reapLoop()
 	return p
 }
 
-// Drain stops shared execution and waits for in-flight items to store their
-// results and for their leases to be handed back, up to the context deadline.
-// With a DiskStore it waits for the running batches to be stored as ended. It
-// does not affect a processor that has only memory.
+// Drain stops p (StopWithin) and waits, up to the context deadline, until the
+// batches that a store keeps have stored their end, or have given back the lease
+// under which another replica goes on with them. Batches in memory only end with
+// the gateway: it does not wait for them.
 func (p *Processor) Drain(ctx context.Context) error {
-	if p.drained == nil {
-		return nil
-	}
-	p.Stop()
+	p.StopWithin(ctx)
 	select {
 	case <-p.drained:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case <-p.drained:
+			return nil
+		default:
+			return ctx.Err()
+		}
 	}
 }
 
@@ -281,11 +284,26 @@ func (a runAs) itemContext(ctx context.Context) context.Context {
 // its unstarted items with callerUnavailableMessage instead of running them
 // without one.
 func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, traceID string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
-	owner := caller.OrgID
-	if owner == "" {
-		owner = p.KeyName(auth.Identity{KeyID: caller.KeyID, KeyPrint: caller.keyPrint})
+	return p.submitWithKey(ctx, p.ownerOf(caller), key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+}
+
+func (p *Processor) ownerOf(caller Caller) string {
+	return cmp.Or(caller.OrgID, p.KeyName(auth.Identity{KeyID: caller.KeyID, KeyPrint: caller.keyPrint}))
+}
+
+// Repeats reports whether this gateway has, or had, the batch that caller submitted under
+// key. A submit under it then starts none. It does not ask Redis.
+func (p *Processor) Repeats(caller Caller, key string) bool {
+	if key == "" {
+		return false
 	}
-	return p.submitWithKey(ctx, owner, key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+	id := keyedBatchID(p.ownerOf(caller), key)
+	_, has := p.batches.Load(id)
+	_, had := p.expiredKeys.Load(id)
+	if !has && !had && p.disk != nil {
+		_, has, _ = p.disk.Record(id)
+	}
+	return has || had
 }
 
 // ResumeAs attaches the verified submitter's caller to an unfinished replicated
@@ -768,7 +786,8 @@ func (p *Processor) mayClaim(ctx context.Context, id string) bool {
 // gives it back when it has ended here or its lease is lost.
 func (p *Processor) runShared(l Lease) {
 	bg := context.Background()
-	runCtx, cancel := context.WithCancel(bg)
+	runCtx, cut := context.WithCancelCause(models.WithServerStop(bg, p.ends))
+	cancel := func() { cut(nil) }
 	defer cancel()
 	p.local.Store(l.ID, context.CancelFunc(cancel))
 	defer p.local.Delete(l.ID)
@@ -830,7 +849,7 @@ func (p *Processor) runShared(l Lease) {
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		shutdown := p.stopCh
+		shutdown, ends := p.stopCh, p.ends.Done()
 		for {
 			select {
 			case <-stopHB:
@@ -838,10 +857,14 @@ func (p *Processor) runShared(l Lease) {
 			case <-shutdown:
 				halt()         // shutdown: start nothing new, let what is in flight finish
 				shutdown = nil // a closed channel is always ready; act once
+			case <-ends: // that has to end too now
+				halt()
+				cut(models.ErrBatchCut)
+				ends = nil
 			case <-ticker.C:
 				if err := p.replicated.Renew(bg, l, p.leaseTTL, p.maxAge); errors.Is(err, ErrLeaseLost) {
 					lost.Store(true)
-					cancel()
+					cut(models.ErrBatchCut)
 					return
 				}
 				if cur, err := p.replicated.Meta(bg, l.ID); err == nil && cur.CancelRequested {
@@ -854,8 +877,8 @@ func (p *Processor) runShared(l Lease) {
 	limits := p.limitsFor(m.CreatedAt)
 	free := newPlaces(maxInt(1, minInt(len(requests), p.concurrency(l.ID))), p.creditWait)
 	free.gate, free.tenant = p.items, cmp.Or(m.Owner, m.KeyID)
-	var wg sync.WaitGroup
-	for i, req := range requests {
+	var items []int
+	for i := range requests {
 		if results[i] {
 			continue
 		}
@@ -867,13 +890,14 @@ func (p *Processor) runShared(l Lease) {
 			p.writeResult(l, i, &Result{Index: i, Status: "error", Error: callerUnavailableMessage}, &lost, halt)
 			continue
 		}
-		wg.Add(1)
-		go func(idx int, r *models.ChatCompletionRequest) {
-			defer wg.Done()
-			p.runItem(ctx, cancel, l, idx, r, free, limits, &lost, &halted, halt)
-		}(i, req)
+		items = append(items, i)
 	}
-	wg.Wait()
+	requests = slices.Clone(requests)
+	free.runAll(ctx, p.stopCh, items, func(idx int) {
+		r := requests[idx]
+		requests[idx] = nil // as in processBatch
+		p.runItem(ctx, cancel, l, idx, r, free, limits, &lost, &halted, halt)
+	})
 	free.logTries(l.ID)
 	close(stopHB)
 	<-hbDone
@@ -1020,7 +1044,11 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 			p.writeResult(l, idx, refusal, lost, halt)
 		}
 	}
-	if !free.take(ctx, p.stopCh) {
+	take := free.take
+	if refusal == nil {
+		take = free.first
+	}
+	if !take(ctx, p.stopCh) {
 		if ctx.Err() != nil {
 			p.writeCancelled(l, idx, lost, halt)
 			return nil
@@ -1111,7 +1139,7 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 		result.Status = "error"
 		// Kept with the batch and served until it expires: no
 		// credential the upstream quoted back.
-		result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage))
+		result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown))
 	} else {
 		result.Status = "success"
 		result.Response = resp
@@ -1139,13 +1167,16 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 
 // itemErrorMessage is the message of an item whose call failed with err. A
 // call that the end of its batch cut off fails as if the provider could not be
-// reached, so it gets the batch's reason, stopped, instead. A provider's own
-// answer and a failure with a known charge (a refusal before the call) are kept.
-func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool, stopped string) string {
+// reached, so it gets the batch's reason instead. A provider's own answer and a
+// failure with a known charge (a refusal before the call) are kept.
+func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool) string {
 	var apiErr *models.APIError
 	answered := errors.As(err, &apiErr) && apiErr.ProviderStatus > 0
 	if errors.Is(batchCtx.Err(), context.Canceled) && !answered && !chargeKnown {
-		return stopped
+		if errors.Is(context.Cause(batchCtx), models.ErrBatchCut) {
+			return interruptedMessage
+		}
+		return cancelledRunningMessage
 	}
 	return err.Error()
 }
@@ -1251,7 +1282,8 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 
 	// Each item runs as the submitter, and processBatch checks it before each
 	// item starts.
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cut := context.WithCancelCause(context.Background())
+	cancel := func() { cut(nil) }
 	ctx := as.itemContext(runCtx)
 
 	orgID := owner
@@ -1270,7 +1302,9 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		Owner:       owner,
 		requestHash: hash,
 		cancel:      cancel,
+		cut:         cut,
 		keyPrint:    as.caller.keyPrint,
+		room:        p.roomForResults(as.caller),
 	}
 
 	// Pre-initialize results.
@@ -1300,7 +1334,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		existing := prev.(*Batch)
 		if ct := existing.GetCompletedAt(); ct != nil && time.Since(*ct) > p.retention {
 			p.expiredKeys.Store(existing.ID, time.Now())
-			p.batches.Delete(existing.ID)
+			p.forget(existing)
 			return nil, ErrIdempotencyKeyExpired
 		}
 		if existing.Owner != owner || existing.requestHash != hash {
@@ -1310,7 +1344,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 	}
 
 	if p.disk == nil && p.refuses(b.OrgID) {
-		p.batches.CompareAndDelete(b.ID, b)
+		p.forget(b)
 		cancel()
 		return nil, errOrgRemoved
 	}
@@ -1320,7 +1354,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 	// between our initial Load and LoadOrStore.
 	if key != "" {
 		if _, expired := p.expiredKeys.Load(id); expired {
-			p.batches.CompareAndDelete(b.ID, b)
+			p.forget(b)
 			cancel()
 			return nil, ErrIdempotencyKeyExpired
 		}

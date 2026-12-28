@@ -6,6 +6,7 @@
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
 import { replayBlockProps } from "src/utils/replay-block";
+import { normalizeFieldType } from "./normalizeFieldType";
 import {
   Checkbox,
   Radio,
@@ -66,6 +67,7 @@ import {
 } from "src/api/contracts/filter-contract";
 import {
   getPickerOptionCount,
+  isPickerOptionCountApprox,
   getPickerOptionExactMatches,
   getPickerOptionLabel,
   getPickerOptionSearchText,
@@ -86,6 +88,7 @@ import {
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
 import {
   OBSERVE_SKILL_COPY,
+  SKILL_COLUMNS,
   SKILL_COL_TYPE,
   isSkillFileValue,
   isUuid,
@@ -348,6 +351,7 @@ export const getSkillFilterFields = (tab) => {
     type: "string",
     category: "skills",
     apiColType: SKILL_COL_TYPE,
+    ...(SKILL_COLUMNS[value]?.ops?.includes("in") ? {} : { singleValue: true }),
     ...extra,
   });
   return [
@@ -590,6 +594,7 @@ export const toStaticFilterProperty = (
       : {}),
     ...(field.operators ? { operators: field.operators } : {}),
     ...(field.runtimeValues ? { runtimeValues: field.runtimeValues } : {}),
+    ...(field.singleValue ? { singleValue: true } : {}),
   };
   // Skill fields are not in the dashboard property registry.
   if (property.apiColType === SKILL_COL_TYPE) return property;
@@ -993,44 +998,6 @@ const BASIC_TO_QUERY_OP = {
   equals: "equals",
   not_equals: "not_equals",
   starts_with: "starts_with",
-};
-
-const NUMERIC_TYPES = new Set([
-  "number",
-  "float",
-  "integer",
-  "int",
-  "decimal",
-  "double",
-  "numeric",
-  "long",
-]);
-
-const DATE_TYPES = new Set(["date", "datetime", "timestamp"]);
-const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
-const ARRAY_TYPES = new Set(["array", "list", "json"]);
-const MAP_TYPES = new Set(["map", "object"]);
-
-const normalizeFieldType = (rawType, attributeTypes) => {
-  if (!rawType) return "string";
-  const t = String(rawType).toLowerCase();
-  // The catalog uses json for a union of storage types, not just arrays.
-  // Mixed scalars use the typed value picker so equality preserves each type.
-  if (
-    t === "json" &&
-    Array.isArray(attributeTypes) &&
-    attributeTypes.length > 1 &&
-    attributeTypes.every((type) =>
-      ["string", "number", "boolean"].includes(type),
-    )
-  )
-    return "string";
-  if (NUMERIC_TYPES.has(t)) return "number";
-  if (DATE_TYPES.has(t)) return "date";
-  if (BOOLEAN_TYPES.has(t)) return "boolean";
-  if (ARRAY_TYPES.has(t)) return "array";
-  if (MAP_TYPES.has(t)) return "map";
-  return "string";
 };
 
 const isPlainObject = (value) =>
@@ -5498,6 +5465,7 @@ function ValuePicker({
             });
             const isSelected = selectedIndexFor(optionValue, optionType) >= 0;
             const count = getPickerOptionCount(opt);
+            const countApprox = count != null && isPickerOptionCountApprox(opt);
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
@@ -5564,12 +5532,16 @@ function ValuePicker({
                     variant="s1"
                     component="span"
                     data-filter-value-count
+                    {...(countApprox && {
+                      title: `About ${count.toLocaleString("en-US")}`,
+                    })}
                     sx={{
                       flexShrink: 0,
                       color: "text.tertiary",
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
+                    {countApprox ? "~" : ""}
                     {count.toLocaleString("en-US")}
                   </Typography>
                 )}
@@ -5984,7 +5956,11 @@ function FilterRow({
           variant="outlined"
           onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
-            flex: 1,
+            // As wide as its words at least, so on a narrow panel it takes
+            // the next line instead of printing over its neighbours.
+            flex: "1 0 auto",
+            maxWidth: "100%",
+            whiteSpace: "nowrap",
             borderColor: "divider",
             color: "text.disabled",
           }}
@@ -6701,9 +6677,12 @@ const TraceFilterPanel = ({
         // refuses the whole request.
         .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
-          const type = ["number", "integer", "float"].includes(p.type)
-            ? "number"
-            : "string";
+          let type = "string";
+          if (["number", "integer", "float"].includes(p.type)) {
+            type = "number";
+          } else if (["date", "datetime", "timestamp"].includes(p.type)) {
+            type = "datetime";
+          }
           return {
             field: p.id,
             property_id: p.registryId,

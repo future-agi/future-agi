@@ -30,13 +30,18 @@ import { ShareDialog } from "src/components/share-dialog";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
-import { useProjectList, DOC_LINKS } from "./LLMTracing/common";
+import {
+  useProjectSwitcherPage,
+  PROJECT_SWITCHER_LIMIT,
+  DOC_LINKS,
+} from "./LLMTracing/common";
 import {
   resetTraceGridStore,
   resetSpanGridStore,
   useLLMTracingStore,
 } from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
@@ -103,6 +108,7 @@ const ObserveHeader = ({
     false,
   );
   const { observeId } = useParams();
+  const { canEdit: canEditProject } = useObserveProjectPermissions();
 
   const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
     useGetProjectDetails(observeId, false);
@@ -312,30 +318,34 @@ const ObserveHeader = ({
     ? "Reload rows (charts are refreshing)"
     : "Reload data";
 
-  const { data: projectList, isLoading: isLoadingProjects } = useProjectList();
+  const {
+    data: switcherPage,
+    isLoading: isLoadingProjects,
+    isPlaceholderData: isSwitcherPlaceholder,
+  } = useProjectSwitcherPage(debouncedSearchText, projectDropdownOpen);
 
   const projectOptions = useMemo(
     () =>
-      projectList?.map(({ id, name }) => ({
+      switcherPage?.projects?.map(({ id, name }) => ({
         label: name,
         value: id,
       })) || [],
-    [projectList],
+    [switcherPage],
   );
 
-  // Filter projects based on search text
-  const filteredProjectOptions = useMemo(() => {
-    if (!debouncedSearchText) {
-      return projectOptions;
-    }
-    return projectOptions.filter((option) =>
-      option.label.toLowerCase().includes(debouncedSearchText.toLowerCase()),
-    );
-  }, [projectOptions, debouncedSearchText]);
+  const hasMoreProjects = Boolean(switcherPage?.has_more);
+  const isSearchingProjects =
+    isLoadingProjects ||
+    isSwitcherPlaceholder ||
+    searchText.trim() !== debouncedSearchText;
 
-  const currentProject = useMemo(() => {
-    return projectOptions.find((option) => option.value === observeId);
-  }, [projectOptions, observeId]);
+  const currentProject = useMemo(
+    () =>
+      projectDetail?.name
+        ? { label: projectDetail.name, value: observeId }
+        : undefined,
+    [projectDetail?.name, observeId],
+  );
 
   const handleProjectSelect = () => {
     // Always open config dialog if we have a project ID
@@ -628,7 +638,7 @@ const ObserveHeader = ({
                 All Projects
               </Typography>
               <Box sx={{ maxHeight: "220px", overflowY: "auto" }}>
-                {isLoadingProjects ? (
+                {isSearchingProjects ? (
                   <Box
                     sx={{
                       padding: 2,
@@ -644,35 +654,52 @@ const ObserveHeader = ({
                       Loading projects...
                     </Typography>
                   </Box>
-                ) : filteredProjectOptions.length === 0 ? (
+                ) : projectOptions.length === 0 ? (
                   <Box sx={{ padding: 2, textAlign: "center" }}>
                     <Typography variant="body2" color="text.secondary">
-                      {searchText
+                      {debouncedSearchText
                         ? "No projects found"
                         : "No projects available"}
                     </Typography>
                   </Box>
                 ) : (
-                  filteredProjectOptions.map((option) => (
-                    <MenuItem
-                      key={option.value}
-                      onClick={() => handleProjectChange(option)}
-                      selected={option.value === observeId}
-                      sx={{
-                        backgroundColor:
-                          option.value === observeId
-                            ? "action.selected"
-                            : "transparent",
-                        "&:hover": {
-                          backgroundColor: "action.hover",
-                        },
-                      }}
-                    >
-                      <Typography variant="body2" noWrap>
-                        {option.label}
+                  <>
+                    {projectOptions.map((option) => (
+                      <MenuItem
+                        key={option.value}
+                        onClick={() => handleProjectChange(option)}
+                        selected={option.value === observeId}
+                        sx={{
+                          backgroundColor:
+                            option.value === observeId
+                              ? "action.selected"
+                              : "transparent",
+                          "&:hover": {
+                            backgroundColor: "action.hover",
+                          },
+                        }}
+                      >
+                        <Typography variant="body2" noWrap>
+                          {option.label}
+                        </Typography>
+                      </MenuItem>
+                    ))}
+                    {hasMoreProjects && (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{
+                          display: "block",
+                          px: 1.5,
+                          py: 0.75,
+                        }}
+                      >
+                        {debouncedSearchText
+                          ? `Showing the first ${PROJECT_SWITCHER_LIMIT} matches. Refine your search.`
+                          : `Showing the first ${PROJECT_SWITCHER_LIMIT} projects. Type to search.`}
                       </Typography>
-                    </MenuItem>
-                  ))
+                    )}
+                  </>
                 )}
               </Box>
             </Box>
@@ -685,6 +712,7 @@ const ObserveHeader = ({
               key={observeId}
               projectId={observeId}
               projectName={currentProject?.label}
+              readOnly={!canEditProject}
             />
           )}
           {/* Linked agent in header */}

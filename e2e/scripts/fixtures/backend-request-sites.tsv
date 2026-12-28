@@ -94,6 +94,7 @@ flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed 
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
+flows/evals/version-cleared-test-input.spec.ts	factory req=request	1	collector
 flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
 flows/gateway/batch-results-kept.spec.ts	factory gateway=request	1	gateway only; no provider
 flows/gateway/batch-results-kept.spec.ts	send gateway.post BATCHES	1	reviewed first-hop expression
@@ -138,6 +139,7 @@ flows/gateway/unpriced-request-cost.spec.ts	send gateway.post '/v1/chat/completi
 flows/insights-hub/ask-composer.spec.ts	factory req=request	1	collector
 flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
 flows/insights-hub/keep-answering-sessions.spec.ts	factory req=request	2	collector
+flows/insights-hub/loop-steps.ts	factory req=request	1	collector
 flows/insights-hub/new-report.spec.ts	factory req=request	1	collector
 flows/insights-hub/why-explain-number.spec.ts	factory req=request	1	collector
 flows/insights-hub/why-rescore.spec.ts	factory req=request	1	collector
@@ -189,6 +191,8 @@ flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request
 flows/observe/saved-view-preset-dates.spec.ts	factory req=request	3	collector
 flows/observe/saved-view-user-dates-workspace-session.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-user-dates.parts.ts	factory req=request	1	collector
+flows/observe/session-address.spec.ts	factory context=browser	1	browser; not an API context
+flows/observe/session-address.spec.ts	factory req=request	1	collector
 flows/observe/session-conversation.spec.ts	factory req=request	1	collector
 flows/observe/span-filter-parity.spec.ts	factory req=request	1	collector
 flows/observe/sql-workbench.spec.ts	factory req=request	1	collector
@@ -341,6 +345,7 @@ lib/cloud-billing-page-sign-in.ts	factory req=request	1	ApiClient
 lib/error-feed-harness.ts	factory req=request	1	collector
 lib/fixtures.ts	factory req=pwRequest	1	ApiClient
 lib/fresh-actor.ts	factory req=request	1	ApiClient
+lib/fresh-licensed-page-sign-in.ts	factory req=request	1	ApiClient
 lib/google-fixture.ts	factory api=request	1	Google mock HTTPS :28443
 lib/google-fixture.ts	send api.get '/events'	1	reviewed first-hop expression
 lib/google-fixture.ts	send api.post '/scenario'	1	reviewed first-hop expression

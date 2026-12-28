@@ -32,7 +32,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.viewsets import ModelViewSet
 
-from common.utils.page_limits import clamp_page_size
+from common.utils.page_limits import clamp_page_size, enforce_page_size
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -47,6 +47,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import MAX_PAGE_SIZE
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.db_routing import DATABASE_FOR_PROJECT_VERSION_IDS
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -61,6 +62,7 @@ from tracer.serializers.project_version import (
 )
 from tracer.services.analysis_retention import (
     fence_analysis_sources,
+    read_session_aliases,
     retire_instant_tasks_for_spans,
 )
 from tracer.services.clickhouse.v2 import get_reader, span_writer
@@ -111,13 +113,16 @@ def _parse_zero_based_pagination(
     raw_page_size: int | str | None,
     *,
     default_page_size: int = 30,
+    max_page_size: int | None = None,
 ) -> tuple[int, int]:
     """Parse zero-based ``page_number`` and clamp ``page_size`` to API bounds."""
     try:
         page_number = max(0, int(raw_page_number)) if raw_page_number is not None else 0
     except (TypeError, ValueError):
         page_number = 0
-    page_size = clamp_page_size(raw_page_size, default=default_page_size)
+    page_size = clamp_page_size(
+        raw_page_size, default=default_page_size, max_page_size=max_page_size
+    )
     return page_number, page_size
 
 
@@ -213,13 +218,29 @@ def _retire_version_only_span_evaluations(
 
 @primary_required
 def _soft_delete_project_version_tree(project_versions):
+    from tracer.services.derived_metrics.pg_response_hooks import (
+        cooperative_pg_response_writer,
+    )
     from tracer.views.trace import _soft_delete_trace_tree
 
     project_versions = list(project_versions)
     if not project_versions:
         return []
+    # A ClickHouse read, so before the projects are locked. A trace added to
+    # another session meanwhile leaves that session to the queued retry.
+    session_ids = list(
+        Trace.no_workspace_objects.using("default")
+        .filter(
+            project_version_id__in=[version.id for version in project_versions],
+            session_id__isnull=False,
+        )
+        .order_by()
+        .values_list("session_id", flat=True)
+        .distinct()
+    )
+    session_aliases = read_session_aliases(session_ids)
 
-    with transaction.atomic(using="default"):
+    with cooperative_pg_response_writer(), transaction.atomic(using="default"):
         # Bulk requests must acquire every project fence before any child lock.
         list(
             Project._base_manager.using("default")
@@ -236,7 +257,7 @@ def _soft_delete_project_version_tree(project_versions):
         )
         # Reuse retirement-before-eval-sweep ordering and the same transaction;
         # capture trace/session lineage before the source rows are tombstoned.
-        _soft_delete_trace_tree(traces)
+        _soft_delete_trace_tree(traces, session_aliases=session_aliases)
         retired_trace_ids = [trace.id for trace in traces]
         # The trace tree advanced the analysis epoch of each of these projects.
         fenced_project_ids = {trace.project_id for trace in traces}
@@ -701,6 +722,9 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
+        # The CSV has no row count or next page to show that rows are missing, so
+        # a page over the limit is refused, never shortened.
+        enforce_page_size(request.query_params.get("page_size"))
         try:
             serializer = ProjectVersionExportSerializer(data=request.data)
             if serializer.is_valid():
@@ -1187,6 +1211,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 self.request.query_params.get("page_number"),
                 self.request.query_params.get("page_size"),
                 default_page_size=30,
+                max_page_size=MAX_PAGE_SIZE,
             )
             start = page_number * page_size
             end = start + page_size

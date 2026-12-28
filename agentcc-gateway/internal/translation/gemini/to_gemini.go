@@ -7,6 +7,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
 
 // ResponseFromCanonical converts an OpenAI ChatCompletionResponse back to
@@ -33,8 +34,12 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 		}
 
 		// tool_calls → functionCall parts (after any text).
-		for _, tc := range msg.ToolCalls {
-			parts = append(parts, functionCallPart(tc.ID, tc.Function.Name, tc.Function.Arguments))
+		finish := mapFinishReasonToGemini(choice.FinishReason)
+		for i, tc := range msg.ToolCalls {
+			parts, finish = addCall(parts, finish, i == len(msg.ToolCalls)-1, tc.ID, tc.Function.Name, tc.Function.Arguments)
+		}
+		if len(parts) == 0 && len(msg.ToolCalls) > 0 {
+			parts = nothingLeft(finish)
 		}
 
 		candidate := geminiCandidate{
@@ -42,7 +47,7 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 				Role:  "model",
 				Parts: parts,
 			},
-			FinishReason: mapFinishReasonToGemini(choice.FinishReason),
+			FinishReason: finish,
 		}
 		gr.Candidates = []geminiCandidate{candidate}
 	}
@@ -54,15 +59,53 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	return json.Marshal(gr)
 }
 
-// functionCallPart is a call in Gemini's form. The client gets the call's id, so that it
-// can answer several calls in any order.
-func functionCallPart(id, name, arguments string) geminiPart {
-	args := json.RawMessage(arguments)
-	if !json.Valid(args) {
+// addCall adds a call to parts in Gemini's form, with its id, so that the client can answer
+// several calls in any order. A call without arguments has empty ones. One whose arguments
+// are no JSON is left out: Google's own SDK runs every call that it gets, whatever the
+// finishReason says, and empty arguments would be ones that the model did not write. The
+// finishReason says then that the answer was cut, or that the call cannot be read. The last
+// call of an answer that ended at its limit is left out too when nothing of its arguments
+// came: they can be what is missing.
+func addCall(parts []geminiPart, finish string, last bool, id, name, arguments string) ([]geminiPart, string) {
+	args := json.RawMessage(strings.TrimSpace(arguments))
+	if len(args) == 0 && last && finish == finishMaxTokens {
+		return parts, finish
+	}
+	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	return geminiPart{FunctionCall: &geminiFunctionCall{ID: givenID(id), Name: name, Args: args}}
+	if json.Valid(args) {
+		return append(parts, geminiPart{FunctionCall: &geminiFunctionCall{ID: givenID(id), Name: name, Args: args}}), finish
+	}
+	var read translation.CallArguments
+	switch read.Write(arguments); {
+	case finish != finishStop:
+	case read.CutOff():
+		finish = finishMaxTokens
+	default:
+		finish = finishMalformedCall
+	}
+	return parts, finish
 }
+
+// nothingLeft is the parts of an answer that has none: an empty text, as Google sends it.
+// Without a part the chats of Google's SDKs drop the whole turn from their history, the
+// user's question with it. A blocked answer has none, there too.
+func nothingLeft(finish string) []geminiPart {
+	switch finish {
+	case finishStop, finishMaxTokens, finishMalformedCall:
+		return []geminiPart{{}}
+	}
+	return nil
+}
+
+// The finishReasons of an answer that ended by itself, at its limit, or with a call that
+// nobody can read.
+const (
+	finishStop          = "STOP"
+	finishMaxTokens     = "MAX_TOKENS"
+	finishMalformedCall = "MALFORMED_FUNCTION_CALL"
+)
 
 // mapFinishReasonToGemini reverses the OpenAI→Gemini mapping for finish_reason.
 //

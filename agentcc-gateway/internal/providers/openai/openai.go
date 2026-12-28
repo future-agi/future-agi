@@ -109,31 +109,36 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := answer.Transport(&http.Transport{
-		MaxIdleConns:        poolSize,
-		MaxIdleConnsPerHost: poolSize,
-		IdleConnTimeout:     90 * time.Second,
-		ForceAttemptHTTP2:   true,
-		DialContext:         cfg.DialContext,
-		Proxy:               cfg.Proxy,
-	})
 	if cfg.SkipTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
 		slog.Warn("TLS verification disabled for provider", "provider", id)
 	}
-
-	checkRedirect := common.ProviderCheckRedirect(cfg.Headers)
-	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: checkRedirect}
+	newClient := func(cfg config.ProviderConfig) *http.Client {
+		var tlsConfig *tls.Config
+		if cfg.SkipTLS {
+			tlsConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
+		}
+		transport := answer.Transport(&http.Transport{
+			MaxIdleConns:        poolSize,
+			MaxIdleConnsPerHost: poolSize,
+			IdleConnTimeout:     90 * time.Second,
+			ForceAttemptHTTP2:   true,
+			DialContext:         cfg.DialContext,
+			Proxy:               cfg.Proxy,
+			TLSClientConfig:     tlsConfig,
+		})
+		return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: common.ProviderCheckRedirect(cfg.Headers)}
+	}
+	client := newClient(cfg)
 	decisionClient := client
 	if cfg.DecisionProxy != nil || cfg.DecisionDialContext != nil {
-		decisionTransport := transport.Clone()
+		decision := cfg
 		if cfg.DecisionProxy != nil {
-			decisionTransport.Proxy = cfg.DecisionProxy
+			decision.Proxy = cfg.DecisionProxy
 		}
 		if cfg.DecisionDialContext != nil {
-			decisionTransport.DialContext = cfg.DecisionDialContext
+			decision.DialContext = cfg.DecisionDialContext
 		}
-		decisionClient = &http.Client{Transport: decisionTransport, Timeout: timeout, CheckRedirect: checkRedirect}
+		decisionClient = newClient(decision)
 	}
 
 	return &Provider{
@@ -226,6 +231,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if asksForMore(req) && p.isAt("groq", groqHost) {
+		reqCopy.N = nil
+	}
 	if p.acceptsMessagePrefix() {
 		for i := range req.Messages {
 			if req.Messages[i].Prefix { // so the copy has a list of its own
@@ -380,7 +388,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 25*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 25*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -432,7 +440,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -514,7 +522,7 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1) // 10MB limit
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1) // 10MB limit
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -699,7 +707,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
+			var chunk, evidence models.StreamChunk
+			var failure *models.APIError
+			var err error
+			answer.EventInTurn(ctx, len(data), func() {
+				if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
+					err = json.Unmarshal([]byte(data), &chunk)
+				}
+			})
+			if failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -710,8 +726,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- failure
 				return
 			}
-			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if err != nil {
 				slog.Warn("failed to parse stream chunk",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,
@@ -735,6 +750,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			case <-ctx.Done():
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {
@@ -825,7 +841,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
@@ -985,7 +1001,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
@@ -1030,7 +1046,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}
@@ -1148,7 +1164,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading translation response")
 	}
@@ -1201,7 +1217,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
@@ -1361,7 +1377,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "assistants response")
 	}
@@ -1484,7 +1500,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "vector stores response")
 	}
@@ -1524,7 +1540,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		var response models.ChatCompletionResponse
 		if result != nil && json.Unmarshal(body, &response) == nil {
 			result.BillingEvidence = &models.ProviderBillingEvidence{
-				Generation: models.GenerationFromResponse(&response), Usage: response.Usage,
+				Generation: models.GenerationFromResponse(&response), Usage: response.UsageAtTier(),
 			}
 		}
 	}()
@@ -1644,6 +1660,8 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e.ProviderStatus = status
 	if common.IsRefusedRequest(status, body) {
 		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	} else if common.IsRateLimited(status, body) {
+		e.Status, e.Type = status, models.ErrTypeRateLimit
 	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e

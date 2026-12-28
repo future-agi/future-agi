@@ -122,10 +122,12 @@ from simulate.services.harness_environment_evidence import (
 )
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
+    _EXPLICIT_CONNECTOR_MODALITIES,
     APPROVED_DESIGN_NOT_USED,
     APPROVED_DESIGN_NOT_USED_MESSAGE,
     DISPATCH_FOLLOW_UP,
     LAUNCH_GENERATION,
+    RERUN_EXECUTION_KEYS,
     AlreadyLaunched,
     HostedHarnessError,
     LaunchStopped,
@@ -2157,10 +2159,156 @@ ALK_GUEST_SETTINGS = (
     "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
 )
 
+# Speech model allowlist helpers — kept in lockstep with:
+# - ALK `fi/alk/harness/simulator_voice.py` (503-529, 1236-1244, 1306-1310)
+# - ALK `fi/simulate/simulation/livekit_models.py` (120-228)
+# - `agentcc-gateway/internal/providers/speech/speech.go` (105, 428-437)
+_GATEWAY_SPEECH_VENDORS = ("deepgram", "cartesia")
+_DEEPGRAM_STT_DEFAULT = "nova-3"
+_CARTESIA_STT_DEFAULT = "ink-2"
+_DEEPGRAM_TTS_DEFAULTS = ("aura", "aura-2")
+_CARTESIA_TTS_DEFAULTS = ("sonic-3.6", "sonic-3")
+_OPENAI_SPEECH_PLACEHOLDERS = frozenset({"gpt-4o-mini-transcribe", "gpt-4o-mini-tts"})
+
+
+def _canonical_speech_model(vendor: str, raw_model: str) -> str:
+    """Map a configured speech model name to its exact AgentCC gateway model ID.
+
+    Mirrors ``agentcc-gateway/internal/providers/speech/speech.go`` (``RequestModel``
+    and ``splitAura``): never strips or switches a vendor prefix, skips OpenAI
+    placeholder names and wildcards, and collapses Deepgram Aura voice names to
+    their pricing family (``aura-2-*`` -> ``deepgram/aura-2``, ``aura-*`` ->
+    ``deepgram/aura``).
+    """
+    cleaned = str(raw_model or "").strip()
+    if not cleaned or "*" in cleaned or cleaned.lower() in _OPENAI_SPEECH_PLACEHOLDERS:
+        return ""
+    if vendor == "deepgram":
+        if cleaned.startswith("aura-2-"):
+            bare = "aura-2"
+        elif cleaned.startswith("aura-"):
+            bare = "aura"
+        else:
+            bare = cleaned
+    else:
+        bare = cleaned
+    return f"{vendor}/{bare}"
+
+
+def _simulator_speech_models(simulator_env: Mapping[str, str]) -> list[str]:
+    """Derive exact AgentCC gateway speech model IDs needed by a voice simulator."""
+    stt_provider = (
+        str(simulator_env.get("SIMULATOR_STT_PROVIDER") or "").strip().lower()
+    )
+    tts_provider = (
+        str(simulator_env.get("SIMULATOR_TTS_PROVIDER") or "").strip().lower()
+    )
+    stt_model = str(simulator_env.get("SIMULATOR_STT_MODEL") or "").strip()
+    tts_model = str(simulator_env.get("SIMULATOR_TTS_MODEL") or "").strip()
+
+    models: list[str] = []
+
+    # STT: hosted runs default to Deepgram nova-3 unless Cartesia is explicitly requested.
+    if stt_provider == "cartesia":
+        models.append(f"cartesia/{_CARTESIA_STT_DEFAULT}")
+        if stt_model:
+            models.append(_canonical_speech_model("cartesia", stt_model))
+    else:
+        models.append(f"deepgram/{_DEEPGRAM_STT_DEFAULT}")
+        if stt_model:
+            models.append(_canonical_speech_model("deepgram", stt_model))
+
+    # TTS: Deepgram persona voice rotation (`_with_voice`) swaps in aura-1 voices even
+    # when SIMULATOR_TTS_MODEL=aura-2-..., so both aura families are required whenever
+    # Deepgram TTS may run. Unset TTS provider may use Cartesia (primary when
+    # AGENTCC_API_KEY is set) or Deepgram fallback.
+    if tts_provider == "deepgram":
+        models.extend(f"deepgram/{name}" for name in _DEEPGRAM_TTS_DEFAULTS)
+        if tts_model:
+            models.append(_canonical_speech_model("deepgram", tts_model))
+    elif tts_provider == "cartesia":
+        models.extend(f"cartesia/{name}" for name in _CARTESIA_TTS_DEFAULTS)
+        if tts_model:
+            models.append(_canonical_speech_model("cartesia", tts_model))
+    else:
+        models.extend(f"deepgram/{name}" for name in _DEEPGRAM_TTS_DEFAULTS)
+        models.extend(f"cartesia/{name}" for name in _CARTESIA_TTS_DEFAULTS)
+        if tts_model:
+            lowered = tts_model.lower()
+            if lowered.startswith("aura"):
+                models.append(_canonical_speech_model("deepgram", tts_model))
+            elif lowered.startswith("sonic"):
+                models.append(_canonical_speech_model("cartesia", tts_model))
+            else:
+                for vendor in _GATEWAY_SPEECH_VENDORS:
+                    models.append(_canonical_speech_model(vendor, tts_model))
+
+    return list(dict.fromkeys(model for model in models if model))
+
+
+def _resolve_launch_contract(
+    *,
+    authoring_archive: bytes | None = None,
+    build_checkpoint_archive: bytes | None = None,
+    job: Any = None,
+    seed_contract: bytes | str | None = None,
+) -> dict[str, Any] | None:
+    """Resolve the authored/seed contract for a launch in priority order:
+    run archive -> job stage outputs -> seed contract JSON."""
+    archive = authoring_archive or build_checkpoint_archive
+    if archive:
+        contract = authored_contract(archive)
+        if contract:
+            return contract
+    if job is not None:
+        contract = authored_contract_data(job)
+        if contract:
+            return contract
+    if seed_contract:
+        try:
+            parsed = json.loads(seed_contract)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict) and parsed:
+            return parsed
+    return None
+
+
+def _launch_may_use_speech(
+    payload: Mapping[str, Any],
+    secrets_map: Mapping[str, Any],
+    *,
+    release: Any = None,
+    contract: Mapping[str, Any] | None = None,
+) -> bool:
+    """Whether a calling launch may invoke STT/TTS speech models via AgentCC."""
+    if release is not None:
+        return bool((getattr(release, "simulator", None) or {}).get("voice"))
+    connector = _effective_connector(payload, secrets_map)
+    modality = _EXPLICIT_CONNECTOR_MODALITIES.get(connector)
+    if modality == "voice":
+        return True
+    if modality == "text":
+        return False
+    if connector == "auto":
+        contract_modality = (
+            str(contract.get("modality") or "").strip().lower()
+            if isinstance(contract, Mapping)
+            else ""
+        )
+        if contract_modality == "voice":
+            return True
+        if contract_modality in {"text", "chat"}:
+            return False
+        return True
+    return False
+
 
 def _sandbox_model_allowlist(
     simulator_env: Mapping[str, str],
     extra_models: Iterable[str] = (),
+    *,
+    include_speech: bool = False,
 ) -> list[str]:
     fallback_models = [
         one.strip()
@@ -2169,11 +2317,13 @@ def _sandbox_model_allowlist(
         )
         if one.strip()
     ]
+    speech_models = _simulator_speech_models(simulator_env) if include_speech else []
     return [
         str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip(),
         str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
         str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
         *fallback_models,
+        *speech_models,
         *extra_models,
     ]
 
@@ -2186,13 +2336,16 @@ def _mint_ephemeral_sandbox_key(
     workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
         return simulator_env, None
     from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
-    models = _sandbox_model_allowlist(simulator_env, extra_models)
+    models = _sandbox_model_allowlist(
+        simulator_env, extra_models, include_speech=include_speech
+    )
     ephemeral = issue_platform_sandbox_key(
         run_id=str(run_id),
         models=models,
@@ -2216,6 +2369,7 @@ def _require_ephemeral_sandbox_key(
     organization_id: Any = None,
     workspace_id: Any = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run ephemeral gateway key for a launch sandbox, or fail closed when required.
 
@@ -2238,6 +2392,7 @@ def _require_ephemeral_sandbox_key(
         workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        include_speech=include_speech,
     )
     if minted_key_id is not None:
         return updated, minted_key_id
@@ -2341,6 +2496,7 @@ def _with_ephemeral_sandbox_key(
     workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> dict[str, str]:
     """Replace the shared harness gateway key with a per-run short-lived scoped key."""
     updated, _key_id = _mint_ephemeral_sandbox_key(
@@ -2350,6 +2506,7 @@ def _with_ephemeral_sandbox_key(
         workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        include_speech=include_speech,
     )
     return updated
 
@@ -2361,6 +2518,7 @@ def _platform_simulator_material(
     workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> dict[str, str]:
     """Return control-process-only simulator config.
 
@@ -2413,22 +2571,14 @@ def _platform_simulator_material(
             issue_platform_sandbox_key,
         )
 
-        fallback_models = [
-            one.strip()
-            for one in str(settings.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
-                ","
-            )
-            if one.strip()
-        ]
+        allowlist_env = {**settings, "ALK_HARNESS_MODEL": authoring_model}
         ephemeral = issue_platform_sandbox_key(
             run_id=str(run_id),
-            models=[
-                model,
-                authoring_model,
-                agentcc_model,
-                *fallback_models,
-                *extra_models,
-            ],
+            models=_sandbox_model_allowlist(
+                allowlist_env,
+                extra_models=(agentcc_model, *extra_models),
+                include_speech=include_speech,
+            ),
             customer_organization_id=organization_id,
             customer_workspace_id=workspace_id,
             ttl_seconds=ttl_seconds,
@@ -2680,7 +2830,6 @@ _SOURCE_SCAN_SKIP_DIRS = (
     "/.next/",
     "/.nuxt/",
     "/__pycache__/",
-    "/target/",
     "/.tox/",
     "/.pytest_cache/",
     "/.mypy_cache/",
@@ -9070,6 +9219,17 @@ class HostedHarnessGateway:
                             _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
                         )
                 else:
+                    launch_contract = (
+                        _resolve_launch_contract(
+                            authoring_archive=authoring_archive,
+                            build_checkpoint_archive=build_checkpoint_archive,
+                            job=job,
+                            seed_contract=seed_contract,
+                        )
+                        if release is None
+                        and _effective_connector(payload, secrets_map) == "auto"
+                        else None
+                    )
                     simulator_env, minted_key_id = _require_ephemeral_sandbox_key(
                         simulator_env,
                         run_id=ephemeral_key_run_id,
@@ -9079,6 +9239,12 @@ class HostedHarnessGateway:
                         extra_models=(hosted_agent_model,)
                         if hosted_agent_model
                         else (),
+                        include_speech=_launch_may_use_speech(
+                            payload,
+                            secrets_map,
+                            release=release,
+                            contract=launch_contract,
+                        ),
                     )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
@@ -9669,6 +9835,16 @@ class HostedHarnessGateway:
             )
             self.client.renew_ttl(sandbox, rearm_ttl)
             renew_slot_lease(str(sandbox.id), ttl_seconds)
+            if minted_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    extend_ephemeral_sandbox_key,
+                )
+
+                extend_ephemeral_sandbox_key(
+                    ephemeral_key_run_id,
+                    ttl_seconds,
+                    key_id=minted_key_id,
+                )
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
@@ -9830,6 +10006,9 @@ class HostedHarnessGateway:
             simulation_only = bool(
                 (dispatch_payload.get("metadata") or {}).get("simulation_only")
             )
+            is_call_rerun = bool(
+                (payload.get("metadata") or {}).get(RERUN_EXECUTION_KEYS)
+            )
             # A fresh build (or one resumed at world/scenarios) is the conversation's harness's
             # work; this command waits for it. A build resumed directly at validation skips the
             # authoring harness and runs runtime validation/certification directly.
@@ -9973,6 +10152,7 @@ class HostedHarnessGateway:
                 "--source /work/source --output /work/artifacts",
                 harness=True,
             )
+            solvability_scheduled = False
             if adaptation is not None:
                 # An adaptation authors and runs nothing: its own process is the whole command.
                 steps = [SandboxCommandStep(adaptation.command)]
@@ -10022,6 +10202,7 @@ class HostedHarnessGateway:
                     solvability := _solvability_step(job, dispatch_payload)
                 ):
                     steps.append(solvability)
+                    solvability_scheduled = True
             else:
                 # Read server-owned resume markers from the server payload (they are
                 # stripped from ``dispatch_payload`` via ``_SERVER_ONLY_METADATA``).
@@ -10129,24 +10310,72 @@ class HostedHarnessGateway:
                 if extend_command:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
+                needs_solvability_check = (
+                    certify
+                    or bool(extend_command)
+                    or authoring_archive is None
+                    or resuming_build_checks
+                )
+                retry_missing_solvability = (
+                    not needs_solvability_check
+                    and authoring_archive is not None
+                    and not simulation_only
+                    and not is_call_rerun
+                    and job.environment_id is None
+                )
                 if (
-                    (
-                        certify
-                        or bool(extend_command)
-                        or authoring_archive is None
-                        or resuming_build_checks
-                    )
+                    (needs_solvability_check or retry_missing_solvability)
                     and not reads_only
                     and not proves_only
-                    and (solvability := _solvability_step(job, dispatch_payload))
                 ):
-                    steps.append(solvability)
+                    fallback_archive = (
+                        authoring_archive
+                        if authoring_archive is not None
+                        else build_checkpoint_archive
+                    )
+                    fallback_contract = (
+                        authored_contract(fallback_archive)
+                        if fallback_archive is not None
+                        and not authored_contract_data(job)
+                        else None
+                    )
+                    solvability = (
+                        _solvability_step(
+                            job, dispatch_payload, contract=fallback_contract
+                        )
+                        if fallback_contract
+                        else _solvability_step(job, dispatch_payload)
+                    )
+                    if solvability is not None and (
+                        needs_solvability_check
+                        or not _authoring_archive_has_complete_solvability_coverage(
+                            authoring_archive
+                        )
+                    ):
+                        steps.append(solvability)
+                        solvability_scheduled = True
+            if solvability_scheduled:
+                steps.insert(
+                    0,
+                    SandboxCommandStep(
+                        "rm -f /work/authoring/generic-harness/procedural-coverage.json "
+                        "/work/authoring/procedural-coverage.json"
+                    ),
+                )
             if preflight := authoring_preflight(simulator_env):
                 steps.insert(0, SandboxCommandStep(preflight.removesuffix(" && ")))
             # Decided with the telephony above: a release run and a build that is not
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
+            if (
+                runs_entrypoint
+                and solvability_scheduled
+                and not simulation_only
+                and not is_call_rerun
+                and job.environment_id is None
+            ):
+                authoring_exports["ALK_REQUIRE_SOLVABILITY_COVERAGE"] = "1"
             require_isolation = (
                 env_hub_job is not None or _require_session_isolation()
             ) and any(step.harness for step in steps)
@@ -11403,6 +11632,15 @@ class HostedHarnessGateway:
         )
         if renewed:
             renew_slot_lease(lease.provider_ref, ttl_seconds)
+            from simulate.services.sandbox_ephemeral_key import (
+                extend_ephemeral_sandbox_key_by_ref,
+            )
+
+            extend_ephemeral_sandbox_key_by_ref(
+                lease.conversation_id,
+                lease.provider_ref,
+                ttl_seconds,
+            )
         else:
             # A close or a release ended the lease first; it is not revived.
             logger.info(
@@ -12704,9 +12942,13 @@ class HostedHarnessGateway:
         # Validation writes the source-data invariant review and the certificate after
         # the bundle and the scenarios exist, so a snapshot frozen first lacks them and
         # a later certify-only check refuses it. Freeze again once they change. The build
-        # writes rl-serve.json (which scenarios a trainer's sandbox serves) last of all.
+        # writes rl-serve.json (which scenarios a trainer's sandbox serves) and, for CUA
+        # builds, generic-harness/procedural-coverage.json last of all.
         evidence = _late_evidence_digest(
-            invariants, certified, _json("/work/authoring/rl-serve.json")
+            invariants,
+            certified,
+            _json("/work/authoring/rl-serve.json"),
+            procedural_coverage=procedural_coverage,
         )
         late_evidence = bool(
             frozen_key
@@ -16318,9 +16560,125 @@ def _surface_launch_labels(
     return {"environment_needs": ",".join(needs)} if needs else {}
 
 
+def _non_negative_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= 0 else None
+
+
+def _has_runner_error(doc: Mapping[str, Any]) -> bool:
+    err = doc.get("runner_error")
+    if isinstance(err, str):
+        return bool(err.strip())
+    return bool(err)
+
+
+def _is_solvability_coverage_failed(doc: Any) -> bool:
+    """True when ``procedural-coverage.json`` records a fatal 0-graded solvability crash.
+
+    Aligned with ALK's ``solvability.py``:
+    - Explicit ``runner_fatal: true`` is always failed; ``runner_fatal: false`` is not.
+    - ALK leaves ``runner_fatal`` absent on non-fatal runs (and older ALK images predate
+      it entirely). When ``runner_fatal`` is absent, a truthy ``runner_error`` with 0
+      graded scenarios is treated as failed except ``ScenarioDocumentInvalid:`` — relying
+      on ALK's invariant that ``ScenarioDocumentInvalid`` (a plain ``RuntimeError``
+      formatted as ``"ScenarioDocumentInvalid: ..."``) is the sole 0-graded runner error
+      that ``run_solvability`` exits 0 on.
+    """
+    if not isinstance(doc, Mapping):
+        return False
+    runner_fatal = doc.get("runner_fatal")
+    if isinstance(runner_fatal, bool):
+        return runner_fatal
+    if doc.get("skipped") in ("not_cua", "live_site"):
+        return False
+    if not _has_runner_error(doc):
+        return False
+    err = doc.get("runner_error")
+    if isinstance(err, str) and err.lstrip().startswith("ScenarioDocumentInvalid:"):
+        return False
+    kept = _non_negative_int(doc.get("kept_count")) or 0
+    impossible = _non_negative_int(doc.get("dropped_impossible_count")) or 0
+    trivial = _non_negative_int(doc.get("dropped_trivial_count")) or 0
+    return (kept + impossible + trivial) == 0
+
+
+def _is_solvability_coverage_complete(doc: Any) -> bool:
+    """True when ``procedural-coverage.json`` represents a finished (exit-0) solvability pass."""
+    if not isinstance(doc, Mapping):
+        return False
+    if _is_solvability_coverage_failed(doc):
+        return False
+    if "skipped" in doc:
+        return doc.get("skipped") in ("not_cua", "live_site")
+    kept = _non_negative_int(doc.get("kept_count"))
+    impossible = _non_negative_int(doc.get("dropped_impossible_count"))
+    trivial = _non_negative_int(doc.get("dropped_trivial_count"))
+    total_raw = (
+        doc["total_evaluated"]
+        if "total_evaluated" in doc
+        else doc.get("total_variants")
+    )
+    total = _non_negative_int(total_raw)
+    ungraded = _non_negative_int(doc.get("dropped_ungraded_count", 0))
+    if (
+        kept is None
+        or impossible is None
+        or trivial is None
+        or total is None
+        or ungraded is None
+    ):
+        return False
+    graded = kept + impossible + trivial
+    return total == 0 or graded > 0 or ungraded > 0
+
+
+def _authoring_archive_has_complete_solvability_coverage(body: bytes | None) -> bool:
+    """True when a frozen authoring archive holds one valid canonical ``procedural-coverage.json``."""
+    if not body:
+        return False
+    canonical = ("generic-harness", "procedural-coverage.json")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            matches = [
+                member
+                for member in archive.getmembers()
+                if _archive_parts(member.name.lstrip("/")) == canonical
+            ]
+            if len(matches) != 1:
+                return False
+            member = matches[0]
+            if (
+                member.name.startswith("/")
+                or not member.isfile()
+                or member.size > _AUTHORING_DOCUMENT_MAX_BYTES
+            ):
+                return False
+            handle = archive.extractfile(member)
+            if handle is None:
+                return False
+            raw = handle.read(_AUTHORING_DOCUMENT_MAX_BYTES + 1)
+            if len(raw) > _AUTHORING_DOCUMENT_MAX_BYTES:
+                return False
+            doc = json.loads(raw.decode("utf-8"))
+    except (
+        tarfile.TarError,
+        EOFError,
+        zlib.error,
+        UnicodeDecodeError,
+        ValueError,
+        OSError,
+        TypeError,
+    ):
+        return False
+    return _is_solvability_coverage_complete(doc)
+
+
 def _solvability_step(
     job: HostedHarnessJob,
     payload: Mapping[str, Any] | None,
+    *,
+    contract: Mapping[str, Any] | None = None,
 ) -> SandboxCommandStep | None:
     """Post-seal pass@k solvability command for non-live CUA environments.
 
@@ -16335,10 +16693,12 @@ def _solvability_step(
         has_live_sites,
     )
 
-    contract = authored_contract_data(job)
-    if not environment_needs_for_job(payload, contract=contract):
+    effective_contract = authored_contract_data(job) or (
+        contract if isinstance(contract, Mapping) else {}
+    )
+    if not environment_needs_for_job(payload, contract=effective_contract):
         return None
-    if has_live_sites(payload, contract=contract, is_payload=True):
+    if has_live_sites(payload, contract=effective_contract, is_payload=True):
         return None
     return SandboxCommandStep(
         "python -m fi.alk.harness.cli solvability "
@@ -16400,6 +16760,8 @@ def _archive_unsolvable_scenarios(
     )
 
     data = dict(procedural_coverage)
+    if not _is_solvability_coverage_complete(data) or data.get("skipped"):
+        return data
     suite_digest = _solvability_suite_digest(job, scenarios, data)
     previous = stage_output_data(job, "procedural_coverage") or {}
     if previous.get("archived_for_digest") == suite_digest:
@@ -18417,15 +18779,24 @@ _AUTHORING_UNCERTIFIED_KEY = "authoring_uncertified"
 
 
 def _late_evidence_digest(
-    invariants: Any, certification: Any, rl_serve: Any = None
+    invariants: Any,
+    certification: Any,
+    rl_serve: Any = None,
+    procedural_coverage: Any = None,
 ) -> str:
     """Digest of the evidence validation writes after the scenarios, or ``""`` if none yet."""
+    complete_coverage = (
+        dict(procedural_coverage)
+        if _is_solvability_coverage_complete(procedural_coverage)
+        else None
+    )
     evidence = {
         name: value
         for name, value in (
             ("source-data-invariants.json", invariants),
             ("generic-harness/certification.json", certification),
             ("rl-serve.json", rl_serve),
+            ("generic-harness/procedural-coverage.json", complete_coverage),
         )
         if isinstance(value, dict)
     }

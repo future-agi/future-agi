@@ -190,7 +190,9 @@ def test_redis_layer_prefers_channel_redis_url():
             "CHANNEL_REDIS_URL": "redis://127.0.0.1:6379/3",
         }
     )
-    assert layers["default"]["BACKEND"] == "channels_redis.core.RedisChannelLayer"
+    assert layers["default"]["BACKEND"] == (
+        "tfc.channel_layers.TimeLimitedRedisChannelLayer"
+    )
     assert layers["default"]["CONFIG"]["hosts"] == ["redis://127.0.0.1:6379/3"]
 
     _, layers = _select({"CHANNEL_LAYER_BACKEND": "redis"})

@@ -129,6 +129,7 @@ func TestMCPStatusSaysNothingTheServerWrote(t *testing.T) {
 
 // What the network says of an address is named by its kind.
 func TestMCPStatusNamesTheNetworkFault(t *testing.T) {
+	stubProviderDNS(t, nil) // no name server is asked
 	plain := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(plain.Close)
 	secure := httptest.NewTLSServer(http.NotFoundHandler())

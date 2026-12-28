@@ -26,6 +26,8 @@ var ErrNotFound = errors.New("batch not found")
 // known to be gone.
 var ErrStateUnavailable = errors.New("batch state unavailable")
 
+var errStopping = fmt.Errorf("%w: the gateway is stopping", ErrStateUnavailable)
+
 // ErrRefused means that the shared store answered a write and did not take it,
 // so asking again may not help. A store that cannot be asked gives another error.
 var ErrRefused = errors.New("the batch store refused the write")
@@ -238,12 +240,13 @@ func (b *Batch) write(owner string, ttl time.Duration, more bool) (Write, error)
 
 // missing is every result of b that the shared store does not have, the
 // smallest first: one that the store refuses for its size holds back no other.
-func (b *Batch) missing() ([]*Result, error) {
+// With a status it is those that have it.
+func (b *Batch) missing(status string) ([]*Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var results []*Result
 	for i, r := range b.Results {
-		if r.inStore {
+		if r.inStore || status != "" && r.Status != status {
 			continue
 		}
 		if r.text == nil { // it never ran, or notStored
@@ -345,7 +348,9 @@ func (b *Batch) storedAs(status string) {
 func (b *Batch) lose() {
 	b.mu.Lock()
 	b.Status, b.ErrorCode, b.storedStatus = "failed", OwnerLost, "failed"
+	b.cancelTheRest()
 	b.mu.Unlock()
+	b.cutOff()
 	b.cancel()
 }
 
@@ -730,7 +735,11 @@ func (p *Processor) createShared(b *Batch) error {
 func (p *Processor) publish(b *Batch, result *Result, final bool) error {
 	b.publishMu.Lock()
 	defer b.publishMu.Unlock()
-	err := p.write(b, result, final)
+	var results []*Result
+	if result != nil {
+		results = []*Result{result}
+	}
+	err := p.write(b, results, final)
 	if err != nil && p.disk != nil && (final || result == nil) {
 		p.keepInMemory(b, err)
 		return nil
@@ -738,7 +747,21 @@ func (p *Processor) publish(b *Batch, result *Result, final bool) error {
 	return err
 }
 
-// write is publish with b.publishMu held. It sends the results in steps, and
+// storeCancelled stores the items of b that the stop has cancelled, while others still
+// run. A gateway that is killed then has told which items were never sent.
+func (p *Processor) storeCancelled(b *Batch) {
+	b.publishMu.Lock()
+	defer b.publishMu.Unlock()
+	results, err := b.missing("cancelled")
+	if err == nil && len(results) > 0 {
+		err = p.write(b, results, false)
+	}
+	if err != nil { // the last write has them too
+		slog.Warn("batch progress not stored", "batch_id", b.ID, "error", err)
+	}
+}
+
+// write is publish of results with b.publishMu held. It sends them in steps, and
 // memory drops those of each step that Redis took: a later try goes on after
 // them. The file of a DiskStore can still go before the end, so there memory
 // keeps them until then.
@@ -747,11 +770,10 @@ func (p *Processor) publish(b *Batch, result *Result, final bool) error {
 // the results of such steps and since when. That counts only while the store takes the
 // record alone: else it is away, and these results are not the reason. What the store
 // lost since it took it is stored again, once in each try.
-func (p *Processor) write(b *Batch, result *Result, final bool) (err error) {
+func (p *Processor) write(b *Batch, results []*Result, final bool) (err error) {
 	if b.finalStored {
 		return nil
 	}
-	var results []*Result
 	var refused map[int]time.Time
 	var refusal error
 	losing := false
@@ -762,11 +784,9 @@ func (p *Processor) write(b *Batch, result *Result, final bool) (err error) {
 				b.losing = time.Time{}
 			}
 		}()
-		if results, err = b.missing(); err != nil {
+		if results, err = b.missing(""); err != nil {
 			return err
 		}
-	} else if result != nil {
-		results = []*Result{result}
 	}
 	// All steps of one try share this time: the owner renews its lease between
 	// two tries.
@@ -799,7 +819,7 @@ func (p *Processor) write(b *Batch, result *Result, final bool) (err error) {
 				return err
 			}
 			repaired = true
-			if results, err = b.missing(); err != nil {
+			if results, err = b.missing(""); err != nil {
 				return err
 			}
 			continue
@@ -874,21 +894,28 @@ func (p *Processor) publishProgress(b *Batch, result *Result) {
 // cancel requests from other replicas. The owner stops b (failed,
 // OwnerLost) when the lease is gone, and when it has not renewed it for all
 // but two renewals of the lease, so b stops starting items before any
-// replica can read it as lost. When the processor stops, b ends the same way
-// at once. Results that the store refuses for unstoredLimit become errors. When
-// the store goes on losing results for as long, the owner drops b.
+// replica can read it as lost. When the processor stops, b only halts: the
+// items that run go on, and their answers belong to b. What runs when the
+// gateway has to end (StopWithin) is cut, and b fails. Results that the store
+// refuses for unstoredLimit become errors. When the store goes on losing
+// results for as long, the owner drops b.
 func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 	ticks, stopTicks := p.clock.NewTicker(p.renewEvery)
 	defer stopTicks()
-	renewed, finished := leased, b.finished
+	renewed, finished, stopping := leased, b.finished, p.stopCh
 	for {
 		select {
-		case <-p.stopCh:
+		case <-stopping:
+			stopping = nil
+			b.halt()
+			// Beside this loop, which has to cut in time also when the store is slow.
+			p.work.Go(func() { p.storeCancelled(b) })
+		case <-p.ends.Done():
 			p.stop(b, "failed", OwnerLost)
-			if p.disk != nil {
-				// Nobody else runs b or waits for it: it takes the results of
-				// the items that were running with it.
-				<-b.finished
+			select { // b takes the results of the items that were running with it
+			case <-b.finished:
+			case <-time.After(max(time.Duration(p.left.Load())/2, shortestCut)):
+				b.interrupt(p.retention)
 			}
 			p.settle(b)
 			return
@@ -905,7 +932,7 @@ func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 				}
 				if !b.losing.IsZero() && p.clock.Now().Sub(b.losing) >= unstoredLimit {
 					slog.Error("batch given up: the shared store goes on losing its results", "batch_id", b.ID)
-					p.batches.CompareAndDelete(b.ID, b)
+					p.forget(b)
 					return // once the lease has run out, b reads as lost, or as cancelled if it was
 				}
 			}

@@ -3,6 +3,7 @@ package gemini
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -280,6 +281,11 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// SupportsThoughtSignatureFallback reports that the native Gemini/Vertex
+// adapter injects Google's documented skip_thought_signature_validator sentinel
+// when an earlier assistant tool call carries no thought signature.
+func (p *Provider) SupportsThoughtSignatureFallback() bool { return true }
+
 // AddsSchema reports whether the schema of the answer goes out in another field than
 // before, AddsToolSchemas whether that of a function does with more than before, and
 // AddsParts whether a tool result does (server/added_parts.go).
@@ -303,17 +309,20 @@ func (p *Provider) SentTools(model string, req *models.ChatCompletionRequest) *m
 	return models.WithGeminiToolSchemas(req)
 }
 
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) models.Added {
 	api, model := p.modelTarget(req.Model)
 	if api == vertexGemini {
 		return models.AddsParts(models.RouteGemini, req)
 	}
 	partner, ok := p.partners[api].(interface {
-		AddsParts(*models.ChatCompletionRequest) bool
+		AddsParts(*models.ChatCompletionRequest) models.Added
 	})
+	if !ok {
+		return models.AddsNothing
+	}
 	asked := *req
 	asked.Model = model
-	return ok && partner.AddsParts(&asked)
+	return partner.AddsParts(&asked)
 }
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
@@ -328,7 +337,19 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	if err != nil {
 		return models.RouteGemini, nil
 	}
-	return models.RouteGemini, models.GeminiOmittedParams(prepared)
+	drops := models.GeminiOmittedParams(prepared)
+	// The choice of a function leaves the custom tools out of prepared already.
+	if models.HasCustomTool(req.Tools) && !slices.Contains(drops, "custom_tools") {
+		drops = append(drops, "custom_tools")
+	}
+	if fitLevel(buildThinkingConfig(prepared.Extra, false), resolveModelName(prepared.Model), p.vertexAI) {
+		name := "reasoning_effort"
+		if prepared.TranslatedFrom == "anthropic" {
+			name = "thinking" // the field of a Messages client
+		}
+		drops = append(drops, name)
+	}
+	return models.RouteGemini, drops
 }
 
 func logToolPolicyDrops(req *models.ChatCompletionRequest) {
@@ -337,9 +358,25 @@ func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 	}
 }
 
+// LackedTool is the refusal of a request for its custom tools, which Gemini does not have:
+// one with no other tool, a call of one in the history, or a choice that allows only them.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	if !p.ServesNativeGenAI(req.Model) {
+		return nil
+	}
+	if err := rejectUnsupportedTools(req.Tools, false); err != nil {
+		return common.LackedTool(err)
+	}
+	_, err := prepareToolRequest(req)
+	return common.LackedTool(err)
+}
+
 // prepareToolRequest selects the callable declarations before checking their
 // schemas. Translation receives that same set; retries keep the caller's tools.
 func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := cmp.Or(common.RefuseCustomCalls("gemini", req), common.RefuseCustomChoice("gemini", req)); err != nil {
+		return nil, err
+	}
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
 			return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
@@ -366,6 +403,9 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 		if err != nil {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
+		if common.OnlyCustomTools(prepared.Tools) {
+			return nil, common.ErrNoCustomTools("gemini")
+		}
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
 	}
@@ -374,11 +414,12 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 	if len(prepared.Tools) > 0 && !geminiToolChoiceIsNone(prepared.ToolChoice) && geminiDisablesParallelTools(req) {
 		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce parallel_tool_calls=false")
 	}
-	// OME-1514: refuse mixed strict and non-strict function tool sets under AUTO
-	// instead of silently dropping strict schema enforcement.
-	if hasMixedStrictToolsUnderAuto(&prepared) {
-		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce mixed strict and non-strict tools under tool_choice=auto")
-	}
+	// Mixed strict and non-strict function tool sets under AUTO degrade to AUTO
+	// with normalizeToolSchema and strict_unsupported/strict drop observability
+	// (models.GeminiToolPolicyWarning) rather than upgrading to request-wide
+	// VALIDATED (which can fail Vertex grammar compilation on unconstrained
+	// non-strict schemas such as dict[str, Any] = {"type":"object"}) or refusing
+	// mixed-strict frameworks like PydanticAI.
 	if !enforcesSchemas(&prepared) {
 		for i := range prepared.Tools {
 			tool := &prepared.Tools[i]
@@ -428,29 +469,6 @@ func geminiDisablesParallelTools(req *models.ChatCompletionRequest) bool {
 	return false
 }
 
-func hasMixedStrictToolsUnderAuto(req *models.ChatCompletionRequest) bool {
-	if req == nil {
-		return false
-	}
-	choice, _ := parseToolChoice(req.ToolChoice)
-	if choice != nil && choice.Mode != "AUTO" {
-		return false
-	}
-	hasStrict := false
-	hasNonStrict := false
-	for _, tool := range req.Tools {
-		if !tool.IsFunction() {
-			continue
-		}
-		if tool.Function.Strict != nil && *tool.Function.Strict {
-			hasStrict = true
-		} else {
-			hasNonStrict = true
-		}
-	}
-	return hasStrict && hasNonStrict
-}
-
 func enforcesSchemas(req *models.ChatCompletionRequest) bool {
 	choice, _ := parseToolChoice(req.ToolChoice)
 	if choice != nil && choice.Mode != "AUTO" {
@@ -488,6 +506,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	defer p.releaseSemaphore(ctx)
 
 	gr, model := translateRequest(req)
+	fitThinking(gr, model, p.vertexAI)
 
 	body, err := json.Marshal(gr)
 	if err != nil {
@@ -521,7 +540,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading response")
 	}
@@ -620,6 +639,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		defer p.releaseSemaphore(ctx)
 
 		gr, model := translateRequest(req)
+		fitThinking(gr, model, p.vertexAI)
 
 		body, err := json.Marshal(gr)
 		if err != nil {
@@ -714,7 +734,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, err := state.parseStreamData(data)
+			var chunk *models.StreamChunk
+			answer.EventInTurn(ctx, len(data), func() { chunk, err = state.parseStreamData(data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -752,6 +773,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
+				answer.Taken(ctx, chunks, len(data))
 			}
 		}
 	}()
@@ -861,7 +883,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}

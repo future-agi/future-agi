@@ -83,7 +83,7 @@ var rf14Reserved = []string{
 	"model_deprecated", "model_max_output_tokens", "input_token_warning",
 	"route_reason.strategy", "route_reason.conditional_rule", "route_reason.complexity_tier",
 	// Telemetry.
-	"endpoint_type", "endpoint_format", "translation_drops", "privacy_redacted",
+	"endpoint_type", "endpoint_format", "translation_drops", "responses_store", "privacy_redacted",
 	"decision_format", "decision_question_count",
 	"tools_requested", "tools_filtered", "assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary", "no_perf_disclosure",
@@ -98,6 +98,10 @@ var rf14Ordinary = []string{
 	"routing_team", "audio_language", "image_style", "quality_tier", "privacy",
 	"decision_team", "decision_source",
 	"edge", "complexity", "fallback", "original", "provider", "endpoint",
+	"edge_region", "edge_worker_version", "async_request",
+	// A connector poll target has settings of these names; they are never
+	// read from a request.
+	"userId", "UserID", "userid", "labelId", "labelid",
 }
 
 func TestCallerCannotSetServerOwnedMetadata(t *testing.T) {
@@ -201,6 +205,10 @@ var rf14NotRequestMetadata = map[[3]string]string{
 	{"internal/server/routes_account_pools.go", "key", "user_id"}:          "the API key's user_id for account pool caller identity",
 	{"internal/server/routes_account_pools.go", "key", "role"}:             "the API key's role for account pool admin check",
 	{"internal/server/routes_account_pools.go", "key", "internal_service"}: "the operator-configured API key's internal_service proxy flag",
+	// A connector poll target's own metadata, which only the control plane
+	// fills (HTTPPollControlPlane.PollTargets), never a request.
+	{"internal/connectortriggers/gmail_poller.go", "target", "userId"}:  "the poll target's mailbox user",
+	{"internal/connectortriggers/gmail_poller.go", "target", "labelId"}: "the poll target's mailbox label",
 }
 
 // TestEveryGatewayMetadataKeyIsReservedOrCallerSettable holds the reserved

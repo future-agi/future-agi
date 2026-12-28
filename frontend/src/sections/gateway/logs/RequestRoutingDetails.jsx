@@ -20,12 +20,14 @@ import { GatewayIcon } from "../shell/gateway-icons";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import {
+  COST_PENDING,
   EMPTY,
   balanceTooltip,
   formatBalance,
   formatLatency,
+  isCostPending,
   isEstimatedCost,
-  isUnpriced,
+  unknownCostText,
 } from "../utils/formatters";
 import { asList, asNumber, asText, parseAutoDecision } from "./autoDecision";
 import {
@@ -69,6 +71,7 @@ export function BillingSection({ log }) {
   const credential = asText(billing.credential_type);
   // A call sent and ended without usage says why it was charged its hold.
   const chargedAtHold = Boolean(callEndOf(log)?.chargedAtHold);
+  const pending = isCostPending(log);
 
   const estimated = isEstimatedCost(log);
 
@@ -82,7 +85,7 @@ export function BillingSection({ log }) {
           </DetailRow>
         )}
         <DetailRow label={managed ? "Billed" : "Cost"}>
-          {billed != null && !isUnpriced(log) && !noChargeComputed(log) ? (
+          {billed != null && !unknownCostText(log) && !noChargeComputed(log) ? (
             <Box component="span">
               {formatLogCost(billed)}
               {estimated ? " (estimate)" : ""}
@@ -94,7 +97,7 @@ export function BillingSection({ log }) {
         </DetailRow>
         {source && (
           <DetailRow label="Price source">
-            {labelOf(COST_SOURCES, source)}
+            {pending ? COST_PENDING : labelOf(COST_SOURCES, source)}
           </DetailRow>
         )}
         {managed && remaining != null && (
@@ -120,7 +123,14 @@ export function BillingSection({ log }) {
           </Typography>
         )
       )}
-      {source === "unpriced" && (
+      {pending && (
+        <Alert severity="info">
+          This stream ended before its cost was known, and the cost is not in
+          this log yet.
+          {managed && " Your credits may already have been charged for it."}
+        </Alert>
+      )}
+      {source === "unpriced" && !pending && (
         <Alert severity="warning" data-testid="unpriced-cost-alert">
           {estimated
             ? "This cost is an estimate from the control plane catalogue (cost_source=unpriced). Gateway budgets did not count it until you set a model price override."

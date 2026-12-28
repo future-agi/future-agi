@@ -47,6 +47,7 @@ import {
   formatRepeatsMetric,
   graderLabelOf,
 } from "../../benchmarks/benchmarkCopy";
+import { takeReturnToTopic } from "../../workspace/returnToTopic";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { RL_COPY } from "../../workspace/rl/rl.constants";
 import RlTrainingGuide from "../../workspace/rl/RlTrainingGuide";
@@ -509,6 +510,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      takeReturnToTopic(created.job.job_id);
       // Both choices open a durable page as soon as the job exists. Run mode keeps
       // its automatic preparation and execution; it never asks for design approval.
       onBusyChange?.(false);
@@ -1035,6 +1037,7 @@ function CustomizeTab({ world }) {
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      takeReturnToTopic(created.job.job_id);
       startTransition(() =>
         navigate(
           paths.dashboard.simulate.environments.detail(created.job.job_id),

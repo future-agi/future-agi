@@ -13,10 +13,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
@@ -1018,20 +1020,30 @@ func (c *Client) send(ctx context.Context, t Transport, msg *Message, opts sendO
 		return nil, errUndecodable
 	}
 	if err == nil && resp != nil {
-		if len(resp.Result) > 0 {
-			if _, err := contentpolicy.SelectResult(resp.Result, opts.maxBytes); err != nil {
-				return nil, contentTransportError(err)
-			}
-		}
-		raw, marshalErr := json.Marshal(resp)
-		if marshalErr != nil {
-			return nil, contentpolicy.ErrShape
-		}
-		if err := contentpolicy.Envelope(raw, opts.maxBytes); err != nil {
-			return nil, contentTransportError(err)
+		answer.InTurn(ctx, len(resp.Result), func() { err = checkResponse(resp, opts.maxBytes) })
+		if err != nil {
+			return nil, err
 		}
 	}
 	return resp, err
+}
+
+// checkResponse refuses a response whose result, or whole text, is over the content
+// bounds.
+func checkResponse(resp *Message, maxBytes int64) error {
+	if len(resp.Result) > 0 {
+		if _, err := contentpolicy.SelectResult(resp.Result, maxBytes); err != nil {
+			return contentTransportError(err)
+		}
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		return contentpolicy.ErrShape
+	}
+	if err := contentpolicy.Envelope(raw, maxBytes); err != nil {
+		return contentTransportError(err)
+	}
+	return nil
 }
 
 // cancelUpstream tells the upstream to stop the request id (best effort).
@@ -1470,9 +1482,14 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	}
 	settings := c.CallSettings()
 	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		if opts.Longest > 0 {
+			whole, cancel := context.WithTimeout(ctx, max(opts.Longest, timeout))
+			defer cancel()
+			ctx = whole
+		}
+		limited, cancel := models.WithStreamLimit(ctx, timeout) // rests while the answer waits for memory
 		defer cancel()
+		ctx = limited
 	}
 	meta := make(map[string]json.RawMessage, len(opts.Meta)+1)
 	for k, v := range opts.Meta {

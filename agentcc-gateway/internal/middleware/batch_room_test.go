@@ -1,9 +1,13 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -11,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
@@ -117,7 +122,7 @@ func TestTheEndOfABatchLetsACallIn(t *testing.T) {
 		in <- ok
 	}()
 	untilWaiting(t, budget.tracker, 1)
-	budget.tracker.releaseBatch(org, 90)
+	budget.tracker.releaseBatch(&BatchRoom{budget: budget.tracker, org: org}, 90)
 	if !<-in {
 		t.Error("the call got no room when the batch ended")
 	}
@@ -429,4 +434,478 @@ func TestSmallGatewayLeavesBatchRoomForAnotherOrg(t *testing.T) {
 			t.Fatal("another organization could not use the remaining batch room")
 		}
 	})
+}
+
+// budgetForResults has 256, of which batches have 128. The numbers are what results take
+// of it.
+func budgetForResults(room, least, most int64) *BodyBudget {
+	b := NewBodyBudget(256, 0, 0, 0)
+	b.ResultsMayUse(room*plannedPerByte, least*plannedPerByte, most*plannedPerByte, math.MaxInt64)
+	return b
+}
+
+// starts waits until an item of room may start, and ends the item.
+func starts(ctx context.Context, room *BatchRoom, stop <-chan struct{}) {
+	if ok, _ := room.Start(ctx, stop); ok {
+		room.Ended(0)
+	}
+}
+
+// openBatchOf is an open batch whose requests hold nothing. Its removal is added to gone.
+func openBatchOf(b *BodyBudget, org string, gone *[]string) *BatchRoom {
+	room := &BatchRoom{budget: b.tracker, org: bodyTenant{key: org, hasKey: true}}
+	room.giveBack = func() { b.tracker.releaseBatch(room, 0) }
+	room.drop = func() {
+		room.Forget()
+		*gone = append(*gone, org)
+	}
+	b.tracker.mu.Lock()
+	defer b.tracker.mu.Unlock()
+	b.tracker.kept.open = append(b.tracker.kept.open, room)
+	return room
+}
+
+func wasRead(room *BatchRoom, all bool) { room.WasRead(all, room.drop) }
+
+// 256 for all, of which batches have 128.
+func TestKeptResultsTakeTheRoomOfBatches(t *testing.T) {
+	const any, none = 1000, 0
+	for name, c := range map[string]struct {
+		room, least, kept int64
+		one, other        int64 // the largest batch that fits: of the same organization, of another one
+		call              int64 // the largest call of a third one, beside another call
+	}{
+		"nothing kept":                            {one: any, other: any, call: 255},
+		"a part":                                  {kept: 40, one: 88, other: 88, call: 215},
+		"seven eighths":                           {kept: 112, one: 16, other: 16, call: 143},
+		"more than that":                          {kept: 113, one: none, other: 15, call: 142},
+		"more than all":                           {kept: 1000, one: none, other: none, call: 127},
+		"in the memory outside the budget":        {room: 100, kept: 100, one: any, other: any, call: 255},
+		"more than that memory":                   {room: 100, kept: 150, one: 78, other: 78, call: 205},
+		"more than seven eighths of both":         {room: 100, kept: 200, one: none, other: 28, call: 155},
+		"a room of two floors has no such part":   {least: 64, kept: 127, one: 1, other: 1, call: 128},
+		"a little more than two floors has again": {least: 63, kept: 127, one: none, other: 1, call: 128},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := NewBodyBudget(256, 0, 96, 0)
+			b.ResultsMayUse(c.room*plannedPerByte, c.least*plannedPerByte, (c.room+128)*plannedPerByte, 0)
+			room := openBatchOf(b, "one", new([]string))
+			fits := func(org string, n int64) bool {
+				b.tracker.mu.Lock()
+				defer b.tracker.mu.Unlock()
+				all, ofOrg := b.tracker.batchFits(bodyTenant{key: org, hasKey: true}, n)
+				return all && ofOrg
+			}
+			call := func(n int64) bool {
+				b.tracker.mu.Lock()
+				defer b.tracker.mu.Unlock()
+				return b.tracker.fits(&waitingBody{n: n})
+			}
+			room.Keep(c.kept * plannedPerByte)
+			for org, most := range map[string]int64{"one": c.one, "other": c.other} {
+				if most > none && !fits(org, most) || most < any && fits(org, most+1) {
+					t.Errorf("the largest batch of %s is not %d", org, most)
+				}
+			}
+			if !call(256) {
+				t.Error("results keep a call out that is alone")
+			}
+			b.tracker.hold(bodyTenant{}, 1)
+			if !call(c.call) || call(c.call+1) {
+				t.Errorf("the largest call beside another one is not %d", c.call)
+			}
+			b.tracker.release(bodyTenant{}, 1)
+			room.Forget()
+			room.Keep(1000 * plannedPerByte) // a late result of a batch that is gone
+			if !fits("one", any) || !fits("other", any) || b.tracker.kept.all != 0 || len(b.tracker.kept.byOrg) > 0 {
+				t.Errorf("after the batch is gone, %d are still counted", b.tracker.kept.all)
+			}
+		})
+	}
+}
+
+// Results take no more than the batches' half from calls, also beside open batches.
+func TestResultsAndOpenBatchesShareTheirHalf(t *testing.T) {
+	b := budgetForResults(0, 256, 128)
+	if !b.tracker.addBatch(bodyTenant{key: "one"}, 100, new(atomic.Int64)) {
+		t.Fatal("no room for the batch")
+	}
+	openBatchOf(b, "one", new([]string)).Keep(1000 * plannedPerByte)
+	atOnce := WithBodyAlreadyRead(t.Context())
+	for _, c := range []struct {
+		n    int64
+		fits bool
+	}{{156, true}, {1, false}} {
+		if _, ok := b.tracker.add(atOnce, bodyTenant{key: "calls"}, c.n, 0); ok != c.fits {
+			t.Errorf("a call of %d: room %v, want %v", c.n, ok, c.fits)
+		}
+	}
+	b.tracker.release(bodyTenant{key: "calls"}, 156)
+	for _, c := range []struct {
+		n    int64
+		fits bool
+	}{{1, true}, {128, false}, {127, true}} {
+		if _, ok := b.tracker.add(atOnce, bodyTenant{key: "calls"}, c.n, 0); ok != c.fits {
+			t.Errorf("a call of %d beside others: room %v, want %v", c.n, ok, c.fits)
+		}
+	}
+}
+
+func TestACallWaitsForResultsToGo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := budgetForResults(0, 256, 128)
+		room := openBatchOf(b, "one", new([]string))
+		room.Keep(100 * plannedPerByte)
+		b.tracker.hold(bodyTenant{}, 1)
+		in := make(chan bool, 1)
+		go func() {
+			_, ok := b.tracker.add(t.Context(), bodyTenant{}, 200, 0)
+			in <- ok
+		}()
+		synctest.Wait()
+		if len(in) > 0 {
+			t.Fatal("the call did not wait")
+		}
+		room.Forget()
+		if !<-in {
+			t.Error("the call got no room when the results were gone")
+		}
+	})
+}
+
+// goOn reports which of the batches may start one more item.
+func goOn(rooms ...*BatchRoom) string {
+	var on strings.Builder
+	ctx, cancel := context.WithCancel(context.Background())
+	for i, room := range rooms {
+		started := make(chan struct{})
+		go func() {
+			starts(ctx, room, nil)
+			if ctx.Err() == nil {
+				close(started)
+			}
+		}()
+		synctest.Wait()
+		select {
+		case <-started:
+			fmt.Fprint(&on, i+1)
+		default:
+		}
+	}
+	cancel()
+	synctest.Wait()
+	return on.String()
+}
+
+// Half of the room is for all open batches, the rest to finish the oldest. Once batches
+// have ended, it is the most for that one too.
+func TestTheOldestBatchHasTheSecondHalfOfTheRoom(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, gone := budgetForResults(0, 0, 128), new([]string)
+		one, two, other := openBatchOf(b, "one", gone), openBatchOf(b, "one", gone), openBatchOf(b, "other", gone)
+		is := func(when, want string) {
+			t.Helper()
+			if got := goOn(one, two, other); got != want {
+				t.Errorf("%s: the batches %q go on, want %q", when, got, want)
+			}
+		}
+		wakes := func(room *BatchRoom, when func()) {
+			on := make(chan struct{})
+			go func() {
+				starts(t.Context(), room, nil)
+				close(on)
+			}()
+			synctest.Wait()
+			when()
+			<-on
+		}
+		one.Keep(64 * plannedPerByte)
+		is("half", "123")
+		two.Keep(1)
+		is("more than half", "1")
+		one.Keep(1000 * plannedPerByte)
+		is("more than all, and none has ended", "1")
+		one.Keep(-1000 * plannedPerByte)
+		wakes(two, one.GiveBack)
+		other.Keep(64*plannedPerByte - 1)
+		is("all", "2")
+		other.Keep(1)
+		is("more than all, and one has ended", "")
+		wakes(two, one.Forget)
+		wakes(other, two.GiveBack)
+	})
+}
+
+// Batches that were sent together end one after the other. The first can need more than the
+// room, by no more than its own results. When each is read, all end.
+func TestBatchesThatWereSentTogetherEnd(t *testing.T) {
+	const batches, items, item, room = 12, 10, 4, 128
+	for name, read := range map[string]bool{"nobody reads": false, "each is read": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b, gone := budgetForResults(0, 0, room), new([]string)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer synctest.Wait()
+				defer cancel()
+				var ended atomic.Int32
+				var most int64
+				for range batches {
+					batch := openBatchOf(b, "one", gone)
+					go func() {
+						for range items {
+							if ok, _ := batch.Start(ctx, nil); !ok {
+								return
+							}
+							time.Sleep(time.Second)
+							batch.Ended(item * plannedPerByte)
+							b.tracker.mu.Lock()
+							most = max(most, b.tracker.kept.all/plannedPerByte)
+							b.tracker.mu.Unlock()
+						}
+						batch.GiveBack()
+						ended.Add(1)
+						if read {
+							wasRead(batch, true)
+						}
+					}()
+				}
+				time.Sleep(time.Hour)
+				if n := ended.Load(); n == 0 || read && n != batches {
+					t.Errorf("%d of %d batches have ended", n, batches)
+				}
+				b.tracker.mu.Lock()
+				defer b.tracker.mu.Unlock()
+				if most > room+items*item {
+					t.Errorf("up to %d were in memory, want no more than %d and one batch", most, room)
+				}
+			})
+		})
+	}
+}
+
+// endedBatches are batches that have ended and keep n each.
+func endedBatches(b *BodyBudget, gone *[]string, n int64, orgs ...string) []*BatchRoom {
+	rooms := make([]*BatchRoom, len(orgs))
+	for i, org := range orgs {
+		rooms[i] = openBatchOf(b, org, gone)
+		rooms[i].Keep(n * plannedPerByte)
+		rooms[i].GiveBack()
+	}
+	return rooms
+}
+
+// New batches come before results that were read a minute ago: the first read goes first,
+// and no more than the new batch needs.
+func TestResultsThatWereReadGoForANewBatch(t *testing.T) {
+	for name, c := range map[string]struct {
+		n    int64 // what it holds, else 20
+		do   func(a, b, c *BatchRoom)
+		gone string // "" when it is refused
+	}{
+		"nobody read them": {do: func(_, _, _ *BatchRoom) { time.Sleep(50 * time.Minute) }},
+		"read a minute ago": {do: func(_, b, _ *BatchRoom) {
+			wasRead(b, true)
+			time.Sleep(time.Minute)
+		}, gone: "b"},
+		"read less than a minute ago": {do: func(_, b, _ *BatchRoom) {
+			wasRead(b, true)
+			time.Sleep(time.Minute - 1500*time.Millisecond)
+		}},
+		"the first read goes": {do: func(a, b, c *BatchRoom) {
+			wasRead(c, true)
+			wasRead(a, true)
+			wasRead(b, true)
+			time.Sleep(time.Minute)
+		}, gone: "c"},
+		"two go when it needs them": {n: 60, do: func(a, b, c *BatchRoom) {
+			wasRead(c, true)
+			wasRead(a, true)
+			wasRead(b, true)
+			time.Sleep(time.Minute)
+		}, gone: "c,a"},
+		"it waits for the second of two": {n: 60, do: func(a, b, _ *BatchRoom) {
+			wasRead(a, true)
+			time.Sleep(50 * time.Second)
+			wasRead(b, true)
+			time.Sleep(20 * time.Second)
+		}},
+		"one is not enough and nobody read the others": {n: 60, do: func(a, _, _ *BatchRoom) {
+			wasRead(a, true)
+			time.Sleep(10 * time.Second)
+		}},
+		"larger than all of the room": {n: 200, do: func(a, b, c *BatchRoom) {
+			wasRead(a, true)
+			wasRead(b, true)
+			time.Sleep(time.Minute)
+		}},
+		"a second read starts the minute again": {do: func(a, b, _ *BatchRoom) {
+			wasRead(a, true)
+			time.Sleep(10 * time.Second)
+			wasRead(b, true)
+			time.Sleep(20 * time.Second)
+			wasRead(a, true)
+			time.Sleep(30 * time.Second)
+		}},
+		"asked for again, and not read to the end": {do: func(a, b, _ *BatchRoom) {
+			wasRead(a, true)
+			wasRead(b, true)
+			time.Sleep(time.Minute)
+			wasRead(a, false)
+		}, gone: "b"},
+		"asked for, and never read to the end": {do: func(a, b, c *BatchRoom) {
+			for _, room := range []*BatchRoom{a, b, c} {
+				wasRead(room, false)
+			}
+			time.Sleep(time.Minute)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				budget, gone := budgetForResults(0, 256, 128), new([]string) // 128 for batches
+				rooms := endedBatches(budget, gone, 40, "a", "b", "c")
+				c.do(rooms[0], rooms[1], rooms[2])
+				n := c.n
+				if n == 0 {
+					n = 20
+				}
+				if in := budget.tracker.addBatch(bodyTenant{key: "a", hasKey: true}, n, new(atomic.Int64)); in != (c.gone != "") {
+					t.Errorf("the new batch gets in: %v", in)
+				}
+				if got := strings.Join(*gone, ","); got != c.gone {
+					t.Errorf("the batches of %q are gone, want %q", got, c.gone)
+				}
+				if kept := budget.tracker.kept.all; kept != int64(120-40*len(*gone))*plannedPerByte || kept != budget.tracker.kept.ended {
+					t.Errorf("%d counted, %d of ended batches", kept, budget.tracker.kept.ended)
+				}
+			})
+		})
+	}
+}
+
+// When only the part of its own organization is full, those of others stay.
+func TestANewBatchRemovesNoResultsOfOthersForItsOwnPart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, gone := budgetForResults(100, 0, 228), new([]string) // 199 of 228 for one organization
+		for _, room := range endedBatches(b, gone, 10, "other", "one") {
+			wasRead(room, true)
+		}
+		endedBatches(b, gone, 195, "one")
+		time.Sleep(time.Minute)
+		if !b.tracker.addBatch(bodyTenant{key: "one", hasKey: true}, 1, new(atomic.Int64)) || !slices.Equal(*gone, []string{"one"}) {
+			t.Errorf("the batches of %v are gone, want the one of the same organization", *gone)
+		}
+	})
+}
+
+// A batch is refused before its body is read only when no removal would let it in, and
+// that removes nothing yet. One with an idempotency key goes on: it can be a repeat.
+func TestRefusedBatchKnowsWhatCanGo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, gone := budgetForResults(0, 256, 128), new([]string)
+		rooms := endedBatches(b, gone, 65, "one", "one")
+		refused := func(key string) string {
+			r := httptest.NewRequest(http.MethodPost, "/v1/batches", nil)
+			r.ContentLength = 100
+			r.Header.Set("Idempotency-Key", key)
+			w := httptest.NewRecorder()
+			if !b.RefusedBatch(w, r) {
+				return ""
+			}
+			return w.Header().Get("Retry-After")
+		}
+		if got := refused(""); got != "30" {
+			t.Errorf("nobody read the results: Retry-After %q, want 30", got)
+		}
+		if got := refused("k"); got != "" {
+			t.Errorf("a possible repeat is refused with Retry-After %q", got)
+		}
+		wasRead(rooms[0], true)
+		time.Sleep(20 * time.Second)
+		if got := refused(""); got != "30" {
+			t.Errorf("read 20 s ago: Retry-After %q, want 30", got)
+		}
+		time.Sleep(40 * time.Second)
+		if got := refused(""); got != "" || len(*gone) > 0 || b.tracker.kept.all != 130*plannedPerByte {
+			t.Errorf("read a minute ago: Retry-After %q, %v gone, %d counted", got, *gone, b.tracker.kept.all)
+		}
+	})
+}
+
+// An open batch that waits for the results of ended ones takes those that were read, also
+// when nobody submits a new batch.
+func TestAnOpenBatchGoesOnWhenResultsWereRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, gone := budgetForResults(0, 256, 128), new([]string)
+		rooms := endedBatches(b, gone, 65, "a", "b")
+		start := time.Now()
+		went := make(chan time.Duration, 1)
+		go func() {
+			starts(t.Context(), openBatchOf(b, "open", gone), nil)
+			went <- time.Since(start)
+		}()
+		time.Sleep(10 * time.Second)
+		wasRead(rooms[1], true)
+		time.Sleep(time.Hour)
+		if on := <-went; on != 70*time.Second || !slices.Equal(*gone, []string{"b"}) {
+			t.Errorf("it went on after %s, and the batches of %v are gone; want 1m10s and b", on, *gone)
+		}
+	})
+}
+
+func TestABatchThatIsGoneIsNotRead(t *testing.T) {
+	b := budgetForResults(0, 0, 128)
+	room := endedBatches(b, new([]string), 1, "one")[0]
+	wasRead(room, true)
+	room.Forget()
+	wasRead(room, true)
+	if n := len(b.tracker.kept.read); n > 0 {
+		t.Errorf("%d batches wait to go", n)
+	}
+}
+
+// The log says once for each batch that it waits, and what the operator can do.
+func TestAnItemThatWaitsForResultsStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		defer slog.SetDefault(slog.Default())
+		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+		b, gone := budgetForResults(0, 256, 128), new([]string)
+		endedBatches(b, gone, 130, "one")
+		stop := make(chan struct{})
+		go func() {
+			time.Sleep(time.Minute)
+			close(stop)
+		}()
+		start := time.Now()
+		room := openBatchOf(b, "one", gone)
+		starts(t.Context(), room, stop)
+		if waited := time.Since(start); waited != time.Minute {
+			t.Errorf("it waited %s, want until the stop after 1m", waited)
+		}
+		starts(t.Context(), room, stop)
+		if n := strings.Count(log.String(), "state_dir.path"); n != 1 {
+			t.Errorf("%d lines say what to do, want 1: %s", n, &log)
+		}
+	})
+}
+
+// A limit for bodies that is larger than the memory leaves results no more than the
+// memory, and never less than their room.
+func TestResultsNeverPlanForMoreThanTheMemory(t *testing.T) {
+	for name, c := range map[string]struct{ room, memory, most int64 }{
+		"the memory is larger":           {memory: 200, most: 128},
+		"the part of the bodies is more": {memory: 100, most: 100},
+		"no memory is left":              {room: 40, memory: -50, most: 40},
+	} {
+		b, gone := budgetForResults(c.room, 0, c.memory), new([]string)
+		openBatchOf(b, "oldest", gone).Keep(c.most / 2 * plannedPerByte)
+		room := openBatchOf(b, "later", gone)
+		if !room.mayStart() {
+			t.Errorf("%s: with half of %d the later batch waits", name, c.most)
+		}
+		room.Keep(plannedPerByte)
+		if room.mayStart() {
+			t.Errorf("%s: with more than half of %d the later batch goes on", name, c.most)
+		}
+	}
 }

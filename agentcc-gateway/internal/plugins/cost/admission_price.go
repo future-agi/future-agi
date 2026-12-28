@@ -19,7 +19,7 @@ const (
 	// the request holds (images, characters, search units, a query).
 	WholeCall
 	// AfterTheCall: the call has a price, and only its answer tells the units
-	// (seconds, pages) or the price itself (a cost the provider states).
+	// (seconds, pages, tokens of a picture) or the price itself (a cost the provider states).
 	AfterTheCall
 )
 
@@ -45,8 +45,9 @@ type Admission struct {
 // provider providerID, will be recorded at, read before it is sent so that a
 // budget holds it at the price it is charged. It runs the price lookups of
 // priceAttempt, in their order, on a request whose answer names the model it
-// was sent; but a price of the second list comes before a cost that only the
-// answer states, since it says how much to hold.
+// was sent; but a price of the second list, or the list price of the model's
+// vendor, comes before a cost that only the answer of a provider that is not a
+// trusted vendor states, since it says how much to hold.
 func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) Admission {
 	// A copy, since attempts can start at once: only what the lookups read.
 	ahead := &models.RequestContext{
@@ -77,6 +78,11 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 	// models that cost nothing, whose calls would take the room of paid ones.
 	if !unit && readsReportedCost(rc.EndpointType) && p.reportedVendor(ahead) != "" {
 		return Admission{Basis: AfterTheCall}
+	}
+	if !unit {
+		if priced, _ := p.listPricer().listedPrice(ahead, a); priced.Basis != NoPrice {
+			return priced
+		}
 	}
 	return Admission{}
 }
@@ -131,12 +137,13 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 
 // listedForChat reports whether the price list has a's model as one for chat.
 func (p *Plugin) listedForChat(rc *models.RequestContext, a *models.Attempt) bool {
-	db := p.modelDB()
+	db := p.listFor(rc, a, p.modelDB())
 	if db == nil {
 		return false
 	}
 	for _, model := range catalogueNames(rc, a) {
-		if info, ok := db.Get(model); ok {
+		// Some models are listed only under their provider's name.
+		if info, ok := db.Get(db.PriceKey(model, a.Provider, p.priceTableName(rc, a.Provider))); ok {
 			return info.Mode == modeldb.ModeChat || info.Mode == modeldb.ModeRealtime
 		}
 	}
@@ -160,6 +167,14 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 		rc.OCRResponse = &models.OCRResponse{}
 	}
 	usd, _, ok, unit := p.priceEndpoint(rc, a)
+	if !ok && rc.EndpointType == "image" {
+		// The table has no price for this size and quality, but the model can have one for
+		// the tokens that the answer reports.
+		rc.ImageResponse = &models.ImageResponse{Usage: &models.ImageUsage{OutputTokens: 1}}
+		usd, _, ok, unit = p.priceEndpoint(rc, a)
+		rc.ImageResponse = nil
+		unknown = true
+	}
 	switch {
 	case !unit || !ok:
 		return Admission{}, unit
@@ -173,8 +188,9 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 // or under a's provider, but that priceBYOKModelDBOrOrg still finds a price
 // for: a Claude model written with a dot, or another vendor's model.
 func (p *Plugin) borrowedCard(rc *models.RequestContext, a *models.Attempt) (models.PriceCard, models.CostSource) {
+	db := p.listFor(rc, a, p.modelDB())
 	for _, model := range catalogueNames(rc, a) {
-		if price, ok := p.modelDB().ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
+		if price, ok := db.ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
 			card := models.PriceCard{Prompt: price.InputPerToken, Completion: price.OutputPerToken, Source: models.PriceSourceModelDB}
 			return scaleCard(card, p.aliasFactor(rc)), models.CostSourceModelDB
 		}

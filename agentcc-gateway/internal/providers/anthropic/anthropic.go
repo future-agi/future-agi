@@ -162,7 +162,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "anthropic: reading response")
 	}
@@ -265,6 +265,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		state := newStreamState(p.apiKey)
 		var currentEvent string
+		var end common.StreamEnd
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -285,7 +286,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, done, err := state.parseSSELine(currentEvent, data)
+			var chunk *models.StreamChunk
+			var done bool
+			var err error
+			answer.EventInTurn(ctx, len(data), func() { chunk, done, err = state.parseSSELine(currentEvent, data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -303,6 +307,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
@@ -313,12 +318,17 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {
 			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "anthropic: stream read")
 			}
+			return
+		}
+		if broken := end.Err(ctx); broken != nil {
+			errs <- broken
 		}
 	}()
 
@@ -338,7 +348,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	defer p.releaseSemaphore(ctx)
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		return nil, 0, nil, models.ErrInternal("anthropic request could not be built")
 	}
@@ -354,13 +364,13 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
-		respBody = p.redactNativeErrorBody(respBody)
+		respBody = p.redactNativeErrorBody(ctx, respBody)
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -373,7 +383,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	}
 	defer p.releaseSemaphore(ctx)
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(reqBody))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		return nil, 0, nil, models.ErrInternal("anthropic count_tokens request could not be built")
 	}
@@ -389,13 +399,13 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
-		respBody = p.redactNativeErrorBody(respBody)
+		respBody = p.redactNativeErrorBody(ctx, respBody)
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -408,7 +418,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	// Semaphore released when caller closes the stream.
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal("streaming anthropic request could not be built")
@@ -438,10 +448,17 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 // redactNativeErrorBody is a native pass-through error body with the
 // provider's own key removed exactly first, then the shared credential
 // patterns, keeping the body's JSON shape. A key of a shape no pattern knows
-// is only caught by the exact match.
-func (p *Provider) redactNativeErrorBody(body []byte) []byte {
-	body = []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
-	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+// is only caught by the exact match. A large body is left out when the caller has
+// left: nobody reads it, and it would wait for a turn.
+func (p *Provider) redactNativeErrorBody(ctx context.Context, body []byte) (cleaned []byte) {
+	if len(body) > answer.SmallText && errors.Is(ctx.Err(), context.Canceled) {
+		return nil
+	}
+	answer.InTurn(ctx, len(body), func() {
+		named := []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
+		cleaned = streaming.RedactErrorEvent(streaming.Event{Raw: named}).Raw
+	})
+	return cleaned
 }
 
 // setNativeHeaders sets headers for native Anthropic API requests.

@@ -28,6 +28,7 @@ type PricingInfo struct {
 	// reasoningRate is the reasoning-token price a dated row sets; 0 when
 	// no row is in force.
 	reasoningRate float64
+	serviceTiers  *serviceTiers // the prices at other service tiers (AtServiceTier)
 
 	// Prices in the units the non-token endpoints are billed in.
 	InputPerQuery       float64 `json:"input_per_query,omitempty"`   // rerank: per search unit
@@ -79,6 +80,11 @@ func (p PricingInfo) forPrompt(tokens int) PricingInfo {
 		}
 		if t.Write != nil {
 			p.writeRate = t.Write
+			// The one-hour price of a shorter prompt is not this step's. Where the step
+			// states none, such a write costs no less than its five-minute one.
+			if p.hourWriteRate != nil && *p.hourWriteRate < *t.Write {
+				p.hourWriteRate = nil
+			}
 		}
 		if t.HourWrite != nil {
 			p.hourWriteRate = t.HourWrite
@@ -100,6 +106,10 @@ type CostOptions struct {
 	// HalfDay says that HourWriteTokens are kept for 12 hours, which costs
 	// models.HalfDayWrites writes, also where the list has no such price.
 	Most, HalfDay bool
+
+	// ServiceTier is the tier that an answer named, whose prices apply where the list
+	// has them (AtServiceTier).
+	ServiceTier string
 }
 
 // most is the highest price of a prompt of up to tokens.
@@ -215,6 +225,6 @@ func (p PricingInfo) HasRate() bool {
 			return true
 		}
 	}
-	p.cachedInputSet, p.writeRate, p.hourWriteRate, p.tiers = false, nil, nil, nil
+	p.cachedInputSet, p.writeRate, p.hourWriteRate, p.tiers, p.serviceTiers = false, nil, nil, nil, nil
 	return !reflect.ValueOf(p).IsZero()
 }

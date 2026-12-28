@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -757,6 +758,26 @@ func applyConcurrencyDefaults(cfg *config.ProviderConfig, queueTimeout time.Dura
 
 // autoDiscoverModels calls GET /v1/models to discover available models from a provider.
 // Returns discovered model IDs, or nil if discovery is disabled or fails.
+var (
+	autoDiscoverTransportMu sync.RWMutex
+	autoDiscoverTransport   http.RoundTripper
+)
+
+// SetAutoDiscoverTransport overrides the HTTP transport used by
+// autoDiscoverModels when a provider config has no custom DialContext.
+// Returns a cleanup function that restores the previous transport.
+func SetAutoDiscoverTransport(rt http.RoundTripper) func() {
+	autoDiscoverTransportMu.Lock()
+	prev := autoDiscoverTransport
+	autoDiscoverTransport = rt
+	autoDiscoverTransportMu.Unlock()
+	return func() {
+		autoDiscoverTransportMu.Lock()
+		autoDiscoverTransport = prev
+		autoDiscoverTransportMu.Unlock()
+	}
+}
+
 func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	// Decision vendors serve no model listing; their models are configured.
 	if IsSystemOneFormat(cfg.APIFormat) {
@@ -774,6 +795,22 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
+	if cfg.DialContext != nil {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := base.Clone()
+			tr.DialContext = cfg.DialContext
+			client.Transport = tr
+		} else {
+			client.Transport = &http.Transport{DialContext: cfg.DialContext}
+		}
+	} else {
+		autoDiscoverTransportMu.RLock()
+		tr := autoDiscoverTransport
+		autoDiscoverTransportMu.RUnlock()
+		if tr != nil {
+			client.Transport = tr
+		}
+	}
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 	// Built the same way the provider builds its own URLs, or a provider that
 	// serves no /v1 would be probed at a path it does not have.
@@ -1089,6 +1126,10 @@ func (r *Registry) ResolveKnownForScope(model string, excluded map[string]bool, 
 	return r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent, true, known)
 }
 
+// ErrOnlyExcludedServe is in the error of a resolution when only providers that
+// its caller excluded serve the model.
+var ErrOnlyExcludedServe = errors.New("only excluded providers serve the model")
+
 func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bool, snap routing.TargetSnapshot, model string, excluded map[string]bool, independent func(string) bool, knownOnly bool, known func(providerID, model string) bool) (*ResolveResult, error) {
 	if router != nil && snap.Len() > 0 {
 		routingResult, err := router.SelectFromSnapshot(snap, excluded, explicitModelRequested, independent)
@@ -1123,6 +1164,12 @@ func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bo
 			if altP, exists := r.providers[altID]; exists {
 				return &ResolveResult{Provider: altP, ModelMapAfterRouting: routed}, nil
 			}
+		}
+		if p != nil && snap.DownExcept(excluded, explicitModelRequested) {
+			return nil, models.ErrServiceUnavailable(fmt.Sprintf("all providers for model %q are unavailable", model))
+		}
+		if p != nil {
+			return nil, errors.Join(models.ErrInternal(fmt.Sprintf("no provider that may serve model %q is configured", model)), ErrOnlyExcludedServe)
 		}
 		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", r.modelMap[model], model))
 	}
