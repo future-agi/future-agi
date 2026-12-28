@@ -260,12 +260,14 @@ def restore_entry(
     *,
     removed_at: str | None = None,
     blocked_versions: list[str] | None = None,
+    only_removed: bool = False,
 ) -> Entry:
     """Undo a removal: the entry is again what it was. One that its publisher had unlisted before
     stays unlisted, and only a second restore, of the unlisted entry, makes it public. `removed_at`
     is the time on the page the maintainer decided on, so nobody takes that second step unseen.
     `blocked_versions` are the ones that page named: their files are blocked for another reason,
-    so they stay off the Hub, and nobody finds that out only afterwards."""
+    so they stay off the Hub, and nobody finds that out only afterwards. `only_removed` refuses that
+    second step, for a caller whose page does not show that the entry is only unlisted now."""
     note = text(note, "note")
     entry = locked_entry(entry)
     if entry.status == Entry.Status.LISTED:
@@ -301,6 +303,13 @@ def restore_entry(
             if names
             else "The blocklist has changed since you opened this page. "
             "Look at what the page says now before you restore the entry.",
+        )
+    if only_removed and entry.status != Entry.Status.REMOVED:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This entry is not removed any more. Its publisher had unlisted it, so restore it on "
+            "its page only when they want it public again.",
         )
     entry = _restore(user, entry, note, off)
     _bring_back_left_off(blocklist.lift_entries([entry], user), user)
