@@ -975,4 +975,47 @@ describe("T29 Environment Catalogue", () => {
     expect(warehouseMetadata).toHaveTextContent("Category: Logistics");
     expect(within(warehouseDrawer).queryByText(/Licence/i)).toBeNull();
   });
+
+  it("does not strand the user when page exceeds total_pages, rendering Back to page 1 and Pagination", async () => {
+    axiosGet.mockImplementation((url, config = {}) => {
+      if (url.includes("/simulate/api/harness-releases/catalogue/")) {
+        const page = Number(config.params?.page || 1);
+        const isFirstPage = page <= 1;
+        return Promise.resolve({
+          data: {
+            results: isFirstPage ? backendEntries : [],
+            total: backendEntries.length,
+            filtered_total: backendEntries.length,
+            page,
+            page_size: 60,
+            total_pages: 1,
+            facets: buildFacets(backendEntries),
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    renderWithQuery(
+      <EnvironmentCatalogueView onBack={vi.fn()} />,
+      "/dashboard/simulate/environments?view=worlds&page=9",
+    );
+
+    expect(
+      await screen.findByText("No environments on this page"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Page 9 is past the last page (1)."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Catalogue pagination" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to page 1" }));
+
+    await waitFor(() =>
+      expect(window.location.search).not.toContain("page="),
+    );
+    await findCardByKey("release:rel-retail");
+  });
 });

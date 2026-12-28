@@ -51,7 +51,7 @@ export default function AddOpenEnvironmentDialog({ open, onClose, onAdded }) {
       open={open}
       onClose={onClose}
       title="Add open environment"
-      subTitle="Paste an OpenReward (openreward.ai) or GitHub (github.com) environment link."
+      subTitle="Paste an OpenReward (openreward.ai), GitHub (github.com), or Hugging Face (huggingface.co/datasets/... or huggingface.co/spaces/...) environment link."
       actionBtnTitle="Add link"
       isValid={Boolean(url.trim()) && !addMutation.isPending}
       isLoading={addMutation.isPending}
@@ -65,7 +65,7 @@ export default function AddOpenEnvironmentDialog({ open, onClose, onAdded }) {
             fullWidth
             size="small"
             label="Environment URL"
-            placeholder="https://openreward.ai/environments/... or https://github.com/owner/repo"
+            placeholder="https://openreward.ai/environments/..., https://github.com/owner/repo, or https://huggingface.co/datasets/owner/repo"
             value={url}
             disabled={addMutation.isPending}
             error={Boolean(error)}

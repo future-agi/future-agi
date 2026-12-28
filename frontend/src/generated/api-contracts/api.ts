@@ -1380,6 +1380,8 @@ import type {
   IterateResponseApi,
   IterateSessionRequestApi,
   IterateSessionResponseApi,
+  JsonRpcErrorResponseApi,
+  JsonRpcResponseApi,
   JudgeAgreementResponseApi,
   JuryDefinitionApi,
   JuryDefinitionResponseApi,
@@ -3152,6 +3154,9 @@ import type {
   UpgradeToPaygPostResponseApi,
   UploadFileApi,
   UploadFileResponseApi,
+  UpstreamPrepareErrorResponseApi,
+  UpstreamPrepareRequestApi,
+  UpstreamPrepareResponseApi,
   UsageAdminCustomPlanListParams,
   UsageAdminEntitlementsDeleteParams,
   UsageAdminEntitlementsListParams,
@@ -132777,6 +132782,152 @@ export const simulateApiHubEnvironmentsModerateCreate = async (
   );
 };
 
+export type simulateApiHubEnvironmentsPrepareCreateResponse200 = {
+  data: UpstreamPrepareResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse202 = {
+  data: UpstreamPrepareResponseApi;
+  status: 202;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse401 = {
+  data: ApiTextErrorResponseApi;
+  status: 401;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse409 = {
+  data: UpstreamPrepareErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse410 = {
+  data: UpstreamPrepareErrorResponseApi;
+  status: 410;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse413 = {
+  data: ApiTextErrorResponseApi;
+  status: 413;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse501 = {
+  data: ApiTextErrorResponseApi;
+  status: 501;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    | 200
+    | 202
+    | 400
+    | 401
+    | 403
+    | 404
+    | 409
+    | 410
+    | 413
+    | 422
+    | 429
+    | 501
+    | 502
+    | 503
+  >;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponseSuccess = (
+  | simulateApiHubEnvironmentsPrepareCreateResponse200
+  | simulateApiHubEnvironmentsPrepareCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiHubEnvironmentsPrepareCreateResponseError = (
+  | simulateApiHubEnvironmentsPrepareCreateResponse400
+  | simulateApiHubEnvironmentsPrepareCreateResponse401
+  | simulateApiHubEnvironmentsPrepareCreateResponse403
+  | simulateApiHubEnvironmentsPrepareCreateResponse404
+  | simulateApiHubEnvironmentsPrepareCreateResponse409
+  | simulateApiHubEnvironmentsPrepareCreateResponse410
+  | simulateApiHubEnvironmentsPrepareCreateResponse413
+  | simulateApiHubEnvironmentsPrepareCreateResponse422
+  | simulateApiHubEnvironmentsPrepareCreateResponse429
+  | simulateApiHubEnvironmentsPrepareCreateResponse501
+  | simulateApiHubEnvironmentsPrepareCreateResponse502
+  | simulateApiHubEnvironmentsPrepareCreateResponse503
+  | simulateApiHubEnvironmentsPrepareCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubEnvironmentsPrepareCreateResponse =
+  | simulateApiHubEnvironmentsPrepareCreateResponseSuccess
+  | simulateApiHubEnvironmentsPrepareCreateResponseError;
+
+export const getSimulateApiHubEnvironmentsPrepareCreateUrl = (
+  handle: string,
+  name: string,
+) => {
+  return `/simulate/api/hub/environments/${handle}/${name}/prepare/`;
+};
+
+/**
+ * POST /simulate/api/hub/environments/{handle}/{name}/prepare/.
+ */
+export const simulateApiHubEnvironmentsPrepareCreate = async (
+  handle: string,
+  name: string,
+  upstreamPrepareRequestApi: UpstreamPrepareRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubEnvironmentsPrepareCreateResponse> => {
+  return apiMutator<simulateApiHubEnvironmentsPrepareCreateResponse>(
+    getSimulateApiHubEnvironmentsPrepareCreateUrl(handle, name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(upstreamPrepareRequestApi),
+    },
+  );
+};
+
 export type simulateApiHubEnvironmentsPullCreateResponse200 = {
   data: EnvHubPullResponseApi;
   status: 200;
@@ -133208,6 +133359,95 @@ export const simulateApiHubPublicEnvironmentsTasksList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHubPublicMcpCreateResponse200 = {
+  data: JsonRpcResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubPublicMcpCreateResponse202 = {
+  data: void;
+  status: 202;
+};
+
+export type simulateApiHubPublicMcpCreateResponse400 = {
+  data: JsonRpcErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubPublicMcpCreateResponse403 = {
+  data: JsonRpcErrorResponseApi;
+  status: 403;
+};
+
+export type simulateApiHubPublicMcpCreateResponse405 = {
+  data: JsonRpcErrorResponseApi;
+  status: 405;
+};
+
+export type simulateApiHubPublicMcpCreateResponse406 = {
+  data: JsonRpcErrorResponseApi;
+  status: 406;
+};
+
+export type simulateApiHubPublicMcpCreateResponse413 = {
+  data: JsonRpcErrorResponseApi;
+  status: 413;
+};
+
+export type simulateApiHubPublicMcpCreateResponse429 = {
+  data: JsonRpcErrorResponseApi;
+  status: 429;
+};
+
+export type simulateApiHubPublicMcpCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 202 | 400 | 403 | 405 | 406 | 413 | 429
+  >;
+};
+
+export type simulateApiHubPublicMcpCreateResponseSuccess = (
+  | simulateApiHubPublicMcpCreateResponse200
+  | simulateApiHubPublicMcpCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiHubPublicMcpCreateResponseError = (
+  | simulateApiHubPublicMcpCreateResponse400
+  | simulateApiHubPublicMcpCreateResponse403
+  | simulateApiHubPublicMcpCreateResponse405
+  | simulateApiHubPublicMcpCreateResponse406
+  | simulateApiHubPublicMcpCreateResponse413
+  | simulateApiHubPublicMcpCreateResponse429
+  | simulateApiHubPublicMcpCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubPublicMcpCreateResponse =
+  | simulateApiHubPublicMcpCreateResponseSuccess
+  | simulateApiHubPublicMcpCreateResponseError;
+
+export const getSimulateApiHubPublicMcpCreateUrl = () => {
+  return `/simulate/api/hub/public/mcp/`;
+};
+
+/**
+ * Stateless read-only MCP endpoint at `/simulate/api/hub/public/mcp/`.
+ */
+export const simulateApiHubPublicMcpCreate = async (
+  options?: RequestInit,
+): Promise<simulateApiHubPublicMcpCreateResponse> => {
+  return apiMutator<simulateApiHubPublicMcpCreateResponse>(
+    getSimulateApiHubPublicMcpCreateUrl(),
+    {
+      ...options,
+      method: "POST",
     },
   );
 };

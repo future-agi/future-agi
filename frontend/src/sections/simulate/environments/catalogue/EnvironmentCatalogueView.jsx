@@ -12,6 +12,7 @@ import {
   IconButton,
   InputBase,
   MenuItem,
+  Pagination,
   Select,
   Stack,
   Typography,
@@ -35,6 +36,7 @@ import CatalogueCard from "./CatalogueCard";
 import CatalogueEntryDrawer from "./CatalogueEntryDrawer";
 import {
   CATALOGUE_FILTER_SPECS,
+  CATALOGUE_PAGE_SIZE,
   CATALOGUE_SORT_OPTIONS,
   CATALOGUE_SOURCE_KIND,
   DEFAULT_SORT,
@@ -80,8 +82,12 @@ export default function EnvironmentCatalogueView({
     () => readCatalogueParams(searchParams),
     [searchParams],
   );
+  const catalogueQueryParams = useMemo(
+    () => ({ ...filters, page_size: CATALOGUE_PAGE_SIZE }),
+    [filters],
+  );
   const { data, isLoading, isFetching, error, refetch } =
-    useHarnessCatalogue(filters);
+    useHarnessCatalogue(catalogueQueryParams);
   const interestMutation = useRecordCatalogueInterest();
 
   const [searchInput, setSearchInput] = useState(filters.q);
@@ -108,12 +114,22 @@ export default function EnvironmentCatalogueView({
     typeof data?.filtered_total === "number"
       ? data.filtered_total
       : results.length;
+  const totalPages =
+    typeof data?.total_pages === "number" && data.total_pages >= 1
+      ? data.total_pages
+      : Math.max(1, Math.ceil(filteredTotal / CATALOGUE_PAGE_SIZE));
 
   const activeChips = useMemo(
     () => buildActiveFilterChips(filters, facets),
     [filters, facets],
   );
   const hasActiveFilters = activeChips.length > 0;
+  const currentPage = filters.page;
+  const isPageOutOfRange =
+    results.length === 0 &&
+    currentPage > totalPages &&
+    (filteredTotal > 0 || !hasActiveFilters);
+  const showPagination = totalPages > 1 || currentPage > 1;
 
   const updateParams = useCallback(
     (patch) => {
@@ -706,64 +722,112 @@ export default function EnvironmentCatalogueView({
               onRetry={() => refetch()}
               sx={{ height: "auto", flexGrow: 0, py: 4 }}
             />
-          ) : results.length > 0 ? (
-            <Box
-              component="ul"
-              aria-label="Catalogue environments"
-              sx={{
-                listStyle: "none",
-                m: 0,
-                p: 0,
-                display: "grid",
-                gap: 1.5,
-                gridTemplateColumns: {
-                  xs: "1fr",
-                  sm: "repeat(2, minmax(0, 1fr))",
-                  lg: "repeat(3, minmax(0, 1fr))",
-                },
-              }}
-            >
-              {results.map((entry) => (
-                <CatalogueCard
-                  key={entry.entry_key}
-                  ref={(node) => {
-                    if (node) cardRefs.current.set(entry.entry_key, node);
-                    else cardRefs.current.delete(entry.entry_key);
-                  }}
-                  entry={entry}
-                  highlighted={
-                    entry.entry_key === highlightedKey ||
-                    (Boolean(highlightedHubRef) &&
-                      entry.hub_ref === highlightedHubRef)
-                  }
-                  canEdit={canEdit}
-                  isRequesting={requestingKey === entry.entry_key}
-                  onOpen={handleOpenEntry}
-                  onRequestInterest={handleRequestInterest}
-                />
-              ))}
-            </Box>
           ) : (
-            <EmptyContent
-              title={
-                hasActiveFilters
-                  ? "No environments match these filters"
-                  : "No environments in the catalogue yet"
-              }
-              sx={{ height: "auto", flexGrow: 0, py: 4 }}
-              action={
-                hasActiveFilters ? (
-                  <Button
+            <>
+              {results.length > 0 ? (
+                <Box
+                  component="ul"
+                  aria-label="Catalogue environments"
+                  sx={{
+                    listStyle: "none",
+                    m: 0,
+                    p: 0,
+                    display: "grid",
+                    gap: 1.5,
+                    gridTemplateColumns: {
+                      xs: "1fr",
+                      sm: "repeat(2, minmax(0, 1fr))",
+                      lg: "repeat(3, minmax(0, 1fr))",
+                    },
+                  }}
+                >
+                  {results.map((entry) => (
+                    <CatalogueCard
+                      key={entry.entry_key}
+                      ref={(node) => {
+                        if (node) cardRefs.current.set(entry.entry_key, node);
+                        else cardRefs.current.delete(entry.entry_key);
+                      }}
+                      entry={entry}
+                      highlighted={
+                        entry.entry_key === highlightedKey ||
+                        (Boolean(highlightedHubRef) &&
+                          entry.hub_ref === highlightedHubRef)
+                      }
+                      canEdit={canEdit}
+                      isRequesting={requestingKey === entry.entry_key}
+                      onOpen={handleOpenEntry}
+                      onRequestInterest={handleRequestInterest}
+                    />
+                  ))}
+                </Box>
+              ) : (
+                <EmptyContent
+                  title={
+                    isPageOutOfRange
+                      ? "No environments on this page"
+                      : hasActiveFilters
+                        ? "No environments match these filters"
+                        : "No environments in the catalogue yet"
+                  }
+                  description={
+                    isPageOutOfRange
+                      ? `Page ${currentPage} is past the last page (${totalPages}).`
+                      : undefined
+                  }
+                  sx={{ height: "auto", flexGrow: 0, py: 4 }}
+                  action={
+                    isPageOutOfRange ? (
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        justifyContent="center"
+                      >
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => updateParams({ page: 1 })}
+                          sx={OUTLINED_BTN_SX}
+                        >
+                          Back to page 1
+                        </Button>
+                        {hasActiveFilters && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={handleClearFilters}
+                            sx={OUTLINED_BTN_SX}
+                          >
+                            Clear filters
+                          </Button>
+                        )}
+                      </Stack>
+                    ) : hasActiveFilters ? (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={handleClearFilters}
+                        sx={{ ...OUTLINED_BTN_SX, mt: 1.5 }}
+                      >
+                        Clear filters
+                      </Button>
+                    ) : null
+                  }
+                />
+              )}
+              {showPagination && (
+                <Stack alignItems="center" sx={{ pt: 1, pb: 0.5 }}>
+                  <Pagination
+                    count={totalPages}
+                    page={Math.min(currentPage, totalPages)}
                     size="small"
-                    variant="outlined"
-                    onClick={handleClearFilters}
-                    sx={{ ...OUTLINED_BTN_SX, mt: 1.5 }}
-                  >
-                    Clear filters
-                  </Button>
-                ) : null
-              }
-            />
+                    shape="rounded"
+                    onChange={(_, nextPage) => updateParams({ page: nextPage })}
+                    aria-label="Catalogue pagination"
+                  />
+                </Stack>
+              )}
+            </>
           )}
         </Stack>
       </Box>
@@ -780,6 +844,7 @@ export default function EnvironmentCatalogueView({
         communityHubEnabled={communityHubEnabled}
         onForked={handleEntryForked}
         onModerated={handleEntryModerated}
+        onPrepared={() => refetch()}
         onViewOrganizationCatalogue={handleViewOrganizationCatalogue}
       />
 

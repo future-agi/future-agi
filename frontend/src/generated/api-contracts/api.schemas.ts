@@ -61055,6 +61055,14 @@ export interface HarnessCatalogueEntryApi {
   domain?: string;
   module?: string;
   attribution?: string;
+  upstream_ecosystem?: string;
+  upstream_tier?: number;
+  upstream_state?: string;
+  byo_only?: boolean;
+  can_prepare?: boolean;
+  upstream_byo_cli_command?: string;
+  /** @minLength 1 */
+  upstream_url?: string;
 }
 
 export interface HarnessCatalogueFacetOptionApi {
@@ -61072,6 +61080,7 @@ export interface HarnessCatalogueFacetsApi {
   support: HarnessCatalogueFacetOptionApi[];
   split: HarnessCatalogueFacetOptionApi[];
   source: HarnessCatalogueFacetOptionApi[];
+  ecosystem?: HarnessCatalogueFacetOptionApi[];
   release: HarnessCatalogueFacetOptionApi[];
 }
 
@@ -61079,6 +61088,12 @@ export interface HarnessCatalogueListResponseApi {
   results: HarnessCatalogueEntryApi[];
   total: number;
   filtered_total: number;
+  /** @minimum 1 */
+  page?: number;
+  /** @minimum 1 */
+  page_size?: number;
+  /** @minimum 1 */
+  total_pages?: number;
   facets: HarnessCatalogueFacetsApi;
 }
 
@@ -62537,6 +62552,46 @@ export interface EnvHubModerationResponseApi {
   blocked_digests?: string[];
 }
 
+export interface UpstreamPrepareRequestApi {
+  /** @maxLength 32 */
+  version?: string;
+}
+
+export type UpstreamPrepareResponseApiStatus =
+  (typeof UpstreamPrepareResponseApiStatus)[keyof typeof UpstreamPrepareResponseApiStatus];
+
+export const UpstreamPrepareResponseApiStatus = {
+  sealed: "sealed",
+  materializing: "materializing",
+  certifying: "certifying",
+} as const;
+
+export interface UpstreamPrepareResponseApi {
+  status: UpstreamPrepareResponseApiStatus;
+  ref?: string;
+  handle?: string;
+  name?: string;
+  version?: string;
+  package_digest?: string;
+  environment_digest?: string;
+  suite_digest?: string;
+  workflow_id?: string;
+  /** @minimum 1 */
+  poll_after_seconds?: number;
+  pin_id?: string;
+}
+
+export interface UpstreamPrepareErrorResponseApi {
+  message?: string;
+  code?: string;
+  statusCode?: number;
+  hint?: string;
+  cli_command?: string;
+  upstream_url?: string;
+  license_spdx?: string;
+  pin_id?: string;
+}
+
 export interface EnvHubPullRequestApi {
   /** @maxLength 32 */
   version?: string;
@@ -62994,6 +63049,115 @@ export interface EnvHubPublicEnvironmentTasksResponseApi {
   version: string;
   tasks: EnvHubPublicTaskCardApi[];
   withheld: EnvHubPublicWithheldSummaryApi;
+}
+
+export type JsonRpcRequestApiJsonrpc =
+  (typeof JsonRpcRequestApiJsonrpc)[keyof typeof JsonRpcRequestApiJsonrpc];
+
+export const JsonRpcRequestApiJsonrpc = {
+  "20": "2.0",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcRequestApiId = { [key: string]: unknown };
+
+export type JsonRpcRequestApiParams = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface JsonRpcRequestApi {
+  jsonrpc: JsonRpcRequestApiJsonrpc;
+  /** Any valid JSON value. */
+  id?: JsonRpcRequestApiId;
+  /** @minLength 1 */
+  method: string;
+  params?: JsonRpcRequestApiParams;
+}
+
+export type JsonRpcResponseApiJsonrpc =
+  (typeof JsonRpcResponseApiJsonrpc)[keyof typeof JsonRpcResponseApiJsonrpc];
+
+export const JsonRpcResponseApiJsonrpc = {
+  "20": "2.0",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcResponseApiId = { [key: string]: unknown };
+
+export type JsonRpcResultApiCapabilities = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiServerInfo = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiToolsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiContentItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiStructuredContent = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface JsonRpcResultApi {
+  /** @minLength 1 */
+  protocolVersion?: string;
+  capabilities?: JsonRpcResultApiCapabilities;
+  serverInfo?: JsonRpcResultApiServerInfo;
+  instructions?: string;
+  tools?: JsonRpcResultApiToolsItem[];
+  content?: JsonRpcResultApiContentItem[];
+  structuredContent?: JsonRpcResultApiStructuredContent;
+  isError?: boolean;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcErrorApiData = { [key: string]: unknown };
+
+export interface JsonRpcErrorApi {
+  code: number;
+  /** @minLength 1 */
+  message: string;
+  /** Any valid JSON value. */
+  data?: JsonRpcErrorApiData;
+}
+
+export interface JsonRpcResponseApi {
+  jsonrpc: JsonRpcResponseApiJsonrpc;
+  /** Any valid JSON value. */
+  id: JsonRpcResponseApiId;
+  result?: JsonRpcResultApi;
+  error?: JsonRpcErrorApi;
+}
+
+export type JsonRpcErrorResponseApiJsonrpc =
+  (typeof JsonRpcErrorResponseApiJsonrpc)[keyof typeof JsonRpcErrorResponseApiJsonrpc];
+
+export const JsonRpcErrorResponseApiJsonrpc = {
+  "20": "2.0",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcErrorResponseApiId = { [key: string]: unknown };
+
+export interface JsonRpcErrorResponseApi {
+  jsonrpc: JsonRpcErrorResponseApiJsonrpc;
+  /** Any valid JSON value. */
+  id: JsonRpcErrorResponseApiId;
+  error: JsonRpcErrorApi;
 }
 
 export type EnvHubPublisherClaimRequestApiKind =
@@ -106013,8 +106177,18 @@ export type SimulateApiHarnessReleasesCatalogueParams = {
   support?: SimulateApiHarnessReleasesCatalogueSupport;
   split?: SimulateApiHarnessReleasesCatalogueSplit;
   source?: SimulateApiHarnessReleasesCatalogueSource;
+  ecosystem?: SimulateApiHarnessReleasesCatalogueEcosystem;
   release?: SimulateApiHarnessReleasesCatalogueRelease;
   sort?: SimulateApiHarnessReleasesCatalogueSort;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
 };
 
 export type SimulateApiHarnessReleasesCatalogueAgentType =
@@ -106093,6 +106267,17 @@ export const SimulateApiHarnessReleasesCatalogueSource = {
   open_environments: "open_environments",
   organization: "organization",
   community: "community",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueEcosystem =
+  (typeof SimulateApiHarnessReleasesCatalogueEcosystem)[keyof typeof SimulateApiHarnessReleasesCatalogueEcosystem];
+
+export const SimulateApiHarnessReleasesCatalogueEcosystem = {
+  harbor: "harbor",
+  mimo: "mimo",
+  nemo_gym: "nemo_gym",
+  verifiers: "verifiers",
+  skyrl_verl: "skyrl_verl",
 } as const;
 
 export type SimulateApiHarnessReleasesCatalogueRelease =

@@ -8,7 +8,9 @@ org-scoped DB-aggregated usage and interest counts. Pure typed, HTTP-free busine
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
+import shlex
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,16 +21,29 @@ from urllib.parse import urlsplit
 import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
+from django.db.models import (
+    Case,
+    Count,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce, Lower, NullIf, Replace
 
 from omega_hub.permissions import is_maintainer
 from simulate.models import (
+    EnvHubUpstreamPin,
     EnvHubVersion,
     HarnessAgentBinding,
     HarnessCatalogueExternalEntry,
     HarnessCatalogueInterest,
     HarnessEnvironmentRelease,
 )
+from simulate.models.env_hub import EnvHubCertification
 from simulate.selectors.env_hub import (
     COMMUNITY_PUBLISHER_Q,
     DEFERRED_LIST_FIELDS,
@@ -134,13 +149,35 @@ SPLIT_LABELS: dict[str, str] = {
     "test": "Test",
 }
 
+ECOSYSTEM_LABELS: dict[str, str] = {
+    "harbor": "Harbor",
+    "mimo": "MiMo",
+    "nemo_gym": "NeMo Gym",
+    "verifiers": "Verifiers",
+    "skyrl_verl": "SkyRL / verl",
+}
+
 SORT_OPTIONS: tuple[str, ...] = ("most_used", "name", "tasks", "recent")
 
 MAX_EXTERNAL_ENTRIES_PER_WORKSPACE = 200
-MAX_COMMUNITY_CATALOGUE_ENTRIES = 200
+DEFAULT_UNPAGINATED_COMMUNITY_LIMIT = 200
+MAX_COMMUNITY_CATALOGUE_ENTRIES = DEFAULT_UNPAGINATED_COMMUNITY_LIMIT
+DEFAULT_CATALOGUE_PAGE_SIZE = 60
+MAX_CATALOGUE_PAGE_SIZE = 200
+
+_EXTERNAL_SOURCE_HOST_HUGGINGFACE = "huggingface"
+_HUGGINGFACE_HOSTS = frozenset({"huggingface.co", "www.huggingface.co"})
+_HUGGINGFACE_KINDS = frozenset({"datasets", "spaces"})
 
 _ALLOWED_EXTERNAL_HOSTS = frozenset(
-    {"openreward.ai", "www.openreward.ai", "github.com", "www.github.com"}
+    {
+        "openreward.ai",
+        "www.openreward.ai",
+        "github.com",
+        "www.github.com",
+        "huggingface.co",
+        "www.huggingface.co",
+    }
 )
 _RESERVED_OPENREWARD_PAGES = frozenset(
     {"login", "signup", "pricing", "about", "settings", "docs"}
@@ -348,6 +385,122 @@ def _can_fork_hub_version(
     return True
 
 
+_PREPARABLE_UPSTREAM_STATES = frozenset(
+    {"discovered", "pointer", "materializing", "certifying"}
+)
+
+
+def _upstream_pins_by_version_id(
+    versions: Collection[EnvHubVersion],
+) -> dict[Any, EnvHubUpstreamPin]:
+    """Fetch matching upstream pins for all visible hub versions in one batched query."""
+    version_ids = list(
+        {
+            version.id
+            for version in versions
+            if version is not None and version.id is not None
+        }
+    )
+    if not version_ids:
+        return {}
+    pins = EnvHubUpstreamPin.no_workspace_objects.filter(
+        Q(sealed_version_id__in=version_ids)
+        | Q(pointer_version_id__in=version_ids)
+        | Q(certifying_version_id__in=version_ids),
+        deleted=False,
+    ).order_by("-updated_at", "-created_at", "id")
+    by_version_id: dict[Any, EnvHubUpstreamPin] = {}
+    for pin in pins:
+        for version_id in (
+            pin.sealed_version_id,
+            pin.certifying_version_id,
+            pin.pointer_version_id,
+        ):
+            if version_id is not None:
+                by_version_id.setdefault(version_id, pin)
+    return by_version_id
+
+
+def _upstream_pin_ref_and_url(pin: EnvHubUpstreamPin) -> tuple[str, str]:
+    """Build canonical CLI ref and upstream URL for an upstream pin."""
+    from simulate.services.env_hub.importers.materialize import (
+        canonical_cli_ref,
+        pin_to_upstream_ref,
+    )
+
+    try:
+        ref = pin_to_upstream_ref(pin)
+        return canonical_cli_ref(ref), ref.upstream_url
+    except Exception:
+        source_kind = str(pin.source_kind or "")
+        repo = str(pin.repo or "")
+        revision = str(pin.revision or "")
+        subpath = str(pin.subpath or "").strip("/")
+        if source_kind == "hf_dataset":
+            cli_prefix = f"hf://datasets/{repo}@{revision}"
+            url_base = f"https://huggingface.co/datasets/{repo}/tree/{revision}"
+        elif source_kind == "hf_space":
+            cli_prefix = f"hf://spaces/{repo}@{revision}"
+            url_base = f"https://huggingface.co/spaces/{repo}/tree/{revision}"
+        else:
+            cli_prefix = f"gh://{repo}@{revision}"
+            url_base = f"https://github.com/{repo}/tree/{revision}"
+        cli_ref = f"{cli_prefix}#{subpath}" if subpath else cli_prefix
+        url = f"{url_base}/{subpath}" if subpath else url_base
+        return cli_ref, url
+
+
+def _upstream_drawer_fields(
+    hub_version: EnvHubVersion | None,
+    upstream_pin: EnvHubUpstreamPin | None = None,
+) -> dict[str, Any]:
+    if upstream_pin is None:
+        return {
+            "upstream_ecosystem": None,
+            "upstream_tier": None,
+            "upstream_state": None,
+            "byo_only": bool(hub_version.byo_only) if hub_version is not None else False,
+            "can_prepare": False,
+            "upstream_byo_cli_command": None,
+            "upstream_url": None,
+        }
+
+    tier = int(upstream_pin.tier)
+    state = str(upstream_pin.state)
+    version_byo_only = bool(hub_version.byo_only) if hub_version is not None else False
+    byo_only = bool(version_byo_only or tier == 3)
+    can_prepare = bool(
+        tier != 3
+        and not version_byo_only
+        and state in _PREPARABLE_UPSTREAM_STATES
+        and upstream_pin.tombstoned_at is None
+    )
+    cli_ref, raw_upstream_url = _upstream_pin_ref_and_url(upstream_pin)
+    upstream_url = _safe_https_url(raw_upstream_url)
+
+    cli_command: str | None = None
+    if byo_only:
+        spdx = (upstream_pin.upstream_license_spdx or "").strip() or (
+            (hub_version.license_spdx or "").strip() if hub_version is not None else ""
+        )
+        quoted_ref = shlex.quote(cli_ref)
+        cli_command = (
+            f"alk env import {quoted_ref} --accept-license {shlex.quote(spdx)}"
+            if spdx
+            else f"alk env import {quoted_ref}"
+        )
+
+    return {
+        "upstream_ecosystem": str(upstream_pin.ecosystem) or None,
+        "upstream_tier": tier,
+        "upstream_state": state or None,
+        "byo_only": byo_only,
+        "can_prepare": can_prepare,
+        "upstream_byo_cli_command": cli_command,
+        "upstream_url": upstream_url,
+    }
+
+
 def _hub_drawer_fields(
     hub_version: EnvHubVersion | None,
     organization: Any,
@@ -355,7 +508,9 @@ def _hub_drawer_fields(
     private_registry_enabled: bool,
     community_hub_enabled: bool = False,
     user_is_maintainer: bool = False,
+    upstream_pin: EnvHubUpstreamPin | None = None,
 ) -> dict[str, Any]:
+    upstream_fields = _upstream_drawer_fields(hub_version, upstream_pin)
     if not private_registry_enabled or hub_version is None:
         return {
             "hub_ref": None,
@@ -365,6 +520,7 @@ def _hub_drawer_fields(
             "can_fork": False,
             "can_moderate": False,
             "can_report": False,
+            **upstream_fields,
         }
     entry = hub_version.entry
     publisher = entry.publisher
@@ -383,6 +539,7 @@ def _hub_drawer_fields(
             community_hub_enabled and user_is_maintainer and is_public
         ),
         "can_report": bool(community_hub_enabled and is_public),
+        **upstream_fields,
     }
 
 
@@ -525,18 +682,245 @@ def _hub_versions_for_releases(
     )
 
 
-def _community_hub_versions(*, limit: int | None = None) -> tuple[EnvHubVersion, ...]:
-    resolved_limit = MAX_COMMUNITY_CATALOGUE_ENTRIES if limit is None else limit
-    return tuple(
-        public_versions()
-        .defer(*DEFERRED_LIST_FIELDS)
-        .filter(
-            COMMUNITY_PUBLISHER_Q,
-            entry__latest_version_id=F("id"),
-            yanked_at__isnull=True,
-        )
-        .order_by("-published_at", "-semver_key", "-id")[:resolved_limit]
+def _resolve_unpaginated_community_limit() -> int:
+    configured = getattr(
+        settings,
+        "HARNESS_CATALOGUE_MAX_COMMUNITY_ENTRIES",
+        MAX_COMMUNITY_CATALOGUE_ENTRIES,
     )
+    try:
+        return max(1, int(configured))
+    except (TypeError, ValueError):
+        return MAX_COMMUNITY_CATALOGUE_ENTRIES
+
+
+def _community_base_queryset(
+    *,
+    exclude_env_digests: Collection[str] = (),
+    exclude_suite_digests: Collection[str] = (),
+    defer_list_fields: bool = True,
+):
+    qs = public_versions().filter(
+        COMMUNITY_PUBLISHER_Q,
+        entry__latest_version_id=F("id"),
+        yanked_at__isnull=True,
+    )
+    if defer_list_fields:
+        qs = qs.defer(*DEFERRED_LIST_FIELDS)
+    non_empty_env = [digest for digest in exclude_env_digests if digest]
+    if non_empty_env:
+        qs = qs.exclude(environment_digest__in=non_empty_env)
+    non_empty_suite = [digest for digest in exclude_suite_digests if digest]
+    if non_empty_suite:
+        qs = qs.exclude(suite_digest__in=non_empty_suite)
+    return qs
+
+
+def _q_matches_agent_or_task_label(needle: str) -> bool:
+    if not needle:
+        return False
+    return any(needle in label.lower() for label in AGENT_TYPE_LABELS.values()) or any(
+        needle in label.lower() for label in TASK_TYPE_LABELS.values()
+    )
+
+
+def _apply_community_sql_filters(
+    qs,
+    *,
+    ecosystem: str = "",
+    q: str = "",
+    category: str = "",
+    release: str = "",
+):
+    if ecosystem:
+        pin_match = EnvHubUpstreamPin.no_workspace_objects.filter(
+            Q(sealed_version_id=OuterRef("pk"))
+            | Q(pointer_version_id=OuterRef("pk"))
+            | Q(certifying_version_id=OuterRef("pk")),
+            ecosystem=ecosystem,
+            deleted=False,
+        )
+        qs = qs.filter(Exists(pin_match))
+
+    if category:
+        normalized_category = category.strip().lower()
+        if normalized_category == _HubDomain.GENERAL.value:
+            other_q = Q()
+            for other in CATEGORY_LABELS:
+                if other != _HubDomain.GENERAL.value:
+                    other_q |= Q(domain__iexact=other)
+            if other_q:
+                qs = qs.exclude(other_q)
+        else:
+            qs = qs.filter(domain__iexact=normalized_category)
+
+    if release == "locked":
+        qs = qs.filter(certification_status=EnvHubCertification.CERTIFIED.value)
+    elif release == "preview":
+        qs = qs.exclude(certification_status=EnvHubCertification.CERTIFIED.value)
+    elif release:
+        return qs.none()
+
+    needle = q.strip().lower()
+    if (
+        needle
+        and needle not in SOURCE_LABELS[CatalogueSourceKind.COMMUNITY.value].lower()
+        and not _q_matches_agent_or_task_label(needle)
+    ):
+        handle_needle = needle.lstrip("@")
+        q_filter = (
+            Q(entry__name__icontains=needle)
+            | Q(entry__title__icontains=needle)
+            | Q(entry__summary__icontains=needle)
+            | Q(entry__publisher__handle__icontains=handle_needle)
+            | Q(entry__publisher__display_name__icontains=needle)
+            | Q(domain__icontains=needle)
+        )
+        if " " in needle:
+            q_filter |= Q(entry__name__icontains=needle.replace(" ", "-")) | Q(
+                entry__name__icontains=needle.replace(" ", "_")
+            )
+        if "/" in handle_needle:
+            handle_part, _, name_part = handle_needle.partition("/")
+            if handle_part and name_part:
+                q_filter |= Q(
+                    entry__publisher__handle__icontains=handle_part,
+                    entry__name__icontains=name_part,
+                )
+        matching_ecosystems = [
+            key
+            for key, label in ECOSYSTEM_LABELS.items()
+            if needle in key.lower() or needle in label.lower()
+        ]
+        if matching_ecosystems:
+            eco_pin_match = EnvHubUpstreamPin.no_workspace_objects.filter(
+                Q(sealed_version_id=OuterRef("pk"))
+                | Q(pointer_version_id=OuterRef("pk"))
+                | Q(certifying_version_id=OuterRef("pk")),
+                ecosystem__in=matching_ecosystems,
+                deleted=False,
+            )
+            q_filter |= Exists(eco_pin_match)
+        matching_categories = [
+            key for key, label in CATEGORY_LABELS.items() if needle in label.lower()
+        ]
+        for cat in matching_categories:
+            if cat == _HubDomain.GENERAL.value:
+                other_q = Q()
+                for other in CATEGORY_LABELS:
+                    if other != _HubDomain.GENERAL.value:
+                        other_q |= Q(domain__iexact=other)
+                q_filter |= ~other_q
+            else:
+                q_filter |= Q(domain__iexact=cat)
+        qs = qs.filter(q_filter)
+
+    return qs
+
+
+def _community_hub_versions(
+    *,
+    limit: int | None = None,
+    ecosystem: str = "",
+    q: str = "",
+    category: str = "",
+    release: str = "",
+    exclude_env_digests: Collection[str] = (),
+    exclude_suite_digests: Collection[str] = (),
+) -> tuple[EnvHubVersion, ...]:
+    resolved_limit = (
+        _resolve_unpaginated_community_limit()
+        if limit is None
+        else max(1, int(limit))
+    )
+    qs = _community_base_queryset(
+        exclude_env_digests=exclude_env_digests,
+        exclude_suite_digests=exclude_suite_digests,
+    )
+    qs = _apply_community_sql_filters(
+        qs,
+        ecosystem=ecosystem,
+        q=q,
+        category=category,
+        release=release,
+    )
+    return tuple(qs.order_by("-published_at", "-semver_key", "-id")[:resolved_limit])
+
+
+def _community_display_name_lower_expr():
+    humanized_name = Replace(
+        Replace(F("entry__name"), Value("_"), Value(" ")),
+        Value("-"),
+        Value(" "),
+    )
+    return Lower(Coalesce(NullIf(F("entry__title"), Value("")), humanized_name))
+
+
+def _order_community_queryset(
+    qs,
+    *,
+    sort: str,
+    usage_by_digest: Mapping[str, int],
+    interest_by_key: Mapping[str, tuple[int, bool]],
+):
+    name_expr = _community_display_name_lower_expr()
+    if sort == "name":
+        return qs.annotate(_sort_name=name_expr).order_by(
+            "_sort_name", "entry__publisher__handle", "entry__name", "id"
+        )
+    if sort == "tasks":
+        return qs.annotate(_sort_name=name_expr).order_by(
+            F("task_count").desc(nulls_last=True),
+            "_sort_name",
+            "entry__publisher__handle",
+            "entry__name",
+            "id",
+        )
+    if sort == "recent":
+        return qs.annotate(
+            _sort_name=name_expr,
+            _sort_created=Coalesce("published_at", "created_at"),
+        ).order_by(
+            F("_sort_created").desc(nulls_last=True),
+            "_sort_name",
+            "entry__publisher__handle",
+            "entry__name",
+            "id",
+        )
+
+    # Default: most_used
+    usage_whens = [
+        When(environment_digest=digest, then=Value(int(count)))
+        for digest, count in usage_by_digest.items()
+        if digest and count
+    ]
+    interest_whens: list[When] = []
+    for entry_key, (interest_count, _requested) in interest_by_key.items():
+        if interest_count and entry_key.startswith("hub:"):
+            handle, sep, name = entry_key.removeprefix("hub:").partition("/")
+            if sep and handle and name:
+                interest_whens.append(
+                    When(
+                        entry__publisher__handle=handle,
+                        entry__name=name,
+                        then=Value(int(interest_count)),
+                    )
+                )
+
+    annotations: dict[str, Any] = {"_sort_name": name_expr}
+    order_fields: list[Any] = []
+    if usage_whens:
+        annotations["_sort_usage"] = Case(
+            *usage_whens, default=Value(0), output_field=IntegerField()
+        )
+        order_fields.append("-_sort_usage")
+    if interest_whens:
+        annotations["_sort_interest"] = Case(
+            *interest_whens, default=Value(0), output_field=IntegerField()
+        )
+        order_fields.append("-_sort_interest")
+    order_fields.extend(["_sort_name", "entry__publisher__handle", "entry__name", "id"])
+    return qs.annotate(**annotations).order_by(*order_fields)
 
 
 def _private_hub_versions_for_scope(
@@ -641,14 +1025,14 @@ def validate_open_environment_url(raw_url: str) -> ParsedOpenEnvironmentLink:
     if not isinstance(raw_url, str):
         raise _url_error(
             "invalid_open_environment_url",
-            "Enter an OpenReward or GitHub https:// link.",
+            "Enter an OpenReward, GitHub, or Hugging Face https:// link.",
         )
 
     cleaned = raw_url.strip()
     if not cleaned:
         raise _url_error(
             "invalid_open_environment_url",
-            "Enter an OpenReward or GitHub https:// link.",
+            "Enter an OpenReward, GitHub, or Hugging Face https:// link.",
         )
     if len(cleaned) > 1024:
         raise _url_error(
@@ -665,7 +1049,7 @@ def validate_open_environment_url(raw_url: str) -> ParsedOpenEnvironmentLink:
     if parsed.scheme.lower() != "https":
         raise _url_error(
             "unsupported_open_environment_url",
-            "Only https:// links to OpenReward or GitHub are supported.",
+            "Only https:// links to OpenReward, GitHub, or Hugging Face are supported.",
         )
     if parsed.username is not None or parsed.password is not None:
         raise _url_error(
@@ -689,7 +1073,7 @@ def validate_open_environment_url(raw_url: str) -> ParsedOpenEnvironmentLink:
     if not hostname:
         raise _url_error(
             "unsupported_open_environment_url",
-            "Only OpenReward (openreward.ai) and GitHub (github.com) environment links are supported.",
+            "Only OpenReward (openreward.ai), GitHub (github.com), and Hugging Face (huggingface.co) environment links are supported.",
         )
 
     host = hostname.lower().rstrip(".")
@@ -700,13 +1084,13 @@ def validate_open_environment_url(raw_url: str) -> ParsedOpenEnvironmentLink:
     else:
         raise _url_error(
             "unsupported_open_environment_url",
-            "Only OpenReward (openreward.ai) and GitHub (github.com) environment links are supported.",
+            "Only OpenReward (openreward.ai), GitHub (github.com), and Hugging Face (huggingface.co) environment links are supported.",
         )
 
     if host not in _ALLOWED_EXTERNAL_HOSTS:
         raise _url_error(
             "unsupported_open_environment_url",
-            "Only OpenReward (openreward.ai) and GitHub (github.com) environment links are supported.",
+            "Only OpenReward (openreward.ai), GitHub (github.com), and Hugging Face (huggingface.co) environment links are supported.",
         )
 
     raw_parts = parsed.path.split("/")
@@ -742,6 +1126,31 @@ def validate_open_environment_url(raw_url: str) -> ParsedOpenEnvironmentLink:
         name = f"{owner}/{repo}"
         entry_key = f"ext:github/{owner_lower}/{repo_lower}"
         source_host = HarnessCatalogueExternalEntry.SourceHost.GITHUB
+    elif host in _HUGGINGFACE_HOSTS:
+        if len(segments) < 3 or segments[0].lower() not in _HUGGINGFACE_KINDS:
+            raise _url_error(
+                "invalid_open_environment_url",
+                "Link must point to a specific Hugging Face dataset (huggingface.co/datasets/owner/repo) or Space (huggingface.co/spaces/owner/repo).",
+            )
+        kind = segments[0].lower()
+        owner = segments[1]
+        repo = segments[2].removesuffix(".git")
+        if (
+            not _GITHUB_SEGMENT_RE.fullmatch(owner)
+            or not _GITHUB_SEGMENT_RE.fullmatch(repo)
+            or owner in {".", ".."}
+            or repo in {".", ".."}
+        ):
+            raise _url_error(
+                "invalid_open_environment_url",
+                "Link must point to a specific Hugging Face dataset (huggingface.co/datasets/owner/repo) or Space (huggingface.co/spaces/owner/repo).",
+            )
+        owner_lower = owner.lower()
+        repo_lower = repo.lower()
+        canonical_url = f"https://huggingface.co/{kind}/{owner_lower}/{repo_lower}"
+        name = f"{owner}/{repo}"
+        entry_key = f"ext:huggingface/{kind}/{owner_lower}/{repo_lower}"
+        source_host = _EXTERNAL_SOURCE_HOST_HUGGINGFACE
     else:
         if len(segments) < 1:
             raise _url_error(
@@ -948,6 +1357,7 @@ def _serialize_release_entry(
     usage_by_digest: dict[str, int],
     interest_by_key: dict[str, tuple[int, bool]],
     hub_version: EnvHubVersion | None = None,
+    upstream_pin: EnvHubUpstreamPin | None = None,
     source_kind_override: str | None = None,
     entry_key: str | None = None,
     private_registry_enabled: bool = False,
@@ -1227,6 +1637,7 @@ def _serialize_release_entry(
             private_registry_enabled=private_registry_enabled,
             community_hub_enabled=community_hub_enabled,
             user_is_maintainer=user_is_maintainer,
+            upstream_pin=upstream_pin,
         ),
     }
 
@@ -1241,6 +1652,7 @@ def _serialize_hub_entry(
     private_registry_enabled: bool,
     community_hub_enabled: bool = False,
     user_is_maintainer: bool = False,
+    upstream_pin: EnvHubUpstreamPin | None = None,
 ) -> dict[str, Any]:
     entry = hub_version.entry
     publisher = entry.publisher
@@ -1255,6 +1667,14 @@ def _serialize_hub_entry(
     )
     release_status = "locked" if is_certified_hub_version(hub_version) else "preview"
     created_at = hub_version.published_at or hub_version.created_at
+    drawer_fields = _hub_drawer_fields(
+        hub_version,
+        organization,
+        private_registry_enabled=private_registry_enabled,
+        community_hub_enabled=community_hub_enabled,
+        user_is_maintainer=user_is_maintainer,
+        upstream_pin=upstream_pin,
+    )
 
     return {
         "id": str(hub_version.environment_release_id or hub_version.id),
@@ -1265,7 +1685,8 @@ def _serialize_hub_entry(
         "source_kind": source_kind,
         "source_label": SOURCE_LABELS[source_kind],
         "source_host": publisher.display_name or f"@{publisher.handle}",
-        "source_url": _safe_https_url(publisher.website),
+        "source_url": _safe_https_url(publisher.website)
+        or drawer_fields["upstream_url"],
         "agent_type": agent_type,
         "agent_type_label": AGENT_TYPE_LABELS[agent_type],
         "task_type": task_type,
@@ -1295,13 +1716,7 @@ def _serialize_hub_entry(
         "system": False,
         "created_at": created_at.isoformat() if created_at is not None else None,
         "release": None,
-        **_hub_drawer_fields(
-            hub_version,
-            organization,
-            private_registry_enabled=private_registry_enabled,
-            community_hub_enabled=community_hub_enabled,
-            user_is_maintainer=user_is_maintainer,
-        ),
+        **drawer_fields,
     }
 
 
@@ -1311,11 +1726,12 @@ def _serialize_external_entry(
     interest_by_key: dict[str, tuple[int, bool]],
 ) -> dict[str, Any]:
     interest_count, user_requested = interest_by_key.get(row.entry_key, (0, False))
-    host_label = (
-        "OpenReward"
-        if row.source_host == HarnessCatalogueExternalEntry.SourceHost.OPENREWARD
-        else "GitHub"
-    )
+    if row.source_host == HarnessCatalogueExternalEntry.SourceHost.OPENREWARD:
+        host_label = "OpenReward"
+    elif row.source_host == _EXTERNAL_SOURCE_HOST_HUGGINGFACE:
+        host_label = "Hugging Face"
+    else:
+        host_label = "GitHub"
     support_status = (
         row.support_status
         if row.support_status in SUPPORT_LABELS
@@ -1365,6 +1781,13 @@ def _serialize_external_entry(
         "can_fork": False,
         "can_moderate": False,
         "can_report": False,
+        "upstream_ecosystem": None,
+        "upstream_tier": None,
+        "upstream_state": None,
+        "byo_only": False,
+        "can_prepare": False,
+        "upstream_byo_cli_command": None,
+        "upstream_url": None,
     }
 
 
@@ -1422,13 +1845,32 @@ def _safe_trainable_ready_splits(
         return {}
 
 
-def _visible_entries(
+@dataclass(slots=True)
+class _NonCommunityContext:
+    organization: Any
+    include_private_hub: bool
+    community_hub_enabled: bool
+    user_is_maintainer: bool
+    usage_by_digest: dict[str, int]
+    interest_by_key: dict[str, tuple[int, bool]]
+    catalog_by_name: dict[str, dict[str, Any]]
+    catalog_by_suite_digest: dict[str, dict[str, Any]]
+    trainable_splits_by_suite_id: dict[str, dict[str, int]]
+    release_records: list[dict[str, Any]]
+    private_records: list[dict[str, Any]]
+    external_rows: list[HarnessCatalogueExternalEntry]
+    hub_versions: list[EnvHubVersion]
+    seen_env_digests: set[str]
+    seen_suite_digests: set[str]
+
+
+def _load_non_community_context(
     organization,
     workspace,
     user,
     *,
     include_private_hub: bool = False,
-) -> list[dict[str, Any]]:
+) -> _NonCommunityContext:
     releases = list_releases(organization, workspace)
     release_ids = [item["id"] for item in releases]
     release_meta: dict[str, tuple[datetime | None, dict[str, Any]]] = {}
@@ -1447,7 +1889,6 @@ def _visible_entries(
     community_hub_enabled = _community_hub_enabled(
         private_registry_enabled=include_private_hub
     )
-    community_versions = _community_hub_versions() if community_hub_enabled else ()
     user_is_maintainer = is_maintainer(user) if community_hub_enabled else False
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
@@ -1466,12 +1907,14 @@ def _visible_entries(
         suite_ids=base_suite_ids,
     )
 
-    entries: list[dict[str, Any]] = []
     seen_env_digests: set[str] = set()
     seen_suite_digests: set[str] = set()
     seen_hub_entry_ids: set[Any] = set()
     org_releases_by_id: dict[str, dict[str, Any]] = {}
     org_releases_by_digest: dict[str, dict[str, Any]] = {}
+    release_records: list[dict[str, Any]] = []
+    private_records: list[dict[str, Any]] = []
+    hub_versions: list[EnvHubVersion] = []
 
     for release in releases:
         env_digest = str(release.get("digest") or "")
@@ -1512,23 +1955,17 @@ def _visible_entries(
             ):
                 source_kind_override = CatalogueSourceKind.COMMUNITY.value
 
-        entries.append(
-            _serialize_release_entry(
-                release,
-                organization=organization,
-                created_at=created_at,
-                manifest=manifest,
-                usage_by_digest=usage_by_digest,
-                interest_by_key=interest_by_key,
-                hub_version=matched_hub,
-                source_kind_override=source_kind_override,
-                private_registry_enabled=include_private_hub,
-                community_hub_enabled=community_hub_enabled,
-                user_is_maintainer=user_is_maintainer,
-                catalog_by_name=catalog_by_name,
-                catalog_by_suite_digest=catalog_by_suite_digest,
-                trainable_splits_by_suite_id=trainable_splits_by_suite_id,
-            )
+        if matched_hub is not None:
+            hub_versions.append(matched_hub)
+
+        release_records.append(
+            {
+                "release": release,
+                "created_at": created_at,
+                "manifest": manifest,
+                "hub_version": matched_hub,
+                "source_kind_override": source_kind_override,
+            }
         )
         if include_private_hub:
             if matched_hub is not None:
@@ -1557,42 +1994,30 @@ def _visible_entries(
                 org_releases_by_id=org_releases_by_id,
                 org_releases_by_digest=org_releases_by_digest,
             )
+            hub_versions.append(private_version)
             if matched_release is not None:
                 release_created_at, manifest = release_meta.get(
                     str(matched_release["id"]), (None, {})
                 )
-                entries.append(
-                    _serialize_release_entry(
-                        matched_release,
-                        organization=organization,
-                        created_at=(
+                private_records.append(
+                    {
+                        "kind": "release",
+                        "release": matched_release,
+                        "created_at": (
                             private_version.published_at
                             or private_version.created_at
                             or release_created_at
                         ),
-                        manifest=manifest,
-                        usage_by_digest=usage_by_digest,
-                        interest_by_key=interest_by_key,
-                        hub_version=private_version,
-                        source_kind_override=CatalogueSourceKind.ORGANIZATION.value,
-                        entry_key=_hub_entry_key(private_version),
-                        private_registry_enabled=include_private_hub,
-                        community_hub_enabled=community_hub_enabled,
-                        user_is_maintainer=user_is_maintainer,
-                    )
+                        "manifest": manifest,
+                        "hub_version": private_version,
+                    }
                 )
             else:
-                entries.append(
-                    _serialize_hub_entry(
-                        private_version,
-                        organization=organization,
-                        source_kind=CatalogueSourceKind.ORGANIZATION.value,
-                        usage_by_digest=usage_by_digest,
-                        interest_by_key=interest_by_key,
-                        private_registry_enabled=include_private_hub,
-                        community_hub_enabled=community_hub_enabled,
-                        user_is_maintainer=user_is_maintainer,
-                    )
+                private_records.append(
+                    {
+                        "kind": "hub",
+                        "hub_version": private_version,
+                    }
                 )
             seen_hub_entry_ids.add(private_version.entry_id)
             _record_seen_digests(
@@ -1602,40 +2027,175 @@ def _visible_entries(
                 seen_suite_digests=seen_suite_digests,
             )
 
-        for community_version in community_versions:
-            env_digest = community_version.environment_digest or ""
-            suite_digest = community_version.suite_digest or ""
-            if _digest_already_seen(
-                env_digest=env_digest,
-                suite_digest=suite_digest,
-                seen_env_digests=seen_env_digests,
-                seen_suite_digests=seen_suite_digests,
-            ):
-                continue
+    external_rows = list(_external_entries_queryset(organization, workspace))
+    return _NonCommunityContext(
+        organization=organization,
+        include_private_hub=include_private_hub,
+        community_hub_enabled=community_hub_enabled,
+        user_is_maintainer=user_is_maintainer,
+        usage_by_digest=usage_by_digest,
+        interest_by_key=interest_by_key,
+        catalog_by_name=catalog_by_name,
+        catalog_by_suite_digest=catalog_by_suite_digest,
+        trainable_splits_by_suite_id=trainable_splits_by_suite_id,
+        release_records=release_records,
+        private_records=private_records,
+        external_rows=external_rows,
+        hub_versions=hub_versions,
+        seen_env_digests=seen_env_digests,
+        seen_suite_digests=seen_suite_digests,
+    )
+
+
+def _serialize_non_community_entries(
+    ctx: _NonCommunityContext,
+    upstream_pins_by_version_id: Mapping[Any, EnvHubUpstreamPin],
+) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for rec in ctx.release_records:
+        matched_hub = rec["hub_version"]
+        entries.append(
+            _serialize_release_entry(
+                rec["release"],
+                organization=ctx.organization,
+                created_at=rec["created_at"],
+                manifest=rec["manifest"],
+                usage_by_digest=ctx.usage_by_digest,
+                interest_by_key=ctx.interest_by_key,
+                hub_version=matched_hub,
+                upstream_pin=(
+                    upstream_pins_by_version_id.get(matched_hub.id)
+                    if matched_hub is not None
+                    else None
+                ),
+                source_kind_override=rec["source_kind_override"],
+                private_registry_enabled=ctx.include_private_hub,
+                community_hub_enabled=ctx.community_hub_enabled,
+                user_is_maintainer=ctx.user_is_maintainer,
+                catalog_by_name=ctx.catalog_by_name,
+                catalog_by_suite_digest=ctx.catalog_by_suite_digest,
+                trainable_splits_by_suite_id=ctx.trainable_splits_by_suite_id,
+            )
+        )
+
+    for rec in ctx.private_records:
+        private_version = rec["hub_version"]
+        if rec["kind"] == "release":
             entries.append(
-                _serialize_hub_entry(
-                    community_version,
-                    organization=organization,
-                    source_kind=CatalogueSourceKind.COMMUNITY.value,
-                    usage_by_digest=usage_by_digest,
-                    interest_by_key=interest_by_key,
-                    private_registry_enabled=include_private_hub,
-                    community_hub_enabled=community_hub_enabled,
-                    user_is_maintainer=user_is_maintainer,
+                _serialize_release_entry(
+                    rec["release"],
+                    organization=ctx.organization,
+                    created_at=rec["created_at"],
+                    manifest=rec["manifest"],
+                    usage_by_digest=ctx.usage_by_digest,
+                    interest_by_key=ctx.interest_by_key,
+                    hub_version=private_version,
+                    upstream_pin=upstream_pins_by_version_id.get(private_version.id),
+                    source_kind_override=CatalogueSourceKind.ORGANIZATION.value,
+                    entry_key=_hub_entry_key(private_version),
+                    private_registry_enabled=ctx.include_private_hub,
+                    community_hub_enabled=ctx.community_hub_enabled,
+                    user_is_maintainer=ctx.user_is_maintainer,
                 )
             )
+        else:
+            entries.append(
+                _serialize_hub_entry(
+                    private_version,
+                    organization=ctx.organization,
+                    source_kind=CatalogueSourceKind.ORGANIZATION.value,
+                    usage_by_digest=ctx.usage_by_digest,
+                    interest_by_key=ctx.interest_by_key,
+                    private_registry_enabled=ctx.include_private_hub,
+                    community_hub_enabled=ctx.community_hub_enabled,
+                    user_is_maintainer=ctx.user_is_maintainer,
+                    upstream_pin=upstream_pins_by_version_id.get(private_version.id),
+                )
+            )
+
+    for external in ctx.external_rows:
+        entries.append(
+            _serialize_external_entry(external, interest_by_key=ctx.interest_by_key)
+        )
+    return entries
+
+
+def _serialize_community_versions(
+    versions: Sequence[EnvHubVersion],
+    ctx: _NonCommunityContext,
+    upstream_pins_by_version_id: Mapping[Any, EnvHubUpstreamPin],
+    *,
+    deduplicate: bool = True,
+) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    seen_env = set(ctx.seen_env_digests) if deduplicate else set()
+    seen_suite = set(ctx.seen_suite_digests) if deduplicate else set()
+    for community_version in versions:
+        env_digest = community_version.environment_digest or ""
+        suite_digest = community_version.suite_digest or ""
+        if deduplicate and _digest_already_seen(
+            env_digest=env_digest,
+            suite_digest=suite_digest,
+            seen_env_digests=seen_env,
+            seen_suite_digests=seen_suite,
+        ):
+            continue
+        entries.append(
+            _serialize_hub_entry(
+                community_version,
+                organization=ctx.organization,
+                source_kind=CatalogueSourceKind.COMMUNITY.value,
+                usage_by_digest=ctx.usage_by_digest,
+                interest_by_key=ctx.interest_by_key,
+                private_registry_enabled=ctx.include_private_hub,
+                community_hub_enabled=ctx.community_hub_enabled,
+                user_is_maintainer=ctx.user_is_maintainer,
+                upstream_pin=upstream_pins_by_version_id.get(community_version.id),
+            )
+        )
+        if deduplicate:
             _record_seen_digests(
                 env_digests=(env_digest,),
                 suite_digests=(suite_digest,),
-                seen_env_digests=seen_env_digests,
-                seen_suite_digests=seen_suite_digests,
+                seen_env_digests=seen_env,
+                seen_suite_digests=seen_suite,
             )
+    return entries
 
-    for external in _external_entries_queryset(organization, workspace):
-        entries.append(
-            _serialize_external_entry(external, interest_by_key=interest_by_key)
+
+def _visible_entries(
+    organization,
+    workspace,
+    user,
+    *,
+    include_private_hub: bool = False,
+) -> list[dict[str, Any]]:
+    ctx = _load_non_community_context(
+        organization,
+        workspace,
+        user,
+        include_private_hub=include_private_hub,
+    )
+    community_versions = (
+        _community_hub_versions(
+            exclude_env_digests=ctx.seen_env_digests,
+            exclude_suite_digests=ctx.seen_suite_digests,
         )
-
+        if ctx.community_hub_enabled
+        else ()
+    )
+    upstream_pins_by_version_id = _upstream_pins_by_version_id(
+        [*ctx.hub_versions, *community_versions]
+    )
+    entries = _serialize_non_community_entries(ctx, upstream_pins_by_version_id)
+    if ctx.community_hub_enabled:
+        entries.extend(
+            _serialize_community_versions(
+                community_versions,
+                ctx,
+                upstream_pins_by_version_id,
+            )
+        )
     return entries
 
 
@@ -1708,8 +2268,36 @@ def _matches_query(entry: dict[str, Any], query: str) -> bool:
         entry["task_type_label"] or "",
         entry["agent_type_label"] or "",
         entry.get("hub_ref") or "",
+        entry.get("upstream_ecosystem") or "",
+        ECOSYSTEM_LABELS.get(entry.get("upstream_ecosystem") or "", ""),
     )
     return any(needle in value.lower() for value in haystacks if value)
+
+
+def _entry_matches_filters(
+    entry: dict[str, Any],
+    *,
+    q: str = "",
+    agent_type: str = "",
+    task_type: str = "",
+    category: str = "",
+    support: str = "",
+    split: str = "",
+    source: str = "",
+    ecosystem: str = "",
+    release: str = "",
+) -> bool:
+    return (
+        _matches_query(entry, q)
+        and (not agent_type or entry["agent_type"] == agent_type)
+        and (not task_type or entry["task_type"] == task_type)
+        and (not category or entry["category"] == category)
+        and (not support or entry["support_status"] == support)
+        and (not split or split in entry["splits"])
+        and (not source or entry["source_kind"] == source)
+        and (not ecosystem or entry.get("upstream_ecosystem") == ecosystem)
+        and (not release or entry["release_status"] == release)
+    )
 
 
 def _created_timestamp(value: str | None) -> float | None:
@@ -1718,39 +2306,60 @@ def _created_timestamp(value: str | None) -> float | None:
     return datetime.fromisoformat(value).timestamp()
 
 
-def _sort_entries(entries: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+def _entry_sort_key(item: dict[str, Any], sort: str) -> tuple[Any, ...]:
     if sort == "name":
-        return sorted(
-            entries, key=lambda item: (item["name"].lower(), item["entry_key"])
-        )
+        return (item["name"].lower(), item["entry_key"])
     if sort == "tasks":
-        return sorted(
-            entries,
-            key=lambda item: (
-                item["tasks_count"] is None,
-                -(item["tasks_count"] or 0),
-                item["name"].lower(),
-            ),
+        return (
+            item["tasks_count"] is None,
+            -(item["tasks_count"] or 0),
+            item["name"].lower(),
         )
     if sort == "recent":
-        return sorted(
-            entries,
-            key=lambda item: (
-                item["created_at"] is None,
-                -(_created_timestamp(item["created_at"]) or 0.0),
-                item["name"].lower(),
-            ),
+        return (
+            item["created_at"] is None,
+            -(_created_timestamp(item["created_at"]) or 0.0),
+            item["name"].lower(),
         )
     # Default: most_used
-    return sorted(
-        entries,
-        key=lambda item: (
-            -item["usage_count"],
-            0 if item["support_status"] == "ready_to_run" else 1,
-            -item["interest_count"],
-            item["name"].lower(),
-        ),
+    return (
+        -item["usage_count"],
+        0 if item["support_status"] == "ready_to_run" else 1,
+        -item["interest_count"],
+        item["name"].lower(),
     )
+
+
+def _community_version_sort_key(
+    hub_version: EnvHubVersion,
+    *,
+    sort: str,
+    usage_by_digest: Mapping[str, int],
+    interest_by_key: Mapping[str, tuple[int, bool]],
+) -> tuple[Any, ...]:
+    entry = hub_version.entry
+    name_lower = (entry.title or _humanize_name(entry.name)).lower()
+    if sort == "name":
+        return (name_lower, _hub_entry_key(hub_version))
+    if sort == "tasks":
+        tasks_count = (
+            int(hub_version.task_count) if hub_version.task_count is not None else None
+        )
+        return (tasks_count is None, -(tasks_count or 0), name_lower)
+    if sort == "recent":
+        created_at = hub_version.published_at or hub_version.created_at
+        return (
+            created_at is None,
+            -(created_at.timestamp() if created_at is not None else 0.0),
+            name_lower,
+        )
+    usage_count = usage_by_digest.get(hub_version.environment_digest or "", 0)
+    interest_count, _ = interest_by_key.get(_hub_entry_key(hub_version), (0, False))
+    return (-usage_count, 1, -interest_count, name_lower)
+
+
+def _sort_entries(entries: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    return sorted(entries, key=lambda item: _entry_sort_key(item, sort))
 
 
 def _facet_options(
@@ -1763,18 +2372,31 @@ def _facet_options(
     ]
 
 
-def _build_facets(
-    entries: list[dict[str, Any]],
-    *,
-    include_community_source: bool = True,
-) -> dict[str, list[dict[str, Any]]]:
-    agent_counts: dict[str, int] = {}
-    task_counts: dict[str, int] = {}
-    category_counts: dict[str, int] = {}
-    support_counts: dict[str, int] = {}
-    split_counts: dict[str, int] = {}
-    source_counts: dict[str, int] = {}
-    release_counts: dict[str, int] = {}
+def _empty_facet_counts() -> dict[str, dict[str, int]]:
+    return {
+        "agent_type": {},
+        "task_type": {},
+        "category": {},
+        "support": {},
+        "split": {},
+        "source": {},
+        "ecosystem": {},
+        "release": {},
+    }
+
+
+def _facet_counts_from_entries(
+    entries: Sequence[dict[str, Any]],
+) -> dict[str, dict[str, int]]:
+    counts = _empty_facet_counts()
+    agent_counts = counts["agent_type"]
+    task_counts = counts["task_type"]
+    category_counts = counts["category"]
+    support_counts = counts["support"]
+    split_counts = counts["split"]
+    source_counts = counts["source"]
+    ecosystem_counts = counts["ecosystem"]
+    release_counts = counts["release"]
 
     for entry in entries:
         if entry["agent_type"]:
@@ -1795,10 +2417,33 @@ def _build_facets(
         source_counts[entry["source_kind"]] = (
             source_counts.get(entry["source_kind"], 0) + 1
         )
+        ecosystem = entry.get("upstream_ecosystem")
+        if ecosystem:
+            ecosystem_counts[ecosystem] = ecosystem_counts.get(ecosystem, 0) + 1
         release_counts[entry["release_status"]] = (
             release_counts.get(entry["release_status"], 0) + 1
         )
+    return counts
 
+
+def _merge_facet_counts(
+    base_counts: Mapping[str, Mapping[str, int]],
+    extra_counts: Mapping[str, Mapping[str, int]],
+) -> dict[str, dict[str, int]]:
+    merged = _empty_facet_counts()
+    for bucket, target in merged.items():
+        for key, value in base_counts.get(bucket, {}).items():
+            target[key] = target.get(key, 0) + value
+        for key, value in extra_counts.get(bucket, {}).items():
+            target[key] = target.get(key, 0) + value
+    return merged
+
+
+def _facets_from_counts(
+    counts: Mapping[str, Mapping[str, int]],
+    *,
+    include_community_source: bool = True,
+) -> dict[str, list[dict[str, Any]]]:
     source_labels = (
         SOURCE_LABELS
         if include_community_source
@@ -1808,16 +2453,319 @@ def _build_facets(
             if key != CatalogueSourceKind.COMMUNITY.value
         }
     )
-
     return {
-        "agent_type": _facet_options(AGENT_TYPE_LABELS, agent_counts),
-        "task_type": _facet_options(TASK_TYPE_LABELS, task_counts),
-        "category": _facet_options(CATEGORY_LABELS, category_counts),
-        "support": _facet_options(SUPPORT_LABELS, support_counts),
-        "split": _facet_options(SPLIT_LABELS, split_counts),
-        "source": _facet_options(source_labels, source_counts),
-        "release": _facet_options(RELEASE_STATUS_LABELS, release_counts),
+        "agent_type": _facet_options(AGENT_TYPE_LABELS, dict(counts["agent_type"])),
+        "task_type": _facet_options(TASK_TYPE_LABELS, dict(counts["task_type"])),
+        "category": _facet_options(CATEGORY_LABELS, dict(counts["category"])),
+        "support": _facet_options(SUPPORT_LABELS, dict(counts["support"])),
+        "split": _facet_options(SPLIT_LABELS, dict(counts["split"])),
+        "source": _facet_options(source_labels, dict(counts["source"])),
+        "ecosystem": _facet_options(ECOSYSTEM_LABELS, dict(counts["ecosystem"])),
+        "release": _facet_options(RELEASE_STATUS_LABELS, dict(counts["release"])),
     }
+
+
+def _build_facets(
+    entries: list[dict[str, Any]],
+    *,
+    include_community_source: bool = True,
+) -> dict[str, list[dict[str, Any]]]:
+    return _facets_from_counts(
+        _facet_counts_from_entries(entries),
+        include_community_source=include_community_source,
+    )
+
+
+def _community_facet_counts(
+    base_community_qs,
+    *,
+    limit: int | None = None,
+) -> tuple[dict[str, dict[str, int]], int]:
+    """Aggregate unfiltered community facet counts in SQL without instantiating ORM rows."""
+    if limit is not None:
+        limited_ids = base_community_qs.order_by(
+            "-published_at", "-semver_key", "-id"
+        ).values("id")[:limit]
+        facet_qs = public_versions().select_related(None).filter(id__in=limited_ids)
+    else:
+        facet_qs = base_community_qs.select_related(None).order_by()
+
+    scheduling_q = (
+        Q(entry__title__icontains="scheduling")
+        | Q(entry__title__icontains="appointment")
+        | Q(entry__summary__icontains="scheduling")
+        | Q(entry__summary__icontains="appointment")
+    )
+    agg_rows = facet_qs.values("domain", "certification_status", "modalities").annotate(
+        total_cnt=Count("id"),
+        sched_cnt=Count("id", filter=scheduling_q),
+        train_cnt=Count("id", filter=Q(split_counts__train__gt=0)),
+        val_cnt=Count("id", filter=Q(split_counts__validation__gt=0)),
+        test_cnt=Count("id", filter=Q(split_counts__test__gt=0)),
+    )
+
+    counts = _empty_facet_counts()
+    community_total = 0
+    for row in agg_rows:
+        group_total = int(row["total_cnt"] or 0)
+        if group_total <= 0:
+            continue
+        community_total += group_total
+        counts["source"][CatalogueSourceKind.COMMUNITY.value] = (
+            counts["source"].get(CatalogueSourceKind.COMMUNITY.value, 0) + group_total
+        )
+        counts["support"]["checks_pending"] = (
+            counts["support"].get("checks_pending", 0) + group_total
+        )
+        release_status = (
+            "locked"
+            if row["certification_status"] == EnvHubCertification.CERTIFIED.value
+            else "preview"
+        )
+        counts["release"][release_status] = (
+            counts["release"].get(release_status, 0) + group_total
+        )
+
+        normalized_domain = (row["domain"] or "").strip().lower()
+        category = (
+            normalized_domain
+            if normalized_domain in CATEGORY_LABELS
+            else _HubDomain.GENERAL.value
+        )
+        counts["category"][category] = counts["category"].get(category, 0) + group_total
+
+        raw_agent_type = _agent_type_from_modalities(row["modalities"])
+        agent_type = (
+            raw_agent_type
+            if raw_agent_type in AGENT_TYPE_LABELS
+            else _HubAgentType.CHAT.value
+        )
+        counts["agent_type"][agent_type] = (
+            counts["agent_type"].get(agent_type, 0) + group_total
+        )
+
+        sched_cnt = int(row["sched_cnt"] or 0)
+        if (
+            agent_type == _HubAgentType.VOICE.value
+            and normalized_domain in _SCHEDULING_DOMAINS
+        ):
+            counts["task_type"][_HubTaskType.SCHEDULING.value] = (
+                counts["task_type"].get(_HubTaskType.SCHEDULING.value, 0) + group_total
+            )
+        else:
+            if sched_cnt > 0:
+                counts["task_type"][_HubTaskType.SCHEDULING.value] = (
+                    counts["task_type"].get(_HubTaskType.SCHEDULING.value, 0)
+                    + sched_cnt
+                )
+            non_sched = group_total - sched_cnt
+            if non_sched > 0:
+                mapped_task = _DOMAIN_TASK_TYPE.get(normalized_domain)
+                if mapped_task is not None:
+                    counts["task_type"][mapped_task.value] = (
+                        counts["task_type"].get(mapped_task.value, 0) + non_sched
+                    )
+                elif agent_type == _HubAgentType.CODING.value:
+                    counts["task_type"][_HubTaskType.CODING_TERMINAL.value] = (
+                        counts["task_type"].get(_HubTaskType.CODING_TERMINAL.value, 0)
+                        + non_sched
+                    )
+
+        train_cnt = int(row["train_cnt"] or 0)
+        val_cnt = int(row["val_cnt"] or 0)
+        test_cnt = int(row["test_cnt"] or 0)
+        if train_cnt > 0:
+            counts["split"]["train"] = counts["split"].get("train", 0) + train_cnt
+        if val_cnt > 0:
+            counts["split"]["validation"] = (
+                counts["split"].get("validation", 0) + val_cnt
+            )
+        if test_cnt > 0:
+            counts["split"]["test"] = counts["split"].get("test", 0) + test_cnt
+
+    if community_total > 0:
+        id_subquery = facet_qs.values("id")
+        eco_rows = (
+            EnvHubUpstreamPin.no_workspace_objects.filter(
+                Q(sealed_version_id__in=id_subquery)
+                | Q(pointer_version_id__in=id_subquery)
+                | Q(certifying_version_id__in=id_subquery),
+                deleted=False,
+            )
+            .values("ecosystem")
+            .annotate(cnt=Count("id", distinct=True))
+        )
+        for eco_row in eco_rows:
+            eco = eco_row.get("ecosystem")
+            cnt = int(eco_row.get("cnt") or 0)
+            if eco and cnt > 0:
+                counts["ecosystem"][eco] = counts["ecosystem"].get(eco, 0) + cnt
+
+    return counts, community_total
+
+
+def _paginate_community_with_python_filters(
+    filtered_community_qs,
+    *,
+    filtered_non_community: list[dict[str, Any]],
+    ctx: _NonCommunityContext,
+    q: str,
+    agent_type: str,
+    task_type: str,
+    split: str,
+    sort: str,
+    offset: int,
+    page_size: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Scan lightweight scalar tuples for Python-only community filters and hydrate only the winning page."""
+    needle = q.strip().lower()
+    matched_community: list[tuple[tuple[Any, ...], Any]] = []
+    scalar_qs = filtered_community_qs.select_related(None).values_list(
+        "id",
+        "domain",
+        "modalities",
+        "split_counts",
+        "entry__title",
+        "entry__summary",
+        "entry__name",
+        "entry__publisher__handle",
+        "entry__publisher__display_name",
+        "task_count",
+        "published_at",
+        "created_at",
+        "environment_digest",
+    )
+    for (
+        version_id,
+        domain,
+        modalities,
+        raw_split_counts,
+        title,
+        summary,
+        entry_name,
+        publisher_handle,
+        publisher_display_name,
+        task_count,
+        published_at,
+        created_at,
+        environment_digest,
+    ) in scalar_qs.iterator(chunk_size=1000):
+        raw_agent_type = _agent_type_from_modalities(modalities)
+        resolved_agent = (
+            raw_agent_type
+            if raw_agent_type in AGENT_TYPE_LABELS
+            else _HubAgentType.CHAT.value
+        )
+        if agent_type and resolved_agent != agent_type:
+            continue
+
+        normalized_domain = (domain or "").strip().lower()
+        resolved_category = (
+            normalized_domain
+            if normalized_domain in CATEGORY_LABELS
+            else _HubDomain.GENERAL.value
+        )
+        entry_text = f"{title or ''} {summary or ''}".lower()
+        if any(signal.value in entry_text for signal in _SCHEDULING_SIGNALS) or (
+            resolved_agent == _HubAgentType.VOICE.value
+            and normalized_domain in _SCHEDULING_DOMAINS
+        ):
+            resolved_task: str | None = _HubTaskType.SCHEDULING.value
+        else:
+            mapped_task = _DOMAIN_TASK_TYPE.get(normalized_domain)
+            if mapped_task is not None:
+                resolved_task = mapped_task.value
+            elif resolved_agent == _HubAgentType.CODING.value:
+                resolved_task = _HubTaskType.CODING_TERMINAL.value
+            else:
+                resolved_task = None
+        if task_type and resolved_task != task_type:
+            continue
+
+        parsed_splits = _parse_split_counts(raw_split_counts)
+        if split and split not in parsed_splits:
+            continue
+
+        display_name = title or _humanize_name(entry_name)
+        entry_key = f"hub:{publisher_handle}/{entry_name}"
+        if needle:
+            haystacks = (
+                display_name,
+                summary or "",
+                publisher_display_name or f"@{publisher_handle}",
+                SOURCE_LABELS[CatalogueSourceKind.COMMUNITY.value],
+                CATEGORY_LABELS.get(resolved_category, ""),
+                TASK_TYPE_LABELS.get(resolved_task, "") if resolved_task else "",
+                AGENT_TYPE_LABELS.get(resolved_agent, ""),
+                f"@{publisher_handle}/{entry_name}",
+            )
+            if not any(needle in value.lower() for value in haystacks if value):
+                continue
+
+        name_lower = display_name.lower()
+        if sort == "name":
+            sort_key: tuple[Any, ...] = (name_lower, entry_key)
+        elif sort == "tasks":
+            t_count = int(task_count) if task_count is not None else None
+            sort_key = (t_count is None, -(t_count or 0), name_lower)
+        elif sort == "recent":
+            ts_dt = published_at or created_at
+            sort_key = (
+                ts_dt is None,
+                -(ts_dt.timestamp() if ts_dt is not None else 0.0),
+                name_lower,
+            )
+        else:
+            usage_count = ctx.usage_by_digest.get(environment_digest or "", 0)
+            interest_count, _ = ctx.interest_by_key.get(entry_key, (0, False))
+            sort_key = (-usage_count, 1, -interest_count, name_lower)
+
+        matched_community.append((sort_key, version_id))
+
+    filtered_total = len(filtered_non_community) + len(matched_community)
+    if offset >= filtered_total:
+        return [], filtered_total
+
+    combined: list[tuple[tuple[Any, ...], str, Any]] = [
+        (_entry_sort_key(entry, sort), "nc", entry) for entry in filtered_non_community
+    ]
+    combined.extend((s_key, "c", ver_id) for s_key, ver_id in matched_community)
+    combined.sort(key=lambda item: item[0])
+    page_slice = combined[offset : offset + page_size]
+
+    page_version_ids = [payload for _, kind, payload in page_slice if kind == "c"]
+    versions_by_id: dict[Any, EnvHubVersion] = {}
+    page_pins: dict[Any, EnvHubUpstreamPin] = {}
+    if page_version_ids:
+        hydrated_versions = list(
+            public_versions()
+            .defer(*DEFERRED_LIST_FIELDS)
+            .filter(id__in=page_version_ids)
+        )
+        versions_by_id = {ver.id: ver for ver in hydrated_versions}
+        page_pins = _upstream_pins_by_version_id(hydrated_versions)
+
+    paged_results: list[dict[str, Any]] = []
+    for _, kind, payload in page_slice:
+        if kind == "nc":
+            paged_results.append(payload)
+        else:
+            ver = versions_by_id.get(payload)
+            if ver is not None:
+                paged_results.append(
+                    _serialize_hub_entry(
+                        ver,
+                        organization=ctx.organization,
+                        source_kind=CatalogueSourceKind.COMMUNITY.value,
+                        usage_by_digest=ctx.usage_by_digest,
+                        interest_by_key=ctx.interest_by_key,
+                        private_registry_enabled=ctx.include_private_hub,
+                        community_hub_enabled=ctx.community_hub_enabled,
+                        user_is_maintainer=ctx.user_is_maintainer,
+                        upstream_pin=page_pins.get(ver.id),
+                    )
+                )
+    return paged_results, filtered_total
 
 
 def list_catalogue(
@@ -1832,8 +2780,11 @@ def list_catalogue(
     support: str = "",
     split: str = "",
     source: str = "",
+    ecosystem: str = "",
     release: str = "",
     sort: str = "most_used",
+    page: int | None = None,
+    page_size: int | None = None,
     include_private_hub: bool | None = None,
 ) -> dict[str, Any]:
     """Return the filtered, sorted environment catalogue, unfiltered facet counts, and flag status."""
@@ -1845,35 +2796,368 @@ def list_catalogue(
     community_hub_enabled = _community_hub_enabled(
         private_registry_enabled=private_registry_enabled
     )
-    all_entries = _visible_entries(
+    resolved_sort = sort or "most_used"
+    is_paginated = page is not None or page_size is not None
+
+    ctx = _load_non_community_context(
         organization,
         workspace,
         user,
         include_private_hub=private_registry_enabled,
     )
-    facets = _build_facets(
-        all_entries,
-        include_community_source=community_hub_enabled,
+    skip_community = (
+        not community_hub_enabled
+        or (bool(source) and source != CatalogueSourceKind.COMMUNITY.value)
+        or (bool(support) and support != "checks_pending")
+        or release == "unreleased"
     )
 
-    filtered = [
-        entry
-        for entry in all_entries
-        if _matches_query(entry, q)
-        and (not agent_type or entry["agent_type"] == agent_type)
-        and (not task_type or entry["task_type"] == task_type)
-        and (not category or entry["category"] == category)
-        and (not support or entry["support_status"] == support)
-        and (not split or split in entry["splits"])
-        and (not source or entry["source_kind"] == source)
-        and (not release or entry["release_status"] == release)
-    ]
-    ordered = _sort_entries(filtered, sort or "most_used")
+    if not is_paginated:
+        unpaginated_limit = _resolve_unpaginated_community_limit()
+        has_community_narrowing_filters = bool(
+            skip_community
+            or q
+            or agent_type
+            or task_type
+            or category
+            or support
+            or split
+            or ecosystem
+            or release
+        )
+
+        if not community_hub_enabled:
+            pins = _upstream_pins_by_version_id(ctx.hub_versions)
+            all_entries = _serialize_non_community_entries(ctx, pins)
+            facets = _build_facets(all_entries, include_community_source=False)
+            filtered = [
+                entry
+                for entry in all_entries
+                if _entry_matches_filters(
+                    entry,
+                    q=q,
+                    agent_type=agent_type,
+                    task_type=task_type,
+                    category=category,
+                    support=support,
+                    split=split,
+                    source=source,
+                    ecosystem=ecosystem,
+                    release=release,
+                )
+            ]
+            ordered = _sort_entries(filtered, resolved_sort)
+            total = len(all_entries)
+        elif not has_community_narrowing_filters:
+            # Unfiltered or source=community only: single bounded SQL query + single pin batch.
+            community_versions = _community_hub_versions(
+                limit=unpaginated_limit,
+                exclude_env_digests=ctx.seen_env_digests,
+                exclude_suite_digests=ctx.seen_suite_digests,
+            )
+            pins = _upstream_pins_by_version_id(
+                [*ctx.hub_versions, *community_versions]
+            )
+            all_entries = _serialize_non_community_entries(ctx, pins)
+            all_entries.extend(
+                _serialize_community_versions(community_versions, ctx, pins)
+            )
+            facets = _build_facets(all_entries, include_community_source=True)
+            filtered = [
+                entry
+                for entry in all_entries
+                if _entry_matches_filters(
+                    entry,
+                    q=q,
+                    agent_type=agent_type,
+                    task_type=task_type,
+                    category=category,
+                    support=support,
+                    split=split,
+                    source=source,
+                    ecosystem=ecosystem,
+                    release=release,
+                )
+            ]
+            ordered = _sort_entries(filtered, resolved_sort)
+            total = len(all_entries)
+        else:
+            community_versions = (
+                ()
+                if skip_community
+                else _community_hub_versions(
+                    limit=unpaginated_limit,
+                    ecosystem=ecosystem,
+                    q=q,
+                    category=category,
+                    release=release,
+                    exclude_env_digests=ctx.seen_env_digests,
+                    exclude_suite_digests=ctx.seen_suite_digests,
+                )
+            )
+            pins = _upstream_pins_by_version_id(
+                [*ctx.hub_versions, *community_versions]
+            )
+            non_community_entries = _serialize_non_community_entries(ctx, pins)
+            community_entries = (
+                _serialize_community_versions(community_versions, ctx, pins)
+                if community_versions
+                else []
+            )
+            candidate_entries = [*non_community_entries, *community_entries]
+            filtered = [
+                entry
+                for entry in candidate_entries
+                if _entry_matches_filters(
+                    entry,
+                    q=q,
+                    agent_type=agent_type,
+                    task_type=task_type,
+                    category=category,
+                    support=support,
+                    split=split,
+                    source=source,
+                    ecosystem=ecosystem,
+                    release=release,
+                )
+            ]
+            ordered = _sort_entries(filtered, resolved_sort)
+
+            base_community_qs = _community_base_queryset(
+                exclude_env_digests=ctx.seen_env_digests,
+                exclude_suite_digests=ctx.seen_suite_digests,
+                defer_list_fields=False,
+            )
+            community_facet_counts, community_total = _community_facet_counts(
+                base_community_qs,
+                limit=unpaginated_limit,
+            )
+            merged_counts = _merge_facet_counts(
+                _facet_counts_from_entries(non_community_entries),
+                community_facet_counts,
+            )
+            facets = _facets_from_counts(merged_counts, include_community_source=True)
+            total = len(non_community_entries) + community_total
+
+        filtered_total = len(ordered)
+        return {
+            "results": ordered,
+            "total": total,
+            "filtered_total": filtered_total,
+            "page": 1,
+            "page_size": filtered_total or DEFAULT_CATALOGUE_PAGE_SIZE,
+            "total_pages": 1,
+            "facets": facets,
+            "features": _catalogue_features(
+                private_registry_enabled=private_registry_enabled
+            ),
+        }
+
+    # Paginated request: SQL pushdown + SQL COUNT(*) + tight OFFSET/LIMIT + page-only pin batch.
+    resolved_page = max(1, int(page)) if page is not None else 1
+    resolved_page_size = (
+        min(MAX_CATALOGUE_PAGE_SIZE, max(1, int(page_size)))
+        if page_size is not None
+        else DEFAULT_CATALOGUE_PAGE_SIZE
+    )
+    offset = (resolved_page - 1) * resolved_page_size
+
+    non_community_pins = _upstream_pins_by_version_id(ctx.hub_versions)
+    non_community_entries = _serialize_non_community_entries(ctx, non_community_pins)
+    filtered_non_community = _sort_entries(
+        [
+            entry
+            for entry in non_community_entries
+            if _entry_matches_filters(
+                entry,
+                q=q,
+                agent_type=agent_type,
+                task_type=task_type,
+                category=category,
+                support=support,
+                split=split,
+                source=source,
+                ecosystem=ecosystem,
+                release=release,
+            )
+        ],
+        resolved_sort,
+    )
+
+    if community_hub_enabled:
+        base_community_qs = _community_base_queryset(
+            exclude_env_digests=ctx.seen_env_digests,
+            exclude_suite_digests=ctx.seen_suite_digests,
+        )
+        community_facet_counts, community_total = _community_facet_counts(
+            base_community_qs,
+            limit=None,
+        )
+        merged_counts = _merge_facet_counts(
+            _facet_counts_from_entries(non_community_entries),
+            community_facet_counts,
+        )
+        facets = _facets_from_counts(merged_counts, include_community_source=True)
+        total = len(non_community_entries) + community_total
+    else:
+        base_community_qs = None
+        facets = _build_facets(non_community_entries, include_community_source=False)
+        total = len(non_community_entries)
+
+    if skip_community or base_community_qs is None:
+        filtered_total = len(filtered_non_community)
+        total_pages = max(1, math.ceil(filtered_total / resolved_page_size))
+        paged_results = filtered_non_community[offset : offset + resolved_page_size]
+    else:
+        filtered_community_qs = _apply_community_sql_filters(
+            base_community_qs,
+            ecosystem=ecosystem,
+            q=q,
+            category=category,
+            release=release,
+        )
+        needle = q.strip().lower()
+        needs_python_community_filter = bool(
+            agent_type
+            or task_type
+            or split
+            or (needle and _q_matches_agent_or_task_label(needle))
+        )
+        if needs_python_community_filter:
+            paged_results, filtered_total = _paginate_community_with_python_filters(
+                filtered_community_qs,
+                filtered_non_community=filtered_non_community,
+                ctx=ctx,
+                q=q,
+                agent_type=agent_type,
+                task_type=task_type,
+                split=split,
+                sort=resolved_sort,
+                offset=offset,
+                page_size=resolved_page_size,
+            )
+            total_pages = max(1, math.ceil(filtered_total / resolved_page_size))
+        else:
+            community_filtered_total = filtered_community_qs.count()
+            n_nc = len(filtered_non_community)
+            filtered_total = n_nc + community_filtered_total
+            total_pages = max(1, math.ceil(filtered_total / resolved_page_size))
+
+            if offset >= filtered_total:
+                paged_results = []
+            elif community_filtered_total == 0:
+                paged_results = filtered_non_community[
+                    offset : offset + resolved_page_size
+                ]
+            else:
+                ordered_community_qs = _order_community_queryset(
+                    filtered_community_qs,
+                    sort=resolved_sort,
+                    usage_by_digest=ctx.usage_by_digest,
+                    interest_by_key=ctx.interest_by_key,
+                )
+                b_start = max(0, offset - n_nc)
+                b_end = offset + resolved_page_size
+                window_versions = tuple(ordered_community_qs[b_start:b_end])
+
+                if n_nc == 0:
+                    page_items: list[tuple[str, Any]] = [
+                        ("c", ver) for ver in window_versions
+                    ]
+                elif b_start == 0:
+                    merged_items: list[tuple[tuple[Any, ...], str, Any]] = [
+                        (_entry_sort_key(entry, resolved_sort), "nc", entry)
+                        for entry in filtered_non_community
+                    ]
+                    merged_items.extend(
+                        (
+                            _community_version_sort_key(
+                                ver,
+                                sort=resolved_sort,
+                                usage_by_digest=ctx.usage_by_digest,
+                                interest_by_key=ctx.interest_by_key,
+                            ),
+                            "c",
+                            ver,
+                        )
+                        for ver in window_versions
+                    )
+                    merged_items.sort(key=lambda item: item[0])
+                    page_items = [
+                        (kind, payload)
+                        for _, kind, payload in merged_items[
+                            offset : offset + resolved_page_size
+                        ]
+                    ]
+                elif window_versions:
+                    pivot_key = _community_version_sort_key(
+                        window_versions[0],
+                        sort=resolved_sort,
+                        usage_by_digest=ctx.usage_by_digest,
+                        interest_by_key=ctx.interest_by_key,
+                    )
+                    nc_before_count = 0
+                    nc_at_or_after: list[tuple[tuple[Any, ...], str, Any]] = []
+                    for entry in filtered_non_community:
+                        e_key = _entry_sort_key(entry, resolved_sort)
+                        if e_key < pivot_key:
+                            nc_before_count += 1
+                        else:
+                            nc_at_or_after.append((e_key, "nc", entry))
+                    prefix_count = b_start + nc_before_count
+                    merged_items = list(nc_at_or_after)
+                    merged_items.extend(
+                        (
+                            _community_version_sort_key(
+                                ver,
+                                sort=resolved_sort,
+                                usage_by_digest=ctx.usage_by_digest,
+                                interest_by_key=ctx.interest_by_key,
+                            ),
+                            "c",
+                            ver,
+                        )
+                        for ver in window_versions
+                    )
+                    merged_items.sort(key=lambda item: item[0])
+                    local_offset = max(0, offset - prefix_count)
+                    page_items = [
+                        (kind, payload)
+                        for _, kind, payload in merged_items[
+                            local_offset : local_offset + resolved_page_size
+                        ]
+                    ]
+                else:
+                    page_items = []
+
+                page_community_versions = [
+                    payload for kind, payload in page_items if kind == "c"
+                ]
+                page_pins = _upstream_pins_by_version_id(page_community_versions)
+                paged_results = [
+                    payload
+                    if kind == "nc"
+                    else _serialize_hub_entry(
+                        payload,
+                        organization=ctx.organization,
+                        source_kind=CatalogueSourceKind.COMMUNITY.value,
+                        usage_by_digest=ctx.usage_by_digest,
+                        interest_by_key=ctx.interest_by_key,
+                        private_registry_enabled=ctx.include_private_hub,
+                        community_hub_enabled=ctx.community_hub_enabled,
+                        user_is_maintainer=ctx.user_is_maintainer,
+                        upstream_pin=page_pins.get(payload.id),
+                    )
+                    for kind, payload in page_items
+                ]
 
     return {
-        "results": ordered,
-        "total": len(all_entries),
-        "filtered_total": len(ordered),
+        "results": paged_results,
+        "total": total,
+        "filtered_total": filtered_total,
+        "page": resolved_page,
+        "page_size": resolved_page_size,
+        "total_pages": total_pages,
         "facets": facets,
         "features": _catalogue_features(
             private_registry_enabled=private_registry_enabled

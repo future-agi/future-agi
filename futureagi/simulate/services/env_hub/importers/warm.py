@@ -1,12 +1,12 @@
-"""Eager E2B template/cache warming and cold hot-cache eviction for Env Hub upstream pins.
+"""Optional E2B template/cache warming and cold hot-cache eviction for Env Hub upstream pins.
 
-Implements Decision 5:
-- Eagerly warm the top-N sealed upstream pins (``ENV_HUB_UPSTREAM_WARM_TOP_N``,
-  default 25 by pulls/recent use) on certification success and via nightly
-  ``reconcile_tier1_warm_cache()``.
-- Always warm strictly from OUR sealed bytes in private object storage with
+Defaults to pure Platform private S3 storage + fetch on demand into E2B:
+- ``ENV_HUB_UPSTREAM_WARM_TOP_N`` defaults to ``0`` (ZERO E2B template bloat and
+  ZERO eager E2B cache warming unless explicitly opted in with a positive limit).
+- When opted in (``ENV_HUB_UPSTREAM_WARM_TOP_N > 0``), warms the top-N sealed
+  upstream pins strictly from OUR sealed bytes in private object storage with
   ZERO upstream network egress (``allowed_domains=()``, ``unrestricted_egress=False``).
-- Evict cold Tier 2 hot cache entries without ever modifying or deleting sealed
+- Evicts cold Tier 2 hot cache entries without ever modifying or deleting sealed
   bytes in object storage.
 """
 
@@ -47,7 +47,7 @@ from tfc.utils.private_storage import stat_private_object
 
 logger = structlog.get_logger(__name__)
 
-DEFAULT_WARM_TOP_N = 25
+DEFAULT_WARM_TOP_N = 0
 DEFAULT_WARM_SANDBOX_TTL_SECONDS = 300
 DEFAULT_WARM_MEMORY_MB = 1024
 DEFAULT_WARM_DISK_GB = 5
@@ -144,7 +144,10 @@ class WarmCacheBackend(Protocol):
 
 
 def warm_top_n_limit() -> int:
-    """Read ``ENV_HUB_UPSTREAM_WARM_TOP_N`` from Django settings or env (default 25)."""
+    """Read ``ENV_HUB_UPSTREAM_WARM_TOP_N`` from Django settings or env (default 0).
+
+    ``0`` disables eager E2B warming (pure Platform S3 storage + fetch on demand).
+    """
     raw: Any = None
     if django_settings.configured and hasattr(
         django_settings, "ENV_HUB_UPSTREAM_WARM_TOP_N"
@@ -153,13 +156,13 @@ def warm_top_n_limit() -> int:
     else:
         raw = os.environ.get("ENV_HUB_UPSTREAM_WARM_TOP_N")
 
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
+    if raw is None or isinstance(raw, bool) or (isinstance(raw, str) and not raw.strip()):
         return DEFAULT_WARM_TOP_N
     try:
         parsed = int(raw)
     except (TypeError, ValueError):
         return DEFAULT_WARM_TOP_N
-    return parsed if parsed > 0 else DEFAULT_WARM_TOP_N
+    return parsed if parsed >= 0 else DEFAULT_WARM_TOP_N
 
 
 def warm_cache_key(pin: EnvHubUpstreamPin) -> str:
@@ -499,14 +502,20 @@ def reconcile_tier1_warm_cache(
     bytes_loader: BytesLoader | None = None,
     cache_backend: WarmCacheBackend | None = None,
 ) -> WarmSummary:
-    """Reconcile the E2B warm cache: warm top-N sealed pins and evict cold Tier 2 cache entries."""
+    """Reconcile the E2B warm cache: warm top-N sealed pins and evict cold Tier 2 cache entries.
+
+    When effective ``top_n == 0`` (the default), returns an empty ``WarmSummary(top_n=0, ...)``
+    immediately without touching E2B (pure Platform S3 storage + fetch on demand).
+    """
     effective_top_n = warm_top_n_limit() if top_n is None else top_n
-    if effective_top_n < 1:
+    if effective_top_n < 0:
         raise UpstreamIndexError(
             UpstreamErrorCode.GUARD_TRIPPED,
-            f"top_n must be >= 1, got {effective_top_n!r}.",
+            f"top_n must be >= 0, got {effective_top_n!r}.",
             status_code=400,
         )
+    if effective_top_n == 0:
+        return WarmSummary(top_n=0, dry_run=dry_run)
 
     backend = cache_backend if cache_backend is not None else _default_cache_backend()
     candidates = _eligible_sealed_pins()
@@ -572,7 +581,15 @@ def warm_on_certification_success(
     bytes_loader: BytesLoader | None = None,
     cache_backend: WarmCacheBackend | None = None,
 ) -> WarmResult | None:
-    """Eagerly warm a newly certified upstream pin when it ranks in top-N (Decision 5)."""
+    """Eagerly warm a newly certified upstream pin when warming is enabled (``top_n > 0``).
+
+    When effective ``top_n <= 0`` (the default ``ENV_HUB_UPSTREAM_WARM_TOP_N = 0``),
+    returns ``None`` immediately with zero E2B warming.
+    """
+    effective_top_n = warm_top_n_limit() if top_n is None else top_n
+    if effective_top_n <= 0:
+        return None
+
     if version.certification_status != EnvHubCertification.CERTIFIED.value:
         return None
 
@@ -592,7 +609,6 @@ def warm_on_certification_success(
         pin.state = UpstreamPinState.SEALED
         pin.save(update_fields=["state", "updated_at"])
 
-    effective_top_n = warm_top_n_limit() if top_n is None else top_n
     if not (pin.featured or int(pin.tier) == int(UpstreamStorageTier.FEATURED)):
         candidates = _eligible_sealed_pins()
         pull_counts = _pull_counts_by_version_id(candidates)

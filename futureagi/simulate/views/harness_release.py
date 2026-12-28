@@ -147,8 +147,11 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
                 support=params.get("support", ""),
                 split=params.get("split", ""),
                 source=params.get("source", ""),
+                ecosystem=params.get("ecosystem", ""),
                 release=params.get("release", ""),
                 sort=params.get("sort", "most_used"),
+                page=params.get("page"),
+                page_size=params.get("page_size"),
                 include_private_hub=bool(
                     getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)
                 ),

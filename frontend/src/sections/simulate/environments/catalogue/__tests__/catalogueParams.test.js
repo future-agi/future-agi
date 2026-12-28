@@ -21,8 +21,10 @@ describe("catalogueParams URL state", () => {
       support: "all",
       split: "all",
       source: "all",
+      ecosystem: "all",
       release: "all",
       sort: DEFAULT_SORT,
+      page: 1,
     });
   });
 
@@ -67,6 +69,30 @@ describe("catalogueParams URL state", () => {
     expect(cleared.has("source")).toBe(false);
     expect(cleared.has("split")).toBe(false);
     expect(cleared.has("q")).toBe(false);
+  });
+
+  it("supports ecosystem filter, page round-trip, and resets page to 1 when filters change", () => {
+    const initial = new URLSearchParams("?view=worlds&utm=1&page=3");
+    expect(readCatalogueParams(initial).page).toBe(3);
+
+    const onPage4 = writeCatalogueParams(initial, { page: 4 });
+    expect(onPage4.get("page")).toBe("4");
+    expect(onPage4.get("utm")).toBe("1");
+
+    const filtered = writeCatalogueParams(onPage4, { ecosystem: "harbor" });
+    expect(filtered.get("ecosystem")).toBe("harbor");
+    expect(filtered.has("page")).toBe(false);
+    expect(readCatalogueParams(filtered)).toMatchObject({
+      ecosystem: "harbor",
+      page: 1,
+    });
+
+    const cleared = clearCatalogueFilters(
+      new URLSearchParams("?view=worlds&ecosystem=harbor&page=2&keep=yes"),
+    );
+    expect(cleared.has("ecosystem")).toBe(false);
+    expect(cleared.has("page")).toBe(false);
+    expect(cleared.get("keep")).toBe("yes");
   });
 
   it("exits catalogue removing view, from, and filters while keeping unknown params", () => {
@@ -178,6 +204,52 @@ describe("validateOpenEnvironmentLink", () => {
       ok: true,
       submitUrl: "https://openreward.ai/environments/flight-change-desk",
     });
+
+    expect(
+      validateOpenEnvironmentLink(
+        "https://huggingface.co/datasets/harbor-org/coding-tasks",
+      ),
+    ).toEqual({
+      ok: true,
+      submitUrl: "https://huggingface.co/datasets/harbor-org/coding-tasks",
+    });
+
+    expect(
+      validateOpenEnvironmentLink(
+        "https://huggingface.co/spaces/example-org/web-arena",
+      ),
+    ).toEqual({
+      ok: true,
+      submitUrl: "https://huggingface.co/spaces/example-org/web-arena",
+    });
+
+    expect(
+      validateOpenEnvironmentLink(
+        "huggingface.co/datasets/harbor-org/coding-tasks",
+      ),
+    ).toEqual({
+      ok: true,
+      submitUrl: "https://huggingface.co/datasets/harbor-org/coding-tasks",
+    });
+  });
+
+  it.each([
+    [
+      "https://huggingface.co/",
+      "Link must point to a specific Hugging Face dataset (huggingface.co/datasets/owner/repo) or Space (huggingface.co/spaces/owner/repo).",
+    ],
+    [
+      "https://huggingface.co/models/org/some-model",
+      "Link must point to a specific Hugging Face dataset (huggingface.co/datasets/owner/repo) or Space (huggingface.co/spaces/owner/repo).",
+    ],
+    [
+      "https://huggingface.co/datasets/only-owner",
+      "Link must point to a specific Hugging Face dataset (huggingface.co/datasets/owner/repo) or Space (huggingface.co/spaces/owner/repo).",
+    ],
+  ])("rejects invalid Hugging Face URL %s", (input, expected) => {
+    const result = validateOpenEnvironmentLink(input);
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe(expected);
   });
 
   it.each([

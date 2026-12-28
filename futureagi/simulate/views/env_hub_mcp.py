@@ -10,9 +10,9 @@ from urllib.parse import urlsplit
 import structlog
 from django.conf import settings
 from django.http import HttpResponse
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.exceptions import NotAcceptable, Throttled
+from rest_framework.parsers import BaseParser
 from rest_framework.request import Request
 
 from simulate.serializers.env_hub_mcp import (
@@ -23,6 +23,7 @@ from simulate.serializers.env_hub_mcp import (
     JSONRPC_RATE_LIMITED,
     SUPPORTED_PROTOCOL_VERSIONS,
     JsonRpcEnvelope,
+    JsonRpcErrorResponseSerializer,
     JsonRpcProtocolError,
     JsonRpcRequestSerializer,
     JsonRpcResponseSerializer,
@@ -42,6 +43,7 @@ from simulate.services.env_hub_mcp.tools import (
     list_mcp_tools,
 )
 from simulate.views.env_hub import EnvHubPublicAPIView
+from tfc.utils.api_contracts import validated_request
 
 __all__ = [
     "MCP_SERVER_INSTRUCTIONS",
@@ -195,10 +197,19 @@ class _HubMcpThrottled(Throttled):
     """Internal Throttled subclass carrying wait seconds for JSON-RPC 429 formatting."""
 
 
+class _RawMcpParser(BaseParser):
+    """No-op DRF parser so `@validated_request` never triggers 415 before JSON-RPC checks."""
+
+    media_type = "*/*"
+
+    def parse(self, stream: Any, media_type: Any = None, parser_context: Any = None) -> dict[str, Any]:
+        return {}
+
+
 class HubMcpView(EnvHubPublicAPIView):
     """Stateless read-only MCP endpoint at `/simulate/api/hub/public/mcp/`."""
 
-    parser_classes: list[Any] = []
+    parser_classes: list[Any] = [_RawMcpParser]
     throttle_classes = [HubMcpAnonThrottle]
     http_method_names = ["post", "options"]
 
@@ -280,18 +291,18 @@ class HubMcpView(EnvHubPublicAPIView):
         response["Cache-Control"] = _CACHE_CONTROL_NO_STORE
         return response
 
-    @swagger_auto_schema(
+    @validated_request(
         security=[],
         request_body=JsonRpcRequestSerializer,
         responses={
             200: JsonRpcResponseSerializer,
             202: "JSON-RPC notification accepted",
-            400: JsonRpcResponseSerializer,
-            403: JsonRpcResponseSerializer,
-            405: JsonRpcResponseSerializer,
-            406: JsonRpcResponseSerializer,
-            413: JsonRpcResponseSerializer,
-            429: JsonRpcResponseSerializer,
+            400: JsonRpcErrorResponseSerializer,
+            403: JsonRpcErrorResponseSerializer,
+            405: JsonRpcErrorResponseSerializer,
+            406: JsonRpcErrorResponseSerializer,
+            413: JsonRpcErrorResponseSerializer,
+            429: JsonRpcErrorResponseSerializer,
         },
     )
     def post(self, request: Request) -> HttpResponse:

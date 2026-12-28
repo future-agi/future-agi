@@ -63,6 +63,33 @@ export const pullEnvHubEntry = async ({ handle, name, version }) => {
   ).data;
 };
 
+export const prepareEnvHubUpstreamEntry = async ({ handle, name, version }) => {
+  const payload = version ? { version } : {};
+  return (
+    await axios.post(
+      apiPath("/simulate/api/hub/environments/{handle}/{name}/prepare/", {
+        handle: normalizeHandle(handle),
+        name,
+      }),
+      payload,
+    )
+  ).data;
+};
+
+export function usePrepareEnvHubUpstreamEntry() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: prepareEnvHubUpstreamEntry,
+    onSuccess: (response) => {
+      if (response?.status === "sealed") {
+        queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+        queryClient.invalidateQueries({ queryKey: envHubKeys.registry() });
+      }
+    },
+    meta: { errorHandled: true },
+  });
+}
+
 export const moderateEnvHubEntry = async ({
   handle,
   name,

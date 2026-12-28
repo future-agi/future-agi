@@ -162,11 +162,65 @@ def _make_sealed_pin(
 
 
 def test_warm_top_n_limit_defaults_and_override() -> None:
-    assert warm_top_n_limit() == DEFAULT_WARM_TOP_N
+    assert DEFAULT_WARM_TOP_N == 0
+    assert warm_top_n_limit() == 0
+    with override_settings(ENV_HUB_UPSTREAM_WARM_TOP_N=0):
+        assert warm_top_n_limit() == 0
+    with override_settings(ENV_HUB_UPSTREAM_WARM_TOP_N=-5):
+        assert warm_top_n_limit() == 0
     with override_settings(ENV_HUB_UPSTREAM_WARM_TOP_N=10):
         assert warm_top_n_limit() == 10
     with override_settings(ENV_HUB_UPSTREAM_WARM_TOP_N="invalid"):
         assert warm_top_n_limit() == DEFAULT_WARM_TOP_N
+
+
+def test_warm_disabled_by_default_zero_e2b_calls() -> None:
+    featured_pin = _make_sealed_pin(40, tier=UpstreamStorageTier.FEATURED, featured=True)
+    tier2_pin = _make_sealed_pin(41, tier=UpstreamStorageTier.LONG_TAIL, featured=False)
+    assert featured_pin.sealed_version is not None
+    assert tier2_pin.sealed_version is not None
+    storage = {
+        featured_pin.sealed_version.object_key: b"sealed-featured",
+        tier2_pin.sealed_version.object_key: b"sealed-tier2",
+    }
+    backend = _InMemoryWarmBackend()
+
+    # Default ENV_HUB_UPSTREAM_WARM_TOP_N == 0 -> pure S3 storage, zero E2B warming.
+    default_summary = reconcile_tier1_warm_cache(
+        storage_checker=lambda k: k in storage,
+        bytes_loader=lambda k: storage[k],
+        cache_backend=backend,
+    )
+    assert default_summary.top_n == 0
+    assert default_summary.warmed == ()
+    assert default_summary.skipped == ()
+    assert default_summary.evicted == ()
+    assert default_summary.failed == ()
+    assert backend.warm_calls == []
+    assert backend.evict_calls == []
+
+    cert_result = warm_on_certification_success(
+        featured_pin.sealed_version,
+        storage_checker=lambda k: k in storage,
+        bytes_loader=lambda k: storage[k],
+        cache_backend=backend,
+    )
+    assert cert_result is None
+    assert backend.warm_calls == []
+
+    # Opting in via ENV_HUB_UPSTREAM_WARM_TOP_N=2 enables warming cleanly.
+    with override_settings(ENV_HUB_UPSTREAM_WARM_TOP_N=2):
+        opt_in_summary = reconcile_tier1_warm_cache(
+            storage_checker=lambda k: k in storage,
+            bytes_loader=lambda k: storage[k],
+            cache_backend=backend,
+        )
+        assert opt_in_summary.top_n == 2
+        assert {r.pin_id for r in opt_in_summary.warmed} == {
+            str(featured_pin.id),
+            str(tier2_pin.id),
+        }
+        assert len(backend.warm_calls) == 2
 
 
 def test_warm_pin_refuses_tier3_and_unsealed_and_missing_storage() -> None:
@@ -329,12 +383,26 @@ def test_warm_on_certification_success_warms_featured_pin() -> None:
     storage = {pin.sealed_version.object_key: b"sealed-featured"}
     backend = _InMemoryWarmBackend()
 
-    result = warm_on_certification_success(
-        pin.sealed_version,
-        storage_checker=lambda k: k in storage,
-        bytes_loader=lambda k: storage[k],
-        cache_backend=backend,
+    # Disabled by default (top_n == 0)
+    assert (
+        warm_on_certification_success(
+            pin.sealed_version,
+            storage_checker=lambda k: k in storage,
+            bytes_loader=lambda k: storage[k],
+            cache_backend=backend,
+        )
+        is None
     )
+    assert backend.has_entry(warm_cache_key(pin)) is False
+
+    # Enabled when explicitly opted in via ENV_HUB_UPSTREAM_WARM_TOP_N > 0
+    with override_settings(ENV_HUB_UPSTREAM_WARM_TOP_N=2):
+        result = warm_on_certification_success(
+            pin.sealed_version,
+            storage_checker=lambda k: k in storage,
+            bytes_loader=lambda k: storage[k],
+            cache_backend=backend,
+        )
     assert result is not None
     assert result.status is WarmStatus.WARMED
     assert backend.has_entry(warm_cache_key(pin)) is True

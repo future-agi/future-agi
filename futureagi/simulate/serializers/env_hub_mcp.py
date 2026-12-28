@@ -22,10 +22,12 @@ __all__ = [
     "JSONRPC_VERSION",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "JsonRpcEnvelope",
+    "JsonRpcErrorResponseSerializer",
     "JsonRpcErrorSerializer",
     "JsonRpcProtocolError",
     "JsonRpcRequestSerializer",
     "JsonRpcResponseSerializer",
+    "JsonRpcResultSerializer",
     "build_jsonrpc_error",
     "build_jsonrpc_result",
     "negotiate_protocol_version",
@@ -211,8 +213,31 @@ class JsonRpcRequestSerializer(serializers.Serializer):
     params = serializers.DictField(child=JsonValueField(), required=False)
 
 
+class JsonRpcResultSerializer(serializers.Serializer):
+    """Typed MCP JSON-RPC 2.0 result payload (initialize, ping, tools/list, tools/call)."""
+
+    protocolVersion = serializers.CharField(required=False)
+    capabilities = serializers.DictField(child=JsonValueField(), required=False)
+    serverInfo = serializers.DictField(child=JsonValueField(), required=False)
+    instructions = serializers.CharField(required=False, allow_blank=True)
+    tools = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField()), required=False
+    )
+    content = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField()), required=False
+    )
+    structuredContent = serializers.DictField(child=JsonValueField(), required=False)
+    isError = serializers.BooleanField(required=False)
+
+
 class JsonRpcResponseSerializer(serializers.Serializer):
     jsonrpc = serializers.ChoiceField(choices=[JSONRPC_VERSION])
     id = JsonValueField(allow_null=True)
-    result = serializers.DictField(child=JsonValueField(), required=False)
+    result = JsonRpcResultSerializer(required=False)
     error = JsonRpcErrorSerializer(required=False)
+
+
+class JsonRpcErrorResponseSerializer(serializers.Serializer):
+    jsonrpc = serializers.ChoiceField(choices=[JSONRPC_VERSION])
+    id = JsonValueField(allow_null=True)
+    error = JsonRpcErrorSerializer()

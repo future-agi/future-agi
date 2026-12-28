@@ -24,6 +24,8 @@ from simulate.serializers.harness_source_review import (
 from simulate.services.harness_catalogue import (
     AGENT_TYPE_LABELS,
     CATEGORY_LABELS,
+    ECOSYSTEM_LABELS,
+    MAX_CATALOGUE_PAGE_SIZE,
     RELEASE_STATUS_LABELS,
     RL_ACCESS_LABELS,
     SORT_OPTIONS,
@@ -536,11 +538,18 @@ class HarnessCatalogueQuerySerializer(serializers.Serializer):
     source = serializers.ChoiceField(  # type: ignore[assignment]
         choices=tuple(SOURCE_LABELS), required=False, allow_blank=True
     )
+    ecosystem = serializers.ChoiceField(
+        choices=tuple(ECOSYSTEM_LABELS), required=False, allow_blank=True
+    )
     release = serializers.ChoiceField(
         choices=tuple(RELEASE_STATUS_LABELS), required=False, allow_blank=True
     )
     sort = serializers.ChoiceField(
         choices=SORT_OPTIONS, required=False, default="most_used"
+    )
+    page = serializers.IntegerField(min_value=1, required=False)
+    page_size = serializers.IntegerField(
+        min_value=1, max_value=MAX_CATALOGUE_PAGE_SIZE, required=False
     )
 
 
@@ -557,6 +566,7 @@ class HarnessCatalogueFacetsSerializer(serializers.Serializer):
     support = HarnessCatalogueFacetOptionSerializer(many=True)
     split = HarnessCatalogueFacetOptionSerializer(many=True)
     source = HarnessCatalogueFacetOptionSerializer(many=True)  # type: ignore[assignment]
+    ecosystem = HarnessCatalogueFacetOptionSerializer(many=True, required=False)
     release = HarnessCatalogueFacetOptionSerializer(many=True)
 
 
@@ -616,12 +626,28 @@ class HarnessCatalogueEntrySerializer(serializers.Serializer):
     attribution = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    upstream_ecosystem = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    upstream_tier = serializers.IntegerField(required=False, allow_null=True)
+    upstream_state = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    byo_only = serializers.BooleanField(required=False, allow_null=True)
+    can_prepare = serializers.BooleanField(required=False, allow_null=True)
+    upstream_byo_cli_command = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    upstream_url = serializers.URLField(required=False, allow_null=True)
 
 
 class HarnessCatalogueListResponseSerializer(serializers.Serializer):
     results = HarnessCatalogueEntrySerializer(many=True)
     total = serializers.IntegerField()
     filtered_total = serializers.IntegerField()
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1)
+    total_pages = serializers.IntegerField(required=False, min_value=1)
     facets = HarnessCatalogueFacetsSerializer()
 
 

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
@@ -18,6 +19,7 @@ from simulate.models.env_hub_upstream import (
 )
 from simulate.selectors.env_hub_upstream import pin_for_ref
 from simulate.services.env_hub.importers import get_materializer
+from simulate.services.env_hub.importers.bulk_seed import bulk_seed_catalog
 from simulate.services.env_hub.importers.contracts import (
     Ecosystem,
     SourceKind,
@@ -25,6 +27,7 @@ from simulate.services.env_hub.importers.contracts import (
     UpstreamIndexError,
     UpstreamProbe,
     UpstreamRef,
+    UpstreamSource,
 )
 from simulate.services.env_hub.importers.indexer import index_probe
 from simulate.services.env_hub.importers.materialize import (
@@ -225,8 +228,10 @@ class Command(BaseCommand):
         "for the Environment Hub upstream importer pipeline."
     )
 
-    # Injectable hook for tests or custom discovery wiring.
+    # Injectable hooks for tests or custom discovery/seeding wiring.
     discover_fn: DiscoverCallable | None = None
+    bulk_seed_sources: Sequence[UpstreamSource] | None = None
+    bulk_seed_materializer: Any | None = None
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument(
@@ -234,6 +239,74 @@ class Command(BaseCommand):
             action="store_true",
             default=False,
             help="Discover upstream repositories and index metadata-only pointers.",
+        )
+        parser.add_argument(
+            "--seed-catalog",
+            dest="seed_catalog",
+            action="store_true",
+            default=False,
+            help="Run resumable bulk 5-ecosystem discovery, indexing, and optional Tier 1 S3 sealing.",
+        )
+        parser.add_argument(
+            "--ecosystems",
+            type=str,
+            default=None,
+            help="Comma-separated list of ecosystems for --seed-catalog (default: all 5).",
+        )
+        parser.add_argument(
+            "--max-envs",
+            dest="max_envs",
+            type=int,
+            default=None,
+            help="Maximum number of unique environments to process during --seed-catalog.",
+        )
+        parser.add_argument(
+            "--seal-to-s3",
+            dest="seal_to_s3",
+            action="store_true",
+            default=False,
+            help="Seal commercial-safe Tier 1 pins into Platform private S3 during --seed-catalog.",
+        )
+        parser.add_argument(
+            "--concurrency",
+            type=int,
+            default=1,
+            help="Worker concurrency for Tier 1 S3 sealing during --seed-catalog (default: 1).",
+        )
+        parser.add_argument(
+            "--checkpoint",
+            dest="checkpoint_path",
+            type=str,
+            default=None,
+            help="JSONL checkpoint file path for resumable --seed-catalog --seal-to-s3 runs.",
+        )
+        parser.add_argument(
+            "--manifest-out",
+            dest="manifest_out",
+            type=str,
+            default=None,
+            help="Optional output path to write the structured JSON seed manifest.",
+        )
+        parser.add_argument(
+            "--include-github",
+            dest="include_github",
+            action=argparse.BooleanOptionalAction,
+            default=True,
+            help="Include GitHub directory discovery sources during --seed-catalog (default: true).",
+        )
+        parser.add_argument(
+            "--include-spaces",
+            dest="include_spaces",
+            action=argparse.BooleanOptionalAction,
+            default=True,
+            help="Include Hugging Face Spaces discovery sources during --seed-catalog (default: true).",
+        )
+        parser.add_argument(
+            "--include-harbor-registry",
+            dest="include_harbor_registry",
+            action=argparse.BooleanOptionalAction,
+            default=True,
+            help="Include Harbor registry.json discovery during --seed-catalog (default: true).",
         )
         parser.add_argument(
             "--pin",
@@ -298,6 +371,17 @@ class Command(BaseCommand):
 
     def handle(self, *args: object, **options: Any) -> None:
         do_discover = bool(options.get("discover"))
+        do_seed_catalog = bool(options.get("seed_catalog"))
+        ecosystems_raw = options.get("ecosystems")
+        max_envs = options.get("max_envs")
+        seal_to_s3 = bool(options.get("seal_to_s3"))
+        raw_concurrency = options.get("concurrency")
+        concurrency = 1 if raw_concurrency is None else int(raw_concurrency)
+        checkpoint_path = options.get("checkpoint_path")
+        manifest_out = options.get("manifest_out")
+        include_github = bool(options.get("include_github", True))
+        include_spaces = bool(options.get("include_spaces", True))
+        include_harbor_registry = bool(options.get("include_harbor_registry", True))
         pin_ref = options.get("pin_ref")
         ecosystem = options.get("ecosystem")
         featured = bool(options.get("featured"))
@@ -308,9 +392,10 @@ class Command(BaseCommand):
         dry_run = bool(options.get("dry_run"))
         as_json = bool(options.get("as_json"))
 
-        if not any((do_discover, pin_ref, materialize_ref, do_warm)):
+        if not any((do_discover, do_seed_catalog, pin_ref, materialize_ref, do_warm)):
             raise CommandError(
-                "Specify at least one action: --discover, --pin <ref>, --materialize <ref>, or --warm."
+                "Specify at least one action: --discover, --seed-catalog, --pin <ref>, "
+                "--materialize <ref>, or --warm."
             )
 
         report: dict[str, Any] = {"dry_run": dry_run}
@@ -327,6 +412,32 @@ class Command(BaseCommand):
                 summary_lines.append(
                     f"discover: {discover_result.get('discovered', 0)} discovered, "
                     f"{discover_result.get('indexed', 0)} indexed"
+                )
+
+            if do_seed_catalog:
+                seed_result = self._handle_seed_catalog(
+                    ecosystems_raw=ecosystems_raw,
+                    single_ecosystem=ecosystem,
+                    max_envs=max_envs,
+                    seal_to_s3=seal_to_s3,
+                    concurrency=concurrency,
+                    checkpoint_path=checkpoint_path,
+                    manifest_out=manifest_out,
+                    include_github=include_github,
+                    include_spaces=include_spaces,
+                    include_harbor_registry=include_harbor_registry,
+                    dry_run=dry_run,
+                )
+                report["seed_catalog"] = seed_result
+                summary_lines.append(
+                    f"seed_catalog: {seed_result['discovered']} discovered, "
+                    f"{seed_result['indexed']} indexed "
+                    f"(tier1={seed_result['tier1_featured']}, "
+                    f"tier2={seed_result['tier2_long_tail']}, "
+                    f"tier3_byo={seed_result['tier3_byo']}, "
+                    f"refused={seed_result['refused']}, "
+                    f"sealed={seed_result['sealed']}, "
+                    f"failed={seed_result['failed']})"
                 )
 
             if pin_ref:
@@ -381,6 +492,47 @@ class Command(BaseCommand):
         else:
             for line in summary_lines:
                 self.stdout.write(line)
+
+    def _handle_seed_catalog(
+        self,
+        *,
+        ecosystems_raw: str | None,
+        single_ecosystem: str | None,
+        max_envs: int | None,
+        seal_to_s3: bool,
+        concurrency: int,
+        checkpoint_path: str | None,
+        manifest_out: str | None,
+        include_github: bool,
+        include_spaces: bool,
+        include_harbor_registry: bool,
+        dry_run: bool,
+    ) -> dict[str, Any]:
+        ecosystems_list: list[str] | None = None
+        if ecosystems_raw:
+            ecosystems_list = [
+                part.strip()
+                for part in str(ecosystems_raw).split(",")
+                if part.strip()
+            ]
+        elif single_ecosystem:
+            ecosystems_list = [single_ecosystem]
+
+        summary = bulk_seed_catalog(
+            ecosystems=ecosystems_list,
+            sources=self.bulk_seed_sources,
+            include_github=include_github,
+            include_harbor_registry=include_harbor_registry,
+            include_spaces=include_spaces,
+            max_envs=max_envs,
+            seal_to_s3=seal_to_s3,
+            concurrency=concurrency,
+            dry_run=dry_run,
+            checkpoint_path=checkpoint_path,
+            manifest_out=manifest_out,
+            materializer=self.bulk_seed_materializer,
+        )
+        return summary.to_dict()
 
     def _handle_discover(
         self,

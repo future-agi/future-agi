@@ -3,6 +3,8 @@
 
 export const CATALOGUE_VIEW_VALUE = "worlds";
 
+export const CATALOGUE_PAGE_SIZE = 60;
+
 export const DEFAULT_SORT = "most_used";
 
 export const CATALOGUE_SORT_OPTIONS = [
@@ -19,6 +21,7 @@ export const CATALOGUE_FILTER_SPECS = [
   { key: "support", label: "Support", allLabel: "All support" },
   { key: "split", label: "Split", allLabel: "All splits" },
   { key: "source", label: "Source", allLabel: "All sources" },
+  { key: "ecosystem", label: "Ecosystem", allLabel: "All ecosystems" },
   { key: "release", label: "Release", allLabel: "All releases" },
 ];
 
@@ -30,8 +33,10 @@ export const CATALOGUE_FILTER_KEYS = [
   "support",
   "split",
   "source",
+  "ecosystem",
   "release",
   "sort",
+  "page",
 ];
 
 const FILTER_KEY_SET = new Set(CATALOGUE_FILTER_KEYS);
@@ -72,6 +77,13 @@ export const FALLBACK_LABELS = {
     [CATALOGUE_SOURCE_KIND.ORGANIZATION]: "Organization",
     [CATALOGUE_SOURCE_KIND.COMMUNITY]: "Community",
   },
+  ecosystem: {
+    harbor: "Harbor",
+    mimo: "MiMo",
+    nemo_gym: "NeMo Gym",
+    verifiers: "Verifiers",
+    skyrl_verl: "SkyRL / verl",
+  },
   release: {
     locked: "Locked release",
     preview: "Preview",
@@ -105,13 +117,15 @@ export function labelForFilterValue(key, value, facets = {}) {
   return FALLBACK_LABELS[key]?.[value] || humanizeValue(value);
 }
 
-/** Reads all 7 catalogue filters, sort, and search query from URLSearchParams. */
+/** Reads catalogue filters, sort, search query, and page from URLSearchParams. */
 export function readCatalogueParams(searchParams) {
   const params =
     searchParams instanceof URLSearchParams
       ? searchParams
       : new URLSearchParams(searchParams || "");
   const rawSort = params.get("sort") || DEFAULT_SORT;
+  const rawPage = Number.parseInt(params.get("page") || "1", 10);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
   return {
     q: params.get("q") || "",
     agent_type: params.get("agent_type") || "all",
@@ -120,19 +134,32 @@ export function readCatalogueParams(searchParams) {
     support: params.get("support") || "all",
     split: params.get("split") || "all",
     source: params.get("source") || "all",
+    ecosystem: params.get("ecosystem") || "all",
     release: params.get("release") || "all",
     sort: SORT_VALUES.has(rawSort) ? rawSort : DEFAULT_SORT,
+    page,
   };
 }
 
 /**
  * Updates only catalogue keys in URLSearchParams while losslessly preserving
- * all unknown query parameters. Omits `"all"`, empty values, and default sort.
+ * all unknown query parameters. Omits `"all"`, empty values, default sort, and page 1.
+ * Resets `page` back to 1 whenever any filter, search, or sort changes without an explicit page.
  */
 export function writeCatalogueParams(currentParams, patch = {}) {
   const next = new URLSearchParams(currentParams || "");
+  let filterOrSearchChanged = false;
+  const hasExplicitPage = Object.prototype.hasOwnProperty.call(patch, "page");
+
   Object.entries(patch).forEach(([key, value]) => {
     if (!FILTER_KEY_SET.has(key)) return;
+    if (key === "page") {
+      const parsed = Number.parseInt(String(value ?? ""), 10);
+      if (!Number.isFinite(parsed) || parsed <= 1) next.delete("page");
+      else next.set("page", String(parsed));
+      return;
+    }
+    filterOrSearchChanged = true;
     if (key === "q") {
       if (!value || !String(value).trim()) next.delete("q");
       else next.set("q", String(value));
@@ -149,6 +176,10 @@ export function writeCatalogueParams(currentParams, patch = {}) {
     if (!value || value === "all") next.delete(key);
     else next.set(key, String(value));
   });
+
+  if (filterOrSearchChanged && !hasExplicitPage) {
+    next.delete("page");
+  }
   return next;
 }
 
@@ -234,6 +265,8 @@ export function formatCardMetaLine(entry) {
 
 const OPENREWARD_HOSTS = new Set(["openreward.ai", "www.openreward.ai"]);
 const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
+const HUGGINGFACE_HOSTS = new Set(["huggingface.co", "www.huggingface.co"]);
+const HUGGINGFACE_KINDS = new Set(["datasets", "spaces"]);
 const GITHUB_RESERVED_OWNERS = new Set([
   "about",
   "contact",
@@ -269,7 +302,7 @@ const GITHUB_SEGMENT_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$/;
 const OPENREWARD_SEGMENT_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,127})$/;
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const SCHEMELESS_ALLOWED_HOST_RE =
-  /^(?:www\.)?(?:github\.com|openreward\.ai)(?:\/|$)/i;
+  /^(?:www\.)?(?:github\.com|openreward\.ai|huggingface\.co)(?:\/|$)/i;
 
 const hasControlOrWhitespace = (value) => {
   for (let index = 0; index < value.length; index += 1) {
@@ -406,6 +439,33 @@ export function validateOpenEnvironmentLink(raw) {
         ok: false,
         reason:
           "Link must point to a specific GitHub repository (github.com/owner/repo) or OpenReward environment.",
+      };
+    }
+    return { ok: true, submitUrl: candidate };
+  }
+
+  if (HUGGINGFACE_HOSTS.has(host)) {
+    if (segments.length < 3 || !HUGGINGFACE_KINDS.has(segments[0].toLowerCase())) {
+      return {
+        ok: false,
+        reason:
+          "Link must point to a specific Hugging Face dataset (huggingface.co/datasets/owner/repo) or Space (huggingface.co/spaces/owner/repo).",
+      };
+    }
+    const owner = segments[1];
+    const repo = segments[2].replace(/\.git$/i, "");
+    if (
+      !GITHUB_SEGMENT_RE.test(owner) ||
+      !GITHUB_SEGMENT_RE.test(repo) ||
+      owner === "." ||
+      owner === ".." ||
+      repo === "." ||
+      repo === ".."
+    ) {
+      return {
+        ok: false,
+        reason:
+          "Link must point to a specific Hugging Face dataset (huggingface.co/datasets/owner/repo) or Space (huggingface.co/spaces/owner/repo).",
       };
     }
     return { ok: true, submitUrl: candidate };

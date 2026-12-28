@@ -136035,6 +136035,7 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
 export const simulateApiHarnessReleasesCatalogueQueryQMax = 200;
 
 export const simulateApiHarnessReleasesCatalogueQuerySortDefault = `most_used`;
+export const simulateApiHarnessReleasesCatalogueQueryPageSizeMax = 200;
 
 export const SimulateApiHarnessReleasesCatalogueQueryParams = zod.object({
   q: zod.string().max(simulateApiHarnessReleasesCatalogueQueryQMax).optional(),
@@ -136088,10 +136089,19 @@ export const SimulateApiHarnessReleasesCatalogueQueryParams = zod.object({
       "community",
     ])
     .optional(),
+  ecosystem: zod
+    .enum(["harbor", "mimo", "nemo_gym", "verifiers", "skyrl_verl"])
+    .optional(),
   release: zod.enum(["locked", "preview", "unreleased"]).optional(),
   sort: zod
     .enum(["most_used", "name", "tasks", "recent"])
     .default(simulateApiHarnessReleasesCatalogueQuerySortDefault),
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessReleasesCatalogueQueryPageSizeMax)
+    .optional(),
 });
 
 export const simulateApiHarnessReleasesCatalogueResponseResultsItemReleaseSuitesItemLockTrainMin = 0;
@@ -136304,10 +136314,20 @@ export const SimulateApiHarnessReleasesCatalogueResponse = zod.object({
       domain: zod.string().optional(),
       module: zod.string().optional(),
       attribution: zod.string().optional(),
+      upstream_ecosystem: zod.string().optional(),
+      upstream_tier: zod.number().optional(),
+      upstream_state: zod.string().optional(),
+      byo_only: zod.boolean().optional(),
+      can_prepare: zod.boolean().optional(),
+      upstream_byo_cli_command: zod.string().optional(),
+      upstream_url: zod.url().min(1).optional(),
     }),
   ),
   total: zod.number(),
   filtered_total: zod.number(),
+  page: zod.number().min(1).optional(),
+  page_size: zod.number().min(1).optional(),
+  total_pages: zod.number().min(1).optional(),
   facets: zod.object({
     agent_type: zod.array(
       zod.object({
@@ -136351,6 +136371,15 @@ export const SimulateApiHarnessReleasesCatalogueResponse = zod.object({
         count: zod.number(),
       }),
     ),
+    ecosystem: zod
+      .array(
+        zod.object({
+          value: zod.string().min(1),
+          label: zod.string().min(1),
+          count: zod.number(),
+        }),
+      )
+      .optional(),
     release: zod.array(
       zod.object({
         value: zod.string().min(1),
@@ -136601,6 +136630,13 @@ export const SimulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
       domain: zod.string().optional(),
       module: zod.string().optional(),
       attribution: zod.string().optional(),
+      upstream_ecosystem: zod.string().optional(),
+      upstream_tier: zod.number().optional(),
+      upstream_state: zod.string().optional(),
+      byo_only: zod.boolean().optional(),
+      can_prepare: zod.boolean().optional(),
+      upstream_byo_cli_command: zod.string().optional(),
+      upstream_url: zod.url().min(1).optional(),
     }),
     created: zod.boolean(),
   });
@@ -139120,6 +139156,37 @@ export const SimulateApiHubEnvironmentsModerateCreateResponse = zod.object({
 });
 
 /**
+ * POST /simulate/api/hub/environments/{handle}/{name}/prepare/.
+ */
+export const SimulateApiHubEnvironmentsPrepareCreateParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const simulateApiHubEnvironmentsPrepareCreateBodyVersionMax = 32;
+
+export const SimulateApiHubEnvironmentsPrepareCreateBody = zod.object({
+  version: zod
+    .string()
+    .max(simulateApiHubEnvironmentsPrepareCreateBodyVersionMax)
+    .optional(),
+});
+
+export const SimulateApiHubEnvironmentsPrepareCreateResponse = zod.object({
+  status: zod.enum(["sealed", "materializing", "certifying"]),
+  ref: zod.string().optional(),
+  handle: zod.string().optional(),
+  name: zod.string().optional(),
+  version: zod.string().optional(),
+  package_digest: zod.string().optional(),
+  environment_digest: zod.string().optional(),
+  suite_digest: zod.string().optional(),
+  workflow_id: zod.string().optional(),
+  poll_after_seconds: zod.number().min(1).optional(),
+  pin_id: zod.guid().optional(),
+});
+
+/**
  * POST /simulate/api/hub/environments/{handle}/{name}/pull/ — 10-minute train-only signed URLs.
  */
 export const SimulateApiHubEnvironmentsPullCreateParams = zod.object({
@@ -139667,6 +139734,63 @@ export const SimulateApiHubPublicEnvironmentsTasksListResponse = zod.object({
     kinds: zod.array(zod.string().min(1)),
     answer_exposure: zod.enum(["withheld", "public_upstream"]),
   }),
+});
+
+/**
+ * Stateless read-only MCP endpoint at `/simulate/api/hub/public/mcp/`.
+ */
+
+export const SimulateApiHubPublicMcpCreateResponse = zod.object({
+  jsonrpc: zod.enum(["2.0"]),
+  id: zod.looseObject({}).describe("Any valid JSON value."),
+  result: zod
+    .object({
+      protocolVersion: zod.string().min(1).optional(),
+      capabilities: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      serverInfo: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      instructions: zod.string().optional(),
+      tools: zod
+        .array(
+          zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        )
+        .optional(),
+      content: zod
+        .array(
+          zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        )
+        .optional(),
+      structuredContent: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      isError: zod.boolean().optional(),
+    })
+    .optional(),
+  error: zod
+    .object({
+      code: zod.number(),
+      message: zod.string().min(1),
+      data: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional(),
 });
 
 /**

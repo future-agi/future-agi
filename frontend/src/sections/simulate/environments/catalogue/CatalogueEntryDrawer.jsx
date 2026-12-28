@@ -25,6 +25,7 @@ import InterestAction from "./InterestAction";
 import LicenseBadge, { formatBackedTaskCount } from "./LicenseBadge";
 import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
+import UpstreamPrepareAction from "./UpstreamPrepareAction";
 import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
 
 const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
@@ -218,6 +219,7 @@ export default function CatalogueEntryDrawer({
   communityHubEnabled = false,
   onForked = null,
   onModerated = null,
+  onPrepared = null,
   onViewOrganizationCatalogue = null,
 }) {
   const [busy, setBusy] = useState(false);
@@ -413,6 +415,22 @@ export default function CatalogueEntryDrawer({
                   />
                 </Box>
               )}
+            {(entry.can_prepare || entry.byo_only) && (
+              <Box
+                sx={{
+                  mb: 2,
+                  pb: 2,
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <UpstreamPrepareAction
+                  entry={entry}
+                  canEdit={canEdit}
+                  onPrepared={onPrepared}
+                />
+              </Box>
+            )}
             {(canReportEntry || canModerateEntry) && (
               <Stack
                 data-testid="entry-drawer-community-actions"
@@ -657,5 +675,6 @@ CatalogueEntryDrawer.propTypes = {
   communityHubEnabled: PropTypes.bool,
   onForked: PropTypes.func,
   onModerated: PropTypes.func,
+  onPrepared: PropTypes.func,
   onViewOrganizationCatalogue: PropTypes.func,
 };
