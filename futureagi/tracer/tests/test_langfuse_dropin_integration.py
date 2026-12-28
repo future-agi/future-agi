@@ -950,6 +950,30 @@ class TestLangfuseIngestionLimits:
         billed = ingest_limits.emit.call_args.kwargs
         assert (billed["num_traces"], billed["num_spans"]) == (1, 1)
 
+    def test_new_trace_without_spans_bills_one_trace_once(
+        self, monkeypatch, api_client, organization, workspace, ingest_limits
+    ):
+        _observe_project(monkeypatch, organization, workspace)
+        _authorize(api_client, organization, workspace)
+        trace_id = f"lf-trace-only-{uuid.uuid4().hex[:8]}"
+        batch = {"batch": [_trace_event("evt-t", trace_id, name="trace-only")]}
+
+        first = api_client.post(INGESTION_URL, batch, format="json")
+
+        assert first.status_code == 207, first.content
+        assert first.json()["errors"] == []
+        assert Trace.no_workspace_objects.filter(external_id=trace_id).exists()
+        ingest_limits.emit.assert_called_once()
+        billed = ingest_limits.emit.call_args.kwargs
+        assert (billed["num_traces"], billed["num_spans"]) == (1, 0)
+        ingest_limits.emit.reset_mock()
+
+        second = api_client.post(INGESTION_URL, batch, format="json")
+
+        assert second.status_code == 207, second.content
+        assert second.json()["errors"] == []
+        ingest_limits.emit.assert_not_called()
+
     def test_later_update_of_a_stored_generation_bills_nothing(
         self, monkeypatch, api_client, organization, workspace, ingest_limits
     ):
