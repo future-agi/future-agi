@@ -2299,3 +2299,86 @@ def test_harness_benchmark_trial_artifacts_accepts_inv2_safe_corpus_episode_and_
     )
     assert not nan_ep.is_valid()
 
+    # Played procedural board fields accepted alongside initial board fields, while GT keys still rejected.
+    played = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "test",
+                "media_kind": "image",
+                "media_artifact_id": "sha256:" + "a" * 64,
+                "media_mime": "image/png",
+                "played_media_artifact_id": "sha256:" + "b" * 64,
+                "played_media_mime": "image/png",
+                "verifier_id": "wordle_exact.v1",
+                "score": 1.0,
+                "passed": True,
+                "reference_redacted": True,
+            }
+        }
+    )
+    assert played.is_valid(), played.errors
+    assert (
+        played.validated_data["corpus_episode"]["played_media_artifact_id"]
+        == "sha256:" + "b" * 64
+    )
+    assert played.validated_data["corpus_episode"]["played_media_mime"] == "image/png"
+
+    played_with_gt = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "test",
+                "played_media_artifact_id": "sha256:" + "b" * 64,
+                "played_media_mime": "image/png",
+                "written_form": "SECRET_WORD",
+            }
+        }
+    )
+    assert not played_with_gt.is_valid()
+    assert "written_form" in played_with_gt.errors.get("corpus_episode", {})
+
+
+@pytest.mark.parametrize("held_out_split", ["test", "blind", "held_out"])
+def test_inv2_provision_persona_and_conversation_summary_blank_held_out_tests(
+    held_out_split: str,
+) -> None:
+    """F8 regression: held-out row.tests must be blanked in provision_persona and _scenario_summary."""
+    from simulate.services.hosted_harness_conversation import _scenario_summary
+
+    held_out_row = SimpleNamespace(
+        number=1,
+        name="Held-out Wordle",
+        scenario_key="wordle_held_out_1",
+        use_case="Deduction",
+        branch="hard",
+        instruction="Solve the 5-letter deduction puzzle.",
+        tests="SECRET_PASS_CONDITION",
+        persona={"name": "Player"},
+        sub_goals=["Solve within 6 attempts"],
+        coverage={},
+        background_noise="quiet line",
+        keywords=[],
+        max_turns=6,
+        split=held_out_split,
+        materialization_spec={"type": "procedural_task", "split": held_out_split},
+    )
+    train_row = SimpleNamespace(
+        **{
+            **held_out_row.__dict__,
+            "scenario_key": "wordle_train_1",
+            "split": "train",
+            "materialization_spec": {"type": "procedural_task", "split": "train"},
+        }
+    )
+
+    assert harness_scenarios.provision_persona(held_out_row)["outcome"] == ""
+    assert (
+        harness_scenarios.provision_persona(train_row)["outcome"]
+        == "SECRET_PASS_CONDITION"
+    )
+    assert _scenario_summary(held_out_row, full=True)["ideal_outcome"] == ""
+    assert (
+        _scenario_summary(train_row, full=True)["ideal_outcome"]
+        == "SECRET_PASS_CONDITION"
+    )
+
+

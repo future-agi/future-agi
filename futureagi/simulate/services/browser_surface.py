@@ -2467,7 +2467,7 @@ def _enrich_corpus_episode_media(
     call_execution: Any,
     episode_payload: Any,
 ) -> Any:
-    """Resolve ``media_artifact_id`` against ``HostedHarnessArtifact`` for browser replay."""
+    """Resolve ``played_media_artifact_id`` and ``media_artifact_id`` against ``HostedHarnessArtifact``."""
     if not isinstance(episode_payload, Mapping):
         return episode_payload
 
@@ -2484,13 +2484,24 @@ def _enrich_corpus_episode_media(
         or _non_empty_text(media_map.get("object_key"))
         or _non_empty_text(episode_payload.get("object_key"))
     )
-    if has_existing_url or has_existing_key:
-        return episode_payload
+    has_existing_played = bool(
+        _non_empty_text(episode_payload.get("played_media_url"))
+        or _non_empty_text(episode_payload.get("played_media_object_key"))
+        or _non_empty_text(media_map.get("played_url"))
+        or _non_empty_text(media_map.get("played_object_key"))
+    )
 
-    _canonical_id, hex_digest = _parse_corpus_media_artifact_id(
+    _initial_canonical, initial_hex = _parse_corpus_media_artifact_id(
         episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
     )
-    if hex_digest is None:
+    _played_canonical, played_hex = _parse_corpus_media_artifact_id(
+        episode_payload.get("played_media_artifact_id")
+        or media_map.get("played_artifact_id")
+    )
+
+    need_initial = initial_hex is not None and not (has_existing_url or has_existing_key)
+    need_played = played_hex is not None and not has_existing_played
+    if not need_initial and not need_played:
         return episode_payload
 
     job_id = _resolve_hosted_job_id_for_call(call_execution)
@@ -2510,9 +2521,19 @@ def _enrich_corpus_episode_media(
     if parent_env_id is not None and parent_env_id != job_id:
         candidate_job_ids.append(parent_env_id)
 
+    wanted_digests = list(
+        dict.fromkeys(
+            d
+            for d in (
+                played_hex if need_played else None,
+                initial_hex if need_initial else None,
+            )
+            if d is not None
+        )
+    )
     qs = HostedHarnessArtifact.no_workspace_objects.filter(
         job_id__in=candidate_job_ids,
-        sha256=hex_digest,
+        sha256__in=wanted_digests,
         kind__in=_CORPUS_MEDIA_ARTIFACT_KINDS,
         job__deleted=False,
     )
@@ -2534,34 +2555,67 @@ def _enrich_corpus_episode_media(
             else qs.filter(job__workspace_id__isnull=True)
         )
 
-    artifacts = list(qs.only("job_id", "object_key", "kind", "content_type"))
-    artifact = next((a for a in artifacts if a.job_id == job_id), None) or (
-        artifacts[0] if artifacts else None
-    )
-    if artifact is None or not isinstance(artifact.object_key, str):
-        return episode_payload
-    object_key = artifact.object_key.strip()
-    if not object_key:
-        return episode_payload
+    artifacts = list(qs.only("job_id", "sha256", "object_key", "kind", "content_type"))
 
-    enriched = dict(episode_payload)
-    enriched["media_object_key"] = object_key
-    if not object_key.startswith(PRIVATE_PREFIXES):
-        enriched["media_url"] = artifact_read_url(object_key)
-    if not _non_empty_text(enriched.get("media_kind")):
-        art_kind = str(artifact.kind or "").strip().lower()
-        art_ct = str(artifact.content_type or "").strip().lower()
+    def _pick_artifact(digest: str | None):
+        if not digest:
+            return None
+        matches = [a for a in artifacts if a.sha256 == digest]
+        if not matches:
+            return None
+        return next((a for a in matches if a.job_id == job_id), None) or matches[0]
+
+    played_artifact = _pick_artifact(played_hex) if need_played else None
+    initial_artifact = _pick_artifact(initial_hex) if need_initial else None
+
+    enriched: dict[str, Any] | None = None
+
+    def _infer_media_kind(artifact_obj) -> str | None:
+        art_kind = str(artifact_obj.kind or "").strip().lower()
+        art_ct = str(artifact_obj.content_type or "").strip().lower()
         if art_kind in _CORPUS_AUDIO_ARTIFACT_KINDS or art_ct.startswith("audio/"):
-            enriched["media_kind"] = "audio"
-        elif art_kind in {"screenshot", "scenario_image"} or art_ct.startswith(
-            "image/"
-        ):
-            enriched["media_kind"] = "image"
-    if not _non_empty_text(enriched.get("media_mime")) and _non_empty_text(
-        artifact.content_type
-    ):
-        enriched["media_mime"] = str(artifact.content_type).strip().lower()
-    return enriched
+            return "audio"
+        if art_kind in {"screenshot", "scenario_image"} or art_ct.startswith("image/"):
+            return "image"
+        return None
+
+    if played_artifact is not None and isinstance(played_artifact.object_key, str):
+        played_key = played_artifact.object_key.strip()
+        if played_key:
+            enriched = dict(episode_payload) if enriched is None else enriched
+            enriched["played_media_object_key"] = played_key
+            if not played_key.startswith(PRIVATE_PREFIXES):
+                enriched["played_media_url"] = artifact_read_url(played_key)
+            if not _non_empty_text(enriched.get("media_kind")):
+                inferred = _infer_media_kind(played_artifact)
+                if inferred:
+                    enriched["media_kind"] = inferred
+            if not _non_empty_text(
+                enriched.get("played_media_mime")
+            ) and _non_empty_text(played_artifact.content_type):
+                enriched["played_media_mime"] = (
+                    str(played_artifact.content_type).strip().lower()
+                )
+
+    if initial_artifact is not None and isinstance(initial_artifact.object_key, str):
+        initial_key = initial_artifact.object_key.strip()
+        if initial_key:
+            enriched = dict(episode_payload) if enriched is None else enriched
+            enriched["media_object_key"] = initial_key
+            if not initial_key.startswith(PRIVATE_PREFIXES):
+                enriched["media_url"] = artifact_read_url(initial_key)
+            if not _non_empty_text(enriched.get("media_kind")):
+                inferred = _infer_media_kind(initial_artifact)
+                if inferred:
+                    enriched["media_kind"] = inferred
+            if not _non_empty_text(enriched.get("media_mime")) and _non_empty_text(
+                initial_artifact.content_type
+            ):
+                enriched["media_mime"] = (
+                    str(initial_artifact.content_type).strip().lower()
+                )
+
+    return enriched if enriched is not None else episode_payload
 
 
 def sanitize_corpus_episode_evidence(
@@ -2621,21 +2675,44 @@ def sanitize_corpus_episode_evidence(
         str(raw_url or ""),
         raw_object_key if isinstance(raw_object_key, str) else None,
     )
+    raw_played_url = (
+        episode_payload.get("played_media_url") or media_map.get("played_url") or ""
+    )
+    raw_played_object_key = episode_payload.get(
+        "played_media_object_key"
+    ) or media_map.get("played_object_key")
+    played_media_url = _resolve_media_url(
+        str(raw_played_url or ""),
+        raw_played_object_key if isinstance(raw_played_object_key, str) else None,
+    )
     media_artifact_id, _ = _parse_corpus_media_artifact_id(
         episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
     )
-    raw_media_mime = _non_empty_text(
+    played_media_artifact_id, _ = _parse_corpus_media_artifact_id(
+        episode_payload.get("played_media_artifact_id")
+        or media_map.get("played_artifact_id")
+    )
+
+    def _clean_mime(raw_val: Any) -> str | None:
+        text = _non_empty_text(raw_val)
+        if text and re.fullmatch(
+            r"[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}",
+            text.lower(),
+        ):
+            return text.lower()
+        return None
+
+    media_mime = _clean_mime(
         episode_payload.get("media_mime") or media_map.get("mime_type")
     )
-    media_mime = (
-        raw_media_mime.lower()
-        if raw_media_mime
-        and re.fullmatch(
-            r"[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}",
-            raw_media_mime.lower(),
-        )
-        else None
+    played_media_mime = _clean_mime(
+        episode_payload.get("played_media_mime") or media_map.get("played_mime_type")
     )
+    if media_kind is None and played_media_mime:
+        if played_media_mime.startswith("image/"):
+            media_kind = "image"
+        elif played_media_mime.startswith("audio/"):
+            media_kind = "audio"
 
     raw_prediction = episode_payload.get("prediction")
     prediction: Any = None
@@ -2709,12 +2786,14 @@ def sanitize_corpus_episode_evidence(
     )
     prompt = _non_empty_text(episode_payload.get("prompt"))
 
+    effective_media_url = played_media_url or media_url or None
     has_signal = any(
         value is not None
         for value in (
             media_kind,
-            media_url or None,
+            effective_media_url,
             media_artifact_id,
+            played_media_artifact_id,
             prediction,
             split,
             verifier_id,
@@ -2731,7 +2810,7 @@ def sanitize_corpus_episode_evidence(
 
     out: dict[str, Any] = {
         "media_kind": media_kind,
-        "media_url": media_url or None,
+        "media_url": effective_media_url,
         "prediction": prediction,
         "split": split,
         "reference_redacted": not allow_reference,
@@ -2749,6 +2828,12 @@ def sanitize_corpus_episode_evidence(
         out["media_artifact_id"] = media_artifact_id
     if media_mime is not None:
         out["media_mime"] = media_mime
+    if played_media_url:
+        out["played_media_url"] = played_media_url
+    if played_media_artifact_id is not None:
+        out["played_media_artifact_id"] = played_media_artifact_id
+    if played_media_mime is not None:
+        out["played_media_mime"] = played_media_mime
     if caption is not None:
         out["caption"] = caption
     if prompt is not None:

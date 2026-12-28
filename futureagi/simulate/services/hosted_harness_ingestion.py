@@ -3769,7 +3769,9 @@ def _apply_receipt_to_call(
                 if isinstance(visual_meta.get("corpus_episode"), dict)
                 else {}
             )
-            existing_ep.update(sanitized_ep)
+            for ep_key, ep_val in sanitized_ep.items():
+                if ep_val is not None or ep_key not in existing_ep:
+                    existing_ep[ep_key] = ep_val
             visual_meta["corpus_episode"] = existing_ep
             metadata["alk_visual_artifacts"] = visual_meta
     call.call_metadata = metadata

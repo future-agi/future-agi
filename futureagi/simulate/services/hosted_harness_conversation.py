@@ -2807,7 +2807,13 @@ def _numbers_meant(numbers: Any, ranges: Any) -> list[int]:
 def _scenario_summary(
     row: HostedHarnessScenario, full: bool, lifecycle: Any = None
 ) -> dict[str, Any]:
+    from simulate.services.harness_scenarios import (
+        _HELD_OUT_SPLITS,
+        _effective_scenario_split,
+    )
+
     persona = row.persona if isinstance(row.persona, dict) else {}
+    is_held_out = _effective_scenario_split(row) in _HELD_OUT_SPLITS
     summary = {
         "number": row.number,
         # The badge the Scenarios tab shows, and why, so the builder can explain it.
@@ -2815,7 +2821,7 @@ def _scenario_summary(
         "name": row.name or row.scenario_key,
         "use_case": row.use_case,
         "branch": row.branch,
-        "ideal_outcome": row.tests,
+        "ideal_outcome": "" if is_held_out else row.tests,
         "persona": {
             key: persona[key]
             for key in (

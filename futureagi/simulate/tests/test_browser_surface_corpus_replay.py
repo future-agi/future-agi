@@ -829,3 +829,146 @@ def test_build_visual_evidence_prefers_verbatim_user_prompt_on_materialized_and_
     ev5 = build_visual_evidence(call_fallback)
     assert ev5 is not None
     assert ev5["task"] == brief_text
+
+
+@pytest.mark.django_db
+def test_build_visual_evidence_resolves_and_prefers_played_media_artifact_id(
+    organization, monkeypatch
+) -> None:
+    """F1 + F5: Replay resolves played_media_artifact_id and prefers it over initial board URL."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import HostedHarnessArtifact, HostedHarnessJob
+
+    def _make_job(label: str, *, environment: HostedHarnessJob | None = None):
+        return HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            environment=environment,
+            run_id=uuid4(),
+            idempotency_key=f"{label}-{uuid4().hex}",
+            request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            schema_version="futureagi.harness-job.v1",
+            payload={"metadata": {}},
+            seed=42,
+            scenario_count=1,
+            artifact_level="traces-and-recordings",
+            max_artifact_bytes=10 * 1024 * 1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+        )
+
+    env_job = _make_job("proc-env")
+    run_job = _make_job("proc-run", environment=env_job)
+    other_job = _make_job("proc-other")
+
+    initial_sha = "1" * 64
+    played_sha = "2" * 64
+    foreign_sha = "3" * 64
+
+    initial_key = f"harness-trial-media/{organization.id}/{env_job.id}/{initial_sha}"
+    played_key = f"harness-trial-media/{organization.id}/{run_job.id}/{played_sha}"
+    foreign_key = f"harness-trial-media/{organization.id}/{other_job.id}/{foreign_sha}"
+
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=initial_sha,
+        kind="scenario_image",
+        size=1024,
+        content_type="image/png",
+        object_key=initial_key,
+        scenario_key="wordle_1",
+    )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=run_job,
+        sha256=played_sha,
+        kind="screenshot",
+        size=2048,
+        content_type="image/png",
+        object_key=played_key,
+        scenario_key="wordle_1",
+    )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=other_job,
+        sha256=foreign_sha,
+        kind="screenshot",
+        size=512,
+        content_type="image/png",
+        object_key=foreign_key,
+        scenario_key="wordle_1",
+    )
+
+    monkeypatch.setattr(
+        hosted_harness_ingestion,
+        "artifact_read_url",
+        lambda key: f"https://signed.example.com/{key}",
+    )
+
+    # 1. Both initial and played artifacts present: Replay prefers played board URL, keeps INV-2 redaction.
+    played_call = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{initial_sha}",
+                    "media_mime": "image/png",
+                    "played_media_artifact_id": f"sha256:{played_sha}",
+                    "played_media_mime": "image/png",
+                    "verifier_id": "wordle_exact.v1",
+                    "score": 1.0,
+                    "passed": True,
+                    "reference": "CRANE",
+                }
+            },
+        }
+    )
+    ev = build_visual_evidence(played_call)
+    assert ev is not None
+    corpus = ev["corpus_episode"]
+    assert corpus["media_url"] == f"https://signed.example.com/{played_key}"
+    assert corpus["played_media_url"] == f"https://signed.example.com/{played_key}"
+    assert corpus["played_media_artifact_id"] == f"sha256:{played_sha}"
+    assert corpus["played_media_mime"] == "image/png"
+    assert corpus["reference_redacted"] is True
+    assert "reference" not in corpus
+
+    # 2. Played artifact belongs to an unrelated job (or missing): cleanly falls back to initial board URL.
+    fallback_call = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{initial_sha}",
+                    "played_media_artifact_id": f"sha256:{foreign_sha}",
+                    "played_media_mime": "image/png",
+                    "verifier_id": "wordle_exact.v1",
+                    "score": 0.0,
+                    "passed": False,
+                }
+            },
+        }
+    )
+    ev_fallback = build_visual_evidence(fallback_call)
+    assert ev_fallback is not None
+    corpus_fb = ev_fallback["corpus_episode"]
+    assert corpus_fb["media_url"] == f"https://signed.example.com/{initial_key}"
+    assert "played_media_url" not in corpus_fb
+
+    # 3. Unsafe javascript: played_media_url is rejected and falls back to safe media_url.
+    unsafe_ep = sanitize_corpus_episode_evidence(
+        {
+            "split": "test",
+            "media_kind": "image",
+            "media_url": "https://cdn.futureagi.com/boards/initial.png",
+            "played_media_url": "javascript:alert(1)",
+            "score": 0.5,
+        }
+    )
+    assert unsafe_ep is not None
+    assert unsafe_ep["media_url"] == "https://cdn.futureagi.com/boards/initial.png"
+    assert "played_media_url" not in unsafe_ep
+

@@ -1162,11 +1162,12 @@ def _rows_held(
 def provision_persona(registration: HostedHarnessScenario) -> dict[str, Any]:
     """The persona record ALK registers for a scenario (fi.alk.harness.platform.persona_of)."""
     persona = registration.persona if isinstance(registration.persona, dict) else {}
+    is_held_out = _effective_scenario_split(registration) in _HELD_OUT_SPLITS
     return {
         "name": str(persona.get("name") or registration.name or "caller")[:255],
         "role": str(persona.get("role") or persona.get("occupation") or "")[:255],
         "situation": registration.instruction,
-        "outcome": registration.tests,
+        "outcome": "" if is_held_out else registration.tests,
         "persona": persona,
     }
 

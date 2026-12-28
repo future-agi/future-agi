@@ -42,6 +42,12 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
     media_mime = serializers.CharField(
         max_length=128, required=False, allow_blank=True, allow_null=True
     )
+    played_media_artifact_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
+    played_media_mime = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
     media_path = serializers.CharField(
         max_length=512, required=False, allow_blank=True, allow_null=True
     )
