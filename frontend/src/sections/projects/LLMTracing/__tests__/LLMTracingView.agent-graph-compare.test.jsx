@@ -125,6 +125,19 @@ describe("LLMTracingView compare Agent Graph project scope", () => {
     });
   });
 
+  it("asks for the grain of the grid its filters come from", () => {
+    renderCompareAgentGraph({
+      projectId: "p",
+      filters: [],
+      observeType: "span",
+    });
+
+    expect(mockUseAgentGraph).toHaveBeenCalledWith("p", [], {
+      enabled: true,
+      observeType: "span",
+    });
+  });
+
   it("keeps pending and error states distinct while Agent Graph remains the active view mode", () => {
     expect(
       canonicalObserveViewMode({

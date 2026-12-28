@@ -9619,6 +9619,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 project_id=project_id,
                 filters=filters,
                 refresh=refresh,
+                observe_type=query["observe_type"],
                 **tenant_scope,
             )
             return self._gm.success_response(result)

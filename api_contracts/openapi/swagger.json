@@ -157853,6 +157853,18 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 128
+                    },
+                    {
+                        "name": "observe_type",
+                        "in": "query",
+                        "description": "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "span"
+                        ],
+                        "default": "trace"
                     }
                 ],
                 "responses": {
@@ -409660,6 +409672,16 @@
                     "description": "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
                     "type": "string",
                     "maxLength": 128
+                },
+                "observe_type": {
+                    "title": "Observe type",
+                    "description": "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span"
+                    ],
+                    "default": "trace"
                 }
             }
         },

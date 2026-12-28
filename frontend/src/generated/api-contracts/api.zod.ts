@@ -206191,6 +206191,8 @@ export const tracerTraceAgentGraphQueryFiltersDefault = `[]`;
 export const tracerTraceAgentGraphQueryRefreshDefault = false;
 export const tracerTraceAgentGraphQueryTopicMax = 128;
 
+export const tracerTraceAgentGraphQueryObserveTypeDefault = `trace`;
+
 export const TracerTraceAgentGraphQueryParams = zod.object({
   page: zod
     .number()
@@ -206217,6 +206219,12 @@ export const TracerTraceAgentGraphQueryParams = zod.object({
     .optional()
     .describe(
       "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+    ),
+  observe_type: zod
+    .enum(["trace", "span"])
+    .default(tracerTraceAgentGraphQueryObserveTypeDefault)
+    .describe(
+      "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
     ),
 });
 
@@ -206455,6 +206463,8 @@ export const tracerTraceAgentGraphCreateBodyFiltersDefault = `[]`;
 export const tracerTraceAgentGraphCreateBodyRefreshDefault = false;
 export const tracerTraceAgentGraphCreateBodyTopicMax = 128;
 
+export const tracerTraceAgentGraphCreateBodyObserveTypeDefault = `trace`;
+
 export const TracerTraceAgentGraphCreateBody = zod.object({
   project_id: zod.guid(),
   filters: zod
@@ -206474,6 +206484,12 @@ export const TracerTraceAgentGraphCreateBody = zod.object({
     .optional()
     .describe(
       "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+    ),
+  observe_type: zod
+    .enum(["trace", "span"])
+    .default(tracerTraceAgentGraphCreateBodyObserveTypeDefault)
+    .describe(
+      "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
     ),
 });
 

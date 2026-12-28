@@ -416,6 +416,7 @@ export const CompareAgentGraph = ({
   projectId,
   filters,
   topic,
+  observeType,
   onNodeClick,
 }) => {
   const skillTracesEnabled = useSkillTracesEnabled();
@@ -427,6 +428,7 @@ export const CompareAgentGraph = ({
     {
       enabled: hasProjectScope && !skillFilterBlocked,
       topic,
+      observeType,
     },
   );
 
@@ -456,6 +458,7 @@ CompareAgentGraph.propTypes = {
   projectId: PropTypes.string,
   filters: PropTypes.arrayOf(PropTypes.object),
   topic: PropTypes.string,
+  observeType: PropTypes.oneOf(["span"]),
   onNodeClick: PropTypes.func,
 };
 
@@ -1844,6 +1847,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     !isUserMode && selectedTab === "trace"
       ? topicParamOf(globalThis.location?.search) ?? undefined
       : undefined;
+  // The graphs filter at the grain of the grid their filters come from.
+  const agentGraphObserveType = selectedTab === "trace" ? undefined : "span";
 
   // Agent Graph and Agent Path share one exact aggregate payload.
   // Cross-project user detail has no single topology identity. A Project
@@ -1861,6 +1866,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       !(hasSkillFilter(primaryAgentGraphFilters) && !skillTracesEnabled) &&
       (effectiveViewMode === "agentGraph" || effectiveViewMode === "agentPath"),
     topic: listTopic,
+    observeType: agentGraphObserveType,
   });
 
   // Agent Path keeps its existing compare request lifecycle. Agent Graph uses
@@ -1878,6 +1884,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       showCompare &&
       effectiveViewMode === "agentPath",
     topic: listTopic,
+    observeType: agentGraphObserveType,
   });
 
   const [customAttributeSearch, setCustomAttributeSearch] = useState("");
@@ -4882,6 +4889,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     projectId={compareAgentGraphProjectId}
                     filters={compareAgentGraphFilters}
                     topic={listTopic}
+                    observeType={agentGraphObserveType}
                     onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
