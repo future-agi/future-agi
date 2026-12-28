@@ -11,6 +11,16 @@ function paysForThePlan({
   return !contract?.active && Number(minimum) > 0;
 }
 
+/** Whether the organization pays a plan of its own by the year now. */
+export function isPaidByTheYear(data) {
+  return (
+    Boolean(data) &&
+    !data.plan_unavailable &&
+    data.billing_interval === "annual" &&
+    paysForThePlan(data)
+  );
+}
+
 /**
  * What the card of the current plan offers about yearly payment, or says when
  * the shown prices are not the ones the customer pays.

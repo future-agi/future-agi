@@ -6,7 +6,10 @@ from django.db.models import BooleanField, Case, F, Q, Value, When
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.available_models import (
+    AVAILABLE_MODELS,
+    RETIRED_MODELS,
+)
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from tfc.middleware.workspace_context import (
@@ -235,6 +238,9 @@ class LiteLLMModelManager:
             if str(m.get("model_name") or "").strip().lower()
             in _RETIRED_MODEL_IDS_LOWER
         ]
+        # Not in RETIRED_MODEL_IDS: a customer whose own listing at the provider
+        # has one of these is still offered it.
+        self._hidden_models.extend(RETIRED_MODELS)
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None

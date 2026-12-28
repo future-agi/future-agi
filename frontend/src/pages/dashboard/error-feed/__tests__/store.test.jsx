@@ -74,4 +74,38 @@ describe("Error Feed store", () => {
     });
     expect(useErrorFeedStore.getState().page).toBe(1);
   });
+
+  it("resets page to 0 when changing sort column or sort direction", () => {
+    const { result } = renderHook(() => useErrorFeedApiParams());
+
+    act(() => {
+      useErrorFeedStore.getState().setPage(2);
+    });
+    expect(result.current.offset).toBe(50);
+
+    act(() => {
+      useErrorFeedStore.getState().setSortBy("severity");
+    });
+    expect(useErrorFeedStore.getState().page).toBe(0);
+    expect(result.current).toMatchObject({
+      sort_by: "severity",
+      sort_dir: "desc",
+      offset: 0,
+    });
+
+    act(() => {
+      useErrorFeedStore.getState().setPage(2);
+    });
+    expect(result.current.offset).toBe(50);
+
+    act(() => {
+      useErrorFeedStore.getState().setSortBy("severity");
+    });
+    expect(useErrorFeedStore.getState().page).toBe(0);
+    expect(result.current).toMatchObject({
+      sort_by: "severity",
+      sort_dir: "asc",
+      offset: 0,
+    });
+  });
 });

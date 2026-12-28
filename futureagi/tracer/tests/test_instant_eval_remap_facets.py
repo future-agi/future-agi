@@ -207,3 +207,107 @@ def test_batched_session_facets_read_the_same(facets_world, monkeypatch):
     monkeypatch.setattr(rows, "_FACET_BATCH", 1)
     got = rows.read_facets(world["project"], "sessions", asked, extents=extents)
     assert got == whole
+
+
+@pytest.fixture
+def unmerged():
+    """A project whose spans keep every version written: a span's older rows
+    go only when ClickHouse merges its parts, which can take hours."""
+    client = _client()
+    (project,) = _ids(1)
+    client.command("SYSTEM STOP MERGES spans")
+    try:
+        yield client, project
+    finally:
+        client.command("SYSTEM START MERGES spans")
+        client.command(
+            "ALTER TABLE spans DELETE WHERE project_id = %(p)s "
+            "SETTINGS mutations_sync=2",
+            parameters={"p": project},
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("batch", [5000, 1], ids=["whole", "batched"])
+@pytest.mark.parametrize("bounded", [False, True], ids=["any-time", "window"])
+def test_a_deleted_spans_words_are_never_read_back(
+    unmerged, monkeypatch, batch, bounded
+):
+    """Of a session's two traces the first is deleted: its spans are written
+    again as deleted, next to the rows they had. A third trace had a span move
+    to another session before it was deleted."""
+    client, project = unmerged
+    session, moved_to, other = _ids(3)
+    gone, left, moved = _ids(3)
+
+    def written(trace, words, *versions):
+        """A root span, then each of ``versions`` of it."""
+        span = _root(client, project, trace, session=session, input=words)
+        for number, change in enumerate(versions, start=2):
+            _root(
+                client,
+                project,
+                trace,
+                **{"session": session, "id": span, "input": words, **change},
+                _version=number,
+            )
+        return span
+
+    deleted, there = {"is_deleted": 1}, {"session": moved_to}
+    spans = [
+        written(gone, "Private words", {}, deleted),
+        written(left, "Where is my money?"),
+        written(moved, "Private too", there, {**there, **deleted}),
+    ]
+    _root(client, project, *_ids(1), session=other, input="Something else")
+    monkeypatch.setattr(rows, "_FACET_BATCH", batch)
+    window = {"start": START, "end": START + timedelta(hours=1)} if bounded else {}
+
+    def read(row_type, ids):
+        found = rows.read_facets(project, row_type, ids, **window)
+        return {row_id: facets["excerpt"] for row_id, facets in found.items()}
+
+    sessions = [session, moved_to, other]
+    assert read("sessions", sessions) == {
+        session: "Where is my money?",
+        other: "Something else",
+    }
+    assert read("traces", [gone, left, moved]) == {left: "Where is my money?"}
+    (only,) = read("spans", spans).values()
+    assert only.endswith("Where is my money?")
+    kept = rows.read_facets(project, "sessions", [session], **window)[session]
+    assert (kept["turns"], kept["source_session_ids"]) == (1, [session])
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_span_deleted_under_one_of_its_two_names_is_read_under_the_other(unmerged):
+    """One span id written under two services, in one insert, so with one
+    version: deleting one of the two leaves the other to read, and does not
+    bring the deleted one's words back with it."""
+    client, project = unmerged
+    session, trace, span = _ids(3)
+    for service, words, version, is_deleted in (
+        ("web", "Where is my money?", 2, 0),
+        ("api", "Private words", 2, 0),
+        ("api", "Private words", 3, 1),
+    ):
+        _root(
+            client,
+            project,
+            trace,
+            session=session,
+            id=span,
+            service_name=service,
+            input=words,
+            # The deleted one's would be the earlier, so the one shown.
+            start_time=START + timedelta(minutes=5 if service == "web" else 1),
+            _version=version,
+            is_deleted=is_deleted,
+        )
+
+    for row_type, row_id in (("sessions", session), ("traces", trace), ("spans", span)):
+        (facets,) = rows.read_facets(project, row_type, [row_id]).values()
+        assert facets["excerpt"].endswith("Where is my money?"), row_type
+        assert facets["time"] == START + timedelta(minutes=5), row_type

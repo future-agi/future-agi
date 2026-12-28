@@ -944,6 +944,15 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
                 failed.append(
                     f"{where}/{container['name']}: STARTUP_SCHEMA_GUARD_ENABLED must be true on the API Deployment only"
                 )
+            # The application shares what a pod may hold between its web
+            # processes, which it only knows from GRANIAN_WORKERS.
+            args = container.get("args") or []
+            if "--workers" in args:
+                processes = args[args.index("--workers") + 1]
+                if values.get("GRANIAN_WORKERS") != processes:
+                    failed.append(
+                        f"{where}/{container['name']}: GRANIAN_WORKERS is not its --workers {processes}"
+                    )
             if "NO_STARTUP_DB_MUTATIONS" not in values:
                 continue
             # Only the bootstrap job may change the databases.
@@ -1099,6 +1108,17 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
     executors = [
         d["metadata"]["name"] for d in workloads if component(d) == "code-executor"
     ]
+    # Ready only when an evaluation can run; and alive also with a module missing, which
+    # a new start does not bring.
+    for doc in workloads:
+        if component(doc) != "code-executor":
+            continue
+        for probe, path in (("readinessProbe", "/readyz"), ("livenessProbe", "/healthz")):
+            asks = containers(doc)[0].get(probe, {}).get("httpGet", {}).get("path")
+            if asks != path:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']} {probe} must ask {path} (got {asks!r})"
+                )
     for executor in executors:
         expected = token_refs.get(executor)
         if not expected or None in expected:

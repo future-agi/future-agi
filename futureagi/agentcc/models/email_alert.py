@@ -17,6 +17,7 @@ class AgentccEmailAlert(BaseModel):
 
     EVENT_CHOICES = [
         ("budget.exceeded", "Budget Exceeded"),
+        ("budget.warning", "Budget Warning"),
         ("error.occurred", "Error Occurred"),
         ("error.rate_spike", "Error Rate Spike"),
         ("guardrail.triggered", "Guardrail Triggered"),

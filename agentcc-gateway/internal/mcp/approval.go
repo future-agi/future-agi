@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/url"
 	"time"
 
@@ -153,6 +154,30 @@ func approvalBoundHost(cc *CallContext) string {
 	}
 	return u.Hostname()
 }
+
+// logUnchecked says why a call was refused before its approval or its limits
+// could be checked: the caller's answer is the same for every cause.
+func logUnchecked(cc *CallContext, check, cause string) {
+	slug := ""
+	if view := callViewOf(cc); view != nil {
+		slug = view.vs.Slug
+	}
+	slog.Warn("mcp policy could not be checked; the call was not made", "check", check, "cause", cause,
+		"org", cc.Principal.OrgID, "virtual_server", slug, "server", cc.Upstream.ServerID)
+}
+
+// missingIdentity is what a call lacks to own an approval or a counter.
+func missingIdentity(cc *CallContext) string {
+	switch {
+	case !validApprovalPrincipal(cc.Principal):
+		return "the caller has no identity"
+	case cc.VirtualServer == "":
+		return "the virtual server has no id"
+	default:
+		return "the run or tool call id is not valid"
+	}
+}
+
 func approvalUnavailable() *Denial {
 	return &Denial{Type: models.ErrTypeServer, Code: CodePolicyUnavailable, Message: "Approval state is unavailable; the call was not made. Retry when the approval service is available."}
 }
@@ -163,6 +188,7 @@ func approvalUnavailable() *Denial {
 func (m *ApprovalManager) Check(cc *CallContext) *Denial {
 	policy, required, err := approvalPolicy(cc)
 	if err != nil {
+		logUnchecked(cc, "approval", err.Error())
 		return approvalUnavailable()
 	}
 	retry, _ := cc.Context().Value(approvalRetryKey{}).(approvalRetry)
@@ -173,6 +199,7 @@ func (m *ApprovalManager) Check(cc *CallContext) *Denial {
 		return nil
 	}
 	if !validApprovalPrincipal(cc.Principal) || cc.VirtualServer == "" {
+		logUnchecked(cc, "approval", missingIdentity(cc))
 		return approvalUnavailable()
 	}
 	// The end user is resolved at step 12a, after this step: judge

@@ -4,8 +4,9 @@
 // The frame repeats its hello until it gets a key, and asks again whenever its
 // pool runs low. A failed mint is kept so those hellos do not each ask the
 // backend again:
-// - signed out, refused, or a viewer: kept until the user presses Reconnect,
-//   because only the user (signing in, a new role) can change the answer;
+// - signed out, refused, a viewer or an operator: kept until the user presses
+//   Reconnect, because only the user (signing in, a new role) can change the
+//   answer;
 // - unavailable (no answer, a 5xx, a 429): kept for a short backoff (2 s,
 //   doubling to 30 s, or the Retry-After a 429 gave), then the next hello
 //   tries again. So a blip of the backend while the Console is open, which
@@ -33,6 +34,7 @@ const KEPT_UNTIL_RECONNECT = new Set([
   MINT_STATE.SIGNED_OUT,
   MINT_STATE.REFUSED,
   MINT_STATE.VIEWER,
+  MINT_STATE.OPERATOR,
   MINT_STATE.NO_WORKSPACE,
 ]);
 export const MINT_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 16000, 30000]);

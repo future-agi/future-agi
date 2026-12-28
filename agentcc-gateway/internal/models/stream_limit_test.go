@@ -186,6 +186,25 @@ func TestStreamLimitEndsWithItsParent(t *testing.T) {
 	}
 }
 
+// A caller that has left before the call begins must not have it made, so the limit has ended
+// when WithStreamLimit returns, as one of context.WithTimeout has.
+func TestStreamLimitOfAParentThatHasEnded(t *testing.T) {
+	parent, leave := context.WithCancel(t.Context())
+	leave()
+	for range 100 {
+		ctx, stop := WithStreamLimit(parent, time.Hour)
+		select {
+		case <-ctx.Done():
+		default:
+			t.Fatal("the limit goes on after its parent")
+		}
+		if ctx.Err() != context.Canceled {
+			t.Fatal("not the end of the parent:", ctx.Err())
+		}
+		stop()
+	}
+}
+
 // A limit that ends with the caller's own leaves the end to it, so that the
 // provider is not blamed for the caller's limit.
 func TestStreamLimitLeavesTheEndToTheCallersLimit(t *testing.T) {
@@ -230,4 +249,27 @@ func TestContextsOfAStreamLimitEndWithIt(t *testing.T) {
 			t.Errorf("a context made after the end: err %v", after.Err())
 		}
 	})
+}
+
+// A call that ended while its stream waited for memory leaves nothing for the next one under
+// the same limit.
+func TestStreamAgainForgetsThatTheCallBeforeWaited(t *testing.T) {
+	outer, stop := WithStreamLimit(t.Context(), time.Hour)
+	defer stop()
+	call, end := context.WithTimeout(outer, 10*time.Millisecond)
+	defer end()
+	inner, stopInner := WithStreamLimit(call, time.Hour)
+	defer stopInner()
+	goOn := StreamPaused(inner)
+	<-inner.Done()
+	goOn()
+	if !StreamIsPaused(inner) {
+		t.Error("the call does not say that it waited when it ended")
+	}
+	if !CallEndedByCaller(inner, inner.Err()) {
+		t.Error("the end of the wait counts as a failure of the provider")
+	}
+	if StreamAgain(outer); StreamIsPaused(outer) {
+		t.Error("the next call counts as one that waits")
+	}
 }

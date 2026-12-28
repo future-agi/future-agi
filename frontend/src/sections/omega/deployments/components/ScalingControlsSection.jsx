@@ -58,6 +58,10 @@ const Heading = () => (
 const numberFrom = (raw) => (raw.trim() === "" ? NaN : Number(raw));
 const shown = (value) => (Number.isFinite(value) ? value : "");
 
+/** Only the first replica has the threads and sessions of these. */
+const FIRST_REPLICA_COPY =
+  "Several replicas help new threads and runs of Studio's API (/studio/v1) only. LangGraph clients, A2A, MCP, hooks, channels and your own routes always use the first replica, because it keeps their threads and sessions.";
+
 /** What the person may set as the maximum, and who says so. */
 function maxReplicasHint(
   { cap, from },
@@ -98,6 +102,7 @@ function maxReplicasHint(
  * ones, which must fit what the server allows.
  * `refusal` is why the server did not take the maximum in the box.
  * `replicaFiles` is what the server says about files (lib/replicaFiles.js).
+ * `hostOnly`: without a public address nothing spreads the calls over replicas.
  */
 export default function ScalingControlsSection({
   value,
@@ -109,6 +114,7 @@ export default function ScalingControlsSection({
   grandfatheredMaxReplicas = undefined,
   savedMinReplicas = undefined,
   replicaFiles = undefined,
+  hostOnly = false,
   problems: externalProblems,
   onSave,
   saving = false,
@@ -235,6 +241,16 @@ export default function ScalingControlsSection({
             : "The minimum keeps running, so a call never waits for a start."}
         </Typography>
       </Box>
+
+      {!hostOnly && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-first-replica-note"
+        >
+          {FIRST_REPLICA_COPY}
+        </Typography>
+      )}
 
       <Box
         sx={{
@@ -385,6 +401,7 @@ ScalingControlsSection.propTypes = {
   grandfatheredMaxReplicas: PropTypes.number,
   savedMinReplicas: PropTypes.number,
   replicaFiles: PropTypes.shape({ note: PropTypes.string }),
+  hostOnly: PropTypes.bool,
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,

@@ -31,17 +31,18 @@ type CapabilityFlags struct {
 // Returns ("", true) if OK, or (reason, false) if a capability is missing.
 func (c *CapabilityFlags) ValidateRequest(req *models.ChatCompletionRequest) (string, bool) {
 	// Check tool/function calling.
-	if len(req.Tools) > 0 && !c.FunctionCalling && !c.FunctionCallingUnstated {
+	offered, _ := req.OfferedTools()
+	if len(offered) > 0 && !c.FunctionCalling && !c.FunctionCallingUnstated {
 		return "model does not support function calling / tools", false
 	}
 
 	// Check vision (image content in messages).
-	if hasImageContent(req.Messages) && !c.Vision && !c.VisionUnstated {
+	if hasImageContent(req.RequiredMessages()) && !c.Vision && !c.VisionUnstated {
 		return "model does not support vision / image input", false
 	}
 
 	// Check structured output / JSON schema.
-	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" && !c.ResponseSchema && !c.ResponseSchemaUnstated {
+	if format := req.RequiredFormat(); format != nil && format.Type == "json_schema" && !c.ResponseSchema && !c.ResponseSchemaUnstated {
 		return "model does not support structured output (json_schema response format)", false
 	}
 

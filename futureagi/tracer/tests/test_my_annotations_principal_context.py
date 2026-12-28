@@ -5,9 +5,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from django.core.cache import cache
 from django.db.models import Q
 
-from tracer.services.exact_aggregation_cache import snapshot_cache_key
+from tracer.services import exact_aggregation_cache as eac
+from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+    compile_exact_graph_row_predicates,
+)
+from tracer.services.exact_aggregation_cache import (
+    normalize_exact_observe_identity,
+    snapshot_cache_key,
+)
 from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_my_annotations_principal,
@@ -66,10 +74,118 @@ def test_bound_principal_is_part_of_exact_graph_cache_identity():
         "interval": "day",
         "metric_id": "latency",
     }
+    normalized_a = normalize_exact_observe_identity({**common, "filters": filters_a})
+    normalized_b = normalize_exact_observe_identity({**common, "filters": filters_b})
+    key_a = snapshot_cache_key("observe-system-graph", normalized_a)
+    key_b = snapshot_cache_key("observe-system-graph", normalized_b)
 
-    assert snapshot_cache_key(
-        "observe-system-graph", {**common, "filters": filters_a}
-    ) != snapshot_cache_key("observe-system-graph", {**common, "filters": filters_b})
+    assert key_a != key_b
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", [True, False])
+def test_bound_principal_survives_exact_observe_identity_normalization(value):
+    bound = bind_my_annotations_principal(
+        _my_annotations_filter(value), principal_id=USER_A
+    )
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [
+                "2026-06-01T00:00:00Z",
+                "2026-06-08T00:00:00Z",
+            ],
+        },
+    }
+    normalized = normalize_exact_observe_identity(
+        {
+            "project_id": PROJECT_ID,
+            "interval": "day",
+            "metric_id": "traffic",
+            "filters": [bound, window],
+        }
+    )
+
+    my_ann_leaves = [
+        leaf
+        for leaf in normalized["filters"]
+        if leaf.get("column_id") == "my_annotations"
+    ]
+    assert len(my_ann_leaves) == 1
+    assert my_ann_leaves[0]["filter_config"]["user_id"] == USER_A
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", [True, False])
+def test_exact_snapshot_refresh_enqueues_bound_principal_and_compiles_predicate(
+    value, monkeypatch
+):
+    cache.clear()
+    enqueued: list[dict] = []
+    monkeypatch.setattr(
+        eac, "_configured_exact_aggregation_task_queue", lambda: "tasks_xl"
+    )
+
+    def capture_enqueue(namespace, identity, token, task_queue):
+        enqueued.append(identity)
+        return True
+
+    monkeypatch.setattr(eac, "_enqueue_exact_refresh", capture_enqueue)
+
+    bound = bind_my_annotations_principal(
+        _my_annotations_filter(value), principal_id=USER_A
+    )
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [
+                "2026-06-01T00:00:00Z",
+                "2026-06-08T00:00:00Z",
+            ],
+        },
+    }
+    identity = {
+        "project_id": PROJECT_ID,
+        "interval": "day",
+        "metric_id": "traffic",
+        "filters": [bound, window],
+    }
+
+    try:
+        eac.read_or_schedule_exact_snapshot(
+            "observe-system-graph",
+            identity,
+            refresh=True,
+            pending_payload={"query_status": "pending"},
+        )
+    finally:
+        cache.clear()
+
+    assert len(enqueued) == 1
+    my_ann_leaves = [
+        leaf
+        for leaf in enqueued[0]["filters"]
+        if leaf.get("column_id") == "my_annotations"
+    ]
+    assert len(my_ann_leaves) == 1
+    assert my_ann_leaves[0]["filter_config"]["user_id"] == USER_A
+
+    plan = compile_exact_graph_row_predicates(
+        my_ann_leaves,
+        project_id=PROJECT_ID,
+        observe_type="trace",
+    )
+    assert len(plan.predicates) == 1
+    assert "0 = 1" not in plan.predicates[0]
+    assert "s.annotator_id = toUUID(" in plan.predicates[0]
+    assert plan.required_matches == (value,)
+    assert USER_A in plan.params.values()
 
 
 @pytest.mark.unit

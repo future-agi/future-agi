@@ -434,13 +434,6 @@ function AlertRuleForm({ rule, draft, onClose }) {
       if (!effectiveConnectionId)
         return showFieldError("connection", "Connect Slack and choose a workspace.");
       if (!channelId) return showFieldError("channel", "Choose a Slack channel.");
-      if (channelsQuery.isLoading || channelsQuery.isError)
-        return showFieldError(
-          "channel",
-          "Could not verify the Slack channel. Try loading channels again.",
-        );
-      if (!channels.some((channel) => String(channel.id) === String(channelId)))
-        return showFieldError("channel", "Choose an available Slack channel.");
     }
     const resolvedEmails = emailEnabled ? commitEmailInput(emailInput) : [];
     if (emailEnabled) {

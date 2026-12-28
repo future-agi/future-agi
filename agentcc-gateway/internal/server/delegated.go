@@ -298,11 +298,11 @@ func (s *Server) getDelegatedBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	b, err := s.batchProcessor.GetFor(batchID, caller.OrgID)
+	b, err := s.batchProcessor.GetForContext(r.Context(), batchID, caller.OrgID)
 	if writeBatchLookupError(w, err) {
 		return
 	}
-	writeBatchJSON(w, batchGetResponse(b))
+	writeBatch(w, r, b, nil, writeBatchLookupError)
 }
 
 // cancelDelegatedBatch cancels only a batch of the verified principal's org.
@@ -342,9 +342,8 @@ func consoleRunFallbackField(body []byte, r *http.Request) string {
 		return ""
 	}
 	for key, value := range fields {
-		switch strings.ToLower(key) {
-		case "models", "fallbacks", "provideroptions", "provider_options":
-			if v := strings.TrimSpace(string(value)); v != "null" && v != "[]" && v != "{}" {
+		for _, name := range []string{"models", "fallbacks", "providerOptions", "provider_options"} {
+			if v := strings.TrimSpace(string(value)); strings.EqualFold(key, name) && v != "null" && v != "[]" && v != "{}" {
 				return fmt.Sprintf("the %q field", key)
 			}
 		}

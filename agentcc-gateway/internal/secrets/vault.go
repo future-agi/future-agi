@@ -1,13 +1,13 @@
 package secrets
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -84,7 +84,7 @@ func (v *VaultBackend) Resolve(uri string) (string, error) {
 			Data map[string]interface{} `json:"data"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&vaultResp); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &vaultResp); err != nil {
 		return "", fmt.Errorf("vault: decode response: %w", err)
 	}
 
@@ -131,7 +131,7 @@ func vaultAppRoleLogin(address, roleID, secretID string) (string, error) {
 			ClientToken string `json:"client_token"`
 		} `json:"auth"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&loginResp); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &loginResp); err != nil {
 		return "", err
 	}
 

@@ -15,26 +15,31 @@ import React from "react";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useGatewayCreditSummary } from "src/sections/settings/BillingV2/gateway-credits/api";
 import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
+import { otherChanges } from "src/sections/settings/PricingV3/planChange";
 import { fCurrency } from "src/utils/format-number";
+
+// Without a preview nobody knows here which kind of plan it is.
+const HOW_PLANS_END =
+  "The day your plan ends can't be shown here. Team, Business and the older add-ons stay active until the paid period ends. The older Pay-as-you-go plan ends at once.";
 
 const ConfirmDowngrade = ({
   open,
   onClose,
+  onExited,
   onConfirm,
   isLoading,
   preview = null,
   previewLoading = false,
   previewError = null,
   previewUnavailable = false,
+  removedAddonsNotice = null,
 }) => {
   const targetLabel = preview?.target_plan_display_name || "Developer";
   const { data: credits } = useGatewayCreditSummary({ enabled: Boolean(open) });
   const removedAddons = Array.isArray(preview?.removed_addons)
     ? preview.removed_addons
     : [];
-  const lostFeatures = Array.isArray(preview?.lost_features)
-    ? preview.lost_features
-    : [];
+  const lostFeatures = otherChanges(preview);
   const effectiveDate =
     preview?.effective_date || preview?.next_renewal_date || null;
 
@@ -42,6 +47,7 @@ const ConfirmDowngrade = ({
     <ClosableDialog
       open={open}
       onClose={onClose}
+      TransitionProps={{ onExited }}
       fullWidth
       maxWidth="sm"
       aria-labelledby="confirm-dialog-title"
@@ -56,9 +62,7 @@ const ConfirmDowngrade = ({
           padding: 2,
         }}
       >
-        <Typography variant="h6">
-          Switch to {targetLabel} plan?
-        </Typography>
+        <Typography variant="h6">Switch to {targetLabel} plan?</Typography>
       </DialogTitle>
 
       <DialogContent id="confirm-dialog-description">
@@ -118,7 +122,7 @@ const ConfirmDowngrade = ({
                 color="text.secondary"
                 data-testid="downgrade-credits-kept"
               >
-                {`Credits left today: ${formatBalance(credits.available_usd)}. Usage until your plan ends can still use them. What is left then stays yours on Developer.`}
+                {`Credits left today: ${formatBalance(credits.available_usd)}. Usage until your plan ends can still use them. What is left then stays yours on ${targetLabel}.`}
               </Typography>
             )}
             {removedAddons.length > 0 && (
@@ -141,6 +145,7 @@ const ConfirmDowngrade = ({
                 ))}
               </Alert>
             )}
+            {removedAddonsNotice}
             {lostFeatures.length > 0 && (
               <Box data-testid="downgrade-lost-features">
                 <Typography variant="caption" fontWeight={600} display="block">
@@ -165,14 +170,11 @@ const ConfirmDowngrade = ({
           </Alert>
         ) : previewUnavailable ? (
           <Alert severity="info" data-testid="downgrade-preview-fallback">
-            Your paid subscription and ineligible add-ons will end at the close
-            of the current billing period. The exact amount, including any
-            proration, is confirmed by Stripe.
+            {HOW_PLANS_END}
           </Alert>
         ) : (
           <Typography variant="body2" color="text.secondary">
-            {previewError ||
-              "Your paid subscription and ineligible add-ons will end at the close of the current billing period."}
+            {HOW_PLANS_END}
           </Typography>
         )}
       </DialogContent>
@@ -205,12 +207,15 @@ const ConfirmDowngrade = ({
 ConfirmDowngrade.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  // The closing animation has ended.
+  onExited: PropTypes.func,
   onConfirm: PropTypes.func,
   isLoading: PropTypes.bool,
   preview: PropTypes.object,
   previewLoading: PropTypes.bool,
   previewError: PropTypes.string,
   previewUnavailable: PropTypes.bool,
+  removedAddonsNotice: PropTypes.node,
 };
 
 export default ConfirmDowngrade;
