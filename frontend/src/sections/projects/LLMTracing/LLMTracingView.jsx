@@ -6151,9 +6151,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onRemoveColumns={handleRemoveCustomColumns}
               onAttributeSearchChange={setCustomAttributeSearch}
               inventoryControlProps={inventoryControlProps}
-              attributeKeyBudget={
-                selectedTab === "trace" ? ATTRIBUTE_KEY_BUDGET : null
-              }
+              attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
               skillColumns={skillColumnChoices}
               skillColumnsTitle={OBSERVE_SKILL_COPY.group}
             />
