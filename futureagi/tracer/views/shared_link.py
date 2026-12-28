@@ -836,6 +836,13 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+                trace_summary_from_span_dicts,
+            )
+
+            # The same rollup the in-app trace detail serves; None (a repeated
+            # span id) leaves the totals unknown.
+            rollup = trace_summary_from_span_dicts(spans_data) or {}
             # The mark and run fields of each span's resource attributes, in
             # the order of ``spans_data``: gate input only, never served.
             span_resources = [
@@ -886,14 +893,6 @@ def _resolve_resource(link):
                     span_map[parent_id]["children"].append(entry)
                 else:
                     roots.append(entry)
-
-            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-                trace_summary_from_spans,
-            )
-
-            # The same rollup the in-app trace detail serves; None (a repeated
-            # span id) leaves the totals unknown, as the drawer does.
-            rollup = trace_summary_from_spans(ch_spans) or {}
 
             header = _shared_trace_header(trace_id, project_id, roots, trace_row)
             if saved_trace_tags is not None:

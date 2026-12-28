@@ -184,6 +184,30 @@ def link_span_entries(
     return roots, orphans, cycle_cuts
 
 
+def trace_summary_from_span_dicts(
+    spans: Sequence[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Compute the trace drawer's summary from flat span dicts.
+
+    The dicts are shaped like ``CHSpanReader.to_django_dict`` output. Returns
+    ``None`` when any span id appears more than once, matching the drawer's
+    fail-closed behavior (``ambiguous_span_identity``).
+    """
+    if any(n > 1 for n in Counter(s.get("id") for s in spans).values()):
+        return None
+    span_map: dict[str, dict[str, Any]] = {
+        s.get("id"): {
+            "observation_span": s,
+            "children": [],
+            "_parent_id": s.get("parent_span_id") or None,
+        }
+        for s in spans
+    }
+    roots, orphans, _ = link_span_entries(span_map)
+    summary, _ = compute_trace_summary_and_graph(roots + orphans)
+    return summary
+
+
 def trace_summary_from_spans(
     spans: Sequence[CHSpan | SpanScalarMetrics],
 ) -> dict[str, Any] | None:
@@ -192,22 +216,12 @@ def trace_summary_from_spans(
     Returns ``None`` when any span id appears more than once, matching the
     drawer's fail-closed behavior (``ambiguous_span_identity``).
     """
-    if any(n > 1 for n in Counter(s.id for s in spans).values()):
-        return None
-    span_map: dict[str, dict[str, Any]] = {
-        s.id: {
-            "observation_span": {
-                **vars(s),
-                "span_attributes": getattr(s, "attrs_string", None) or {},
-            },
-            "children": [],
-            "_parent_id": s.parent_span_id or None,
-        }
-        for s in spans
-    }
-    roots, orphans, _ = link_span_entries(span_map)
-    summary, _ = compute_trace_summary_and_graph(roots + orphans)
-    return summary
+    return trace_summary_from_span_dicts(
+        [
+            {**vars(s), "span_attributes": getattr(s, "attrs_string", None) or {}}
+            for s in spans
+        ]
+    )
 
 
 # The keys of a span entry that are not a part attached to the span: the span
