@@ -375588,6 +375588,326 @@
                 }
             }
         },
+        "FeedListItem": {
+            "required": [
+                "cluster_id",
+                "source",
+                "modality",
+                "error",
+                "status",
+                "severity",
+                "occurrences",
+                "trace_count",
+                "fix_layer",
+                "users_affected",
+                "sessions",
+                "first_seen",
+                "last_seen",
+                "trends",
+                "assignees",
+                "model",
+                "model_version",
+                "project",
+                "project_id",
+                "environment",
+                "eval_score",
+                "trace_id",
+                "external_issue_url",
+                "external_issue_id",
+                "events_7d"
+            ],
+            "type": "object",
+            "properties": {
+                "status_origin": {
+                    "title": "Status origin",
+                    "type": "string",
+                    "enum": [
+                        "system",
+                        "manual",
+                        "legacy_unknown"
+                    ]
+                },
+                "status_revision": {
+                    "title": "Status revision",
+                    "type": "integer"
+                },
+                "status_changed_at": {
+                    "title": "Status changed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "escalation": {
+                    "$ref": "#/definitions/FeedEscalation"
+                },
+                "escalation_error": {
+                    "title": "Escalation error",
+                    "description": "Why the latest automatic escalation check failed; null when it succeeded.",
+                    "type": "string",
+                    "enum": [
+                        "evidence_unavailable",
+                        "calculation_failed"
+                    ],
+                    "x-nullable": true
+                },
+                "severity_assessment_status": {
+                    "title": "Severity assessment status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity_source": {
+                    "title": "Severity source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity_reason": {
+                    "title": "Severity reason",
+                    "type": "string"
+                },
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ErrorName"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "occurrences": {
+                    "title": "Occurrences",
+                    "type": "integer"
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer"
+                },
+                "fix_layer": {
+                    "title": "Fix layer",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "users_affected": {
+                    "title": "Users affected",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                },
+                "first_seen": {
+                    "title": "First seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_seen": {
+                    "title": "Last seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "trends": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TrendPoint"
+                    }
+                },
+                "assignees": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "model_version": {
+                    "title": "Model version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "eval_score": {
+                    "title": "Eval score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "external_issue_url": {
+                    "title": "External issue url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "external_issue_id": {
+                    "title": "External issue id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "events_7d": {
+                    "title": "Events 7d",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "FeedListResponse": {
+            "required": [
+                "data",
+                "total",
+                "limit",
+                "offset"
+            ],
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FeedListItem"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
+                },
+                "offset": {
+                    "title": "Offset",
+                    "type": "integer"
+                }
+            }
+        },
+        "FeedListApiResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedListResponse"
+                }
+            }
+        },
+        "FeedStats": {
+            "required": [
+                "total_errors",
+                "escalating",
+                "for_review",
+                "reopened",
+                "acknowledged",
+                "resolved",
+                "affected_users"
+            ],
+            "type": "object",
+            "properties": {
+                "total_errors": {
+                    "title": "Total errors",
+                    "type": "integer"
+                },
+                "escalating": {
+                    "title": "Escalating",
+                    "type": "integer"
+                },
+                "for_review": {
+                    "title": "For review",
+                    "type": "integer"
+                },
+                "reopened": {
+                    "title": "Reopened",
+                    "type": "integer"
+                },
+                "acknowledged": {
+                    "title": "Acknowledged",
+                    "type": "integer"
+                },
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "integer"
+                },
+                "affected_users": {
+                    "title": "Affected users",
+                    "type": "integer"
+                }
+            }
+        },
+        "FeedStatsApiResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedStats"
+                }
+            }
+        },
         "FeedListRow": {
             "required": [
                 "cluster_id",
@@ -375796,109 +376116,6 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
-                }
-            }
-        },
-        "FeedListResponse": {
-            "required": [
-                "data",
-                "total",
-                "limit",
-                "offset"
-            ],
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/FeedListRow"
-                    }
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "limit": {
-                    "title": "Limit",
-                    "type": "integer"
-                },
-                "offset": {
-                    "title": "Offset",
-                    "type": "integer"
-                }
-            }
-        },
-        "FeedListApiResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/FeedListResponse"
-                }
-            }
-        },
-        "FeedStats": {
-            "required": [
-                "total_errors",
-                "escalating",
-                "for_review",
-                "reopened",
-                "acknowledged",
-                "resolved",
-                "affected_users"
-            ],
-            "type": "object",
-            "properties": {
-                "total_errors": {
-                    "title": "Total errors",
-                    "type": "integer"
-                },
-                "escalating": {
-                    "title": "Escalating",
-                    "type": "integer"
-                },
-                "for_review": {
-                    "title": "For review",
-                    "type": "integer"
-                },
-                "reopened": {
-                    "title": "Reopened",
-                    "type": "integer"
-                },
-                "acknowledged": {
-                    "title": "Acknowledged",
-                    "type": "integer"
-                },
-                "resolved": {
-                    "title": "Resolved",
-                    "type": "integer"
-                },
-                "affected_users": {
-                    "title": "Affected users",
-                    "type": "integer"
-                }
-            }
-        },
-        "FeedStatsApiResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/FeedStats"
                 }
             }
         },

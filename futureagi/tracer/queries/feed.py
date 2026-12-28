@@ -385,13 +385,13 @@ def _apply_filters(
 
 
 _TREND_DAYS = 14
+_LIST_TREND_DAYS = 7
 
 
 def _fetch_trends_batch(cluster_pks: list[str], days: int = _TREND_DAYS) -> dict:
     """
-    Return {cluster_pk: [TrendPoint, ...]} with daily buckets over `days`.
-
-    Buckets come from ErrorClusterTraces.created_at grouped by day.
+    Return {cluster_pk: [TrendPoint, ...]} with sparse daily UTC buckets over a
+    rolling `days` window.
     """
     if not cluster_pks:
         return {}
@@ -403,7 +403,7 @@ def _fetch_trends_batch(cluster_pks: list[str], days: int = _TREND_DAYS) -> dict
             cluster_id__in=cluster_pks,
             occurrence_at__gte=since,
         )
-        .annotate(bucket=TruncDate("occurrence_at"))
+        .annotate(bucket=TruncDate("occurrence_at", tzinfo=UTC))
         .values("cluster_id", "bucket")
         .annotate(value=Count("id"))
         .order_by("cluster_id", "bucket")
@@ -440,17 +440,31 @@ def _cluster_member_keys(cluster_pks: list[str]) -> list[_MemberKey]:
 def _page_members(
     cluster_pks: list[str],
 ) -> tuple[dict[_MemberKey, datetime], dict[str, list[TrendPoint]]]:
-    """Keep the newest occurrence per member and count every finding per day."""
-    since = timezone.now() - timedelta(days=_TREND_DAYS)
-    # Older occurrences still contribute to counts and latest trace selection.
-    # Collapse their entire history into one null bucket per member.
+    """Keep the newest occurrence per member and count every finding per UTC day.
+
+    Trends are exactly `_LIST_TREND_DAYS` zero-filled points per cluster, one
+    per UTC date, oldest first, ending today; future-dated rows are not counted.
+    """
+    today = datetime.combine(
+        timezone.now().astimezone(UTC).date(), datetime.min.time(), UTC
+    )
+    day_starts = [
+        today - timedelta(days=_LIST_TREND_DAYS - 1 - n)
+        for n in range(_LIST_TREND_DAYS)
+    ]
+    # Occurrences outside the window still contribute to counts and latest
+    # trace selection. Collapse them into one null bucket per member.
     rows = (
         _members_with_occurrence_time()
         .filter(cluster_id__in=cluster_pks)
         .order_by()
         .annotate(
             bucket=Case(
-                When(occurrence_at__gte=since, then=TruncDate("occurrence_at")),
+                When(
+                    occurrence_at__gte=day_starts[0],
+                    occurrence_at__lt=today + timedelta(days=1),
+                    then=TruncDate("occurrence_at", tzinfo=UTC),
+                ),
             )
         )
         .values_list(
@@ -463,24 +477,24 @@ def _page_members(
         .annotate(latest=Max("occurrence_at"), occurrences=Count("id"))
     )
     members: dict[_MemberKey, datetime] = {}
-    daily: dict[uuid.UUID, Counter[date]] = defaultdict(Counter)
+    daily: dict[str, Counter[date]] = defaultdict(Counter)
     for tid, sid, cid, pid, bucket, latest, occurrences in rows.iterator():
         key = (tid, sid, cid, pid)
         if key not in members or latest > members[key]:
             members[key] = latest
         if bucket is not None:
-            daily[cid][bucket] += occurrences
+            daily[str(cid)][bucket] += occurrences
 
     trends = {
-        str(cid): [
+        pk: [
             TrendPoint(
-                timestamp=datetime.combine(day, datetime.min.time(), tzinfo=UTC),
-                value=count,
+                timestamp=day,
+                value=daily[pk][day.date()],
                 users=0,
             )
-            for day, count in sorted(counts.items())
+            for day in day_starts
         ]
-        for cid, counts in daily.items()
+        for pk in cluster_pks
     }
     return members, trends
 
@@ -693,6 +707,7 @@ def _row_from_cluster(
     modality: str = "text",
     voice_provider: str | None = None,
     root_cause_preview: str | None = None,
+    events_7d: int | None = None,
 ) -> FeedListRow:
     """Build a FeedListRow from a TraceErrorGroup + pre-fetched batch data."""
     assignees: list[str] = []
@@ -733,6 +748,7 @@ def _row_from_cluster(
         external_issue_url=cluster.external_issue_url,
         external_issue_id=cluster.external_issue_id,
         root_cause_preview=root_cause_preview,
+        events_7d=events_7d,
     )
 
 
@@ -884,6 +900,8 @@ def list_clusters(
             root_cause_preview=_root_cause_preview(
                 getattr(c, "rca_preview_head", None)
             ),
+            # The 7-day total is the sum of the same 7 points, never a 2nd count.
+            events_7d=sum(p.value for p in trends_map.get(str(c.pk), [])),
         )
         for c in clusters
     ]
