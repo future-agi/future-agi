@@ -540,6 +540,34 @@ def test_user_id_hash_is_still_refused_without_a_read(monkeypatch):
     assert reads.span_calls == []
 
 
+@pytest.mark.parametrize("cursor", [False, True])
+@pytest.mark.parametrize(
+    "name", sorted(ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS)
+)
+def test_span_readers_refuse_end_user_names(name, cursor):
+    # Fails where a span reader still serves an end-user name (from span
+    # end_user_id UUIDs) instead of leaving it to the end-user dimension.
+    class _Analytics:
+        def execute_ch_query(self, *args, **kwargs):
+            raise AssertionError("no span query for an end-user name")
+
+    assert name not in filter_value_reads.SYSTEM_FILTER_VALUE_METRICS
+    with pytest.raises(ValueError):
+        if cursor:
+            filter_value_reads.read_span_system_filter_value_cursor_page(
+                _Analytics(),
+                project_ids=[PROJECT_ID],
+                metric_name=name,
+                page_size=1,
+                window_start=datetime(2026, 8, 1, tzinfo=UTC),
+                window_end=NOW,
+            )
+        else:
+            filter_value_reads.read_span_system_filter_values(
+                _Analytics(), project_ids=[PROJECT_ID], metric_name=name, now=NOW
+            )
+
+
 def test_end_user_rows_are_groundable_from_the_compiler_map():
     for name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS:
         assert _trace_row_groundable({"category": "system"}, name) is True
