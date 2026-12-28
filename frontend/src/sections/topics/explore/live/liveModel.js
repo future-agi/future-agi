@@ -569,6 +569,13 @@ export function filterRefusal(error) {
   return said ? said.trim() : null;
 }
 
+// Whether the same read may be answered when it is made again: not one whose
+// filters the server refused (`filterRefusal`) until they change, unless it
+// says to try again (they ran out of time).
+export function mayRetry(refusal) {
+  return !refusal || /\btry again\b/i.test(refusal);
+}
+
 // Join by server identifiers, never by rank. A filtered table can be
 // reordered independently of its highlights, breakdown and daily series.
 export function liveRows(overview, changes, split, basic = false, days = 14) {

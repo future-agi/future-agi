@@ -924,6 +924,141 @@ class TopicAssignment(BaseModel):
         return f"Topic assignment {self.lens}:{self.unit_id}"
 
 
+# The topic id an hour's counts keep for Other (no topic) and no sub-topic,
+# so the counts' key has no NULL in it.
+NO_TOPIC = uuid.UUID(int=0)
+
+
+class TopicHourCount(models.Model):
+    """One lens's units of one UTC hour (``hour``, its start) in one topic
+    and sub-topic (NO_TOPIC for none), with the counts the Topics grouped
+    reads sum over them (``tracer.services.topics.hour_counts``). The lens
+    "" holds every live unit of the hour, whatever it was sorted into. A row
+    is only ever a recount of its hour's units; an hour written since its
+    recount is marked (``TopicHourMark``) and is not read from here."""
+
+    id = models.BigAutoField(primary_key=True)
+    # Found by the constraint's index, whose first column it is.
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
+    lens = models.CharField(max_length=64, blank=True, default="")
+    hour = models.DateTimeField()
+    unit = models.CharField(max_length=16)
+    topic_id = models.UUIDField(default=NO_TOPIC)
+    sub_topic_id = models.UUIDField(default=NO_TOPIC)
+    n = models.BigIntegerField(default=0)
+    no_tool = models.BigIntegerField(default=0)
+    silent = models.BigIntegerField(default=0)
+    errored = models.BigIntegerField(default=0)
+    # The Hit an error measure's own rule (``measures.error_q``): an error
+    # logged or, where no error count is stored, a failure.
+    hit_error = models.BigIntegerField(default=0)
+    cost_sum = models.FloatField(default=0)
+    cost_n = models.BigIntegerField(default=0)
+    o_resolved = models.BigIntegerField(default=0)
+    o_partial = models.BigIntegerField(default=0)
+    o_escalated = models.BigIntegerField(default=0)
+    o_unresolved = models.BigIntegerField(default=0)
+    o_unclear = models.BigIntegerField(default=0)
+    f_satisfied = models.BigIntegerField(default=0)
+    f_neutral = models.BigIntegerField(default=0)
+    f_confused = models.BigIntegerField(default=0)
+    f_frustrated = models.BigIntegerField(default=0)
+    s_reasked = models.BigIntegerField(default=0)
+    s_corrected = models.BigIntegerField(default=0)
+    s_left_mid = models.BigIntegerField(default=0)
+    s_asked_human = models.BigIntegerField(default=0)
+    # Read by a model (not the basic reading), and with a failure or a
+    # logged error.
+    model_read = models.BigIntegerField(default=0)
+    erroring = models.BigIntegerField(default=0)
+    # Lens "" only: the units the falls-short lens found no problem in.
+    no_problem = models.BigIntegerField(default=0)
+    # Units a read scoped by its facts counts elsewhere or not at all: the
+    # fact is deleted, of another project or started in another hour than
+    # its assignment says. Such a read uses the hour only when this is 0.
+    odd = models.BigIntegerField(default=0)
+
+    class Meta:
+        db_table = "tracer_topic_hour_count"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "lens", "hour", "unit", "topic_id", "sub_topic_id"],
+                name="topic_hour_count_key",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Topic hour count {self.lens}:{self.hour}"
+
+
+class TopicHourMark(models.Model):
+    """A lens's UTC hour whose units a transaction changed (the lens "" for
+    the facts themselves), so its counts (``TopicHourCount``) are read from
+    the units until ``hour_counts.roll_up`` has recounted it. Written by
+    statement triggers on the assignments and the facts (migration 0175) in
+    the transaction that changed them, one row a transaction: ``txid`` is
+    that transaction's own id, so no two writers ever wait for each other
+    here."""
+
+    id = models.BigAutoField(primary_key=True)
+    # Found by the constraint's index, whose first column it is.
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
+    lens = models.CharField(max_length=64, blank=True, default="")
+    hour = models.DateTimeField()
+    txid = models.BigIntegerField()
+    # When the transaction started: with ``txid``, a key no other
+    # transaction has, also after a restore into another database server.
+    marked_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "tracer_topic_hour_mark"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "lens", "hour", "txid", "marked_at"],
+                name="topic_hour_mark_key",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Topic hour mark {self.lens}:{self.hour}"
+
+
+class TopicHourCountState(models.Model):
+    """A project's hour counts. ``marked_at`` is null while it holds units
+    written before the hours were marked (migration 0175): its grouped reads
+    read the units until ``hour_counts.roll_up`` has marked each of its
+    hours. A project with no row was marked from its first unit."""
+
+    project = models.OneToOneField(
+        Project,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="+",
+        db_constraint=False,
+    )
+    marked_at = models.DateTimeField(null=True, blank=True)
+    # The last recount of one of its hours.
+    rolled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "tracer_topic_hour_count_state"
+
+    def __str__(self):
+        return f"Topic hour counts of {self.project_id}"
+
+
 class TopicCentroid(BaseModel):
     """A topic's centre in one taxonomy version of a lens: the mean of its
     members' vectors, built with ``embed_model``."""

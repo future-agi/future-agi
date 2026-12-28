@@ -67,6 +67,7 @@ import {
 } from "src/api/contracts/filter-contract";
 import {
   getPickerOptionCount,
+  isPickerOptionCountApprox,
   getPickerOptionExactMatches,
   getPickerOptionLabel,
   getPickerOptionSearchText,
@@ -5464,6 +5465,7 @@ function ValuePicker({
             });
             const isSelected = selectedIndexFor(optionValue, optionType) >= 0;
             const count = getPickerOptionCount(opt);
+            const countApprox = count != null && isPickerOptionCountApprox(opt);
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
@@ -5530,12 +5532,16 @@ function ValuePicker({
                     variant="s1"
                     component="span"
                     data-filter-value-count
+                    {...(countApprox && {
+                      title: `About ${count.toLocaleString("en-US")}`,
+                    })}
                     sx={{
                       flexShrink: 0,
                       color: "text.tertiary",
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
+                    {countApprox ? "~" : ""}
                     {count.toLocaleString("en-US")}
                   </Typography>
                 )}

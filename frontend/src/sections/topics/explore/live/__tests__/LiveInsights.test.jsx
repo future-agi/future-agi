@@ -45,6 +45,7 @@ vi.mock("../liveApi", () => ({
       data,
       isLoading: false,
       isError: Boolean(reads.error),
+      error: reads.error || null,
       refetch: reads.refetch,
     };
   },
@@ -155,6 +156,32 @@ describe("Explore view states", () => {
     expect(screen.queryByText(EMPTY)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(reads.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  // The page's views do not read the Topics list, whose error says why. The
+  // server's envelope as axios hands it on (src/utils/axios.js).
+  it.each([
+    [
+      "These filters keep too many units to count. Narrow them or the dates.",
+      false,
+    ],
+    ["These filters took too long to read. Narrow them and try again.", true],
+  ])("says why the server can't read the filters: %s", (reason, again) => {
+    reads.error = {
+      status: false,
+      type: "client_error",
+      code: "filters_unreadable",
+      detail: reason,
+      message: reason,
+      statusCode: 400,
+    };
+    setup("moved");
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(screen.queryByText("Could not load this view.")).toBeNull();
+    // The same filters are refused again, unless they ran out of time.
+    expect(Boolean(screen.queryByRole("button", { name: "Retry" }))).toBe(
+      again,
+    );
   });
 
   it("says a failed view could not be drawn for the grouping, by its name, and offers Retry", () => {

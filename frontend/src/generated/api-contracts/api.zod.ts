@@ -199777,10 +199777,13 @@ export const TracerTopicsChangesListResponse = zod.object({
           confidence: zod.string().min(1),
           clickable: zod.boolean(),
           create: zod.record(zod.string(), zod.unknown()).optional(),
+          unchecked: zod.array(zod.string().min(1)).optional(),
+          unread: zod.array(zod.string().min(1)).optional(),
         }),
         filtered_note: zod.string(),
       }),
     ),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -201360,6 +201363,7 @@ export const TracerTopicsMapListResponse = zod.object({
       state: zod.enum(["ok", "sorting", "no_layout"]),
       sorting_pct: zod.number(),
       layout_queued: zod.boolean(),
+      refreshing: zod.boolean().optional(),
     }),
     points: zod.array(
       zod.object({
@@ -201804,9 +201808,14 @@ export const TracerTopicsMeasuresListResponse = zod.object({
  * The System fields the caller's Observe projects share in the
 window, each with its values across those projects.
  */
+export const tracerTopicsOrgFilterFieldsListQueryRetryDefault = false;
+
 export const TracerTopicsOrgFilterFieldsListQueryParams = zod.object({
   start: zod.iso.datetime({ offset: true }).optional(),
   end: zod.iso.datetime({ offset: true }).optional(),
+  retry: zod
+    .boolean()
+    .default(tracerTopicsOrgFilterFieldsListQueryRetryDefault),
 });
 
 export const tracerTopicsOrgFilterFieldsListResponseStatusDefault = true;
@@ -201826,10 +201835,13 @@ export const TracerTopicsOrgFilterFieldsListResponse = zod.object({
           zod.object({
             v: zod.string(),
             count: zod.number(),
+            approximate: zod.boolean().optional(),
           }),
         ),
       }),
     ),
+    stale: zod.boolean().optional(),
+    as_of: zod.iso.datetime({ offset: true }).optional(),
   }),
 });
 
@@ -201971,6 +201983,7 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
         from: zod.number(),
       }),
     ),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -202128,6 +202141,8 @@ export const TracerTopicsOverviewListResponse = zod.object({
           confidence: zod.string().min(1),
           clickable: zod.boolean(),
           create: zod.record(zod.string(), zod.unknown()).optional(),
+          unchecked: zod.array(zod.string().min(1)).optional(),
+          unread: zod.array(zod.string().min(1)).optional(),
         }),
         description: zod.string().optional(),
         first_seen_at: zod.string().min(1).optional(),
@@ -202178,6 +202193,7 @@ export const TracerTopicsOverviewListResponse = zod.object({
       pct: zod.number(),
     }),
     updated_at: zod.iso.datetime({ offset: true }),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -202601,11 +202617,14 @@ export const TracerTopicsSimulationsListResponse = zod.object({
 
 /**
  * The properties whose values explain the biggest gaps on the
-measure, best first (at most 3). Cached for 10 minutes.
+measure, best first (at most 3). Cached for 10 minutes, or briefly
+when the attribute keys could not be read.
  */
 export const tracerTopicsSplitSuggestCreateBodyLensDefault = `want`;
-export const tracerTopicsSplitSuggestCreateBodyLensMax = 64;
 
+export const tracerTopicsSplitSuggestCreateBodyLensRegExp = new RegExp(
+  "^[a-z0-9][a-z0-9_-]{0,63}$",
+);
 export const tracerTopicsSplitSuggestCreateBodyMeasureDefault = ``;
 export const tracerTopicsSplitSuggestCreateBodyMeasureMax = 128;
 
@@ -202621,7 +202640,7 @@ export const TracerTopicsSplitSuggestCreateBody = zod.object({
   lens: zod
     .string()
     .min(1)
-    .max(tracerTopicsSplitSuggestCreateBodyLensMax)
+    .regex(tracerTopicsSplitSuggestCreateBodyLensRegExp)
     .default(tracerTopicsSplitSuggestCreateBodyLensDefault),
   measure: zod
     .string()
@@ -202761,8 +202780,10 @@ export const TracerTopicsSplitSuggestCreateResponse = zod.object({
 set against the rest of the same topic.
  */
 export const tracerTopicsSplitCreateBodyLensDefault = `want`;
-export const tracerTopicsSplitCreateBodyLensMax = 64;
 
+export const tracerTopicsSplitCreateBodyLensRegExp = new RegExp(
+  "^[a-z0-9][a-z0-9_-]{0,63}$",
+);
 export const tracerTopicsSplitCreateBodyMeasureDefault = ``;
 export const tracerTopicsSplitCreateBodyMeasureMax = 128;
 
@@ -202786,7 +202807,7 @@ export const TracerTopicsSplitCreateBody = zod.object({
   lens: zod
     .string()
     .min(1)
-    .max(tracerTopicsSplitCreateBodyLensMax)
+    .regex(tracerTopicsSplitCreateBodyLensRegExp)
     .default(tracerTopicsSplitCreateBodyLensDefault),
   measure: zod
     .string()
@@ -203403,6 +203424,7 @@ export const TracerTopicsReadResponse = zod.object({
       })
       .optional(),
     partial: zod.boolean().optional(),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -212764,6 +212786,8 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
           confidence: zod.string().min(1),
           clickable: zod.boolean(),
           create: zod.record(zod.string(), zod.unknown()).optional(),
+          unchecked: zod.array(zod.string().min(1)).optional(),
+          unread: zod.array(zod.string().min(1)).optional(),
         }),
         description: zod.string().optional(),
         first_seen_at: zod.string().min(1).optional(),
@@ -212814,6 +212838,7 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
       pct: zod.number(),
     }),
     updated_at: zod.iso.datetime({ offset: true }),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -213156,6 +213181,7 @@ export const TracerWhyChangesSummaryListResponse = zod.object({
       .min(tracerWhyChangesSummaryListResponseResultNewSinceLastVisitMin),
     text: zod.string().min(1),
     tooltip: zod.string().min(1),
+    unchecked: zod.array(zod.enum(["speech"])),
     events: zod
       .array(
         zod.object({
@@ -213595,6 +213621,7 @@ export const TracerWhyEventsListResponse = zod.object({
         diff: zod.looseObject({}),
       }),
     ),
+    unchecked: zod.array(zod.enum(["speech"])),
   }),
 });
 
@@ -214013,6 +214040,19 @@ export const TracerWhyLookupCreateResponse = zod.object({
         fits: zod
           .number()
           .min(tracerWhyLookupCreateResponseResultResultsFitsMin),
+        unchecked: zod.array(zod.enum(["speech"])),
+        unread: zod.array(
+          zod.enum([
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ]),
+        ),
       }),
     ),
   }),

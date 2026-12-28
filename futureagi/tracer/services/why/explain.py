@@ -73,6 +73,9 @@ FIT_BEFORE = timedelta(days=3)
 STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
 # Unchecked changes on different lanes less than this apart landed together.
 TOGETHER = timedelta(hours=1)
+# A connected lane's part whose read ran out of budget (``events.collect``'s
+# ``unchecked``, kept on the lane's row), as the lane's word names it.
+PART_WORDS = {"speech": "speech models not checked"}
 # Lanes left out of that grouping: a release is compared only when the spans
 # name it (a marker alone has no traces to split), and tool changes and new
 # kinds of requests are never compared, so without a comparison they fit by
@@ -786,8 +789,9 @@ def _folded(lane: str, events: list[dict]) -> str | None:
 def _lane(lane, source, events, roles, onset, last_change, reasons=None) -> dict:
     """The lane's row in the strip. A lane nobody connected reads "Connect",
     never "no change", and neither does a lane with events in view: with no
-    onset to read them against, it reads its last change. A change ruled out
-    by ``reasons`` carries its reason."""
+    onset to read them against, it reads its last change. A lane with nothing
+    near that was read without one of its parts says which. A change ruled
+    out by ``reasons`` carries its reason."""
     row = {"source": lane, "origin": source.get("origin", ""), "event_id": None}
     state = source.get("state", lanes.NOT_CONNECTED)
     if state == lanes.NOT_CONNECTED:
@@ -821,7 +825,8 @@ def _lane(lane, source, events, roles, onset, last_change, reasons=None) -> dict
             word = f"Nothing near {_day(onset)} · last change {last}"
     elif lane in last_change:
         word = f"No change since {_day(lanes.utc(last_change[lane]))}"
-    return {**row, "state": NO_CHANGE, "word": word}
+    parts = [PART_WORDS[p] for p in source.get("unchecked") or () if p in PART_WORDS]
+    return {**row, "state": NO_CHANGE, "word": " · ".join([word, *parts])}
 
 
 def _mix_confidence(users: dict, unchecked: list[str]) -> str:
@@ -853,14 +858,15 @@ def _sources(names: list[str]) -> str:
     return f"{len(names)} source{'s' if len(names) > 1 else ''}"
 
 
-def _quiet(at, delta, later, unread, missing) -> str:
+def _quiet(at, delta, later, unread, missing, partly=()) -> str:
     """The sentence when no change fits by timing. It says nothing changed
-    only when every lane was read and nothing landed after the onset;
+    only when every lane was read whole and nothing landed after the onset;
     otherwise it names the changes after (the first and how many more) and
-    counts the lanes that could not be read or are not connected."""
-    if not (later or unread or missing):
+    counts the lanes that could not be read, or only in part (``partly``), or
+    are not connected."""
+    if not (later or unread or missing or partly):
         return f"Nothing we track changed around {_day(at)}."
-    seen = "we could see" if unread or missing else "we track"
+    seen = "we could see" if unread or missing or partly else "we track"
     move = "drop" if delta < 0 else "rise"
     found: list[str] = []
     if later:
@@ -870,6 +876,8 @@ def _quiet(at, delta, later, unread, missing) -> str:
         found.append(f"{_join(names)} landed after it started")
     if unread:
         found.append(f"{_sources(unread)} could not be read")
+    if partly:
+        found.append(f"{_sources(partly)} could only be read in part")
     if missing:
         verb = "is" if len(missing) == 1 else "are"
         found.append(f"{_sources(missing)} {verb} not connected")
@@ -1301,7 +1309,10 @@ def explain(
         if by_lane.get(lane, {}).get("state") == lanes.UNAVAILABLE
     ]
     missing = [lane for lane in unchecked if lane not in unread]
-    quiet = _quiet(at, delta, later, unread, missing) if at is not None else ""
+    partly = [lane for lane in lanes.LANES if by_lane.get(lane, {}).get("unchecked")]
+    quiet = ""
+    if at is not None:
+        quiet = _quiet(at, delta, later, unread, missing, partly)
     verdict = _verdict(
         kind,
         leads,

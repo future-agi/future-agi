@@ -42,6 +42,7 @@ def no_cache(monkeypatch):
             set=lambda key, value, timeout: stored.append((value, timeout)),
         ),
     )
+    monkeypatch.setattr(hurt, "data_stamp", lambda project, lens: "stamp")
     return stored
 
 

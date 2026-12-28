@@ -179,6 +179,11 @@ services:
       PG_DB: ${PG_DB:-futureagi}
       PGBOUNCER_HOST: postgres
       PGBOUNCER_PORT: "5432"
+      # The connections and memory Topics pages may take of it
+      # (deploy/env-reference.toml). Omitted when unset, so settings derive the
+      # connections from GRANIAN_WORKERS.
+      TOPICS_READER_CONNECTIONS:
+      TOPICS_READ_WORK_MEM:
       CH_HOST: clickhouse
       CH_PORT: "9000"
       CH_HTTP_PORT: "8123"

@@ -23,7 +23,7 @@ import pytest
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.backends.utils import CursorWrapper
-from django.db.utils import OperationalError
+from django.db.utils import OperationalError, ProgrammingError
 from django.test.utils import CaptureQueriesContext
 
 from tracer.services.topics import (
@@ -276,6 +276,57 @@ def test_entering_it_twice_installs_it_once():
             installed = connection.execute_wrappers.count(pg_memory._serial_retry)
     assert installed == 1
     assert pg_memory._serial_retry not in connection.execute_wrappers
+
+
+def _scan_joins() -> list[str]:
+    with connection.cursor() as cursor:
+        found = []
+        for name in pg_memory.SCAN_JOINS:
+            cursor.execute(f"SHOW {name}")
+            found.append(cursor.fetchone()[0])
+        return found
+
+
+def test_reads_by_lookup_leave_the_connection_as_it_was():
+    assert _scan_joins() == ["on", "on"]
+    # In a transaction of its own, which ends with it.
+    with pg_memory.by_lookup():
+        assert _scan_joins() == ["off", "off"]
+        assert connection.in_atomic_block
+    assert _scan_joins() == ["on", "on"] and not connection.in_atomic_block
+    # Inside the caller's: what the caller had set is put back after it.
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL enable_mergejoin = off")
+        with pg_memory.by_lookup():
+            assert _scan_joins() == ["off", "off"]
+        assert _scan_joins() == ["on", "off"]
+    assert _scan_joins() == ["on", "on"]
+
+
+def test_a_read_by_lookup_that_fails_says_why():
+    with pytest.raises(ProgrammingError):
+        with pg_memory.by_lookup(), connection.cursor() as cursor:
+            cursor.execute("SELECT no_such_column")
+    assert _scan_joins() == ["on", "on"]
+    # In the caller's transaction, already aborted by then: the read's own
+    # error, not the setting's.
+    with pytest.raises(ProgrammingError):
+        with transaction.atomic():
+            with pg_memory.by_lookup(), connection.cursor() as cursor:
+                cursor.execute("SELECT no_such_column")
+    assert _scan_joins() == ["on", "on"]
+
+
+def test_a_read_by_lookup_short_of_memory_is_read_again(short, monkeypatch):
+    short.in_transaction = True
+    short.install(monkeypatch)
+    with pg_memory.parallel_fallback(), pg_memory.by_lookup():
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT COUNT(*) FROM "tracer_topic_session_fact"')
+            assert cursor.fetchone()[0] == 0
+        assert _scan_joins() == ["off", "off"]
+    assert (short.failed, short.serial) == (1, 1)
 
 
 def test_every_topics_view_reads_under_it(monkeypatch):

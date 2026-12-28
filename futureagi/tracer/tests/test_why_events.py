@@ -519,12 +519,53 @@ def test_a_speech_read_over_budget_leaves_the_llm_models():
     assert [e["label"] for e in found] == ["anthropic/claude-x"]
 
 
+def test_a_speech_read_over_budget_is_reported_partial_not_dropped():
+    rows = [mrow(H0, "gpt-4o", "openai", 10), mrow(H1, "claude-x", "anthropic", 4)]
+
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return rows
+
+    partial: set[str] = set()
+    model.collect(Project(), *window(), run, partial=partial)
+    assert partial == {model.SPEECH_PART}
+    # The events read answers with the LLM models, the lane connected, and
+    # names the speech part it could not check.
+    result = events.collect(Project(), *window(), kinds={"model"}, run=run)
+    assert result["unchecked"] == ["speech"]
+    assert [row["state"] for row in result["sources"]] == [lanes.CONNECTED]
+    assert [event["label"] for event in result["events"]] == ["anthropic/claude-x"]
+    # A speech read that answers leaves nothing unchecked.
+    whole = events.collect(Project(), *window(), kinds={"model"}, run=lambda *_: rows)
+    assert whole["unchecked"] == []
+
+
+def test_the_speech_read_runs_for_every_project():
+    """Nothing says a project has no voice span but the read itself: it runs
+    for a project whose LLM spans alone answer, too."""
+    reads = []
+
+    def run(query, params):
+        reads.append("stt_model" in params)
+        return [] if "stt_model" in params else [mrow(H0, "gpt-4o", "openai", 10)]
+
+    project = Project(id=uuid4(), organization_id=uuid4(), workspace_id=uuid4())
+    partial: set[str] = set()
+    origin, _ = model.collect(project, *window(), run, partial=partial)
+    assert (origin, reads, partial) == (model.FROM_SPANS, [False, True], set())
+
+
 def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
     start = datetime(2026, 11, 1, tzinfo=UTC)
     query, params = sql.speech_ramp_query("p1", start, start + timedelta(days=7))
     for bound in (
         "project_id = %(project_id)s",
         "< %(end)s",
+        # Granules are skipped by the bloom filter on mapKeys(attrs_string);
+        # the test itself reads only the key array.
+        "indexHint(has(mapKeys(attrs_string), %(stt_model)s))",
+        "indexHint(has(mapKeys(attrs_string), %(tts_model)s))",
         "has(attrs_string.keys, %(stt_model)s)",
         "max_bytes_to_read = %(read_bytes)s",
         "result_overflow_mode = 'throw'",
@@ -889,6 +930,7 @@ def test_events_api_needs_insights_and_a_project_in_scope(
     ok = auth_client.get(EVENTS, query)
     assert ok.status_code == status.HTTP_200_OK, ok.content
     assert len(ok.json()["result"]["sources"]) == 8
+    assert ok.json()["result"]["unchecked"] == []
 
     elsewhere_org = Organization.objects.create(name="Elsewhere")
     for org in (organization, elsewhere_org):
@@ -917,6 +959,28 @@ def test_events_api_needs_insights_and_a_project_in_scope(
     assert b"read_budget_exceeded" in over.content
     assert b"cannot be read right now" in over.content
     assert b"shorter" not in over.content
+
+
+@pytest.mark.django_db
+def test_events_api_says_the_speech_models_were_not_checked(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return []
+
+    monkeypatch.setattr(events, "clickhouse_rows", run)
+    start, end = window()
+    query = {
+        "project_id": str(observe_project.id),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+    }
+    response = auth_client.get(EVENTS, query)
+    # Still an answer, never a silent drop: the speech part is named.
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["unchecked"] == ["speech"]
 
 
 @pytest.mark.django_db
