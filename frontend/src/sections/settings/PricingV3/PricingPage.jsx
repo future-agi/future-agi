@@ -82,6 +82,7 @@ import {
   forgetPurchase,
   hasOpenCharge,
   isBoughtPlan,
+  isPlanUnread,
   isPurchaseOver,
   isPurchaseOvertaken,
   noteOpenCharge,
@@ -1530,7 +1531,7 @@ export default function PricingPage() {
         // Bought and changed again since: the page only shows the plan of now.
         const isChangedSince =
           isPurchaseOvertaken(bought, planData) ||
-          (bought.isDone && planData && !planData.plan_unavailable);
+          (bought.isDone && planData && !isPlanUnread(planData));
         if (isBought || isChangedSince) {
           endPurchase();
           // The query keeps the whole reply; its reader selects data.result.
@@ -2357,6 +2358,13 @@ export default function PricingPage() {
         />
       )}
 
+      {data.billing_data_unread === true && (
+        <Alert severity="warning" sx={{ mb: 3 }} data-testid="billing-unread">
+          Billing data cannot be read at the moment. This is your last known
+          plan.
+        </Alert>
+      )}
+
       {planSetupNotice}
 
       <LatePaymentNotice payment={data?.late_payment} />
@@ -2695,7 +2703,7 @@ export default function PricingPage() {
                     pricingV2={data?.pricing_v2}
                     isCurrent={isActiveTier}
                     yearlyChange={
-                      isActiveTier
+                      isActiveTier && !isPlanUnread(data)
                         ? yearlyChangeOffer({
                             data,
                             hasYearlyPrice: Number(catalogPlan?.annual_usd) > 0,

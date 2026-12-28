@@ -395,6 +395,18 @@ describe("PricingPage, from monthly to yearly payment", () => {
     await waitFor(() => expect(callsTo(CHANGE)).toHaveLength(2));
   });
 
+  it("offers no yearly payment for a plan that cannot be read just now", async () => {
+    const card = await renderPage({ billing_data_unread: true });
+    showYearlyPrices();
+
+    expect(
+      within(card).getByRole("button", { name: "Current plan" }),
+    ).toBeDisabled();
+    expect(
+      within(card).queryByRole("button", { name: /yearly payment/ }),
+    ).toBeNull();
+  });
+
   it("closes and says why the bank asks when it wants a confirmation", async () => {
     changeAnswer = () =>
       Promise.resolve({

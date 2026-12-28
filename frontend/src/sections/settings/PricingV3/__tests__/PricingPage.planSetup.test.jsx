@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
-import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "src/utils/test-utils";
 import PricingPage from "../PricingPage";
 import { savePurchase } from "../planPurchase";
 
@@ -582,6 +589,34 @@ describe("Plans page after the card page", () => {
     await tick(10_000);
     expect(notice()).toBeInTheDocument();
     expect(successMessages()).toHaveLength(0);
+  });
+
+  it("does not take the last known plan for the end of a purchase", async () => {
+    const lastKnown = (plan) => () => {
+      const reply = plansOn(plan);
+      reply.data.result.billing_data_unread = true;
+      return Promise.resolve(reply);
+    };
+    await buy("Team");
+    plans = lastKnown("developer");
+    await comeBackFromTheCardPage();
+    confirmation.resolve({ status: 200, data: { result: { plan: "team" } } });
+    await tick(5_000);
+    // Read again after a reload: the server has said that the plan was changed.
+    savePurchase({
+      plan: "team",
+      before: "developer",
+      since: Date.now(),
+      isDone: true,
+    });
+    cleanup();
+    await openPage("");
+    await tick(5_000);
+    expect(notice()).toBeInTheDocument();
+
+    plans = () => Promise.resolve(plansOn("team"));
+    await tick(5_000);
+    expect(notice()).not.toBeInTheDocument();
   });
 
   it("says from the first picture on that it takes longer when the page is opened late", async () => {

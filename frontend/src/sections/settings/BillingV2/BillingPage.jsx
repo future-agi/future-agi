@@ -979,6 +979,12 @@ export default function BillingPageV2() {
       (Array.isArray(scopedCredits?.grants) && scopedCredits.grants.length > 0),
   );
 
+  // The last known plan may be named while its amounts cannot be read.
+  const knownPlan =
+    billingData?.billing_data_unread === true &&
+    billingData.plan_unavailable !== true &&
+    billingData.plan_display_name;
+
   const visibleBanners = filterContradictingCreditBanners(notifications, {
     gatewayWarning: billingData?.gateway_warning ?? null,
   }).filter((b) => !dismissedBanners.has(b.id));
@@ -1049,7 +1055,7 @@ export default function BillingPageV2() {
       ) : null}
 
       {/* Current period cost breakdown. Without its amounts neither a plan
-          nor a total is named. */}
+          nor a total is named, unless the server knows the plan. */}
       {billingData && billingData.amounts_unavailable !== true ? (
         <>
           <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
@@ -1057,7 +1063,16 @@ export default function BillingPageV2() {
         </>
       ) : (
         <LoadFailedState
-          title="Current period couldn't be loaded"
+          title={
+            knownPlan
+              ? "Billing data cannot be read at the moment"
+              : "Current period couldn't be loaded"
+          }
+          detail={
+            knownPlan
+              ? `Your plan is ${knownPlan}. Its amounts appear here when they can be read again.`
+              : undefined
+          }
           onRetry={refetchOverview}
           retrying={isRefetchingOverview}
         />

@@ -70,8 +70,13 @@ export function forgetPurchase() {
   }
 }
 
+// The payment provider was not asked just now: the plan is not known, or it is the
+// last known one, which can be from before a purchase.
+export const isPlanUnread = (plans) =>
+  Boolean(plans?.plan_unavailable || plans?.billing_data_unread);
+
 export const planOf = (plans) =>
-  plans?.plan_unavailable ? "" : String(plans?.plan_v2 || "").toLowerCase();
+  isPlanUnread(plans) ? "" : String(plans?.plan_v2 || "").toLowerCase();
 const isPaid = (plan) => !["", "free", "developer"].includes(plan);
 
 export function isBoughtPlan(purchase, plans) {
