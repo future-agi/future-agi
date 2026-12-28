@@ -231,6 +231,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if p.openAIAPI {
+		reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
+	}
 	if asksForMore(req) && p.isAt("groq", groqHost) {
 		reqCopy.N = nil
 	}
