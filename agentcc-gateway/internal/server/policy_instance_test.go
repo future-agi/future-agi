@@ -49,8 +49,12 @@ func TestW2B3ResolvedFallbackInstance(t *testing.T) {
 				rc.Metadata["key_type"], rc.Metadata["org_id"] = "internal", "org-w2-b3"
 				rc.Metadata["billing_mode"] = billingBYOK
 				got := h.fallbackHopAllowed(rc, org, "custom", req.Model, selected.p)
-				if got != (routerHistory == selected.router) {
-					t.Fatalf("resolved fallback allowed=%t; selected=%s router-history=%t", got, selected.name, routerHistory)
+				// OpenRouter requires router-format signatures (extra_content), while
+				// native Gemini accepts both native ::sig:: IDs and extra_content /
+				// skip_thought_signature_validator fallback thought signatures.
+				want := !selected.router || routerHistory
+				if got != want {
+					t.Fatalf("resolved fallback allowed=%t, want %t; selected=%s router-history=%t", got, want, selected.name, routerHistory)
 				}
 			})
 		}

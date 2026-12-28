@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // Plugin is a pipeline plugin that caches non-streaming chat completion responses.
@@ -754,6 +756,12 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 			return ""
 		}
 		fmt.Fprintf(h, "|translated=%s|", before)
+	}
+	// Messages calls to Gemini 3 text models omit thought summaries upstream, so
+	// a chat caller requesting reasoning_effort must not get their cached answer.
+	if req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model) &&
+		len(bytes.TrimSpace(req.Extra["reasoning_effort"])) > 0 {
+		fmt.Fprint(h, "|gemini3_no_thoughts|")
 	}
 
 	extra := maps.Clone(req.Extra)

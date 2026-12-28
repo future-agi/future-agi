@@ -101,7 +101,7 @@ func (h *Handlers) attachNativeEntry(ctx context.Context, rc *models.RequestCont
 		// The route is chosen: fix the identity the request's fallback plan is
 		// judged for, just before admission judges it (fallback_plan.go).
 		h.fixFallbackRoute(rc)
-		if v := h.checkEligibility(rc, cfg, rc.Provider, sentModel); v != nil {
+		if v := h.checkEligibility(rc, cfg, rc.Provider, sentModel, provider); v != nil {
 			err := v.apiError()
 			err.Message = "native route is not eligible"
 			return err
