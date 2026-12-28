@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { copyToClipboard } from "src/utils/utils";
 import { enqueueSnackbar } from "notistack";
@@ -294,7 +294,18 @@ describe("Error Feed detail: header chips (TH-16385)", () => {
 });
 
 describe("Error Feed detail: hide the right panel", () => {
-  beforeEach(() => window.localStorage.clear());
+  // This test environment has no localStorage, so give the page an
+  // in-memory one.
+  beforeEach(() => {
+    const store = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+      clear: () => store.clear(),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
   it("hides the panel to a strip, shows it again, and remembers the choice", async () => {
     const { unmount } = render(<ErrorFeedDetailView />);

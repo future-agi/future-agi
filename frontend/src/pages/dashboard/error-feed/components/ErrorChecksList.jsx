@@ -19,7 +19,9 @@ function CheckRow({ check }) {
   const meta = runStatusOf(check.result);
   const dotColor = statusColors(theme, meta.role).solid;
   const score = check.score == null ? null : formatScore(check.score);
-  // A text verdict (not just "Passed"/"Failed") is shown on hover with the name.
+  // A text result (not just "Passed"/"Failed"), e.g. "2 / 10" or "ERROR".
+  // Shown on the row where the score goes when there is no score, shortened
+  // if long; the full text is also in the tooltip.
   const detail =
     check.value && !VERDICT_VALUES.has(String(check.value).toLowerCase())
       ? String(check.value)
@@ -67,7 +69,7 @@ function CheckRow({ check }) {
           {check.label}
         </Typography>
       </Tooltip>
-      {score && (
+      {score ? (
         <Typography
           typography="s3"
           color="text.secondary"
@@ -75,6 +77,18 @@ function CheckRow({ check }) {
         >
           {score}
         </Typography>
+      ) : (
+        detail && (
+          <Typography
+            typography="s3"
+            color="text.secondary"
+            noWrap
+            data-testid="error-check-detail"
+            sx={{ flexShrink: 1, minWidth: 0, maxWidth: "45%" }}
+          >
+            {detail}
+          </Typography>
+        )
       )}
     </Stack>
   );

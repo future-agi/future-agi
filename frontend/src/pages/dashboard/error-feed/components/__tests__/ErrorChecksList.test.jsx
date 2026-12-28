@@ -113,6 +113,35 @@ describe("ErrorChecksList", () => {
     expect(box.contains(screen.getByText("Checks"))).toBe(false);
   });
 
+  it("shows a text result on the row when there is no score", () => {
+    render(
+      <ErrorChecksList
+        checks={[
+          { label: "word_count", result: "failed", value: "2 / 10" },
+          { label: "judge", result: "failed", value: "ERROR" },
+          { label: "tone", result: "passed", score: 0.5, value: "fine" },
+          { label: "plain", result: "failed", value: "failed" },
+        ]}
+      />,
+    );
+    const rows = screen.getAllByTestId("error-check-row");
+    const detailOf = (row) =>
+      within(row).queryByTestId("error-check-detail")?.textContent ?? null;
+    expect(detailOf(rows[0])).toBe("2 / 10");
+    expect(detailOf(rows[1])).toBe("ERROR");
+    // A plain verdict adds nothing to the dot.
+    expect(detailOf(rows[2])).toBeNull();
+    // With a score, the score shows and the text stays in the tooltip.
+    expect(within(rows[3]).getByText("0.50")).toBeInTheDocument();
+    expect(detailOf(rows[3])).toBeNull();
+
+    const style = getComputedStyle(
+      within(rows[0]).getByTestId("error-check-detail"),
+    );
+    expect(style.textOverflow).toBe("ellipsis");
+    expect(style.minWidth).toBe("0");
+  });
+
   it("says all passed when no check failed", () => {
     render(<ErrorChecksList checks={checks(3)} />);
     expect(screen.getByText("All 3 passed")).toBeInTheDocument();
