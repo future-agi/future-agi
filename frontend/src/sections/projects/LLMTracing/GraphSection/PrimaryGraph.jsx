@@ -1061,6 +1061,27 @@ const PrimaryGraph = ({
     [lineSeriesName, metricData, trafficData, trafficSeriesName],
   );
 
+  // A line needs two points: one that stands alone between gaps is a dot.
+  const lonePoints = useMemo(
+    () =>
+      metricData.flatMap(({ y }, dataPointIndex) =>
+        y != null &&
+        metricData[dataPointIndex - 1]?.y == null &&
+        metricData[dataPointIndex + 1]?.y == null
+          ? [
+              {
+                seriesIndex: 0,
+                dataPointIndex,
+                size: 3,
+                fillColor: lineColor,
+                strokeColor: lineColor,
+              },
+            ]
+          : [],
+      ),
+    [lineColor, metricData],
+  );
+
   // A drag across the chart applies the selected span as a custom range. Its
   // bounds are written as UTC ISO strings, so the range covers the same
   // instants in every timezone.
@@ -1106,6 +1127,7 @@ const PrimaryGraph = ({
         width: [1.8, 0],
         curve: "smooth",
       },
+      markers: { size: 0, discrete: lonePoints },
       plotOptions: {
         bar: {
           columnWidth: "50%",
@@ -1215,6 +1237,7 @@ const PrimaryGraph = ({
       trafficLabel,
       trafficSeriesName,
       metricData,
+      lonePoints,
     ],
   );
 

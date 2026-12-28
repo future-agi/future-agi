@@ -1631,6 +1631,8 @@ class DatasetColumnDetailItemSerializer(serializers.Serializer):
     name = serializers.CharField()
     data_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     source = serializers.CharField(required=False, allow_blank=True, allow_null=True)  # type: ignore[assignment]  # shadows Field.source
+    # What the column is marked as (DATASET_COLUMN_ROLES); left out without one.
+    role = serializers.CharField(required=False)
 
 
 class DatasetColumnDetailResultSerializer(serializers.Serializer):

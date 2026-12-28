@@ -12,7 +12,8 @@ from rest_framework.views import APIView
 
 from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
-from accounts.models import Organization, User
+from accounts.key_cache import revoke_keys_on_commit
+from accounts.models import Organization, OrgApiKey, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
@@ -1847,6 +1848,12 @@ class WorkspaceMembershipView(APIView):
             # Soft delete membership
             membership.is_active = False
             membership.save()
+            revoke_keys_on_commit(
+                OrgApiKey.no_workspace_objects.filter(
+                    user_id=member_id, workspace=workspace
+                ),
+                disable=False,
+            )
 
         return self._gm.success_response(
             {"message": "User removed from workspace successfully"}

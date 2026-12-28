@@ -24,6 +24,7 @@ export const generateAnnotationColumnsFromConfig = (
       const displayName = metric?.name?.replace(/_/g, " ") || metricId;
       const outputType = metric?.annotation_label_type;
       const settings = metric?.settings || {};
+      const answerCount = (data) => data?.annotation_outputs?.[metricId]?.count;
       const isExpanded =
         outputType === "text" || expandedMetrics.includes(metricId);
 
@@ -51,6 +52,7 @@ export const generateAnnotationColumnsFromConfig = (
           cellRendererParams: {
             annotationType: outputType,
             isAverage: true,
+            answerCount,
             settings,
           },
         };
@@ -85,6 +87,7 @@ export const generateAnnotationColumnsFromConfig = (
         cellRendererParams: {
           annotationType: outputType,
           isAverage: true,
+          answerCount,
           settings,
         },
       };

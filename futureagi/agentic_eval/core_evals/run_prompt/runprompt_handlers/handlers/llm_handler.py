@@ -27,6 +27,7 @@ from model_hub.utils.litellm_client_guard import (
     async_guarded_litellm_client,
     guarded_litellm_client,
 )
+from model_hub.utils.model_endpoints import _capture_llm_messages
 from model_hub.utils.websocket_manager import WebSocketManager
 from agentic_eval.core_evals.run_prompt.error_handler import (
     AUTH_ERROR_LOG_MESSAGE,
@@ -98,6 +99,8 @@ class LLMHandler(BaseModelHandler):
             custom_goes_to_http=True,
         )
 
+        # An experiment row keeps what was asked: its evaluations can read it.
+        _capture_llm_messages(payload)
         if streaming:
             return self._streaming_execution(payload, start_time)
         else:

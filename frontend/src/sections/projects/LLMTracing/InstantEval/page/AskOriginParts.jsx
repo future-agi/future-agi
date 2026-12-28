@@ -18,8 +18,8 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { unitMeta } from "../instantEvalUnits";
-import { answerColor } from "../results/answerColors";
-import { originProblem, splitSides, splitTitle } from "./askOrigin";
+import { problemAnswerColor } from "../results/answerColors";
+import { splitSides, splitTitle } from "./askOrigin";
 import { windowLabel } from "./askFormat";
 import { VizCard } from "./viz/vizParts";
 
@@ -33,8 +33,8 @@ const pct = (share) => `${(share * 100).toFixed(1)}%`;
 
 /**
  * A run its change explanation split by version (or model, or the time of
- * the change): the Yes share of each side as a bar, the newer side red when
- * it has more of the problem answer. The two sides add up to the run, so
+ * the change): the Yes share of each side as a bar, the newer side's number
+ * red when it has more of the problem answer. The two sides add up to the run, so
  * they average back to the headline answer above. Nothing without a split
  * both sides of which were answered.
  */
@@ -52,15 +52,17 @@ export function SplitCard({ split: read, question, origin, unit, runWindow }) {
   });
   if (sides.some((side) => !side.answered)) return null;
   const [newer, rest] = sides;
-  const problem = originProblem(origin);
-  const worse = problem === "Yes" ? newer.yes > rest.yes : newer.yes < rest.yes;
+  // The answer the bars' colours mark. A neutral question has no worse side.
+  const problem = question.problemAnswer;
+  const worse =
+    (problem === "Yes" && newer.yes > rest.yes) ||
+    (problem === "No" && newer.yes < rest.yes);
   const meta = unitMeta(unit);
   const names = splitSides(split, meta.plural);
   const total = (split.with?.n || 0) + (split.without?.n || 0);
   const newerShare = total
     ? Math.round(((split.with?.n || 0) / total) * 100)
     : 0;
-  const max = Math.max(newer.yes, rest.yes, 0.01) * 1.15;
   const onNewer =
     split.by === "window"
       ? `${newerShare}% of these ${meta.plural} came after the change`
@@ -68,7 +70,8 @@ export function SplitCard({ split: read, question, origin, unit, runWindow }) {
   // The days both sides were read, as the design names them.
   const days = windowLabel(runWindow);
   const caption = `Yes share for ${names.with} and ${names.without.toLowerCase()}, same days${days ? ` (${days})` : ""} · ${onNewer}`;
-  const bar = (label, share, color) => (
+  // The whole track is 100%, so a bar is as long as its number says.
+  const bar = (label, share, color, isWorse = false) => (
     <Box
       key={label}
       role="group"
@@ -96,7 +99,7 @@ export function SplitCard({ split: read, question, origin, unit, runWindow }) {
         <Box
           sx={{
             height: "100%",
-            width: `${(share / max) * 100}%`,
+            width: `${share * 100}%`,
             bgcolor: color,
           }}
         />
@@ -104,21 +107,19 @@ export function SplitCard({ split: read, question, origin, unit, runWindow }) {
       <Typography
         variant="s1"
         fontWeight={600}
+        color={isWorse ? "status.danger.fg" : undefined}
         sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}
       >
         {pct(share)} Yes
       </Typography>
     </Box>
   );
-  const yesHue = answerColor(question, "Yes", theme);
+  // Yes in the colour the rest of the page gives it.
+  const yesHue = problemAnswerColor(question, "Yes", theme);
   return (
     <VizCard title={splitTitle(split)} label="Split" caption={caption}>
       <Box data-worse={worse ? "newer" : undefined}>
-        {bar(
-          names.with,
-          newer.yes,
-          worse ? theme.palette.status.danger.solid : yesHue,
-        )}
+        {bar(names.with, newer.yes, yesHue, worse)}
         {bar(names.without, rest.yes, alpha(yesHue, 0.55))}
       </Box>
     </VizCard>
