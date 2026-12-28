@@ -602,6 +602,7 @@ def _issue_with_client(
     max_tpm: int | None = None,
     max_concurrent_requests: int | None = None,
     fairness_organization_id: Any = None,
+    platform_sandbox: bool = False,
 ) -> EphemeralSandboxKey | None:
     from simulate.services.hosted_harness import HostedHarnessError
 
@@ -694,6 +695,12 @@ def _issue_with_client(
             models=scoped_models or None,
             metadata=metadata,
             expires_at=expires_at,
+            # The simulator's models are on the gateway's own providers; the
+            # gateway takes this type only with a model list and an expiry.
+            # An org's own key (issue_ephemeral_sandbox_key) never gets it.
+            key_type=(
+                "platform_sandbox" if platform_sandbox and scoped_models else None
+            ),
         )
     except Exception as exc:
         logger.warning(
@@ -847,6 +854,7 @@ def issue_platform_sandbox_key(
         max_tpm=max_tpm,
         max_concurrent_requests=max_concurrent_requests,
         fairness_organization_id=customer_org or None,
+        platform_sandbox=True,
     )
 
 
