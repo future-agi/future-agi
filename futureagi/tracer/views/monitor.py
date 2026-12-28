@@ -883,6 +883,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             auto_threshold_time_window=monitor.auto_threshold_time_window,
             # A copy reads its thresholds in the meaning the original's are in.
             threshold_rule=monitor.threshold_rule,
+            anomaly_std_multiplier=monitor.anomaly_std_multiplier,
+            anomaly_history_periods=monitor.anomaly_history_periods,
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,

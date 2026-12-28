@@ -2065,6 +2065,32 @@ class TestUserAlertMonitorDuplicateAPI:
         copied_monitor = UserAlertMonitor.objects.get(name=f"Copy {rule}")
         assert copied_monitor.threshold_rule == rule
 
+    def test_duplicate_keeps_the_anomaly_settings(
+        self, auth_client, user_alert_monitor
+    ):
+        # A copy fires at the same band; it has not been checked yet.
+        user_alert_monitor.threshold_type = "anomaly_detection"
+        user_alert_monitor.critical_threshold_value = None
+        user_alert_monitor.anomaly_std_multiplier = 2.5
+        user_alert_monitor.anomaly_history_periods = 14
+        user_alert_monitor.last_evaluation_state = "anomaly"
+        user_alert_monitor.last_evaluation_at = timezone.now()
+        user_alert_monitor.save()
+
+        response = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": "Copy anomaly"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        copied_monitor = UserAlertMonitor.objects.get(name="Copy anomaly")
+        assert copied_monitor.threshold_type == "anomaly_detection"
+        assert copied_monitor.anomaly_std_multiplier == 2.5
+        assert copied_monitor.anomaly_history_periods == 14
+        assert copied_monitor.last_evaluation_state == ""
+        assert copied_monitor.last_evaluation_at is None
+
     def test_duplicate_monitor_rejects_duplicate_name(
         self, auth_client, user_alert_monitor
     ):

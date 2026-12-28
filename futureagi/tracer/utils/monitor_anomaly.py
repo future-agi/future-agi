@@ -46,6 +46,9 @@ class AnomalyResult:
     std: float | None = None
     lower: float | None = None
     upper: float | None = None
+    # How many history values were used, and the band edge the operator watches.
+    count: int = 0
+    edge: float | None = None
 
 
 def _finite(values) -> list[float]:
@@ -74,6 +77,31 @@ def max_history_periods(period_seconds: int) -> int:
         return MAX_HISTORY_PERIODS
     days = MAX_HISTORY_DAYS * 24 * 60 * 60
     return max(1, min(MAX_HISTORY_PERIODS, days // period_seconds))
+
+
+def anomaly_settings(
+    std_multiplier: float | None,
+    history_periods: int | None,
+    period_seconds: int,
+    *,
+    default_std_multiplier: float,
+    default_history_periods: int,
+) -> tuple[float, int]:
+    """``(k, periods)`` a check uses: a stored value outside the accepted range
+    falls back to the default, and the periods are capped at
+    ``max_history_periods``."""
+    k = default_std_multiplier
+    if std_multiplier is not None:
+        try:
+            number = float(std_multiplier)
+        except (TypeError, ValueError):
+            number = math.nan
+        if math.isfinite(number) and MIN_STD_MULTIPLIER <= number <= MAX_STD_MULTIPLIER:
+            k = number
+    periods = default_history_periods
+    if history_periods is not None and history_periods >= MIN_HISTORY_PERIODS:
+        periods = int(history_periods)
+    return k, min(periods, max_history_periods(period_seconds))
 
 
 def aligned_history_window(
@@ -107,7 +135,7 @@ def evaluate_anomaly(
     """
     values = _finite(history)
     if len(values) < max(2, min_history):
-        return AnomalyResult(INSUFFICIENT_HISTORY)
+        return AnomalyResult(INSUFFICIENT_HISTORY, count=len(values))
 
     mean = sum(values) / len(values)
     std = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1))
@@ -115,23 +143,36 @@ def evaluate_anomaly(
     lower, upper = mean - width, mean + width
 
     if operator == "less_than":
+        edge = lower
         outside = current < lower
     else:
+        edge = upper
         outside = current > upper
-    return AnomalyResult(ANOMALY if outside else NORMAL, mean, std, lower, upper)
+    return AnomalyResult(
+        ANOMALY if outside else NORMAL, mean, std, lower, upper, len(values), edge
+    )
 
 
 def full_period_values(
-    rows, start: datetime, end: datetime, period_seconds: int
-) -> list[float]:
+    rows,
+    start: datetime,
+    end: datetime,
+    period_seconds: int,
+    *,
+    zero_fill: bool = False,
+) -> list[float | None]:
     """Values of the buckets that lie fully inside ``[start, end]``.
 
     Time-series buckets are aligned to the epoch, not to the history window,
     so the first and last may be partial; a partial period would pull the
     baseline down.
+
+    ``zero_fill``: a period with no row after the first period that has one
+    counts as 0 (earlier periods stay unknown). A NULL bucket stays None,
+    which ``evaluate_anomaly`` ignores.
     """
     period = timedelta(seconds=period_seconds)
-    values = []
+    found: list[tuple[datetime, float | None]] = []
     for row in rows or []:
         timestamp = row.get("timestamp")
         if not isinstance(timestamp, datetime):
@@ -139,5 +180,12 @@ def full_period_values(
         if timestamp.tzinfo is None and start.tzinfo is not None:
             timestamp = timestamp.replace(tzinfo=start.tzinfo)
         if timestamp >= start and timestamp + period <= end:
-            values.append(row.get("value"))
-    return values
+            found.append((timestamp, row.get("value")))
+    if zero_fill and found:
+        by_start = dict(found)
+        moment = min(by_start)
+        found = []
+        while moment + period <= end:
+            found.append((moment, by_start.get(moment, 0.0)))
+            moment += period
+    return [value for _, value in found]

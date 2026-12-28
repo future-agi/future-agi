@@ -47,6 +47,14 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryHydrationUnavailable,
 )
+from tracer.utils.monitor_anomaly import (
+    ANOMALY,
+    aligned_history_window,
+    anomaly_settings,
+    evaluate_anomaly,
+    full_period_values,
+    metric_floor,
+)
 from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
@@ -823,6 +831,11 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
             monitor_id=str(monitor.id),
             metric_type=monitor.metric_type,
         )
+        if (
+            monitor.threshold_type
+            == ThresholdCalculationMethodChoices.ANOMALY_DETECTION
+        ):
+            _record_anomaly_state(monitor, "", now)
         return
 
     _check_thresholds_and_alert(monitor, metric_value, time_window_start, now, builder)
@@ -929,7 +942,7 @@ def _check_thresholds_and_alert(
     current_value: float,
     time_window_start: datetime,
     now: datetime,
-    builder: Optional["MonitorMetricsQueryBuilder"] = None,
+    builder: "MonitorMetricsQueryBuilder",
 ) -> None:
     """Checks the metric value against the monitor's thresholds and alerts if needed."""
 
@@ -940,6 +953,9 @@ def _check_thresholds_and_alert(
         _check_percentage_change_threshold(
             monitor, current_value, time_window_start, now, builder
         )
+
+    elif monitor.threshold_type == ThresholdCalculationMethodChoices.ANOMALY_DETECTION:
+        _check_anomaly(monitor, current_value, time_window_start, now, builder)
 
 
 def _check_static_threshold(
@@ -1076,3 +1092,85 @@ def _compare(value1: float, operator: str, value2: float) -> bool:
     elif operator == ComparisonOperatorChoices.LESS_THAN:
         return value1 < value2
     return False
+
+
+def _check_anomaly(
+    monitor: UserAlertMonitor,
+    current_value: float,
+    time_window_start: datetime,
+    now: datetime,
+    builder: "MonitorMetricsQueryBuilder",
+) -> None:
+    """Judge the value against the band over the monitor's past periods."""
+    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        ZERO_ON_EMPTY_VALUE_METRICS,
+    )
+
+    metric_type = monitor.metric_type
+    period_seconds = int(_metric_window_duration(monitor).total_seconds())
+    fields = UserAlertMonitor._meta
+    k, periods = anomaly_settings(
+        monitor.anomaly_std_multiplier,
+        monitor.anomaly_history_periods,
+        period_seconds,
+        default_std_multiplier=fields.get_field("anomaly_std_multiplier").default,
+        default_history_periods=fields.get_field("anomaly_history_periods").default,
+    )
+    start, end = aligned_history_window(time_window_start, period_seconds, periods)
+
+    query, params = builder.build_time_series_query(
+        metric_type, start, end, period_seconds, null_on_no_spend=True
+    )
+    result = AnalyticsQueryService().execute_ch_query(
+        query,
+        params,
+        timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
+        settings=MONITOR_CH_SETTINGS,
+    )
+    if hasattr(builder, "validate_result"):
+        builder.validate_result()
+    history = full_period_values(
+        result.data,
+        start,
+        end,
+        period_seconds,
+        zero_fill=metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
+    )
+
+    verdict = evaluate_anomaly(
+        current_value,
+        history,
+        k,
+        monitor.threshold_operator,
+        metric_floor=metric_floor(metric_type),
+    )
+    _record_anomaly_state(monitor, verdict.state, now)
+    if verdict.state != ANOMALY:
+        return
+
+    project_name = monitor.project.name if monitor.project else None
+    message = (
+        f"Metric '{monitor.name}' for project '{project_name}' "
+        f"({current_value:.2f}) is outside its expected range "
+        f"({verdict.lower:.2f} to {verdict.upper:.2f}; mean {verdict.mean:.2f} "
+        f"over the last {verdict.count} periods)."
+    )
+    _handle_alert_trigger(
+        monitor,
+        message,
+        AlertTypeChoices.CRITICAL,
+        time_window_start,
+        now,
+        current_value=current_value,
+        threshold_value=verdict.edge,
+    )
+
+
+def _record_anomaly_state(monitor: UserAlertMonitor, state: str, now: datetime) -> None:
+    """Store what the check found; ``""`` also means the last check had no data."""
+    # A queryset update: the instance was read before the ClickHouse statements,
+    # and saving it would overwrite edits made since.
+    UserAlertMonitor.objects.filter(pk=monitor.pk).update(
+        last_evaluation_state=state, last_evaluation_at=now
+    )
