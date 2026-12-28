@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import CacheStatusView from "./CacheStatusView";
 import {
   ADMIN_LEVELS,
@@ -159,67 +159,106 @@ describe("CacheStatusView", () => {
     expect(figure("Cache hits")).toBe("Cache hits0");
   });
 
-  // The savings estimate is cache hits times the average
-  // cost of a request, and an unpriced request is stored at cost 0. With no
-  // price for any request it read "$0.00"; with some, it understates.
-  it("reads the savings estimate as unknown or a floor when requests had no price", () => {
-    const figure = (label) => screen.getByText(label).parentElement;
+  // The server adds up what the cached answers cost when they were paid for. The
+  // page used to take the average of all other requests: "at least $0.87" for
+  // hits whose answers had cost next to nothing.
+  const showSavings = (cache_savings) => {
     overview.data = {
       total_requests: { value: 608, trend: null },
       cache_hit_rate: { value: 42.1, trend: null },
-      cache_hits: 256,
-      total_cost: { value: "0", trend: null, unpriced_requests: 352 },
-    };
-    const { unmount } = render(
-      <CacheStatusView config={CONFIG} gatewayId="default" />,
-    );
-    expect(figure("Est. savings").textContent).toBe("Est. savings\u2014");
-    // unpriced_requests counts every request of the week, so the note does.
-    expect(
-      within(figure("Est. savings")).getByTitle(
-        "No price found for 352 of 608 requests",
-      ),
-    ).toBeInTheDocument();
-    unmount();
-
-    overview.data = {
-      ...overview.data,
+      cache_savings,
       total_cost: { value: "1.2", trend: null, unpriced_requests: 2 },
     };
     render(<CacheStatusView config={CONFIG} gatewayId="default" />);
-    // MONEY31 r2: exact numerator/count, including the priced lower bound.
-    expect(figure("Est. savings").textContent).toBe(
-      "Est. savings\u2265\u00a0$307.20 / 352",
-    );
+    return screen.getByText("Est. savings").parentElement.textContent;
+  };
+
+  it("shows what the cached answers had cost, whatever the other requests cost", () => {
     expect(
-      within(figure("Est. savings")).getByTitle(
-        "2 of 608 requests had no price found, so this estimate counts only the priced ones.",
+      showSavings({ value: "0.001024", hits: 256, uncounted_hits: 0 }),
+    ).toBe("Est. savings$0.001024");
+    expect(
+      screen.getByText(
+        "Est. savings is what the cached answers cost when they were paid for.",
+      ),
+    ).toBeInTheDocument();
+    // The exact number of hits, not one worked out from the rounded rate.
+    expect(screen.getByText("Cache hits").parentElement.textContent).toBe(
+      "Cache hits256",
+    );
+  });
+
+  it("is a floor when some answers have no paid request, and says how many", () => {
+    expect(
+      showSavings({ value: "0.0009", hits: 1256, uncounted_hits: 1006 }),
+    ).toBe("Est. savings\u2265\u00a0$0.0009");
+    expect(
+      screen.getByText(
+        "Est. savings is what the cached answers cost when they were paid for. It leaves out 1,006 of 1,256 cache hits: no paid request in the logs of the last 7 days matches them.",
       ),
     ).toBeInTheDocument();
   });
 
-  // The estimate's two-decimal format rounded a priced
-  // floor under a cent to "≥ $0.00", and a small savings to "$0.00", which
-  // reads as free. A non-zero amount reads exactly when it rounds to zero.
-  it("never reads a non-zero savings estimate as $0.00", () => {
-    const figure = (label) => screen.getByText(label).parentElement;
-    overview.data = {
-      total_requests: 10,
-      cache_hits: 1,
-      total_cost: { value: "0.036", trend: null, unpriced_requests: 1 },
-    };
+  it.each([
+    [1, 1, "Est. savings leaves out the only cache hit", "it"],
+    [1, 3, "It leaves out 1 of 3 cache hits", "it"],
+    [3, 3, "Est. savings leaves out 3 of 3 cache hits", "them"],
+  ])("speaks of %s hit left out of %s", (uncounted_hits, hits, says, which) => {
+    const value = uncounted_hits < hits ? "0.5" : null;
+    showSavings({ value, hits, uncounted_hits });
+    expect(
+      screen.getByText(new RegExp(`${says}: .* matches ${which}\\.$`)),
+    ).toBeInTheDocument();
+  });
+
+  // The average of two costs can be more than what the answers had cost, so it
+  // is no "at least", also when other hits are left out.
+  it.each([0, 5])("says about for an average (%s left out)", (left) => {
+    expect(
+      showSavings({
+        value: "0.480000",
+        hits: 4 + left,
+        uncounted_hits: left,
+        averaged_hits: 4,
+      }),
+    ).toBe("Est. savings\u2248\u00a0$0.48");
+    expect(
+      screen.getByText(/^Est. savings is about what .* their average counts\./),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "no answer has a paid request",
+      { value: null, hits: 8, uncounted_hits: 8 },
+    ],
+    ["a server that does not send it", undefined],
+  ])("is unknown with %s", (_, cache_savings) => {
+    expect(showSavings(cache_savings)).toBe("Est. savings\u2014");
+  });
+
+  it("does not say that nothing was served from cache while the figures load", () => {
+    overview.data = undefined;
     const { unmount } = render(
       <CacheStatusView config={CONFIG} gatewayId="default" />,
     );
-    // MONEY31 r2: priced floor and fully priced estimate share the exact ratio.
-    expect(figure("Est. savings").textContent).toBe(
-      "Est. savings\u2265\u00a0$0.036 / 9",
-    );
+    expect(screen.queryByText(/from cache in the last 7 days/)).toBeNull();
     unmount();
 
-    overview.data = { ...overview.data, total_cost: "0.036" };
+    overview.data = { total_requests: 3, cache_hits: 0, total_cost: "1" };
     render(<CacheStatusView config={CONFIG} gatewayId="default" />);
-    expect(figure("Est. savings").textContent).toBe("Est. savings$0.036 / 9");
+    expect(
+      screen.getByText("No response was served from cache in the last 7 days."),
+    ).toBeInTheDocument();
+  });
+
+  it("says that streamed answers are never cached, and so Try it is not", () => {
+    render(<CacheStatusView config={CONFIG} gatewayId="default" />);
+    expect(
+      screen.getByText(
+        "Only answers that are not streamed are cached. Streamed answers, embeddings and the Responses API always call the model. Try it streams its answers, so it never shows a cached one.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows the week's cache figures from the overview read", () => {

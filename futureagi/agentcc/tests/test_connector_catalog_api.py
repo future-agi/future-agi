@@ -248,7 +248,7 @@ def test_connector_catalog_attaches_live_discovery_and_unreachable_state(
 
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -376,7 +376,7 @@ def test_connector_catalog_server_cards_carry_trusted_annotations(
     }
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -854,7 +854,7 @@ def test_connector_catalog_idle_server_without_error_stays_connected(
 
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -1042,6 +1042,122 @@ def test_managed_connector_catalog_emits_per_provider_credential_and_readiness(
 
 
 @pytest.mark.unit
+def test_catalog_list_attaches_credential_card_for_non_managed_providers(
+    tmp_path, monkeypatch
+):
+    """Connectors list and detail routes attach effective credential cards for
+    non-managed providers (both alongside managed providers and on non-managed
+    apps) without mutating cached entries."""
+    bundle_file = tmp_path / "catalog-non-managed-cred.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "1.0.0",
+                "apps": [
+                    {
+                        "id": "stripe-api",
+                        "name": "Stripe API",
+                        "category": "payments",
+                        "tier": "verified",
+                    },
+                    {
+                        "id": "linear-oauth",
+                        "name": "Linear",
+                        "category": "productivity",
+                        "tier": "verified",
+                    },
+                    {
+                        "id": "public-docs",
+                        "name": "Public Docs",
+                        "category": "developer-tools",
+                        "tier": "listed",
+                    },
+                ],
+                "providers": [
+                    {
+                        "id": "official",
+                        "app": "stripe-api",
+                        "kind": "vendor_remote",
+                        "auth": {
+                            "kind": "api_key",
+                            "credentialParts": [
+                                {
+                                    "in": "header",
+                                    "name": "Authorization",
+                                    "prefix": "Bearer ",
+                                    "secret": True,
+                                    "label": "Stripe Secret Key",
+                                }
+                            ],
+                        },
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://mcp.stripe.com/mcp",
+                        },
+                    },
+                    {
+                        "id": "official",
+                        "app": "linear-oauth",
+                        "kind": "vendor_remote",
+                        "auth": {"kind": "mcp_oauth"},
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://mcp.linear.app/mcp",
+                        },
+                    },
+                    {
+                        "id": "official",
+                        "app": "public-docs",
+                        "kind": "vendor_remote",
+                        "auth": {"kind": "none"},
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://docs.example.com/mcp",
+                        },
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-cred-card")
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog._org_catalog_servers_by_app",
+            return_value={},
+        ),
+        patch("agentcc.views.connector_catalog._connected_app_ids", return_value=set()),
+    ):
+        list_resp = ConnectorCatalogListView.as_view()(
+            _make_request("/agentcc/connectors/catalog/", org=org)
+        )
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            _make_request("/agentcc/connectors/catalog/stripe-api/", org=org),
+            app_id="stripe-api",
+        )
+
+    assert list_resp.status_code == 200
+    assert detail_resp.status_code == 200
+    by_id = {app["id"]: app for app in list_resp.data["results"]}
+
+    stripe_cred = by_id["stripe-api"]["providers"][0]["credential"]
+    assert stripe_cred["mode"] == "shared"
+    assert stripe_cred["kind"] == "bearer"
+    assert stripe_cred["label"] == "Stripe Secret Key"
+    assert stripe_cred["in"] == "header"
+    assert detail_resp.data["result"]["providers"][0]["credential"] == stripe_cred
+
+    linear_cred = by_id["linear-oauth"]["providers"][0]["credential"]
+    assert linear_cred["mode"] == "per_user"
+    assert linear_cred["kind"] == "oauth"
+
+    public_cred = by_id["public-docs"]["providers"][0]["credential"]
+    assert public_cred["mode"] == "none"
+
+
+@pytest.mark.unit
 def test_org_catalog_servers_by_app_with_stubbed_live_status():
     """Verify healthy, unhealthy, dropped-shared, missing, and failed-status cards.
 
@@ -1112,7 +1228,7 @@ def test_org_catalog_servers_by_app_with_stubbed_live_status():
     def cards(client):
         with (
             patch(
-                "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+                "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
                 return_value=_FakeQS(),
             ),
             patch(

@@ -615,7 +615,7 @@ func TestScheduledFallbackRechecksGroupsBetweenSelectionAndDispatch(t *testing.T
 	}
 	org := h.tenantStore.Get("alpha")
 	h.applyOrgRoutingOverrides(org, rc)
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	err := h.callModelFallbacks(ctx, rc, org, rc.Model, errors.New("primary unavailable"), true, func(p providers.Provider) error {
 		setScheduledTestMetadata(keys, k.ID, map[string]string{"access_groups": "primary-only"})
 		return h.dispatchChat(ctx, httptest.NewRecorder(), rc, p)

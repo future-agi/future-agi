@@ -244,6 +244,9 @@ class RcaTrailStepSerializer(serializers.Serializer):
     synthesis = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     fix = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     confidence = serializers.CharField(required=False, allow_null=True)
+    suggested_questions = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class RcaSummarySerializer(serializers.Serializer):
@@ -474,8 +477,8 @@ class TrendMetricSerializer(serializers.Serializer):
 
 class ScoreTrendSerializer(serializers.Serializer):
     label = serializers.CharField()
-    current = serializers.FloatField()
-    prev = serializers.FloatField()
+    current = serializers.FloatField(allow_null=True)
+    prev = serializers.FloatField(allow_null=True)
     sparkline = serializers.ListField(child=serializers.FloatField())
 
 

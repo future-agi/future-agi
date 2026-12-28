@@ -76,9 +76,17 @@ const pageOf = (rows, { page, limit }) => ({
   },
 });
 
+// A row holds when it was stored in stored_at; without it, before any list.
+function runsPage(rows, params) {
+  const asOf = params.as_of || new Date().toISOString();
+  const stored = rows.filter((row) => !(row.stored_at > asOf));
+  const { data } = pageOf(serverRuns(stored), params);
+  return { data: { ...data, as_of: asOf } };
+}
+
 export function runsApi(rows) {
   return async (url, { params }) => {
-    if (url === "/agentcc/agent-runs/") return pageOf(serverRuns(rows), params);
+    if (url === "/agentcc/agent-runs/") return runsPage(rows, params);
     const calls = oldestFirst(
       rows.filter((row) => row.agent_run_id === params.run_id),
     );

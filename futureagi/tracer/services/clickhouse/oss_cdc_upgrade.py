@@ -132,6 +132,13 @@ MIGRATIONS = {
             "",
         ),
     },
+    "cdc_008_agent_version_activated_at.sql": {
+        ("simulate_agent_version", "activated_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
+        ),
+    },
 }
 
 

@@ -50,6 +50,37 @@ func (p *Provider) parseError(status int, body []byte, sentSecret string) *model
 	return parseGeminiError(status, body, p.apiKey, sentSecret)
 }
 
+// errorEvent is the error that an upstream sent in place of a chunk or an
+// answer, nil when data is none. It is read through parseStreamError and
+// parseError, so that a Vertex body that repeats the bearer token is withheld,
+// and a token that the upstream rejected is dropped.
+func (p *Provider) errorEvent(data, sentSecret string) *models.APIError {
+	apiErr := parseStreamError(data, p.apiKey, sentSecret)
+	switch {
+	case apiErr == nil && !isStreamErrorEvent(data):
+		return nil
+	case apiErr == nil:
+		apiErr = p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
+		apiErr.ProviderStatus = 0
+		apiErr.ProviderRejected = true
+	case strings.TrimSpace(sentSecret) != "":
+		if withheld := p.parseError(http.StatusBadGateway, []byte(data), sentSecret); withheld != nil && withheld.InspectedUpstreamRejection() != nil {
+			withheld.ProviderRejected = true
+			apiErr = withheld
+		}
+	}
+	p.dropRefusedToken(apiErr, sentSecret)
+	return apiErr
+}
+
+// dropRefusedToken makes the next call ask for a new access token when apiErr
+// says that the upstream refused the one sent.
+func (p *Provider) dropRefusedToken(apiErr *models.APIError, sentSecret string) {
+	if (apiErr.Status == http.StatusUnauthorized || apiErr.UpstreamStatus == http.StatusUnauthorized) && p.tokenProvider != nil {
+		p.tokenProvider.Invalidate(sentSecret)
+	}
+}
+
 // effectiveGeminiErrorStatus maps a Gemini/Vertex error status when present in
 // either an error object or the first error in an array. Unavailable or
 // incomplete envelopes retain the HTTP status for a withheld rejection.
@@ -118,41 +149,24 @@ func vertexSecretForms(secret string) []string {
 	return forms
 }
 
-// jsonContainsSecret walks decoded JSON strings and keys iteratively so
-// arbitrary \uXXXX or \/ escapes inside error objects, arrays, or details
-// fields are matched without risking deep recursion.
+// jsonContainsSecret reads the JSON strings and keys of raw one by one, decoded, so
+// arbitrary \uXXXX or \/ escapes inside error objects, arrays, or details fields are
+// matched. It keeps none of them. What is not JSON ends it.
 func jsonContainsSecret(raw []byte, forms []string) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[' && trimmed[0] != '"') {
 		return false
 	}
-	var root any
-	if err := json.Unmarshal(trimmed, &root); err != nil {
-		return false
-	}
-	stack := []any{root}
-	for len(stack) > 0 {
-		curr := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		switch v := curr.(type) {
-		case string:
-			for _, form := range forms {
-				if strings.Contains(v, form) {
-					return true
-				}
-			}
-		case map[string]any:
-			for k, val := range v {
-				for _, form := range forms {
-					if strings.Contains(k, form) {
-						return true
-					}
-				}
-				stack = append(stack, val)
-			}
-		case []any:
-			stack = append(stack, v...)
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		text, ok := tok.(string)
+		if ok && slices.ContainsFunc(forms, func(form string) bool { return strings.Contains(text, form) }) {
+			return true
 		}
 	}
-	return false
 }

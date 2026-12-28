@@ -59,6 +59,11 @@ const CASES = [
     denied("guard", "tool_call_blocked", undefined),
     "Denied by Guardrail",
   ],
+  [
+    "guardrail on the result",
+    denied("guard-result", "tool_result_blocked", "policy"),
+    "Denied by Guardrail",
+  ],
   ["unknown layer", denied("plain", undefined, undefined), "Denied"],
 ];
 

@@ -1,8 +1,9 @@
 """Contracts of the public custom model price routes (``model-prices``).
 
 Prices are USD per 1M tokens, exactly as the model stores them; the field
-names carry the unit. A null cache rate is billed at the input rate and a null
-reasoning rate at the output rate.
+names carry the unit. Cache-read, cache-write, and reasoning rates are stored
+and returned on price history entries, but are not yet applied to trace span
+costs (only input and output rates are used during span pricing).
 """
 
 from rest_framework import serializers

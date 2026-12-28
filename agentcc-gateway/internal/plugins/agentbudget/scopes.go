@@ -41,7 +41,7 @@ func newScopes(store scopeStore, holdTTL time.Duration) *Scopes {
 type ScopeOptions struct {
 	// LimitMicros is the budget the caller sends for the scope, or
 	// redisstate.AgentBudgetNoLimit: the first one sets the limit, a lower
-	// one lowers it, a higher one is ignored.
+	// one lowers it, a higher one is ignored once a call was admitted.
 	LimitMicros int64
 	// TTL is the scope's sliding TTL (routing.agents.budget_scope_ttl_seconds);
 	// DefaultScopeTTL when not positive.
@@ -53,6 +53,12 @@ func scopeTTL(ttl time.Duration) time.Duration {
 		return DefaultScopeTTL
 	}
 	return ttl
+}
+
+// SetLimit keeps the budget that a call sends for org's scope before anything
+// can refuse the call. Until RESERVE admits a call, a later one replaces it.
+func (s *Scopes) SetLimit(ctx context.Context, org, scope string, limitMicros int64, ttl time.Duration) (redisstate.AgentBudgetState, error) {
+	return s.store.SetLimit(ctx, org, scope, limitMicros, scopeTTL(ttl))
 }
 
 // Reserve holds micros on org's scope under holdID. refusal is the 402 to
@@ -78,6 +84,12 @@ func (s *Scopes) Reserve(ctx context.Context, org, scope, holdID string, micros 
 // the scope. Settle each call once: a second SETTLE counts it again.
 func (s *Scopes) Settle(ctx context.Context, org, scope, holdID string, micros int64, ttl time.Duration) (redisstate.AgentBudgetState, error) {
 	return s.store.Settle(ctx, org, scope, holdID, micros, scopeTTL(ttl))
+}
+
+// SettleLate is Settle for the call id, which waited for its cost: a second one counts
+// nothing.
+func (s *Scopes) SettleLate(ctx context.Context, id, org, scope, holdID string, micros int64, ttl time.Duration) (redisstate.AgentBudgetState, error) {
+	return s.store.SettleLate(ctx, id, org, scope, holdID, micros, scopeTTL(ttl))
 }
 
 // Void releases holdID's hold and counts nothing: the call cost nothing, or

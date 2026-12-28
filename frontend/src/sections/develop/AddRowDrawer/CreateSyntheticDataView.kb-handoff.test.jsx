@@ -118,7 +118,7 @@ afterEach(() => {
 describe("knowledge base handed off to the synthetic data wizard", () => {
   it("asks for indexed knowledge bases only", () => {
     mount(READY_KB.id);
-    expect(h.listArgs[0][2]).toEqual({ status: true });
+    expect(h.listArgs[0][2]).toEqual({ status: "indexed" });
   });
 
   it("sets a handed-off knowledge base that is indexed", async () => {

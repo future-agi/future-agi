@@ -58,16 +58,30 @@ const Heading = () => (
 const numberFrom = (raw) => (raw.trim() === "" ? NaN : Number(raw));
 const shown = (value) => (Number.isFinite(value) ? value : "");
 
+/** Only the first replica has the threads and sessions of these. */
+const FIRST_REPLICA_COPY =
+  "Several replicas help new threads and runs of Studio's API (/studio/v1) only. LangGraph clients, A2A, MCP, hooks, channels and your own routes always use the first replica, because it keeps their threads and sessions.";
+
 /** What the person may set as the maximum, and who says so. */
-function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
-  if (cap === null) return "The server checks this number when you send it.";
+function maxReplicasHint(
+  { cap, from },
+  { grandfatheredMaxReplicas, isRunning, usualMaxReplicas },
+) {
+  if (cap === null)
+    return `${
+      usualMaxReplicas > 0 && !(grandfatheredMaxReplicas > usualMaxReplicas)
+        ? `Usually up to ${usualMaxReplicas} for this workspace. `
+        : ""
+    }The server checks this number when you send it.`;
   if (isUnlimitedReplicaCap(cap))
     return "Unlimited replicas for this workspace";
   const isAbove = isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas);
-  if (from === "server")
+  if (from !== "plan") {
+    const allows = `${from === "server" ? "This server allows" : "This deployment may have"} up to ${cap}`;
     return isAbove && isRunning
-      ? `This server allows up to ${cap} and starts no more than that. The saved maximum is still ${grandfatheredMaxReplicas}.`
-      : `This server allows up to ${cap}`;
+      ? `${allows}. The saved maximum is still ${grandfatheredMaxReplicas}.`
+      : allows;
+  }
   if (isAbove)
     return `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${cap}). You can keep or lower this limit.`;
   return `Up to ${cap} replicas for this workspace`;
@@ -78,22 +92,29 @@ function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
  * in the settings of a running one (with its own Save).
  *
  * `limit` is what the server allows (lib/useDeploymentLimits.js): a number,
- * null when scaling is not set up there, undefined when it does not say.
- * `plan` is the workspace's plan, or null when it has none to read.
+ * null when scaling is not set up there, undefined when it does not say;
+ * `limitedBy` is whose limit that is, "server" or "plan".
+ * `plan` is the workspace's plan, or null when it has none to read. It sets a
+ * limit where the server names none. `usualMaxReplicas` only tells the person
+ * what the plan has, and the server decides.
  * `savedMinReplicas` is the minimum a running deployment has: with
  * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
  * ones, which must fit what the server allows.
- * `refusal` is why the server did not take the maximum that was sent.
+ * `refusal` is why the server did not take the maximum in the box.
  * `replicaFiles` is what the server says about files (lib/replicaFiles.js).
+ * `hostOnly`: without a public address nothing spreads the calls over replicas.
  */
 export default function ScalingControlsSection({
   value,
   onChange,
   plan = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   limit = undefined,
+  limitedBy = undefined,
+  usualMaxReplicas = undefined,
   grandfatheredMaxReplicas = undefined,
   savedMinReplicas = undefined,
   replicaFiles = undefined,
+  hostOnly = false,
   problems: externalProblems,
   onSave,
   saving = false,
@@ -108,7 +129,7 @@ export default function ScalingControlsSection({
   disabled = false,
   testId = "scaling-controls-section",
 }) {
-  const replicaCap = replicaCapOf({ limit, plan });
+  const replicaCap = replicaCapOf({ limit, limitedBy, plan });
   if (replicaCap.off)
     return (
       <Card testId={testId}>
@@ -221,6 +242,16 @@ export default function ScalingControlsSection({
         </Typography>
       </Box>
 
+      {!hostOnly && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-first-replica-note"
+        >
+          {FIRST_REPLICA_COPY}
+        </Typography>
+      )}
+
       <Box
         sx={{
           display: "grid",
@@ -236,7 +267,10 @@ export default function ScalingControlsSection({
           value={shown(current.minReplicas ?? scaling.minReplicas)}
           onChange={(e) => update({ minReplicas: numberFrom(e.target.value) })}
           error={Boolean(problems.minReplicas)}
-          helperText={problems.minReplicas || "Always running"}
+          helperText={
+            problems.minReplicas ||
+            (isScaleToZero ? "None while nobody calls it" : "Always running")
+          }
           inputProps={{
             min: 0,
             ...max,
@@ -256,12 +290,16 @@ export default function ScalingControlsSection({
           error={Boolean(problems.maxReplicas || refusal)}
           helperText={
             problems.maxReplicas ||
-            refusal ||
-            maxReplicasHint(
-              replicaCap,
-              grandfatheredMaxReplicas,
-              savedMinReplicas !== undefined,
-            )
+            (refusal ? (
+              // Said aloud when it comes: the focus is on Save, not in the box.
+              <span role="alert">{refusal}</span>
+            ) : (
+              maxReplicasHint(replicaCap, {
+                grandfatheredMaxReplicas,
+                isRunning: savedMinReplicas !== undefined,
+                usualMaxReplicas,
+              })
+            ))
           }
           inputProps={{
             min: 1,
@@ -358,9 +396,12 @@ ScalingControlsSection.propTypes = {
   onChange: PropTypes.func.isRequired,
   plan: PropTypes.string,
   limit: PropTypes.number,
+  limitedBy: PropTypes.string,
+  usualMaxReplicas: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   grandfatheredMaxReplicas: PropTypes.number,
   savedMinReplicas: PropTypes.number,
   replicaFiles: PropTypes.shape({ note: PropTypes.string }),
+  hostOnly: PropTypes.bool,
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,

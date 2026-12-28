@@ -3,12 +3,13 @@ import React from "react";
 import SvgColor from "../../../../components/svg-color/svg-color";
 import PropTypes from "prop-types";
 import { useReplaySessionsStoreShallow } from "./store";
+import { isVoiceReplay } from "./common";
 
 export default function Header({ onClose }) {
   const { createdReplay } = useReplaySessionsStoreShallow((s) => ({
     createdReplay: s.createdReplay,
   }));
-  const isVoice = createdReplay?.suggestions?.agentType === "voice";
+  const isVoice = isVoiceReplay(createdReplay);
   const title = isVoice ? "Replay Calls" : "Replay Sessions";
   const subtitle = isVoice
     ? "Replay calls to debug your voice agent"

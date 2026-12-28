@@ -173,16 +173,7 @@ class QualificationAssertionTests(unittest.TestCase):
 
         driver.measure_reference_table = measure
         driver.sink.reference = p.seed_reference_tables(driver.reference_registry, seed, measure)
-        driver._primary_sealed = False
-        driver.target_version = driver.target['version']
-        driver.observe_source = lambda: events.append('observe')
-        driver.locks = nullcontext
-        driver.store = mock.Mock()
-        driver.store.read_state.return_value.failed_target_latch = None
-        driver.store.reserve_attempt.side_effect = lambda *_: events.append('reserve')
-        driver.ledger.directory = directory
-        driver.capture_snapshot = lambda: (driver._primary_snapshot, driver.corpus['source_snapshot_members'])
-        driver.transfer_roles = lambda *_: nullcontext()
+        self.before_primary_snapshot(driver, directory, events)
         expected = ['first', 'second', 'observe', 'first', 'second']
         with mock.patch.object(q.SnapshotMilestone, 'take_snapshot', side_effect=lambda *_: events.append('backup')), \
              mock.patch.object(p.VolumeRoleTransfers, 'finish', return_value={}):
@@ -197,6 +188,63 @@ class QualificationAssertionTests(unittest.TestCase):
             self.assertEqual(tables, reads[2:])
             for saved, fresh in zip(tables, reads[2:]):
                 self.assertIs(saved, fresh)
+            self.assertEqual(driver.sink.reference, tables)
+
+    @staticmethod
+    def before_primary_snapshot(driver, directory, events):
+        driver._primary_sealed = False
+        driver.target_version = 'v1.55.0'
+        driver.observe_source = lambda: events.append('observe')
+        driver.locks = nullcontext
+        driver.store = mock.Mock()
+        driver.store.read_state.return_value.failed_target_latch = None
+        driver.store.reserve_attempt.side_effect = lambda *_: events.append('reserve')
+        driver.ledger.directory = directory
+        driver.capture_snapshot = lambda: (driver.corpus['source_snapshot_inventory'],
+                                           driver.corpus['source_snapshot_members'])
+        driver.transfer_roles = lambda *_: nullcontext()
+
+    def test_a_size_that_moved_without_a_write_passes_every_later_comparison(self):
+        # Clean-up in the database can change the bytes of a table between the
+        # seed and the backup; the rows are the same.
+        for moved in (0, 8192):
+            driver, cases = migration_driver()
+            before_backup = copy.deepcopy(driver.sink.reference)
+            driver.sink.reference[0]['bytes'] -= moved
+            driver.reference_registry = p.select_reference_registry(driver.registry,
+                driver.corpus['pending_migration_tables'], plan=driver.corpus['target_pending_plan'])
+            driver.measure_reference_table = mock.Mock(side_effect=copy.deepcopy(before_backup))
+            with self.subTest(moved=moved), tempfile.TemporaryDirectory() as temp, \
+                 mock.patch.object(p, 'measure_transfer', return_value=(
+                     None, {}, dict(started_monotonic=0., completed_monotonic=1.))), \
+                 mock.patch.object(p.VolumeRoleTransfers, 'finish', return_value={}):
+                (Path(temp)/'proof.json').write_text('{}')
+                self.before_primary_snapshot(driver, Path(temp), [])
+                driver._diagnostic_data = {}
+                driver.take_snapshot()
+                size = before_backup[0]['bytes']
+                self.assertEqual(driver._diagnostic_data['reference_changes'], [] if moved == 0 else [dict(
+                    engine='postgres', table=driver.reference_registry[0]['table'],
+                    seeded=dict(rows=100000, bytes=size-moved), before_backup=dict(rows=100000, bytes=size))])
+                driver.assert_reference_inventory()
+                driver.migration_suite()
+                self.assert_suite(cases, 'migration_forward')
+
+    def test_a_changed_row_count_is_refused_and_the_diagnostics_name_the_table_and_both_counts(self):
+        driver, _ = migration_driver()
+        table = driver.sink.reference[0]['table'].split('.')[1]
+        driver.reference_registry = p.select_reference_registry(driver.registry, driver.corpus['pending_migration_tables'])
+        driver.measure_reference_table = lambda entry: dict(driver.sink.reference[0], rows=100001)
+        self.before_primary_snapshot(driver, None, [])
+        driver._diagnostic_data = {}
+        with self.assertRaisesRegex(p.RehearsalError, 'reference tables changed before backup'):
+            driver.take_snapshot()
+        size = driver.sink.reference[0]['bytes']
+        self.assertEqual(driver._diagnostic_data['reference_changes'], [dict(engine='postgres', table=table,
+            seeded=dict(rows=100000, bytes=size), before_backup=dict(rows=100001, bytes=size))])
+        # Names come from the registry alone, also when a measurement holds another one.
+        self.assertEqual(q.reference_changes(driver.registry, driver.sink.reference,
+            [*driver.sink.reference, dict(engine='postgres', table='public.not_registered', rows=1, bytes=1)]), [])
 
     def test_restore_callbacks_return_none_and_reobserve_source_readiness(self):
         for suite in ('failure_restore', 'interruption_restore'):

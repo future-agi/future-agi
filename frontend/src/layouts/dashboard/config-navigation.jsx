@@ -306,8 +306,8 @@ export function useNavData() {
                   path: paths.dashboard.insightsHub.root,
                   icon: <Iconify icon="solar:chart-2-linear" />,
                   tooltip: topicsTabEnabled
-                    ? "Topics, Ask and Reports for every project"
-                    : "Ask and Reports for every project",
+                    ? "Topics, Ask and Insights tabs for every project"
+                    : "Ask and Insights tabs for every project",
                   ...(insightsHubLocked && { info: <EnterpriseMark /> }),
                 },
               ]

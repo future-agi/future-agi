@@ -202,6 +202,7 @@ describe("text typed in the file editor", () => {
         sandbox.id,
         "notes.txt",
         "first idea",
+        null,
       ),
     );
     expect(await screen.findByTestId("file-saved")).toBeInTheDocument();
@@ -778,7 +779,145 @@ describe("saving a file that changed in the sandbox meanwhile", () => {
         sandbox.id,
         "data.csv",
         "a,b\r\n1,3\r\n",
+        expect.objectContaining({ content: "a,b\r\n1,2\r\n" }),
       ),
     );
+  });
+});
+
+describe("two people who save the same file at the same moment", () => {
+  const notSaved = () =>
+    Object.assign(new Error("The file changed."), {
+      status: 412,
+      code: "file_changed",
+    });
+
+  /**
+   * A server that names the version of a file and writes only over that one.
+   * `meanwhile` runs between the read and the write of a save.
+   */
+  function versionedApi(contents, meanwhile) {
+    const made = filesApi(contents);
+    const { api, files } = made;
+    const read = api.readFile.getMockImplementation();
+    api.readFile.mockImplementation(async (...args) => {
+      const file = await read(...args);
+      return { ...file, version: `v:${file.content}` };
+    });
+    const write = api.writeFile.getMockImplementation();
+    api.writeFile.mockImplementation(async (id, path, content, over) => {
+      await meanwhile?.(made);
+      const there = files.has(path) ? `v:${files.get(path)}` : undefined;
+      if (over === null ? there : over.version !== there) throw notSaved();
+      return write(id, path, content);
+    });
+    return made;
+  }
+
+  it("shows the change that was faster instead of writing over it", async () => {
+    let first = true;
+    const { api, files } = versionedApi(
+      { "plan.txt": "one\ntwo\n" },
+      (made) => {
+        if (first) made.change("plan.txt", "ONE\ntwo\n");
+        first = false;
+      },
+    );
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("plan.txt", "one\ntwo\nthree\n");
+    save();
+    expect(await screen.findByTestId("file-changed")).toBeInTheDocument();
+    expect(files.get("plan.txt")).toBe("ONE\ntwo\n");
+    expect(screen.getByTestId("file-editor")).toHaveValue("one\ntwo\nthree\n");
+    expect(screen.queryByTestId("file-save-error")).toBeNull();
+    // Both changes are kept with one press, and that one is saved.
+    const both = await screen.findByTestId("file-changed-both");
+    await waitFor(() => expect(both).toBeEnabled());
+    fireEvent.click(both);
+    save();
+    await screen.findByTestId("file-saved");
+    expect(files.get("plan.txt")).toBe("ONE\ntwo\nthree\n");
+  });
+
+  it("doesn't write over a file of the same name that was made in that moment", async () => {
+    const { api, files } = versionedApi({ "other.txt": "x" }, (made) =>
+      made.change("notes.txt", "from the agent"),
+    );
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await row("other.txt");
+    await newFile("notes.txt");
+    type("mine");
+    save();
+    expect(await screen.findByTestId("file-changed")).toHaveTextContent(
+      "A file named notes.txt was made in the sandbox",
+    );
+    expect(files.get("notes.txt")).toBe("from the agent");
+  });
+
+  it("doesn't bring back a file that was deleted in that moment", async () => {
+    const { api, files } = versionedApi({ "plan.txt": "one\n" }, (made) =>
+      made.change("plan.txt", null),
+    );
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("plan.txt", "one\ntwo\n");
+    save();
+    expect(await screen.findByTestId("file-changed")).toBeInTheDocument();
+    expect(files.has("plan.txt")).toBe(false);
+  });
+
+  it("saves over a newer version that the person chose to replace, but not over the one after it", async () => {
+    const theirs = ["ONE\n", "uno\n"];
+    const { api, files } = versionedApi({ "plan.txt": "one\n" }, (made) => {
+      const next = theirs.shift();
+      if (next !== undefined) made.change("plan.txt", next);
+    });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("plan.txt", "two\n");
+    save();
+    await screen.findByTestId("file-changed");
+    fireEvent.click(screen.getByTestId("file-changed-overwrite"));
+    await waitFor(() => expect(api.writeFile).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId("file-save")).toBeEnabled());
+    expect(files.get("plan.txt")).toBe("uno\n");
+    expect(screen.getByTestId("file-changed")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("file-changed-overwrite"));
+    await screen.findByTestId("file-saved");
+    expect(files.get("plan.txt")).toBe("two\n");
+  });
+
+  it("starts again when what is there now is still what the text was made from", async () => {
+    let first = true;
+    const { api, files } = versionedApi({ "plan.txt": "one\n" });
+    const write = api.writeFile.getMockImplementation();
+    api.writeFile.mockImplementation(async (...args) => {
+      // Changed, and changed back before it is read again.
+      if (first) {
+        first = false;
+        throw notSaved();
+      }
+      return write(...args);
+    });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("plan.txt", "one\ntwo\n");
+    save();
+    await screen.findByTestId("file-saved");
+    expect(files.get("plan.txt")).toBe("one\ntwo\n");
+    expect(api.writeFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that it was not saved when the file never holds still", async () => {
+    const { api, files } = versionedApi({ "plan.txt": "one\n" });
+    api.writeFile.mockImplementation(async () => {
+      throw notSaved();
+    });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("plan.txt", "one\ntwo\n");
+    save();
+    expect(await screen.findByTestId("file-save-error")).toHaveTextContent(
+      "The file keeps changing in the sandbox, so it was not saved. Save again in a moment. Your text is still here.",
+    );
+    expect(api.writeFile).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId("file-editor")).toHaveValue("one\ntwo\n");
+    expect(files.get("plan.txt")).toBe("one\n");
   });
 });
