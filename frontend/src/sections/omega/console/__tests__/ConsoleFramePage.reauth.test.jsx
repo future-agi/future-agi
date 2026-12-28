@@ -325,6 +325,30 @@ describe("the sign-in gets too old while the Console is open", () => {
     expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull();
   });
 
+  it("goes on after the step-up that the Console itself asked for", async () => {
+    server.fresh = true;
+    const posted = await openConsole();
+    server.fresh = false;
+    await hello();
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await post({
+      type: "embed.reauth",
+      protocol: "omega-embed/1",
+      doc: DOC,
+      request: "00112233445566778899aabbccddeeff",
+      reason: "commands.run",
+    });
+    await typePassword("right");
+    await waitFor(() =>
+      expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull(),
+    );
+    await hello();
+    await waitFor(() => expect(keysIn(posted)).toHaveLength(2));
+  });
+
   it("goes on by itself when another tab confirmed the session", async () => {
     server.fresh = true;
     const posted = await openConsole();
