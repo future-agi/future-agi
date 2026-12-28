@@ -71,6 +71,7 @@ vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   trackEvent: vi.fn(),
 }));
 
+import { rulesOf } from "src/utils/__tests__/styleRules";
 import HubFrame from "../HubFrame";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import { setWhyExplainerOverride } from "src/sections/topics/why/whyExplainerFlag";
@@ -161,6 +162,17 @@ afterEach(() => {
   cleanup();
   setTopicsTabOverride(null);
   setWhyExplainerOverride(null);
+});
+
+it("is as tall as the page's area, which is lower than the window on a phone", () => {
+  renderFrame();
+  let frame = tabRow();
+  while (getComputedStyle(frame).flexDirection !== "column")
+    frame = frame.parentElement;
+  expect(rulesOf(frame).base).toMatchObject({
+    height: "100%",
+    "flex-shrink": "0",
+  });
 });
 
 describe("the Reports tab's change badge", () => {

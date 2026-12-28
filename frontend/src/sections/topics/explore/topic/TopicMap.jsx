@@ -123,7 +123,7 @@ export default function TopicMap({
         </Typography>
       </Tooltip>
       {read.isLoading ? (
-        <Skeleton variant="rounded" height={360} aria-label="Loading map" />
+        <Skeleton variant="rounded" height={512} aria-label="Loading map" />
       ) : drawn && meta.state === "ok" ? (
         <MapView
           model={model}

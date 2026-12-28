@@ -372,6 +372,12 @@ def test_the_earliest_start_of_traces_and_sessions(world):
         assert began(trace_ids=[t["late"]], session_ids=[world["clean"]]) == START
         assert began(trace_ids=[t["other"], foreign]) is None
         assert began() is None
+        # Where the project itself begins, to the hour.
+        first = START - timedelta(days=2)
+        assert reader.first_hour(project_id=project) == first.replace(
+            minute=0, second=0, microsecond=0
+        )
+        assert reader.first_hour(project_id=foreign) is None
 
 
 @pytest.mark.integration
