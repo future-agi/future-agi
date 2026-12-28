@@ -13,6 +13,7 @@ from functools import lru_cache
 from typing import Any, NamedTuple, TypeVar
 
 from django.db.models import Q
+from drf_yasg.utils import swagger_serializer_method
 from pydantic import TypeAdapter
 from pydantic import ValidationError as ContractValidationError
 from rest_framework import serializers
@@ -1005,7 +1006,19 @@ def prepare_global_policy_eval_ids(
     )
 
 
+class EffectiveOrgBudgetSerializer(serializers.Serializer):
+    """Server-computed effective organization budget enforced by the gateway."""
+
+    level = serializers.CharField()
+    limit = serializers.FloatField()
+    period = serializers.CharField()
+    action = serializers.CharField()
+    throttle_rpm = serializers.IntegerField(required=False)
+
+
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
+    effective_org_budget = serializers.SerializerMethodField()
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # A list of versions reads the organization's keys once.
@@ -1075,6 +1088,10 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["effective_org_budget"] = effective_org_budget(data.get("budgets"))
         return data
 
+    @swagger_serializer_method(serializer_or_field=EffectiveOrgBudgetSerializer)
+    def get_effective_org_budget(self, obj: AgentccOrgConfig) -> dict[str, Any] | None:
+        return effective_org_budget(getattr(obj, "budgets", None))
+
     class Meta:
         model = AgentccOrgConfig
         fields = [
@@ -1086,6 +1103,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "cache",
             "rate_limiting",
             "budgets",
+            "effective_org_budget",
             "cost_tracking",
             "ip_acl",
             "alerting",
@@ -1102,6 +1120,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "is_active",
             "created_by",
             "change_description",
+            "effective_org_budget",
             "created_at",
             "updated_at",
         ]

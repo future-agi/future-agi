@@ -95,13 +95,14 @@ _PERIOD_STRICTNESS: dict[str, int] = {
     "daily": 2,
     "weekly": 3,
     "monthly": 4,
+    "total": 5,
 }
 _ACTION_STRICTNESS: dict[str, int] = {
     "warn": 1,
     "throttle": 2,
     "block": 3,
 }
-_ACTION_KEYS = ("action", "action_mode", "actionMode", "on_exceed", "onExceed")
+_ACTION_KEYS = ("action", "action_mode", "on_exceed")
 
 
 def _is_positive_number(value: Any) -> bool:
@@ -141,9 +142,10 @@ def _as_budget_dict(entry: Any) -> dict[str, Any]:
 def _merge_stricter_budget_entry(target_entry: Any, source_entry: Any) -> Any:
     """Merge two colliding key budget entries without weakening enforcement.
 
-    Keeps the tighter positive limit, shorter period window, stricter exceed
-    action (block > throttle > warn), lower throttle rate, and tighter
-    per-model limits across both entries.
+    Pairs the lowest positive limit with the longest reset period (so the cap
+    holds over at least the longest window, with ``total`` longest), the
+    strictest exceed action (block > throttle > warn), the lowest throttle
+    rate, and the tightest per-model limits across both entries.
     """
     target = _as_budget_dict(target_entry)
     source = _as_budget_dict(source_entry)
@@ -160,7 +162,7 @@ def _merge_stricter_budget_entry(target_entry: Any, source_entry: Any) -> Any:
     source_period = str(source.get("period") or "").strip().lower()
     t_rank = _PERIOD_STRICTNESS.get(target_period)
     s_rank = _PERIOD_STRICTNESS.get(source_period)
-    if s_rank is not None and (t_rank is None or s_rank < t_rank):
+    if s_rank is not None and (t_rank is None or s_rank > t_rank):
         merged["period"] = source_period
     elif not target_period and source_period:
         merged["period"] = source["period"]

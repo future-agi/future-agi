@@ -96,6 +96,7 @@ export async function rotateApiKey(key, { replaceAtomically }) {
   const revoked = created.rotation;
   const oldRevoked = revoked.status === "revoked";
   const revokeWarning = revoked.warning || null;
+  const budgetWarning = revoked.budget_warning || null;
   return {
     secret: created.key,
     created,
@@ -106,5 +107,6 @@ export async function rotateApiKey(key, { replaceAtomically }) {
       revoked.gateway_revocation_confirmed === true &&
       !revokeWarning,
     revokeWarning,
+    budgetWarning,
   };
 }

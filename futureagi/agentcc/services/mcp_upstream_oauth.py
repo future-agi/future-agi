@@ -87,6 +87,7 @@ import json
 import os
 import re
 import secrets
+import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -932,10 +933,11 @@ def is_member(user, org) -> bool:
 # --- Discovery ---------------------------------------------------------------
 
 
-def discover(server_url: str) -> Discovery:
+def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
     """The server's resource and authorization server metadata, checked.
     Raises ``ConnectRefused`` (``discovery_failed``, 502)."""
-    prm, from_root = _protected_resource(server_url)
+    deadline = time.monotonic() + max(0.0, timeout) if timeout is not None else None
+    prm, from_root = _protected_resource(server_url, deadline=deadline)
     resource = prm.get("resource")
     if not isinstance(resource, str) or not _resource_covers(
         resource, server_url, from_root
@@ -945,7 +947,7 @@ def discover(server_url: str) -> Discovery:
     if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
         raise _discovery("the server's resource metadata names no authorization server")
     issuer = servers[0]
-    meta = _authorization_server(issuer)
+    meta = _authorization_server(issuer, deadline=deadline)
     if (meta.get("issuer") or "").rstrip("/") != issuer.rstrip("/"):
         raise _discovery("the authorization server's metadata names another issuer")
     methods = meta.get("code_challenge_methods_supported")
@@ -1018,7 +1020,9 @@ def _discovery(message: str) -> ConnectRefused:
     return ConnectRefused("discovery_failed", message, 502)
 
 
-def _protected_resource(server_url: str) -> tuple[dict, bool]:
+def _protected_resource(
+    server_url: str, *, deadline: float | None = None
+) -> tuple[dict, bool]:
     parts = urlsplit(server_url)
     root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
     path = parts.path.rstrip("/")
@@ -1030,13 +1034,13 @@ def _protected_resource(server_url: str) -> tuple[dict, bool]:
     candidates.append((root + "/.well-known/oauth-protected-resource", True))
     busy: list[int] = []
     for url, from_root in candidates:
-        body = _metadata(url, busy)
+        body = _metadata(url, busy, deadline=deadline)
         if body is not None:
             return body, from_root
     raise _no_metadata("the server publishes no protected-resource metadata", busy)
 
 
-def _authorization_server(issuer: str) -> dict:
+def _authorization_server(issuer: str, *, deadline: float | None = None) -> dict:
     if not is_canonical_endpoint_url(issuer, allow_http=True, allow_query=False):
         raise _discovery("the authorization server's issuer is not a URL")
     parts = urlsplit(issuer)
@@ -1048,7 +1052,7 @@ def _authorization_server(issuer: str) -> dict:
         root + "/.well-known/openid-configuration" + path,
         root + path + "/.well-known/openid-configuration",
     ):
-        body = _metadata(url, busy)
+        body = _metadata(url, busy, deadline=deadline)
         if body is not None:
             return body
     raise _no_metadata("the authorization server publishes no metadata", busy)
@@ -1067,9 +1071,17 @@ def _no_metadata(message: str, busy: list[int]) -> ConnectRefused:
     )
 
 
-def _metadata(url: str, busy: list[int]) -> dict | None:
+def _metadata(
+    url: str, busy: list[int], *, deadline: float | None = None
+) -> dict | None:
+    timeout = mcp_safe_fetch.DEFAULT_TIMEOUT_SECONDS
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _discovery("OAuth metadata discovery exceeded time budget")
+        timeout = min(timeout, max(0.1, remaining))
     try:
-        response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT)
+        response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT, timeout=timeout)
     except mcp_safe_fetch.EgressRefused as refused:
         if refused.reason in ("forbidden", "not_allowed", "https_required"):
             raise ConnectRefused("discovery_refused", str(refused), 502) from None

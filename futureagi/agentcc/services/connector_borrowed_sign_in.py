@@ -47,12 +47,18 @@ class _DiscoveryMemo:
     def discover(self, url: str) -> Discovery | None:
         if url in self._cache:
             return self._cache[url]
-        if time.monotonic() >= self._deadline:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            logger.warning(
+                "connector_borrowed_sign_in_discovery_budget_exhausted",
+                url=url,
+            )
+            self._cache[url] = None
             return None
         from agentcc.services import mcp_upstream_oauth as connect
 
         try:
-            found = connect.discover(url)
+            found = connect.discover(url, timeout=max(0.1, remaining))
         except ConnectRefused:
             found = None
         self._cache[url] = found

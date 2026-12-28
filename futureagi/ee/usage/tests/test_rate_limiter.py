@@ -79,6 +79,22 @@ class TestRateLimiter:
             mock_r.incr.side_effect = ConnectionError("Redis down")
             result = RateLimiter.check("org-1", "api")
             assert result.allowed is True  # fail open
+            mock_redis.assert_called_once()
+            mock_r.incr.assert_called_once()
+
+    def test_redis_failure_fails_open_when_overlay_patches_get_redis(self):
+        with (
+            patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
+            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+        ):
+            mock_ent.get_limit.return_value = 100
+            mock_r = MagicMock()
+            mock_redis.return_value = mock_r
+            mock_r.incr.side_effect = ConnectionError("Redis down")
+            result = RateLimiter.check("org-1", "api")
+            assert result.allowed is True  # fail open
+            mock_redis.assert_called_once()
+            mock_r.incr.assert_called_once()
 
     def test_ingestion_rate_limit(self):
         with (

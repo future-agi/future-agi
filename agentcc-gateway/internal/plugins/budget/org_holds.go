@@ -47,18 +47,20 @@ func (p *Plugin) orgHoldTTL(ctx context.Context) time.Duration {
 // holds nothing (amount 0): a later attempt can cost more, or have a limit for
 // its own model there (HoldAttempt).
 type orgHold struct {
-	counter    *orgBudgetCounter
-	orgID      string
-	level      string
-	counted    string // the counter in the shared ledger; level names the budget
-	key        string
-	period     string
-	limit      float64 // 0: the level limits single models only
-	perModel   map[string]float64
-	isProvider func(string) bool
-	model      string // bookedModel of the attempt it is for
-	amount     int64  // micro-dollars
-	id         string // of the hold in the shared ledger
+	counter         *orgBudgetCounter
+	orgID           string
+	level           string
+	counted         string // the counter in the shared ledger; level names the budget
+	key             string
+	period          string
+	limit           float64 // 0: the level limits single models only
+	perModel        map[string]float64
+	isProvider      func(string) bool
+	customProviders []string
+	legacyAliases   []string
+	model           string // bookedModel of the attempt it is for
+	amount          int64  // micro-dollars
+	id              string // of the hold in the shared ledger
 }
 
 // modelLimit is the level's limit for the model the hold is booked under, or 0.
@@ -360,7 +362,7 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 		}
 		// A call with no price must fit as a strict one: let through alone and
 		// then booked at the limit, it would close the budget for every other.
-		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), unpriced || e.strict(admit)) {
+		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), unpriced || e.strict(admit), h.legacyAliases) {
 			res.Release()
 			if unpriced {
 				return blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
@@ -386,14 +388,18 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 // ledger, and reports false when it does not fit there. A limit of 0 is not
 // checked. The ledger's silence is not a refusal: the script may still have
 // run, so the id is kept and the release takes back what it may hold.
-func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool) bool {
+func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, modelAliases []string) bool {
 	if res.durable == nil {
 		return true
 	}
 	if h.id == "" {
 		h.id = "obh-" + rand.Text() // no other gateway on this ledger may have it
 	}
-	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
+	var aliases []string
+	if model != "" && modelLimit > 0 {
+		aliases = modelAliases
+	}
+	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict, aliases...)
 	return allowed || !ok
 }
 
@@ -458,8 +464,8 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		if h.amount == amount {
 			limit = 0
 		}
-		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
-		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, unpriced || e.strict(res.admit)) {
+		err, aliases := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
+		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, unpriced || e.strict(res.admit), aliases) {
 			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
 			if unpriced {
 				err = blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
@@ -468,7 +474,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		if err != nil {
 			for _, m := range moved {
 				if m.amount > 0 {
-					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false)
+					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false, nil)
 				} else if res.durable != nil {
 					res.durable.ReleaseHold(m.hold.orgID, m.hold.counted, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
 				}
@@ -489,11 +495,11 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 // judgeMove holds a move of h to amount under model to the level's limits, as
 // checkLevel does a new call, leaving out what h holds already. A limit of 0
 // is not checked.
-func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) *models.APIError {
+func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) (*models.APIError, []string) {
 	strict := e.strict(res.admit)
 	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.counted, h.key, h.period, now)
 	if res.admit && !ledgerOK {
-		return ledgerUnreadableRefusal(h.level, h.key)
+		return ledgerUnreadableRefusal(h.level, h.key), nil
 	}
 	others, modelOthers := h.counter.currentHeld(h.period, now)
 	others -= h.amount
@@ -517,23 +523,25 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 	}
 	if limit > 0 {
 		if err := refusal(judgeHold(limit, spend, others, amount, strict), limit, spend, ""); err != nil {
-			return err
+			return err, nil
 		}
 	}
 	if modelLimit > 0 {
-		canon := func(m string) string {
-			return budgetpkg.CanonicalModelWithProviders(m, h.isProvider)
-		}
-		ms := canonicalModelSpend(modelSpend, canon, model)
-		mh := canonicalModelHeld(modelOthers, canon, model)
+		ms := canonicalModelSpend(modelSpend, model, h.isProvider)
+		mh := canonicalModelHeld(modelOthers, model, h.isProvider)
 		// As at admission, the model named is the one the caller asked for.
 		named := "model '" + rc.Model + "'"
-		if model != canon(rc.Model) {
+		if model != budgetpkg.CanonicalModelWithProviders(rc.Model, h.isProvider) {
 			named += " as routed"
 		}
-		return refusal(judgeHold(modelLimit, ms, mh, amount, strict), modelLimit, ms, named)
+		if err := refusal(judgeHold(modelLimit, ms, mh, amount, strict), modelLimit, ms, named); err != nil {
+			return err, nil
+		}
+		if res.durable != nil {
+			return nil, legacyModelAliases(model, h.customProviders, modelSpend, h.isProvider, rc.Model, rc.RoutedModel, rc.FallbackModel)
+		}
 	}
-	return nil
+	return nil, nil
 }
 
 // blockedMove is the refusal of a move that no call in flight can make room

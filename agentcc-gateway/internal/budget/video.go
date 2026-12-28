@@ -21,7 +21,7 @@ type LateSpendBackend interface {
 // GlobalBudgetHoldBackend is an optional extension of GlobalBudgetBackend that
 // coordinates atomic cross-replica pre-flight budget holds with bounded TTLs.
 type GlobalBudgetHoldBackend interface {
-	ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (total float64, allowed, ok bool)
+	ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool, modelAliases ...string) (total float64, allowed, ok bool)
 	ReleaseHold(org, level, key, period, model, holdID string) bool
 }
 

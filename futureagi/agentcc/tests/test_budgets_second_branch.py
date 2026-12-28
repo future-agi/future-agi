@@ -976,9 +976,50 @@ class TestKeyBudgetFollowsTheKey:
         assert "old-svc" not in keys_map
         assert keys_map["gk-dst"] == {
             "limit": 15,
-            "period": "daily",
+            "period": "monthly",
             "on_exceed": "block",
             "per_model": {"gpt-4o": 10, "claude-3-5-sonnet": 5},
+        }
+
+    def test_rotation_collision_with_total_period_preserves_lifetime_cap(
+        self, user, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="old-life", gw_id="gk-life-src")
+        new_key = _make_key(org, user, name="new-life", gw_id="gk-life-dst")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {
+                    "gk-life-src": {
+                        "limit": 100,
+                        "period": "total",
+                        "on_exceed": "block",
+                    },
+                    "gk-life-dst": {
+                        "limit": 25,
+                        "period": "daily",
+                        "on_exceed": "warn",
+                    },
+                },
+            },
+        )
+
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-life-src" not in keys_map
+        assert keys_map["gk-life-dst"] == {
+            "limit": 25,
+            "period": "total",
+            "on_exceed": "block",
         }
 
     def test_rotation_follows_budget_before_gateway_revoke_and_preserves_raw_key_on_budget_failure(

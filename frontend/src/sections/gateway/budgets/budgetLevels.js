@@ -3,6 +3,7 @@
 // server-computed fields directly; local fallback handles unsaved drafts and
 // older responses.
 
+// The Budgets page's Set Budget dialog stores these two org-level entries.
 export const ORG_DIALOG_KEYS = ["org_limit", "hard_limit"];
 
 export const ORG_LEVEL_LABELS = {
@@ -19,6 +20,8 @@ const LEVEL_GROUPS = [
   { key: "tags", label: "Tag" },
 ];
 
+// How a budget period reads, the same on the Budgets page and in the raise
+// cap dialog. An unknown period never shows as its lowercase API value.
 export const PERIOD_LABEL = {
   daily: "Daily",
   weekly: "Weekly",
@@ -35,6 +38,9 @@ export function periodLabel(period) {
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
+// When a level's period starts again, as the gateway counts it
+// (internal/budget PeriodStart): days from 00:00 UTC, weeks from Monday
+// 00:00 UTC, months from the 1st at 00:00 UTC; a total never resets.
 export const PERIOD_RESET = {
   daily: "Resets at 00:00 UTC",
   weekly: "Resets Monday 00:00 UTC",
@@ -109,6 +115,8 @@ function normalizeBudgetConfig(budgets) {
   return b;
 }
 
+// When a Set Budget save was made (ms), or null for an entry saved before
+// saves were stamped or with an unreadable stamp.
 export function savedAtMs(entry) {
   const value = isEntry(entry) ? entry.saved_at : undefined;
   if (typeof value !== "string" || !ISO_DATE_TIME.test(value)) return null;
@@ -116,8 +124,13 @@ export function savedAtMs(entry) {
   return Number.isNaN(ms) ? null : ms;
 }
 
+// The server marks the dialog entry it saved last beside another org-level
+// budget (agentcc/services/org_budget.py); the push reads the same mark.
 const isMarkedInForce = (entry) => isEntry(entry) && entry.in_force === true;
 
+// Of the two dialog entries, the one the gateway enforces: the marked one,
+// else Organization over Hard limit. saved_at does not decide it: entries
+// saved before the server marked them have one, and Organization is enforced.
 export function orgEntryInForce(budgets) {
   const b = normalizeBudgetConfig(budgets);
   const marked = ORG_DIALOG_KEYS.find((key) => isMarkedInForce(b[key]));
@@ -127,6 +140,7 @@ export function orgEntryInForce(budgets) {
   return null;
 }
 
+// The org-level limit the gateway enforces (0 when none).
 export function effectiveOrgLimit(budgets) {
   const b = normalizeBudgetConfig(budgets);
   const key = orgEntryInForce(b);
@@ -142,6 +156,8 @@ export function effectiveOrgLimit(budgets) {
   return 0;
 }
 
+// Whether the org's budgets are on: as stored when the org chose, else on
+// exactly when some level has a limit above 0.
 export function budgetsEnabled(budgets) {
   const b = normalizeBudgetConfig(budgets);
   if (b.enabled !== undefined && b.enabled !== null) return Boolean(b.enabled);
@@ -161,6 +177,8 @@ export function budgetsEnabledIsExplicit(budgets) {
   );
 }
 
+// Whether an org-level entry was stored by the Set Budget dialog (an object)
+// rather than as Org Config's flat fields.
 export function isDialogEntry(value) {
   return isEntry(value);
 }
@@ -179,6 +197,7 @@ export function entryAction(entry) {
   return null;
 }
 
+// Org Config's flat org budget keeps its action at the top level.
 function topLevelAction(budgets) {
   return {
     action: budgets.action,
@@ -221,6 +240,8 @@ function fallbackActionEntry(budgets, key, inForce) {
   ].find((entry) => isEntry(entry) && entryAction(entry));
 }
 
+// Whether this entry was saved after the one in force, before the server
+// marked saves: it has never been enforced, and saving it again enforces it.
 function savedAfterUnmarked(budgets, key, inForce) {
   if (!inForce || inForce === key || isMarkedInForce(budgets[inForce]))
     return false;
@@ -229,6 +250,8 @@ function savedAfterUnmarked(budgets, key, inForce) {
   return own !== null && (enforced === null || own > enforced);
 }
 
+// The period that the budgets which a save of `key` replaces hand on to it: the
+// dialog sends none, and the period in force does not change with a save.
 export function carriedPeriod(budgets, key) {
   const b = normalizeBudgetConfig(budgets);
   if (!ORG_DIALOG_KEYS.includes(key)) return undefined;
@@ -242,6 +265,7 @@ export function carriedPeriod(budgets, key) {
   );
 }
 
+// The period a level counts spend over, as the gateway reads it.
 function orgPeriod(budgets, entry) {
   return (
     (isEntry(entry) && entry.period) ||
@@ -280,6 +304,7 @@ export function budgetRows(budgets, { effectiveOrgBudget } = {}) {
 
   ORG_DIALOG_KEYS.forEach((key) => {
     const value = b[key];
+    // A boolean hard_limit is Org Config's flag, not a level.
     const isLevel =
       key === "org_limit"
         ? typeof value === "number" || isEntry(value)

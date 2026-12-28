@@ -18,7 +18,6 @@ from agentcc.services.log_ingestion import (
     _gateway_log_storage_mode,
     _ingest_org_logs,
     _resolve_gateway_log_storage,
-    _stores_without_a_choice,
 )
 
 SYNTHETIC_BODY = {"messages": [{"role": "user", "content": "synthetic-body-zdr"}]}
@@ -204,13 +203,13 @@ class TestOrgWithoutAChoice:
             assert _gateway_log_storage_mode(org) == "raw_050"
 
 
-def test_stores_without_a_choice_fails_closed_on_lookup_error():
+def test_resolve_gateway_log_storage_fails_closed_on_lookup_error():
     org = Organization(name="Synthetic Paying V2 Org")
     with patch(
-        "agentcc.services.log_ingestion._resolve_gateway_log_storage",
+        "ee.usage.deployment.DeploymentMode.is_cloud",
         side_effect=RuntimeError("db unreachable"),
     ):
-        assert _stores_without_a_choice(org) is False
+        assert _resolve_gateway_log_storage(org) == ("off", False)
 
 
 @pytest.mark.integration

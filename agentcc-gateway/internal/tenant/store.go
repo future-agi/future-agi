@@ -185,7 +185,7 @@ func (s *Store) SetReturningApplied(orgID string, cfg *OrgConfig) (bool, error) 
 
 func (s *Store) setLocked(orgID string, cfg *OrgConfig) {
 	clear(s.metadataWarnings)
-	s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
+	s.configs[orgID] = &storedConfig{present: true, ordinary: indexProviders(cfg)}
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
 	s.pushed(orgID)
@@ -304,7 +304,7 @@ func (s *Store) LoadBulkReturningRemoved(configs map[string]*OrgConfig) ([]strin
 	s.configs = make(map[string]*storedConfig, len(configs))
 	s.configHash = make(map[string][32]byte, len(configs))
 	for k, v := range configs {
-		s.configs[k] = &storedConfig{present: true, ordinary: v}
+		s.configs[k] = &storedConfig{present: true, ordinary: indexProviders(v)}
 		s.configHash[k] = hashConfig(v)
 	}
 	// LoadBulk replaces every config and deliberately fires no onChange, so
@@ -384,7 +384,7 @@ func (s *Store) MergeFetched(parsedConfigs map[string]*OrgConfig, allOrgIDs map[
 		if oldHash, exists := s.configHash[orgID]; !exists || oldHash != newHash {
 			changed = append(changed, orgID)
 		}
-		s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
+		s.configs[orgID] = &storedConfig{present: true, ordinary: indexProviders(cfg)}
 		s.configHash[orgID] = newHash
 	}
 
@@ -438,6 +438,7 @@ func (s *Store) SuspendUnbuilt(unbuilt []string, parsedConfigs map[string]*OrgCo
 		}
 		suspended := *entry.ordinary
 		suspended.Providers = nil
+		suspended.providerIndex = nil
 		suspended.unbuilt = true
 		newHash := hashConfig(&suspended)
 		if oldHash, exists := s.configHash[orgID]; !exists || oldHash != newHash {

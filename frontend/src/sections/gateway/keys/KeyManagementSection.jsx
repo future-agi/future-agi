@@ -469,6 +469,9 @@ function rotationFeedback(result) {
   ) {
     notes.push({ severity: "warning", text: GATEWAY_AUTHENTICATION_REMEDY });
   }
+  if (result.budgetWarning) {
+    notes.push({ severity: "warning", text: result.budgetWarning });
+  }
   return { rotationStatus, notes };
 }
 

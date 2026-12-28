@@ -462,14 +462,15 @@ type levelThrottle struct {
 type orgLevelCheck struct {
 	orgID, level, key, period string
 	// counted is the counter it is held to, when that is not named as the level.
-	counted    string
-	limit      float64
-	action     string
-	rpm        int
-	warn       float64
-	thresholds []float64
-	perModel   map[string]float64
-	isProvider func(string) bool
+	counted         string
+	limit           float64
+	action          string
+	rpm             int
+	warn            float64
+	thresholds      []float64
+	perModel        map[string]float64
+	isProvider      func(string) bool
+	customProviders []string
 
 	// admit is budgets.admission_estimate: the level reads the ledger fail
 	// closed and a block level counts an estimated worst case against what
@@ -503,7 +504,8 @@ func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
 // checkOrgHierarchicalBudgets checks all per-org budget levels and returns an error if blocked.
 func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant.OrgConfig, orgID string, rc *models.RequestContext) *models.APIError {
 	budgets := orgCfg.Budgets
-	isProvider := orgProviderMatcher(orgCfg)
+	isProvider := orgCfg.CustomProviderMatcher()
+	customProviders := orgCfg.CustomProviderPrefixes()
 	hc := p.getOrgHierarchy(orgID)
 	id := extractIdentity(rc)
 	now := p.clock()
@@ -536,7 +538,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant
 			orgID: orgID, level: name, counted: counted, key: key, period: period, limit: lc.Limit,
 			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
 			warn: lc.LevelWarnFraction(warnThreshold), thresholds: lc.LevelWarnFractions(warnThreshold),
-			perModel: lc.PerModel, isProvider: isProvider,
+			perModel: lc.PerModel, isProvider: isProvider, customProviders: customProviders,
 			admit: budgets.AdmissionEstimate,
 		})
 	}
@@ -710,12 +712,9 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	// model it is routed to (OME-1005), whose limit its spend is booked
 	// against (SpendModel). Both must pass.
 	if rc.Model != "" && c.perModel != nil {
-		canon := func(m string) string {
-			return budgetpkg.CanonicalModelWithProviders(m, c.isProvider)
-		}
 		seenCanonical := make(map[string]bool, 2)
 		for _, model := range rc.PolicyModels() {
-			cm := canon(model)
+			cm := budgetpkg.CanonicalModelWithProviders(model, c.isProvider)
 			if seenCanonical[cm] {
 				continue
 			}
@@ -724,8 +723,8 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			if !ok || modelLimit <= 0 {
 				continue
 			}
-			ms := canonicalModelSpend(modelSpend, canon, cm)
-			mh := canonicalModelHeld(modelHeld, canon, cm)
+			ms := canonicalModelSpend(modelSpend, cm, c.isProvider)
+			mh := canonicalModelHeld(modelHeld, cm, c.isProvider)
 			note(modelLimit - ms)
 			if ms >= modelLimit*c.warn {
 				rc.Metadata["org_budget_warning"] = "true"
@@ -752,9 +751,14 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	}
 
 	if c.blocks() {
-		h := &orgHold{counter: bc, orgID: c.orgID, level: c.level, counted: c.counter(), key: c.key, period: c.period,
-			limit: max(c.limit, 0), perModel: c.perModel, isProvider: c.isProvider}
+		h := &orgHold{
+			counter: bc, orgID: c.orgID, level: c.level, counted: c.counter(), key: c.key, period: c.period,
+			limit: max(c.limit, 0), perModel: c.perModel, isProvider: c.isProvider, customProviders: c.customProviders,
+		}
 		h.model = h.bookedModel(rc)
+		if p.redisBudget != nil && len(c.customProviders) > 0 && h.model != "" && h.modelLimit() > 0 {
+			h.legacyAliases = legacyModelAliases(h.model, c.customProviders, modelSpend, c.isProvider, rc.Model, rc.RoutedModel, rc.FallbackModel)
+		}
 		*holds = append(*holds, h)
 	}
 
@@ -1281,55 +1285,94 @@ func (p *Plugin) orgBudgetsOn(rc *models.RequestContext) bool {
 	return orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled
 }
 
-// orgProviderMatcher reports whether prefix matches any configured provider
-// connection name of orgCfg (case-insensitively, matching routing prefix lookup).
-func orgProviderMatcher(orgCfg *tenant.OrgConfig) func(string) bool {
-	if orgCfg == nil || len(orgCfg.Providers) == 0 {
-		return nil
-	}
-	providers := orgCfg.Providers
-	return func(prefix string) bool {
-		if _, ok := providers[prefix]; ok {
-			return true
-		}
-		for name := range providers {
-			if strings.EqualFold(name, prefix) {
-				return true
-			}
-		}
-		return false
-	}
-}
-
 func (p *Plugin) orgProviderMatcher(orgID string) func(string) bool {
 	if p.tenantStore == nil || orgID == "" {
 		return nil
 	}
-	return orgProviderMatcher(p.tenantStore.Get(orgID))
+	return p.tenantStore.Get(orgID).CustomProviderMatcher()
+}
+
+// matchesCanonicalModel reports whether key canonicalizes to target without
+// allocating or scanning providers when key cannot possibly end with target.
+func matchesCanonicalModel(key, target string, isProvider func(string) bool) bool {
+	if key == target {
+		return true
+	}
+	if len(key) <= len(target) {
+		return false
+	}
+	// Every stripped prefix ends in "/", so any matching key must end with
+	// "/"+target (unless the key is a Bedrock ARN, which preserves colons).
+	if !strings.Contains(key, "arn:") &&
+		(key[len(key)-len(target)-1] != '/' || key[len(key)-len(target):] != target) {
+		return false
+	}
+	return budgetpkg.CanonicalModelWithProviders(key, isProvider) == target
 }
 
 // canonicalModelSpend sums spend across all recorded keys that canonicalize to
-// target under canon, so spend written under a custom-prefixed name and its
-// canonical name is counted together without losing continuity across upgrades
-// or provider config changes.
-func canonicalModelSpend(modelSpend map[string]float64, canon func(string) string, target string) float64 {
+// target under isProvider, so spend written under a custom-prefixed name and
+// its canonical name is counted together without losing continuity across
+// upgrades or provider config changes.
+func canonicalModelSpend(modelSpend map[string]float64, target string, isProvider func(string) bool) float64 {
+	if len(modelSpend) == 0 {
+		return 0
+	}
 	var total float64
 	for m, s := range modelSpend {
-		if canon(m) == target {
+		if matchesCanonicalModel(m, target, isProvider) {
 			total += s
 		}
 	}
 	return total
 }
 
-func canonicalModelHeld(modelHeld map[string]int64, canon func(string) string, target string) int64 {
+func canonicalModelHeld(modelHeld map[string]int64, target string, isProvider func(string) bool) int64 {
+	if len(modelHeld) == 0 {
+		return 0
+	}
 	var total int64
 	for m, v := range modelHeld {
-		if canon(m) == target {
+		if matchesCanonicalModel(m, target, isProvider) {
 			total += v
 		}
 	}
 	return total
+}
+
+// legacyModelAliases returns legacy Redis model keys that canonicalize to
+// canonicalModel under the org's custom providers so ReserveHold's Lua script
+// sums legacy spend and active holds atomically alongside canonicalModel.
+// Returns nil without allocating when customProviders is empty or
+// canonicalModel is a Bedrock ARN.
+func legacyModelAliases(canonicalModel string, customProviders []string, modelSpend map[string]float64, isProvider func(string) bool, rawModels ...string) []string {
+	if len(customProviders) == 0 || canonicalModel == "" || strings.Contains(canonicalModel, "arn:") {
+		return nil
+	}
+	aliases := make([]string, 0, len(customProviders))
+	add := func(alias string) {
+		if alias == "" || alias == canonicalModel || slices.Contains(aliases, alias) {
+			return
+		}
+		aliases = append(aliases, alias)
+	}
+	for _, prefix := range customProviders {
+		add(prefix + "/" + canonicalModel)
+	}
+	for m := range modelSpend {
+		if m != canonicalModel && matchesCanonicalModel(m, canonicalModel, isProvider) {
+			add(m)
+		}
+	}
+	for _, raw := range rawModels {
+		if raw == "" || raw == canonicalModel {
+			continue
+		}
+		if idx := strings.IndexByte(raw, '/'); idx > 0 && isProvider != nil && isProvider(raw[:idx]) && matchesCanonicalModel(raw, canonicalModel, isProvider) {
+			add(raw)
+		}
+	}
+	return aliases
 }
 
 // perModelLimit returns the configured per-model limit matching canonical model
@@ -1337,7 +1380,7 @@ func canonicalModelHeld(modelHeld map[string]int64, canon func(string) string, t
 func perModelLimit(perModel map[string]float64, model string, isProvider func(string) bool) (float64, bool) {
 	limit, found := 0.0, false
 	for k, v := range perModel {
-		if budgetpkg.CanonicalModelWithProviders(k, isProvider) != model {
+		if !matchesCanonicalModel(k, model, isProvider) {
 			continue
 		}
 		if !found || limit <= 0 || (v > 0 && v < limit) {

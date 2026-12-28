@@ -16,6 +16,7 @@ import (
 type OrgConfig struct {
 	// legacy is DATA-only expected-copy provenance, never native authority.
 	legacy         *legacyProvenance
+	providerIndex  *orgProviderIndex
 	MetadataSchema *MetadataSchema            `json:"metadata_schema,omitempty"`
 	Providers      map[string]*ProviderConfig `json:"providers,omitempty"`
 	Guardrails     *GuardrailConfig           `json:"guardrails,omitempty"`

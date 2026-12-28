@@ -17,9 +17,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// Plugin validates requests against model capabilities and limits
-// before they reach the provider: the gateway's model database, with the
-// request's org's Model Database overrides on top (SetTenantStore).
 const (
 	defaultDeprecationWarnWindow = 10 * time.Minute
 	maxDeprecationWarnEntries    = 4096
@@ -30,6 +27,9 @@ type deprecationWarnKey struct {
 	model string
 }
 
+// Plugin validates requests against model capabilities and limits
+// before they reach the provider: the gateway's model database, with the
+// request's org's Model Database overrides on top (SetTenantStore).
 type Plugin struct {
 	modelDB        func() *modeldb.ModelDB
 	enabled        bool

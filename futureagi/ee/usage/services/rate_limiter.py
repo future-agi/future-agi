@@ -23,8 +23,11 @@ import structlog
 from ee.usage.services.emitter import get_request_redis
 from ee.usage.services.entitlements import Entitlements
 
-# Cloud overlay compatibility for tests patching rate_limiter.get_redis.
-get_redis = get_request_redis
+
+def get_redis():
+    """Return the request-scoped Redis client (kept under this name for cloud overlay tests)."""
+    return get_request_redis()
+
 
 logger = structlog.get_logger(__name__)
 
@@ -107,7 +110,7 @@ class RateLimiter:
                 retry_after=retry_after,
             )
 
-        r = get_request_redis()
+        r = get_redis()
         window_key = f"rl:{org_id}:{limit_type}:{now.strftime(key_format)}"
         ttl = max(120, window_seconds * 2)
 

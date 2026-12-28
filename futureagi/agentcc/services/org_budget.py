@@ -173,13 +173,7 @@ def effective_org_budget(budgets: Any) -> dict[str, Any] | None:
         if isinstance(raw_limit, (int, float)) and not isinstance(raw_limit, bool)
         else 0.0
     )
-    period = (
-        pushed.get("org_period")
-        or pushed.get("orgPeriod")
-        or pushed.get("default_period")
-        or pushed.get("defaultPeriod")
-        or "monthly"
-    )
+    period = pushed.get("org_period") or pushed.get("default_period") or "monthly"
     action = pushed.get("action")
     if not action:
         action = "block" if pushed.get("hard_limit") is True else "warn"

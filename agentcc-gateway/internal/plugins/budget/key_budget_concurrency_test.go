@@ -263,7 +263,7 @@ func (f *fakeSharedHoldBackend) GetSpend(org, level, key, period string) (float6
 	return f.spend[b], map[string]float64{}, true
 }
 
-func (f *fakeSharedHoldBackend) ReserveHold(org, level, key, period, _, holdID string, amount, limit, _ float64, _ time.Duration, admitLone bool) (float64, bool, bool) {
+func (f *fakeSharedHoldBackend) ReserveHold(org, level, key, period, _, holdID string, amount, limit, _ float64, _ time.Duration, admitLone bool, _ ...string) (float64, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b := f.bucket(org, level, key, period)

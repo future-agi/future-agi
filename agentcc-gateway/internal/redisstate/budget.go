@@ -544,6 +544,17 @@ if model_field ~= '' and model_limit > 0 then
     if own_field == model_field then
         model_held = math.max(model_held - own_amt, 0)
     end
+    for i = 10, #ARGV do
+        local alias = ARGV[i]
+        if alias ~= '' and alias ~= model_field then
+            model_spent = model_spent + tonumber(redis.call('HGET', key, alias) or '0')
+            local alias_held = tonumber(redis.call('HGET', held_key, alias) or '0')
+            if own_field == alias then
+                alias_held = math.max(alias_held - own_amt, 0)
+            end
+            model_held = model_held + alias_held
+        end
+    end
     if refused(model_limit, model_spent, model_held) then
         return -2
     end
@@ -610,8 +621,10 @@ func (s *BudgetStore) holdKeys(org, level, key, period string) (budgetKey, holds
 // amount against limit and modelLimit, and records a bounded-TTL hold in Redis.
 // admitLone lets a call through while nothing else is held and the limit is
 // not spent, though amount is more than what is left. A hold already placed
-// under holdID is replaced, and kept when the new one is refused.
-func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (float64, bool, bool) {
+// under holdID is replaced, and kept when the new one is refused. Optional
+// modelAliases name legacy model keys (without the "model:" prefix) whose
+// recorded spend and active holds are summed atomically alongside model.
+func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool, modelAliases ...string) (float64, bool, bool) {
 	if s.client == nil || !s.client.Available() || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
 		return -1, false, false
 	}
@@ -629,6 +642,30 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 	metaTTL := max(int64((ttl*2)/time.Second), 600)
 	bKey, holdsKey, holdExpKey, heldKey := s.holdKeys(org, level, key, period)
 
+	args := make([]any, 0, 9+len(modelAliases))
+	args = append(args,
+		holdID, models.SpendMicros(amount), usdToMicros(limit), modelField, usdToMicros(modelLimit),
+		now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL, admitLone,
+	)
+	if modelField != "" && modelLimit > 0 && len(modelAliases) > 0 {
+		var seen map[string]struct{}
+		if len(modelAliases) > 1 {
+			seen = make(map[string]struct{}, len(modelAliases))
+		}
+		for _, alias := range modelAliases {
+			if alias == "" || alias == model {
+				continue
+			}
+			if seen != nil {
+				if _, dup := seen[alias]; dup {
+					continue
+				}
+				seen[alias] = struct{}{}
+			}
+			args = append(args, "model:"+alias)
+		}
+	}
+
 	var result int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -636,8 +673,7 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 		var err error
 		result, err = reserveBudgetHoldScript.Run(ctx, rdb,
 			[]string{bKey, holdsKey, holdExpKey, heldKey},
-			holdID, models.SpendMicros(amount), usdToMicros(limit), modelField, usdToMicros(modelLimit),
-			now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL, admitLone,
+			args...,
 		).Int64()
 		return err
 	})

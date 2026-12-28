@@ -1187,9 +1187,7 @@ def _default_log_storage_mode(org_id: Any = None) -> str:
     return _default_log_storage_mode_with_origin(org_id)[0]
 
 
-def _resolve_gateway_log_storage(
-    org, *, not_chosen: str | None = None
-) -> tuple[str, bool]:
+def _resolve_gateway_log_storage(org) -> tuple[str, bool]:
     """Resolve ``(storage_mode, stored_without_choice)`` in one lookup pass.
 
     Resolution order:
@@ -1198,8 +1196,7 @@ def _resolve_gateway_log_storage(
        (``gateway_log_storage_mode``: 0 = off, 1 = raw_050, 2 = observe_100;
        or boolean ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. No explicit choice: ``not_chosen`` if provided, else
-       ``_default_log_storage_mode_with_origin(org.id)``.
+    4. No explicit choice: ``_default_log_storage_mode_with_origin(org.id)``.
     5. Fails closed to ``("off", False)`` on any unexpected lookup error so a
        DB fault never persists ZDR payloads or waives billing.
     """
@@ -1284,8 +1281,6 @@ def _resolve_gateway_log_storage(
             if raw_mode is not None:
                 return _normalize_storage_mode(raw_mode), False
 
-        if not_chosen is not None:
-            return not_chosen, False
         return _default_log_storage_mode_with_origin(org.id)
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed on lookup fault
         logger.exception(
@@ -1295,29 +1290,9 @@ def _resolve_gateway_log_storage(
         return "off", False
 
 
-def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
+def _gateway_log_storage_mode(org) -> str:
     """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100')."""
-    return _resolve_gateway_log_storage(org, not_chosen=not_chosen)[0]
-
-
-def _stores_without_a_choice(org) -> bool:
-    """Return True only when ``org`` is a verified pre-storage-pricing
-    organization storing logs without an explicit choice.
-
-    Fails closed (False) on any lookup error so a transient fault never
-    suppresses storage billing for paying organizations.
-    """
-    if org is None:
-        return False
-    try:
-        mode, stored_without_choice = _resolve_gateway_log_storage(org)
-    except Exception:  # noqa: BLE001 - fail closed so lookup errors never waive billing
-        logger.exception(
-            "gateway_log_storage_choice_unread",
-            org_id=str(getattr(org, "id", "")),
-        )
-        return False
-    return mode in STORED_LOG_MODES and stored_without_choice
+    return _resolve_gateway_log_storage(org)[0]
 
 
 def _entry_marked_zdr_off(entry) -> bool:

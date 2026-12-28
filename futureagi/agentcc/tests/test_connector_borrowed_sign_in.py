@@ -1169,14 +1169,19 @@ def test_discovery_memoizes_duplicate_urls_and_enforces_overall_deadline(monkeyp
         dup_apps, dup_providers, {"dup": [dup_providers["p1"], dup_providers["p2"]]}
     )
     monkeypatch.setattr(catalog, "load_bundle", lambda: dup_bundle)
-    calls: list[str] = []
+    calls: list[tuple[str, float | None]] = []
     monkeypatch.setattr(
         connect,
         "discover",
-        lambda url: (calls.append(url), different)[1],
+        lambda url, *, timeout=None: (calls.append((url, timeout)), different)[1],
     )
     assert borrowed.lender(OTHER, found) is None
-    assert calls == [same_url]
+    assert len(calls) == 1
+    assert calls[0][0] == same_url
+    assert (
+        calls[0][1] is not None
+        and 0.1 <= calls[0][1] <= borrowed.DISCOVERY_BUDGET_SECONDS
+    )
 
     # 2. Overall request deadline stops discovery loops and fails closed.
     multi_providers = {
@@ -1208,16 +1213,59 @@ def test_discovery_memoizes_duplicate_urls_and_enforces_overall_deadline(monkeyp
 
     now = [100.0]
     monkeypatch.setattr(borrowed.time, "monotonic", lambda: now[0])
-    deadline_calls: list[str] = []
+    deadline_calls: list[tuple[str, float | None]] = []
+    warnings: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        borrowed.logger,
+        "warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
 
-    def slow_discover(url: str):
-        deadline_calls.append(url)
-        now[0] += borrowed.DISCOVERY_BUDGET_SECONDS + 1.0
+    def slow_discover(url: str, *, timeout: float | None = None):
+        deadline_calls.append((url, timeout))
+        # Simulate spending 5s on the first call, then exhausting the rest on the second.
+        if len(deadline_calls) == 1:
+            now[0] += 5.0
+        else:
+            now[0] += max(0.0, timeout or 0.0)
         return different
 
     monkeypatch.setattr(connect, "discover", slow_discover)
-    # First provider consumes the entire 8s budget and mismatches; second
-    # provider hits the exhausted deadline without calling connect.discover
-    # and fails closed as a borrowed sign-in.
+    # First call gets full 8s budget and takes 5s; second call receives the
+    # remaining 3s timeout and exhausts the budget; third provider never calls
+    # connect.discover, logs exhaustion, and fails closed as a borrowed sign-in.
     assert borrowed.lender(OTHER, found) == "DupVendor"
-    assert deadline_calls == [first_url]
+    assert [u for u, _ in deadline_calls] == [first_url, second_url]
+    assert deadline_calls[0][1] == pytest.approx(8.0)
+    assert deadline_calls[1][1] == pytest.approx(3.0)
+    assert (now[0] - 100.0) <= borrowed.DISCOVERY_BUDGET_SECONDS
+    assert any(
+        ev == "connector_borrowed_sign_in_discovery_budget_exhausted"
+        and kw.get("url") == third_url
+        for ev, kw in warnings
+    )
+
+
+def test_upstream_discover_clamps_fetch_timeout_to_remaining_deadline(monkeypatch):
+    from agentcc.services import mcp_safe_fetch
+
+    now = [200.0]
+    monkeypatch.setattr(connect.time, "monotonic", lambda: now[0])
+    seen_timeouts: list[float] = []
+
+    def fake_fetch(url: str, *, max_bytes=None, timeout=None, **_kw):
+        seen_timeouts.append(timeout)
+        now[0] += 1.5
+        return _response(
+            200,
+            {
+                "resource": "https://mcp.example/mcp",
+                "authorization_servers": ["https://auth.example"],
+            },
+        )
+
+    monkeypatch.setattr(mcp_safe_fetch, "fetch", fake_fetch)
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        connect.discover("https://mcp.example/mcp", timeout=1.0)
+    assert exc_info.value.code == "discovery_failed"
+    assert seen_timeouts == [1.0]
