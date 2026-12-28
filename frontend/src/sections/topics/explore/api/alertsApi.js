@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { invalidateTopics, topicsKeys } from "./topicsKeys";
@@ -128,6 +133,51 @@ export function useTopicAlerts(pid, topicId, { enabled = true } = {}) {
     queryFn: ({ signal }) => fetchTopicAlerts(pid, topicId, signal),
     enabled: Boolean(pid) && enabled !== false,
     staleTime: 30_000,
+    // An alert is muted, changed and removed in Alerts too: a page somebody
+    // comes back to looks again however soon that is.
+    refetchOnMount: "always",
+    meta: { errorHandled: true },
+  });
+}
+
+/**
+ * GET /tracer/topics/alerts/level/: what an alert on the topic would judge if
+ * it was saved now, `{value, level: {judged, units, needed, days}}`. `value`
+ * is null where there are too few units to judge. A count is judged by its
+ * line, so `threshold` belongs to its question; a rate is not.
+ */
+export async function fetchAlertLevel(
+  { projectId, topicId, kind, measure, threshold },
+  signal,
+) {
+  const response = await axios.get(apiPath("/tracer/topics/alerts/level/"), {
+    params: {
+      project_id: projectId,
+      topic_id: topicId,
+      kind,
+      measure,
+      ...(threshold ? { threshold } : {}),
+    },
+    signal,
+  });
+  return result(response);
+}
+
+export function useAlertLevel(asked, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: [
+      ...topicsKeys.alerts(asked.projectId, asked.topicId),
+      "level",
+      asked.kind,
+      asked.measure,
+      asked.threshold ?? null,
+    ],
+    queryFn: ({ signal }) => fetchAlertLevel(asked, signal),
+    enabled,
+    staleTime: 60_000,
+    // A new line keeps the last answer until its own is there.
+    placeholderData: keepPreviousData,
+    retry: 1,
     meta: { errorHandled: true },
   });
 }

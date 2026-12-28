@@ -215,7 +215,9 @@ def _flatten_tool_calls(
             tc_pfx = f"{msg_prefix}.tool_calls.{ti}.tool_call"
             if tc.get("id"):
                 attrs[f"{tc_pfx}.id"] = tc["id"]
-            fn = tc.get("function") or {}
+            fn = tc.get("function")
+            if not isinstance(fn, dict):
+                fn = {}
             if fn.get("name"):
                 attrs[f"{tc_pfx}.function.name"] = fn["name"]
             if fn.get("arguments"):

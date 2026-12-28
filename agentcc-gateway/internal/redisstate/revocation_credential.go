@@ -4,8 +4,15 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/redis/go-redis/v9"
 )
+
+// PublishCredentialVersionedWithError persists the credential's raw SHA-256
+// tombstone and broadcasts a versioned revocation payload when version > 0.
+func (b *KeyRevocationBroadcaster) PublishCredentialVersionedWithError(ctx context.Context, keyID, keyHash string, version int64) error {
+	return b.PublishCredentialWithError(withRevocationVersion(ctx, version), keyID, keyHash)
+}
 
 // PublishCredentialWithError persists the credential's SHA-256 identity before
 // delivery. The ID is for diagnostics only; it is never a durable marker or a
@@ -19,13 +26,14 @@ func (b *KeyRevocationBroadcaster) PublishCredentialWithError(ctx context.Contex
 		}
 		return credentialPublishFailure(keyID)
 	}
+	payload := auth.FormatRevocationMessage(keyHash, true, revocationVersionFromContext(ctx))
 	if b != nil && b.client != nil && ctx.Err() == nil {
 		err := b.client.Do(func(rdb redis.UniversalClient) error {
 			// No expiry: a disconnected/restarted reader must not reopen a key.
 			if err := rdb.SAdd(ctx, keyRevocationTombstones, keyHash).Err(); err != nil {
 				return err
 			}
-			return rdb.Publish(ctx, keyRevocationChannel, "sha256:"+keyHash).Err()
+			return rdb.Publish(ctx, keyRevocationChannel, payload).Err()
 		})
 		if err == nil && ctx.Err() == nil {
 			return nil

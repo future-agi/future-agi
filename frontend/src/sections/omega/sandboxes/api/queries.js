@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
+import {
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 import {
   CancelledError,
   isCancelledError,
@@ -23,7 +26,9 @@ import {
   sizeRank,
   validateForm,
 } from "../lib/createForm";
+import { NO_POLICY } from "../lib/networkPolicy";
 import { SANDBOXES_UNAVAILABLE, isSandboxMachineDown } from "../lib/offerCopy";
+import { runningLimitOf } from "../lib/runningLimit";
 import {
   buildSettingsPayload,
   offeredIds,
@@ -103,6 +108,51 @@ export function pollIntervalUnlessGatewayRefused(intervalMs, enabled = true) {
     if (!enabled) return false;
     if (isRouteRefusedByGateway(query?.state?.error)) return false;
     return intervalMs;
+  };
+}
+
+const COMMANDS_POLL_MS = 5_000;
+
+/**
+ * The commands that a sandbox keeps, on a server with backgroundCommands. They
+ * are read again until each of them has ended; `shown` is followed anyway.
+ */
+export function useKeptCommands(id, { shown, enabled }) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: sandboxKeys.sub(scope, id, "commands"),
+    queryFn: () => api.listCommands(id),
+    enabled,
+    retry,
+    refetchInterval: ({ state }) =>
+      (state.data ?? []).some(
+        (one) => one.state === "running" && one.execId !== shown,
+      ) && COMMANDS_POLL_MS,
+  });
+}
+
+/** A refusal that stands: not a sign-in to renew, a slow line or a crowd. */
+const isRefusedForGood = ({ status } = {}) =>
+  status >= 400 && status < 500 && ![401, 408, 429].includes(status);
+
+/**
+ * Whether commands go on without the page, and those that the sandbox keeps
+ * -> { keeps, commands }. The caps say so; but where the list of them is
+ * refused, nobody could find one again, so there each is streamed.
+ */
+export function useKeeping(sandbox, caps, shown) {
+  const isOffered =
+    isSandboxRouteEnabled(caps, "backgroundCommands") &&
+    !sandbox.readOnly &&
+    sandbox.state !== "destroyed";
+  const { data, error } = useKeptCommands(sandbox.id, {
+    shown,
+    enabled: isOffered,
+  });
+  return {
+    keeps: isOffered && !isRefusedForGood(error ?? undefined),
+    commands: data,
   };
 }
 
@@ -298,16 +348,30 @@ export function useSandboxServices(id, enabled = true) {
   });
 }
 
-export function useSandboxNetworkPolicy(id, enabled = true) {
+/**
+ * The policy the server keeps for a sandbox. A 404 is an answer (NO_POLICY),
+ * not a failure: this server keeps none. It is read on opening and on coming back
+ * to the page. `anew`: on opening also when another part of the page just did.
+ */
+export function useSandboxNetworkPolicy(
+  id,
+  enabled = true,
+  { anew = false } = {},
+) {
   const api = useSandboxesApi();
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "network-policy"),
-    queryFn: ({ signal }) => api.networkPolicy(id, { signal }),
+    queryFn: ({ signal }) =>
+      api.networkPolicy(id, { signal }).catch((error) => {
+        if (error?.status === 404) return NO_POLICY;
+        throw error;
+      }),
     enabled:
       Boolean(id) &&
       Boolean(enabled) &&
       typeof api.networkPolicy === "function",
+    ...(anew ? { refetchOnMount: "always" } : {}),
     retry: false,
   });
 }
@@ -646,6 +710,13 @@ export function useFileBlob(id, relPath, enabled) {
 }
 
 /**
+ * Something that is pressed starts now or not at all. The library would keep
+ * it while there is no connection, with the button turning, and start it by
+ * itself when the connection is back, even hours later on another page.
+ */
+const NOW = { networkMode: "always" };
+
+/**
  * One mutation per sandbox verb. Each success refreshes everything under the
  * workspace's sandbox keys (list, detail, files, snapshots, activity).
  */
@@ -657,6 +728,7 @@ export function useSandboxMutation(run, options = {}) {
     mutationFn: (variables) => run(api, variables),
     // A retried (idempotent) mutation is re-sent soon; the user is waiting on it.
     retryDelay: 400,
+    ...NOW,
     ...options,
     onSuccess: async (data, variables, context) => {
       await queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
@@ -677,6 +749,7 @@ export function useSaveFile(sandboxId, path, run, { onSaved } = {}) {
   const scope = useScope();
   const queryClient = useQueryClient();
   return useMutation({
+    ...NOW,
     mutationFn: (variables) => run(api, variables),
     onSuccess: ({ file, saved }, variables) => {
       if (file)
@@ -721,6 +794,7 @@ export function usePathMutation(sandboxId, path, run, options = {}) {
   return useMutation({
     mutationFn: (variables) => run(api, variables),
     retryDelay: 400,
+    ...NOW,
     ...options,
     onSuccess: async (data, variables, context) => {
       await options.onSuccess?.(data, variables, context);
@@ -749,7 +823,9 @@ export function useDeleteSandbox(id, { onDeleted, onError } = {}) {
   const scope = useScope();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.destroy(id),
+    ...NOW,
+    // `request`: { signal, onSend }, to take it back before it has gone out.
+    mutationFn: (request) => api.destroy(id, request),
     retryDelay: 400,
     onError,
     onSuccess: async (data) => {
@@ -1442,8 +1518,13 @@ const listRow = (row) =>
 const knownListRows = (rows) =>
   Array.isArray(rows) && Array.from(rows).every(listRow);
 
+// Stands for a number that the server sends without saying who sets it: it may
+// not hold (lib/runningLimit.js), so no count reaches it and nothing is off.
+const NOT_REACHED = Number.MAX_SAFE_INTEGER;
+
 export function recoveryCapFor(listData) {
   const rows = listData?.sandboxes;
+  const sent = knownCount(listData?.caps?.maxActiveSandboxes);
   // A valid list can still lack a usable count. Running rows may omit pausedAt;
   // other malformed fields must not silently include or exclude a row.
   const countable =
@@ -1464,7 +1545,8 @@ export function recoveryCapFor(listData) {
             !row.pausedAt,
         ).length
       : null,
-    maxActiveSandboxes: knownCount(listData?.caps?.maxActiveSandboxes),
+    maxActiveSandboxes:
+      sent === null || runningLimitOf(listData.caps) ? sent : NOT_REACHED,
   };
 }
 

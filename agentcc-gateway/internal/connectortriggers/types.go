@@ -48,5 +48,7 @@ func validID(s string) bool {
 // AttemptResult is transport acceptance, not agent completion or a stored receipt.
 type AttemptResult struct {
 	Delivered, Retry bool
-	Code, RunID      string
+	// Soon narrows Retry to the quick attempts: waiting for hours does not help.
+	Soon        bool
+	Code, RunID string
 }

@@ -10,9 +10,9 @@ const { withoutKey } = require("./key-safe.cjs");
 const S = {
   entriesHome: '[data-testid="entries-home"]',
   entryRow: (id) => `[data-testid="entry-row"][data-entry-id="${id}"]`,
-  flowNode: ".react-flow__node",
   inputEditor: '[data-testid="input-editor"]',
   inputMode: '[data-testid="input-mode"]',
+  inputOptions: '[data-testid="composer-options"]',
   runInput: '[data-testid="run-input"]',
   runSubmit: '[data-testid="run-submit"]',
   runStatus: '[data-testid="run-status"]',
@@ -30,11 +30,14 @@ async function studioFrame(page, studioUrl, timeout = 30_000) {
 async function runRouterInFrame(frame, question = "Which lane?") {
   await frame.waitForSelector(S.entriesHome, { timeout: 60_000 });
   await frame.locator(S.entryRow("router")).click();
-  await frame.waitForSelector(S.flowNode, { timeout: 30_000 });
+  // The composer, not the graph: a frame of this width has the graph behind
+  // Studio's Map button.
   const editor = frame.locator(S.inputEditor);
-  await editor.waitFor();
+  await editor.waitFor({ timeout: 30_000 });
   if ((await editor.getAttribute("data-mode")) !== "raw") {
-    await frame.locator(S.inputMode).click();
+    const mode = frame.locator(S.inputMode);
+    if (!(await mode.isVisible())) await frame.locator(S.inputOptions).click();
+    await mode.click();
   }
   await frame.locator(S.runInput).fill(JSON.stringify({ question }));
   await frame.locator(S.runSubmit).click();

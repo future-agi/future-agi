@@ -15,6 +15,7 @@ class TfcConfig(AppConfig):
         # This must be done here, not in __init__.py, to avoid
         # importing Django before it's configured.
         from tfc.admin_site import install_default_site
+        from tfc.db.commit_hook_names import install_commit_hook_names
         from tfc.db.concurrent_indexes import install_resumable_concurrent_indexes
         from tfc.db.fast_migrate import install_fast_migrate
         from tfc.db.migration_timeouts import install_migration_timeouts
@@ -38,6 +39,8 @@ class TfcConfig(AppConfig):
         install_migration_timeouts()
         # Make PostgreSQL concurrent index migrations resumable after interruption.
         install_resumable_concurrent_indexes()
+        # A robust on_commit hook that fails is logged, also when it is a partial.
+        install_commit_hook_names()
         self._check_trusted_proxy_setting()
         self._check_default_cache_setting()
         self._check_admin_second_factor_setting()

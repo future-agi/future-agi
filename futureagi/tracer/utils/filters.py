@@ -17,6 +17,7 @@ from tracer.utils.input_output_search import (
     INPUT_OUTPUT_SEARCH_COLUMN,
     validate_input_output_search,
 )
+from tracer.utils.score_filter import SCORE_FILTER_TYPE
 
 
 def _finite_float(value):
@@ -2342,6 +2343,12 @@ class FilterEngine:
                     )
                 else:
                     q_conditions &= array_conditions
+
+            elif filter_type == SCORE_FILTER_TYPE:
+                # One score by its value, time, source and author. These lists
+                # read per-label roll-ups, which hold none of the last three:
+                # match nothing rather than drop the filter and list all rows.
+                q_conditions &= Q(pk__in=[])
 
         return q_conditions, extra_annotations
 

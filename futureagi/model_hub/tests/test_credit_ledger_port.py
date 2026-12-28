@@ -8,6 +8,7 @@ Retry-After backoff, and ``reconcile_pending_credit_holds`` reconciliation.
 
 import asyncio
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -976,6 +977,30 @@ class TestUsageRefusals:
 
         assert cl.is_terminal_refusal(error)
         assert cl.refusal_code(error) == "FREE_TIER_LIMIT"
+
+    @pytest.mark.requires_ee
+    def test_used_up_developer_credits_say_so(self):
+        exceptions = pytest.importorskip("ee.usage.exceptions")
+        events = pytest.importorskip("ee.usage.schemas.events")
+        error = exceptions.UsageLimitExceeded(
+            events.CheckResult(
+                allowed=False,
+                reason="Developer plan allowance (0) and credits are exhausted.",
+                error_code="DEVELOPER_CREDITS_EXHAUSTED",
+                dimension="ai_credits",
+                current_usage=1000.0,
+                limit=0.0,
+                upgrade_cta=events.UpgradeCTA(
+                    text="Upgrade to Team for pay-as-you-go usage", plan="team"
+                ),
+            )
+        )
+
+        assert cl.is_terminal_refusal(error)
+        assert cl.refusal_code(error) == "DEVELOPER_CREDITS_EXHAUSTED"
+        assert cl.refusal_message(error) == (
+            "Your credits are used up. Add credits or upgrade your plan to continue."
+        )
 
 
 class TestRealRefusalContract:
@@ -4216,3 +4241,33 @@ class TestMoneyR11Incidents:
             assert not hasattr(port, "ack_excess_incident")
         assert not hasattr(cl, "_persist_excess_incident")
         assert not hasattr(cl, "_deliver_excess_incident")
+
+
+@pytest.mark.parametrize(
+    ("model", "cost"),
+    [
+        ("claude-sonnet-4-20250514", "0.234"),
+        ("gemini/gemini-2.5-pro", "0.135"),
+    ],
+)
+def test_a_hold_covers_a_call_settled_with_cached_input(monkeypatch, model, cost):
+    import litellm
+
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    after = model_pricing.TOKEN_PRICES_FROM + timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: after)
+    # 400k characters estimate as the 100k prompt tokens the response reports.
+    messages = [{"role": "user", "content": "x" * 400_000}]
+    usage = litellm.Usage(
+        prompt_tokens=100_000,
+        completion_tokens=10_000,
+        total_tokens=110_000,
+        prompt_tokens_details={"cached_tokens": 80_000},
+    )
+    response = SimpleNamespace(model=model, usage=usage, _hidden_params={})
+
+    settled = cl.cost_from_response(model, response)
+
+    assert settled == Decimal(cost)
+    assert cl.estimate_call_cost(model, messages, max_tokens=10_000) >= settled

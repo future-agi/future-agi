@@ -1493,6 +1493,12 @@ def test_filtered_graph_mid_response_eof_schedules_one_heavy_read(monkeypatch):
             datetime(2026, 5, 31),
             datetime(2026, 9, 1),
             "month",
+            "month",
+        ),
+        (
+            datetime(2026, 5, 31),
+            datetime(2026, 9, 1),
+            "day",
             "week",
         ),
     ],
@@ -1585,6 +1591,10 @@ def test_session_rollup_failure_propagates_without_exact_or_raw_fallback(monkeyp
 
     assert raised.value is failure
     exact_read.assert_not_called()
+    assert analytics.execute_ch_query.call_count == 2
+    candidate_query = analytics.execute_ch_query.call_args_list[0].args[0]
+    assert "FROM spans" in candidate_query
+    assert "is_deleted = 1" in candidate_query
     query = analytics.execute_ch_query.call_args.args[0]
     assert "FROM spans_per_session AS sps" in query
     assert "trace_session_id_remap" not in query

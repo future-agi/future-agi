@@ -119,7 +119,7 @@ const LABELS = [
 ];
 
 // The person's saved answer for Rating; the text labels are typed in.
-const STORED = [{ annotationLabelId: "label-rating", annotationValue: 4 }];
+const STORED = [{ annotation_label_id: "label-rating", annotation_value: 4 }];
 
 const TYPED = {
   "Tone answer": "Warm and direct",

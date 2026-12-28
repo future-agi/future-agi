@@ -9,6 +9,8 @@ inside containers of the Standalone images, with the minio client they ship:
          content type and metadata; listings hold exactly the seeded keys; the
          bucket policy is the seeded one (or, with --policy same-or-absent,
          none at all)
+  versions writes files with older versions and a deleted one into a bucket of
+         their own, and records what the store serves
   mutate writes one object (--put) and deletes one (--delete) in the seeded
          bucket, and writes the seed record with both changes to --out
   tree   prints every path under a directory with its type, size, sha256,
@@ -36,6 +38,7 @@ from pathlib import Path
 MIB = 1 << 20
 BUCKET = "futureagi"
 BULK_BUCKET = "rehearsal-bulk"
+VERSIONS_BUCKET = "rehearsal-versions"
 TRANSFER_HEADERS = (
     "cache-control",
     "content-disposition",
@@ -174,6 +177,34 @@ def store_client(endpoint: str):
         secure=False,
         region="us-east-1",
     )
+
+
+def versions(endpoint: str, out: Path) -> None:
+    """A bucket as the Omega Hub's (versioning on): 3 older versions, of which
+    one is a deleted file's, and that file's delete marker."""
+    from minio.commonconfig import ENABLED
+    from minio.versioningconfig import VersioningConfig
+
+    client = store_client(endpoint)
+    client.make_bucket(VERSIONS_BUCKET)
+    client.set_bucket_versioning(VERSIONS_BUCKET, VersioningConfig(ENABLED))
+    for key, texts in (
+        ("bundles/notes.txt", (b"first", b"second", b"third")),
+        ("bundles/once.txt", (b"only",)),
+        ("bundles/gone.txt", (b"deleted",)),
+    ):
+        for data in texts:
+            client.put_object(
+                VERSIONS_BUCKET, key, io.BytesIO(data), len(data), "text/plain"
+            )
+    client.remove_object(VERSIONS_BUCKET, "bundles/gone.txt")
+    objects = {
+        key: served(client, VERSIONS_BUCKET, key)
+        for key in ("bundles/notes.txt", "bundles/once.txt")
+    }
+    record = {"buckets": {VERSIONS_BUCKET: {"policy": None, "objects": objects}}}
+    out.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
+    print("seeded 2 files, 3 older versions and 1 delete marker")
 
 
 def mutate(endpoint: str, seeded: Path, out: Path, put: str, delete: str) -> None:
@@ -349,6 +380,9 @@ def main() -> int:
         choices=("same", "same-or-absent", "equivalent"),
         default="same",
     )
+    p = commands.add_parser("versions")
+    p.add_argument("--endpoint", required=True)
+    p.add_argument("--out", type=Path, required=True)
     p = commands.add_parser("mutate")
     p.add_argument("--endpoint", required=True)
     p.add_argument("--seed", type=Path, required=True)
@@ -364,6 +398,8 @@ def main() -> int:
         seed(args.endpoint, args.out, args.bulk, args.app, args.large)
     elif args.command == "check":
         return check(args.endpoint, args.seed, args.policy)
+    elif args.command == "versions":
+        versions(args.endpoint, args.out)
     elif args.command == "mutate":
         mutate(args.endpoint, args.seed, args.out, args.put, args.delete)
     else:

@@ -131,9 +131,11 @@ class AgentccMCPConnectState(EncryptedAtRestModel):
     __repr__ = __str__
 
 
-class AgentccMCPUpstreamClient(models.Model):
+class AgentccMCPUpstreamClient(EncryptedAtRestModel):
     """The client an authorization server registered for us through DCR,
-    reused for later connects to it. A public client: there is no secret.
+    reused for later connects to it. We ask for a public client; a vendor that
+    gives one with a secret all the same (RFC 7591 section 3.2.1) has it kept
+    encrypted, with how it is to be presented and when it ends.
 
     With no ``app_organization``, Future AGI's own client, one per issuer and
     redirect URI, shared by every organization's members. With one, that
@@ -147,9 +149,19 @@ class AgentccMCPUpstreamClient(models.Model):
     request's organization, which would bind the shared client to whichever
     organization's sign-in stored it."""
 
+    ENCRYPTED_FIELDS = ("encrypted_secret",)
+
     issuer = models.CharField(max_length=512)
     redirect_uri = models.CharField(max_length=URL_MAX_LENGTH)
     client_id = models.CharField(max_length=URL_MAX_LENGTH)
+    encrypted_secret = models.TextField(null=True, blank=True)
+    client_auth = models.CharField(
+        max_length=24,
+        choices=AgentccMCPConnectState.ClientAuth.choices,
+        default=AgentccMCPConnectState.ClientAuth.NONE,
+        db_default=AgentccMCPConnectState.ClientAuth.NONE,
+    )
+    secret_expires_at = models.DateTimeField(null=True, blank=True)
     app_organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -179,6 +191,8 @@ class AgentccMCPUpstreamClient(models.Model):
 
     def __str__(self):
         return f"{self.issuer} client"
+
+    __repr__ = __str__
 
 
 class AgentccMCPUpstreamTokenAudit(models.Model):

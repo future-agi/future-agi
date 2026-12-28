@@ -83,4 +83,44 @@ describe("useWhyExplanation", () => {
       timeout: POLL_MS * 2,
     });
   });
+
+  // The Reports badge and the Topics pill count a change once an explanation
+  // names it, so a kept count is out of date when a run finishes.
+  describe("the kept count of changes", () => {
+    const COUNT = ["why", "changes-summary", "p1", "2026-12-22"];
+    const read = (status) => ({
+      data: { result: { id: "e1", project_id: "p1", status } },
+    });
+    const kept = () => {
+      const client = new QueryClient();
+      client.setQueryData(COUNT, { changes: 0 });
+      client.setQueryData(["why", "changes-summary", "p2", "2026-12-22"], {});
+      const wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => useWhyExplanation("e1"), { wrapper });
+      const stale = (key) => client.getQueryState(key).isInvalidated;
+      return { result, stale };
+    };
+
+    it("is read again once a run seen working completes", async () => {
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce(read("running"))
+        .mockResolvedValue(read("completed"));
+      const { result, stale } = kept();
+      await waitFor(() => expect(result.current.data?.status).toBe("running"));
+      expect(stale(COUNT)).toBe(false);
+      await waitFor(() => expect(stale(COUNT)).toBe(true), {
+        timeout: POLL_MS * 2,
+      });
+      expect(stale(["why", "changes-summary", "p2", "2026-12-22"])).toBe(false);
+    });
+
+    it("stands when a finished explanation is opened", async () => {
+      vi.mocked(axios.get).mockResolvedValue(read("completed"));
+      const { result, stale } = kept();
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(stale(COUNT)).toBe(false);
+    });
+  });
 });

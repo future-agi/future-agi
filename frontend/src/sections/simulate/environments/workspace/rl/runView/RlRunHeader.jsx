@@ -90,9 +90,9 @@ export default function RlRunHeader({ env, run = null, onBack }) {
     },
   ];
   const title = run && runTitle(run);
-  const subtitle =
-    run &&
-    `${COPY.subtitle(env.name, run.lock?.label, RL_RUNS_COPY.kinds[run.trains])} ·`;
+  const kind =
+    run && run.kind !== "untagged" ? RL_RUNS_COPY.kinds[run.trains] : null;
+  const subtitle = run && `${COPY.subtitle(env.name, run.lock?.label, kind)} ·`;
 
   return (
     <Stack spacing={2}>

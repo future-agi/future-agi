@@ -121,6 +121,21 @@ class AnnotationLabelScoresProjectPG:
         )
         return [str(lid) for lid in rows if lid]
 
+    def label_ids_for_project_sessions(self, project_id) -> list[str]:
+        """Return label ids with at least one live session Score in *project_id*."""
+        from model_hub.models.score import Score
+
+        rows = _materialize_score_rows(
+            Score.no_workspace_objects.filter(
+                trace_session_id__isnull=False,
+                tracer_project_id=project_id,
+            )
+            .order_by()
+            .values_list("label_id", flat=True)
+            .distinct()
+        )
+        return [str(lid) for lid in rows if lid]
+
     def label_ids_by_project(self, project_ids: list[str]) -> dict[str, list[str]]:
         """Return label ids grouped by their authoritative tracer project.
 

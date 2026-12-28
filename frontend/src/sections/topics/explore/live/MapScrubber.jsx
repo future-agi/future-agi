@@ -73,19 +73,19 @@ PlayButton.propTypes = {
 };
 
 /** The smaller maps' range: This week, Last week or Last 14 days. */
-function RangePill({ days, start, length, onWindow }) {
+function RangePill({ days, startsAt = null, start, length, onWindow }) {
   const [anchor, setAnchor] = useState(null);
   const n = days.length;
   const choices = [
     {
       label: "This week",
-      detail: windowLabel(days, n - WEEK, WEEK),
+      detail: windowLabel(days, n - WEEK, WEEK, startsAt),
       start: n - WEEK,
       length: WEEK,
     },
     {
       label: "Last week",
-      detail: windowLabel(days, 0, WEEK),
+      detail: windowLabel(days, 0, WEEK, startsAt),
       start: 0,
       length: WEEK,
     },
@@ -101,7 +101,7 @@ function RangePill({ days, start, length, onWindow }) {
         endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        {windowLabel(days, start, length)}
+        {windowLabel(days, start, length, startsAt)}
       </Button>
       <Menu
         anchorEl={anchor}
@@ -134,6 +134,7 @@ function RangePill({ days, start, length, onWindow }) {
 
 RangePill.propTypes = {
   days: PropTypes.array.isRequired,
+  startsAt: PropTypes.string,
   start: PropTypes.number.isRequired,
   length: PropTypes.number.isRequired,
   onWindow: PropTypes.func.isRequired,
@@ -141,6 +142,7 @@ RangePill.propTypes = {
 
 export default function MapScrubber({
   days,
+  startsAt = null,
   start,
   length,
   onWindow,
@@ -207,6 +209,7 @@ export default function MapScrubber({
       <Stack direction="row" alignItems="center" gap={1} sx={frame}>
         <RangePill
           days={days}
+          startsAt={startsAt}
           start={start}
           length={length}
           onWindow={(s, l) => {
@@ -235,7 +238,7 @@ export default function MapScrubber({
         aria-valuemin={0}
         aria-valuemax={n - length}
         aria-valuenow={start}
-        aria-valuetext={windowLabel(days, start, length)}
+        aria-valuetext={windowLabel(days, start, length, startsAt)}
         onKeyDown={(event) => {
           const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
           if (!step) return;
@@ -385,8 +388,9 @@ export default function MapScrubber({
 }
 
 MapScrubber.propTypes = {
-  // The map's days (ISO dates), oldest first.
+  // The map's days (ISO dates), oldest first, and when the first begins.
   days: PropTypes.array.isRequired,
+  startsAt: PropTypes.string,
   // The window drawn: its first day's index and its length in days.
   start: PropTypes.number.isRequired,
   length: PropTypes.number.isRequired,

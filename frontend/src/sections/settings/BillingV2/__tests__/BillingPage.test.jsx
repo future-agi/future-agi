@@ -472,7 +472,7 @@ describe("BillingPageV2", () => {
       expect(banner).toHaveTextContent(/Suggested monthly spend limit/i);
       expect(banner).toHaveTextContent(/\$700\.00/);
 
-      const capInput = screen.getByLabelText("Monthly hard cap (USD)");
+      const capInput = screen.getByLabelText("Monthly spend limit (USD)");
       expect(capInput).toHaveValue("700");
 
       fireEvent.click(
@@ -481,7 +481,7 @@ describe("BillingPageV2", () => {
 
       await waitFor(() => {
         expect(mockPut).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
-          hard_cap_usd: 700,
+          hard_cap_usd: "700",
         });
       });
     } finally {

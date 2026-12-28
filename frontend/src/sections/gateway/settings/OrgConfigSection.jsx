@@ -44,6 +44,8 @@ import {
   sectionEnforcement,
 } from "./sectionEnforcement";
 
+const LINKED_TABS = ["budgets", "security"];
+
 // An org cache TTL as the gateway reads it: seconds (Django stores 300 for
 // "5m") or the duration text an older save kept; 300 s when none is set.
 function formatCacheTtl(value) {
@@ -209,18 +211,21 @@ export default function OrgConfigSection() {
   const [searchParams, setSearchParams] = useSearchParams();
   // A bounded deep link into the existing editor, not a second budget form.
   // Loading/errors below still gate opening; the editor owns write access.
-  const linkedBudgets =
-    searchParams.get("tab") === "org-config" &&
-    searchParams.get("section") === "budgets";
-  const focusAdmission =
-    linkedBudgets && searchParams.get("focus") === "admission";
-  const openedTab = linkedBudgets ? "budgets" : editorTab;
+  const section = searchParams.get("section");
+  const linkedTab =
+    searchParams.get("tab") === "org-config" && LINKED_TABS.includes(section)
+      ? section
+      : null;
+  const focus = searchParams.get("focus");
+  const focusAdmission = linkedTab === "budgets" && focus === "admission";
+  const focusLogStorage = linkedTab === "security" && focus === "log-storage";
+  const openedTab = linkedTab ?? editorTab;
   const closeEditor = () => {
     setEditorTab(null);
-    if (linkedBudgets) {
+    if (linkedTab) {
       const next = new URLSearchParams(searchParams);
       next.delete("section");
-      if (focusAdmission) next.delete("focus");
+      if (focusAdmission || focusLogStorage) next.delete("focus");
       setSearchParams(next, { replace: true });
     }
   };
@@ -368,11 +373,13 @@ export default function OrgConfigSection() {
                 {`Version ${activeConfig.version || 1}`}
               </Typography>
             </Stack>
-            {activeConfig.created_at && (
+            {/* updated_at also moves when an older version is put back into
+                use, which saves no new version. */}
+            {(activeConfig.updated_at || activeConfig.created_at) && (
               <Typography typography="s2" color="text.secondary">
                 Last updated:{" "}
                 <EventTime
-                  value={activeConfig.created_at}
+                  value={activeConfig.updated_at || activeConfig.created_at}
                   fallback="No update time recorded"
                 />
               </Typography>
@@ -495,6 +502,7 @@ export default function OrgConfigSection() {
         isSaving={createMutation.isPending}
         defaultTab={openedTab ?? "providers"}
         focusAdmission={focusAdmission}
+        focusLogStorage={focusLogStorage}
       />
 
       <ConfigHistoryDrawer
