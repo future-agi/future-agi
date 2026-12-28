@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   ButtonBase,
+  Link,
   Skeleton,
   Stack,
   Tooltip,
@@ -27,6 +28,7 @@ import {
   feelRows,
   feelingColour,
   feelingTotals,
+  namedFeelTopics,
 } from "./feelModel";
 import { FeelingsMeaning } from "../OutcomeBars";
 
@@ -232,6 +234,7 @@ export default function LiveFeelView({
   topicPath,
 }) {
   const totals = feelingTotals(feelings, feelTopics);
+  const named = namedFeelTopics(feelTopics);
   const data = read?.data;
   const average = data?.totals?.measure?.value;
   // The sessions in none of the requests are a row too, so the rows add up
@@ -427,6 +430,30 @@ export default function LiveFeelView({
         </Box>
       )}
       {body}
+      {named.length > 0 && (
+        <Stack
+          direction="row"
+          flexWrap="wrap"
+          columnGap={1.5}
+          rowGap={0.5}
+          data-testid="feel-topics"
+          sx={{
+            px: 2,
+            py: 1,
+            borderTop: 1,
+            borderColor: "divider",
+            typography: "s1",
+            color: "text.secondary",
+          }}
+        >
+          <span>Topics by feeling</span>
+          {named.map((topic) => (
+            <Link key={topic.id} component={RouterLink} to={topicPath(topic)}>
+              {`${topic.name} (${formatCount(topic.sessions)})`}
+            </Link>
+          ))}
+        </Stack>
+      )}
     </Box>
   );
 }

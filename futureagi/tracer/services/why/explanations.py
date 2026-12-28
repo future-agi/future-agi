@@ -2520,6 +2520,18 @@ def judge_again(explanation: WhyExplanation, now: datetime) -> bool:
     return not found["moved"]
 
 
+def _seen_since(explanation: WhyExplanation, readings, bucket: str) -> bool:
+    """Whether ``readings`` hold RECOVERED_RUN buckets that closed after the
+    snapshot, one of them since the last check: the ones the explanation was
+    made from can't show that its change held afterwards."""
+    ends = [lanes.utc(point["t"]) + explain.STEP[bucket] for point in readings]
+    saved, checked = explanation.snapshot_at, explanation.truth_checked_at
+    newer = [end for end in ends if saved is not None and end > saved]
+    if len(newer) < RECOVERED_RUN:
+        return False
+    return checked is None or max(newer) > checked
+
+
 def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     """Recomputes whether a completed explanation's change still holds, from
     the series since its onset (at most TRUTH_WINDOW of it), and writes the
@@ -2533,8 +2545,10 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     a rate's with so few of enough rows and too few rows in all, and
     an eval that is no longer the project's own is not read: in both cases
     the truth, its check time and any recovery on record stay as they were,
-    and the status on record is returned. Raises ``events.NotConnected``
-    when there is no cluster to read."""
+    and the status on record is returned. So is a change that still holds only
+    by the readings it was saved from (``_seen_since``): its check time says
+    when newer ones last showed it. Raises ``events.NotConnected`` when there
+    is no cluster to read."""
     now = now or timezone.now()
     if explanation.status != COMPLETED or explanation.snapshot_at is None:
         return str(explanation.truth_status)
@@ -2580,6 +2594,11 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
         min_rows=_back_rows(explanation),
         fewest=_back_fewest(explanation),
     )
+    nothing_new = (
+        onset is not None
+        and status == explanation.truth_status == STILL_TRUE
+        and not _seen_since(explanation, readings, bucket)
+    )
     evidence = None
     if status == RECOVERED and recovered_at and onset is not None:
         # A return already in the original report has its own frozen evidence.
@@ -2600,7 +2619,7 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
                     )
                 )
     # A slower worker must not overwrite a newer status or its evidence.
-    updated = WhyExplanation.no_workspace_objects.filter(
+    updated = not nothing_new and WhyExplanation.no_workspace_objects.filter(
         Q(truth_checked_at__isnull=True) | Q(truth_checked_at__lte=now),
         id=explanation.id,
         status=COMPLETED,

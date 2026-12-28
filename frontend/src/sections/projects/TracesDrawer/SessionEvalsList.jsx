@@ -7,11 +7,12 @@ import { Link as RouterLink } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import EvalStatusIndicator from "src/components/eval/EvalStatusIndicator";
 import StatusBadge from "src/components/status-badge/StatusBadge";
-import { EVAL_STATUS, getEvalNonScoreStatus } from "src/utils/evalStatus";
+import { EVAL_STATUS } from "src/utils/evalStatus";
 import ContentSkeleton from "src/components/content-skeleton";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { Press } from "./reader/ReaderParts";
 import { dateOf, dayOf, clock } from "./reader/words";
+import { readSessionEval } from "./sessionEvalRead";
 
 // The tab checks again on its own while a result can still arrive: while the
 // list is empty (a new result takes a few seconds to reach the read store) and
@@ -23,73 +24,6 @@ const IN_FLIGHT_POLL_LIMIT = 120;
 
 const PASS_LABELS = ["Passed", "Pass"];
 const FAIL_LABELS = ["Failed", "Fail"];
-
-// Eval output is JSON text such as {"score": 1, "choice": "Pass"}; older rows
-// can hold the same dict written with single quotes.
-const readOutput = (value) => {
-  if (value && typeof value === "object") return value;
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (!text.startsWith("{") && !text.startsWith("[")) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    try {
-      return JSON.parse(text.replace(/'/g, '"'));
-    } catch {
-      return null;
-    }
-  }
-};
-
-const choiceText = (value) => {
-  if (Array.isArray(value)) {
-    const parts = value
-      .map((part) =>
-        part && typeof part === "object" ? choiceText(part) : String(part),
-      )
-      .filter(Boolean);
-    return parts.length ? parts.join(", ") : null;
-  }
-  if (!value || typeof value !== "object") return null;
-  const choice = value.choice ?? value.choices;
-  if (Array.isArray(choice)) return choiceText(choice);
-  return typeof choice === "string" && choice ? choice : null;
-};
-
-const hasValue = (value) => value != null && value !== "";
-
-// Score, readable result and lifecycle of one row. A direct score wins;
-// otherwise the score and choice come from the eval's JSON output, the same
-// way the task Logs table reads span evals.
-const readSessionEval = (item) => {
-  const detail = item.detail || {};
-  const resultOutput = readOutput(item.result);
-  const output = readOutput(detail.output_str) ?? resultOutput;
-  const outputScore =
-    output && typeof output.score === "number" ? output.score : null;
-  const score = item.score ?? outputScore;
-  const label =
-    choiceText(output) ?? (resultOutput ? null : item.result || null);
-  const errored = item.status === "error" || item.eval_status === "errored";
-  const settled =
-    errored ||
-    score != null ||
-    Boolean(label) ||
-    Boolean(item.reason) ||
-    [
-      detail.output_bool,
-      detail.output_float,
-      detail.output_str,
-      detail.error_message,
-    ].some(hasValue);
-  // The API names queued, running and skipped rows when it knows; a row with
-  // no score, result, reason or error has not been scored yet.
-  const lifecycle =
-    getEvalNonScoreStatus(item.eval_status || item.status) ||
-    (settled ? null : EVAL_STATUS.PENDING);
-  return { score, label, errored, lifecycle };
-};
 
 const isInFlight = (item) => {
   const { lifecycle } = readSessionEval(item);
@@ -121,6 +55,9 @@ function Result({ item }) {
     said = <StatusBadge status="failed" label={label} size="sm" />;
   } else if (label) said = <span>{label}</span>;
   if (score === null && !said) return <span className="dim">No score</span>;
+  // The score of an answer to a question only says which answer it is, so in
+  // green or red it would judge what the question does not.
+  if (item.asked && said) return said;
   return (
     <>
       {typeof score === "number" && (

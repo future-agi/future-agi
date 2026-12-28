@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   errorStatus,
   readingQuery,
@@ -7,9 +7,11 @@ import {
 } from "src/sections/topics/explore/api/topicSessionsApi";
 import { DEFAULT_LENS } from "src/sections/topics/explore/observe/observeTopicColumn";
 import { useTopicsReadable } from "src/sections/topics/explore/observe/useTopicsReadable";
+import { preloadReading } from "./ReadingPlace";
 
 // The AI's reading of the session that is open, for those who may see Topics.
-// It is asked for after the words, never before them, and it is nobody's fault
+// It is asked for after the words, or beside them where it is known that there
+// is one, never before them, and it is nobody's fault
 // when there is none: Topics switched off, not in the plan, not live here, the
 // session not read, read without a model, deleted, or the request failed. All
 // of these are "no reading", and nothing is said of any of them.
@@ -120,9 +122,9 @@ export function readingOfRow(row, topic, lens = DEFAULT_LENS) {
  * `{reading, waiting, at, may}` for the session `id`: `at` is when the answer
  * came, `may` that this person reads Topics of the project.
  * `after`: the first words are on the screen. `topic` ({id, name, lens}) is the
- * topic it was opened from, and `known` its row there: then it is known to be
- * read, and the reading is asked for at once. `wanted`: false once this person
- * switched the reading off.
+ * topic it was opened from, and `known` its row there; `awaits`: the opener
+ * knows that it was read, and no more. Then the reading is asked for at once.
+ * `wanted`: false once this person switched the reading off.
  */
 export default function useSessionReading({
   projectId,
@@ -131,18 +133,31 @@ export default function useSessionReading({
   after = false,
   known = null,
   topic = null,
+  awaits = false,
   wanted = true,
 }) {
+  const client = useQueryClient();
   const from = lens || topic?.lens || DEFAULT_LENS;
-  // Whether there may be one is looked up also where it is switched off: only
-  // then can it be switched on again.
-  const asks = Boolean(id && (after || known || topic?.id));
+  const asked = readingQuery(projectId, id, from);
+  // One that was read before, or ahead, waits for no words either: it stands
+  // there from the first paint, and moves nothing.
+  const isHere = Boolean(id && client.getQueryData(asked.queryKey));
+  const asks = Boolean(id && (after || known || topic?.id || awaits || isHere));
+  // Whether there may be one is looked up beside the words, so that it need not
+  // be afterwards, and also where it is switched off: only then can it be
+  // switched on again.
   const { readable, asking, unit } = useTopicsReadable(projectId, {
-    enabled: asks,
+    enabled: Boolean(id),
   });
-  const may = asks && readable && unit === "sessions";
+  const isLive = readable && unit === "sessions";
+  const may = asks && isLive;
   const enabled = wanted && may;
-  const query = useQuery({ ...readingQuery(projectId, id, from), enabled });
+  // What draws it is loaded meanwhile.
+  const isLikely = Boolean(id) && wanted && isLive;
+  useEffect(() => {
+    if (isLikely) preloadReading();
+  }, [isLikely]);
+  const query = useQuery({ ...asked, enabled });
   // Known once somebody named another turn: then every trace has its number.
   const { data: every } = useQuery({
     ...tracesQuery(projectId, id),
@@ -171,7 +186,17 @@ export default function useSessionReading({
     reading: gone || answered ? read : first,
     may,
     // Whether there may be one is asked before it is.
-    waiting: wanted && (asking || (enabled && query.isLoading)),
+    waiting: wanted && ((asks && asking) || (enabled && query.isLoading)),
     at: query.dataUpdatedAt || 0,
   };
+}
+
+/** Asks for the reading of the session `id` ahead, once `enabled`, so that it
+ * is there when somebody goes on to it. */
+export function useReadingAhead({ projectId, id, lens, enabled }) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!enabled || !projectId || !id) return;
+    client.prefetchQuery(readingQuery(projectId, id, lens || DEFAULT_LENS));
+  }, [client, enabled, projectId, id, lens]);
 }
