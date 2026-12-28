@@ -93,11 +93,13 @@ from tracer.serializers.filters import (
     ObserveGraphDataResponseSerializer,
     PageDepthExceededErrorSerializer,
 )
-from tracer.serializers.topics_assignments import TraceSessionListTopicQuerySerializer
+from tracer.serializers.topics_assignments import (
+    TraceSessionExportTopicQuerySerializer,
+    TraceSessionListTopicQuerySerializer,
+)
 from tracer.serializers.trace import TraceSessionListResponseSerializer
 from tracer.serializers.trace_session import (
     TraceSessionDetailResponseSerializer,
-    TraceSessionExportQuerySerializer,
     TraceSessionFilterValuesQuerySerializer,
     TraceSessionGraphDataRequestSerializer,
     TraceSessionRetrieveQuerySerializer,
@@ -213,12 +215,14 @@ from tracer.services.simulation_recordings import (
     strict_mode_payload,
 )
 from tracer.services.topics.observe_filter import (
+    TOPIC_NOT_APPLIED_MESSAGE,
     TopicTooLarge,
     apply_topic_filter,
     attach_topic_meta,
     chart_topic_filters,
     holds_topic,
     project_of_query,
+    topic_not_applied,
 )
 from tracer.services.user_filter_capabilities import is_native_user_id_filter
 from tracer.utils.bounded_csv import (
@@ -4977,7 +4981,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         return configs
 
     @validated_request(
-        query_serializer=TraceSessionExportQuerySerializer,
+        query_serializer=TraceSessionExportTopicQuerySerializer,
         responses={
             200: openapi.Response(
                 "Bounded CSV export; a terminal comment row discloses truncation.",
@@ -4996,10 +5000,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         """
         try:
             validated_data = request.validated_query_data
+            topic = validated_data.get("topic")
             response = self.list_sessions(request, bounded_export=True)
 
             if response.status_code != 200:
                 return response
+            if topic_not_applied(topic, response):
+                return self._gm.bad_request(TOPIC_NOT_APPLIED_MESSAGE)
 
             project_id = str(validated_data["project_id"])
             project = _project_queryset_for_request(request).get(id=project_id)
