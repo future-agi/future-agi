@@ -1297,14 +1297,14 @@ Many large bodies at once, such as long prompts or inline images, can use up the
 - Calls without authentication or with a license token have no maximum of their own.
 - The platform's own calls share one count. They hold at most half of the limit, or as much as one organization if that is more. When the limit is full, they can still get up to half of it.
 
-The default follows the Go memory limit. The gateway keeps 240 MiB of it for itself. Of the rest, it leaves a quarter, and at least 150 MiB, to the answers of models (see [Large answers in memory](#large-answers-in-memory)). A seventh of what is left then is the default, at least 16 MiB and at most 256 MiB. With more memory than that needs, the CPU decides how many large bodies end in time. With the memory response cache on, its limit (and that of the semantic one) is subtracted with the 240 MiB. The numbers for one organization follow the limit, also one that you set. `docker-compose.yml` and the Helm chart set `GOMEMLIMIT` to 768 MiB. Where it is not set, the gateway takes 80% of its container's memory at start. With no Go memory limit (`GOMEMLIMIT=off`, or a container under 320 MiB) there is no limit for bodies either, unless you set one.
+The default follows the Go memory limit. The gateway keeps 240 MiB of it for itself. Of the rest, it leaves a quarter, and at least 150 MiB, and a tenth more to answers (see [Large answers in memory](#large-answers-in-memory)). A seventh of what is left then is the default, at least 16 MiB and at most 256 MiB. With more memory than that needs, the CPU decides how many large bodies end in time. With the memory response cache on, its limit (and that of the semantic one) is subtracted with the 240 MiB. The numbers for one organization follow the limit, also one that you set. `docker-compose.yml` and the Helm chart set `GOMEMLIMIT` to 768 MiB. Where it is not set, the gateway takes 80% of its container's memory at start. With no Go memory limit (`GOMEMLIMIT=off`, or a container under 320 MiB) there is no limit for bodies either, unless you set one.
 
 | Gateway             | Default limit | Most of one organization | Up to this, it gets room past a full limit | Limit with the memory cache |
 | ------------------- | ------------- | ------------------------ | ------------------------------------------ | --------------------------- |
 | 512 MiB container   | 16 MiB        | the whole limit          | 5 MiB                                      | 16 MiB                      |
-| `GOMEMLIMIT=768MiB` | 54 MiB        | the whole limit          | 17 MiB                                     | 27 MiB                      |
-| 2 GiB container     | 150 MiB       | 64 MiB                   | 47 MiB                                     | 106 MiB                     |
-| 4 GiB container     | 256 MiB       | 96 MiB                   | 80 MiB                                     | 238 MiB                     |
+| `GOMEMLIMIT=768MiB` | 46 MiB        | the whole limit          | 15 MiB                                     | 22 MiB                      |
+| 2 GiB container     | 130 MiB       | 64 MiB                   | 41 MiB                                     | 92 MiB                      |
+| 4 GiB container     | 256 MiB       | 96 MiB                   | 80 MiB                                     | 206 MiB                     |
 | 5 GiB and more      | 256 MiB       | 96 MiB                   | 80 MiB                                     | 256 MiB                     |
 
 **With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
@@ -1344,6 +1344,7 @@ The gateway also limits the memory that large answers of models, and of A2A agen
 - An answer that has arrived in full keeps its place in the line until there is room, also past the time limit, and the caller still gets it. It no longer takes one of the calls that its provider may get at once (`max_concurrent`). A call to Deepgram or TwelveLabs takes one until it ends.
 - When a caller with several large answers and one with none wait, the one with none goes first.
 - Answers up to 64 KiB do not wait.
+- Most small answers do not wait for the larger ones of the same organization that came before them. One waits when the memory for small answers is full, and it can wait when it comes from a distant server over HTTP/1.1.
 - In a streamed answer, each event of more than 64 KiB counts, from its arrival until it has gone to the client. One that finds no room waits, and the gateway reads no more of that stream meanwhile. That time does not count as silence of the provider, so only a limit of the whole call ends the wait. Events that arrive together with it can wait too. Smaller events do not wait for room.
 - When there is no room, the answers use part of the memory for request bodies, as long as no body waits for it. A body waits at most 10 seconds for it to come back.
 

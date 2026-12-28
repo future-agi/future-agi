@@ -60,10 +60,10 @@ func NewClient(agent *Agent) *Client {
 	return &Client{
 		httpClient: &http.Client{
 			Timeout: 120 * time.Second,
-			Transport: &http.Transport{
+			Transport: answer.Transport(&http.Transport{
 				MaxIdleConnsPerHost: 5,
 				IdleConnTimeout:     90 * time.Second,
-			},
+			}),
 		},
 		agent: agent,
 	}

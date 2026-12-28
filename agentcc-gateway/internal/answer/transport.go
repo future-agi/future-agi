@@ -15,8 +15,8 @@ const (
 	unreadShare = 3200
 )
 
-// Transport returns the transport of a client that calls models, made of t. A provider
-// goes on sending an answer that nobody reads. Over HTTP/2 such an answer holds only what
+// Transport returns the transport of a client that calls models or agents, made of t. They
+// go on sending an answer that nobody reads. Over HTTP/2 such an answer holds only what
 // suits the memory of the gateway. For HTTP/1.1 see Near. Call it before the first use of t.
 func Transport(t *http.Transport) http.RoundTripper {
 	h2 := http.HTTP2Config{}

@@ -2611,8 +2611,8 @@ again.
   organization; the next ones get the 503 at once. So do calls with a license
   token and delegated chat calls, which do not wait.
 - The default follows the memory of the gateway: 16 MiB in a 512 MiB container,
-  54 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
-  150 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
+  46 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
+  130 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
   the memory response cache is on. `0` turns the limit off, also the one per
   organization unless you set that yourself.
 - One organization holds at most three eighths of the limit, at least 64 MiB.
@@ -2871,6 +2871,35 @@ gateway more memory.
 Proof: `TestAToolAnswerMayWaitForMemoryLongerThanItsLimit`, `TestASlowToolKeepsItsLimit`,
 `TestAToolAnswerLostInTheWaitForMemoryIsNoFailureOfTheTool`,
 `TestAWaitingToolCallEndsWithItsCaller`, `TestProxySearchesALargeAnswerInItsTurn`.
+
+### Small answers do not wait behind large ones
+
+- Within one organization, most small answers no longer wait for the larger ones that came
+  before them. This is for answers of models, of MCP tools and of A2A agents. A small answer
+  waits as before when the memory for small answers is full, and it can wait when it comes
+  from a distant server over HTTP/1.1.
+- The default of `server.max_in_flight_body_bytes` is lower on a gateway with less than
+  4 GiB, or less than 5 GiB with a response cache in memory. A value that you set stays as
+  it is.
+
+| Gateway             | Default | Default with the memory cache |
+| ------------------- | ------- | ----------------------------- |
+| 512 MiB container   | 16 MiB  | 16 MiB                        |
+| `GOMEMLIMIT=768MiB` | 46 MiB  | 22 MiB                        |
+| 2 GiB container     | 130 MiB | 92 MiB                        |
+| 4 GiB container     | 256 MiB | 206 MiB                       |
+| 5 GiB and more      | 256 MiB | 256 MiB                       |
+
+Proof: `TestSmallAnswersDoNotWaitForLargeOnes`, `TestSmallAnswersHaveMemoryOfTheirOwn`,
+`TestOneCallerLeavesRoomForTheSmallAnswersOfOthers`,
+`TestALargeTextLeavesTheRoomForSmallAnswers`,
+`TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`,
+`TestMaxInFlightBodyBytesDefaultLeavesRoomForTheCaches`,
+`TestTheDefaultPartsFitTheMemory`.
+
+**Who notices:** organizations that get small and large answers at the same moment.
+**What to do:** nothing in most cases. If large request bodies get more
+`503 server_overloaded` than before, give the gateway more memory.
 
 ### Long lists count for the memory they use
 
