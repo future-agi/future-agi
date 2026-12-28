@@ -142,6 +142,25 @@ func TestWaitingBodyHoldsBackOnlyWhatWaitsForTheSameRoom(t *testing.T) {
 		}
 	})
 
+	testRoom(t, "bodies that arrive in parts do not keep it out", func(r roomTest) {
+		r.in("a", 30)
+		r.in("c", 30)
+		r.in("d", 5) // the first part of one that began before
+		large := r.waits("b", 40)
+		time.Sleep(old)
+		for range 4 {
+			r.waits("d", 5) // the first part of a new one, which fits
+			time.Sleep(time.Second)
+		}
+		if !r.asks("d", 5, 5)() {
+			r.t.Error("the one that began before does not go on")
+		}
+		r.done("d", 10)
+		if !large() {
+			r.t.Error("the older body is not in")
+		}
+	})
+
 	for name, org := range map[string]string{"total": "d", "same organization": "b"} {
 		testRoom(t, "a body that is partly in memory goes on beside one that waits for the "+name, func(r roomTest) {
 			r.in("b", 10) // the first part

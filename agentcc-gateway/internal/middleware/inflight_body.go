@@ -497,8 +497,11 @@ func (b *bodyBudgetTracker) heldBack(w *waitingBody, now time.Time) bool {
 		if o.org.key == w.org.key {
 			return true
 		}
+		if !b.orgHasRoom(o) {
+			continue
+		}
 		behindItsOrg := o.own <= 0 && slices.ContainsFunc(b.waiting[:i], func(e *waitingBody) bool { return e.org.key == o.org.key })
-		if !behindItsOrg && b.orgHasRoom(o) {
+		if !behindItsOrg {
 			return true
 		}
 	}
