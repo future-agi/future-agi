@@ -11,9 +11,8 @@ const (
 	smallAnswer = 256 << 10
 
 	// smallUnknown is the same for a text of unknown length over HTTP/1.1, on a bounded
-	// connection (Near). Where the buffer can grow, no such text is small: the kernel lets
-	// the connection hold more of a text that waits, once more has been read from it, and no
-	// room counts that.
+	// connection (Near). Where the buffer can grow, no such text is small, so that the
+	// connection holds little of a text that waits.
 	smallUnknown = 128 << 10
 
 	// smallAnswerWork is the most that the work on one such answer gets there. A text with
