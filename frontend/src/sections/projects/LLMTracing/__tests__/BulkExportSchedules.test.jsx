@@ -146,6 +146,54 @@ describe("export schedule management", () => {
     );
   });
 
+  it("saves a failed schedule unchanged so it runs as the admin", async () => {
+    await openSchedules([{ ...daily, last_status: "failed" }]);
+    await screen.findByText(/daily-bucket\/walk\//);
+    fireEvent.click(
+      within(rowFor("daily-bucket")).getByRole("button", { name: /edit/i }),
+    );
+    const save = await screen.findByRole("button", { name: "Save changes" });
+    expect(save).toBeEnabled();
+    patch.mockResolvedValueOnce({ data: { ...daily, last_status: "failed" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(detailPath, {}));
+  });
+
+  it("saves a failed warehouse schedule unchanged", async () => {
+    const warehouse = {
+      ...daily,
+      format: "parquet",
+      last_status: "failed",
+      destination: {
+        type: "bigquery",
+        project_id: "gcp",
+        dataset: "ds",
+        table: "tbl",
+      },
+    };
+    await openSchedules([warehouse]);
+    await screen.findByText(/bigquery:\/\/gcp\.ds\.tbl/);
+    fireEvent.click(
+      within(rowFor("bigquery")).getByRole("button", { name: /edit/i }),
+    );
+    const save = await screen.findByRole("button", { name: "Save changes" });
+    expect(save).toBeEnabled();
+    patch.mockResolvedValueOnce({ data: warehouse });
+    fireEvent.click(save);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(detailPath, {}));
+  });
+
+  it("keeps Save disabled for an unchanged healthy schedule", async () => {
+    await openSchedules([{ ...daily, last_status: "completed" }]);
+    await screen.findByText(/daily-bucket\/walk\//);
+    fireEvent.click(
+      within(rowFor("daily-bucket")).getByRole("button", { name: /edit/i }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Save changes" }),
+    ).toBeDisabled();
+  });
+
   it("shows the empty state", async () => {
     const dialog = await openSchedules([]);
     expect(

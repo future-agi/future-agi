@@ -84,6 +84,10 @@ const WAREHOUSE_SECRETS = {
 const formatLastRun = (value) =>
   value ? new Date(value).toLocaleString() : "Never";
 
+// Any save, even with no field changed, makes the saving admin the run
+// principal, so a failed schedule can be saved as it is.
+const rebindsOnSave = (schedule) => schedule.last_status === "failed";
+
 const replaceSchedule = (list, id, data, fallback) =>
   list.map((item) =>
     item.id === id ? (data?.id ? data : { ...item, ...fallback }) : item,
@@ -141,7 +145,7 @@ function WarehouseEditForm({ schedule, onSaved, onCancel }) {
     WAREHOUSE_FIELDS[kind].every(
       ([key]) => WAREHOUSE_OPTIONAL.has(key) || destination[key],
     ) &&
-    Object.keys(changes).length > 0;
+    (Object.keys(changes).length > 0 || rebindsOnSave(schedule));
 
   const save = async () => {
     if (savingRef.current || !canSave) return;
@@ -302,7 +306,7 @@ function S3ScheduleEditForm({ schedule, onSaved, onCancel }) {
     !saving &&
     credentialCount !== 1 &&
     Boolean(destination.bucket && destination.region) &&
-    Object.keys(changes).length > 0;
+    (Object.keys(changes).length > 0 || rebindsOnSave(schedule));
 
   const save = async () => {
     if (savingRef.current || !canSave) return;
