@@ -64,10 +64,12 @@ func TestALargeEventBoundsTheConnectionOfItsClient(t *testing.T) {
 				if err := e.Arrived(ctx, []byte(sseEvent(size))); err != nil {
 					t.Error(err)
 				}
-				if e.share == nil {
-					t.Error("the event holds nothing")
-				} else if held := e.share.Held(); size > SmallText && held != weight*int64(size) {
-					t.Errorf("a large event holds %d, want %d", held, weight*int64(size))
+				var held int64
+				if e.share != nil {
+					held = e.share.Held()
+				}
+				if held != weight*int64(size) {
+					t.Errorf("an event of %d bytes holds %d, want %d", size, held, weight*int64(size))
 				}
 			}
 			weight := int64(eventWeight)

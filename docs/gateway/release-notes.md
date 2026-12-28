@@ -664,10 +664,10 @@ Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBo
   counts in the memory for answers.
 - So a large event needs a smaller part of that memory, and more of these streams run at the
   same time.
-- Such a request lasts until the client has read nearly all of it. The time limit of the
+- Such a request lasts until the client has received nearly all of it. The time limit of the
   request counts for that too.
-- All other answers, HTTP/2 connections and a gateway without a memory limit stay as they
-  were.
+- The connection stays as it was for all other answers, over HTTP/2, and for a gateway
+  without a memory limit.
 
 **Who notices:** operators with many slow clients that read such streams, on Linux. **What to
 do:** nothing.
