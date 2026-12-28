@@ -301,7 +301,7 @@ def test_a_carried_split_on_rows_with_no_days_is_refused(
         population=population(12),
     )
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert "split's days" in response.json()["message"]
+    assert "needs the days its rows ran in" in response.json()["message"]
     assert InsightConfig.objects.get(id=first["config_id"]).scope == saved
     assert InsightRun.objects.filter(config_id=first["config_id"]).count() == 1
 

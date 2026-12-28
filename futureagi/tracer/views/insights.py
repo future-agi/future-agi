@@ -298,14 +298,6 @@ class InsightRunCreateSerializer(serializers.Serializer):
                     "This report reads rows handed over to it. Hand them over "
                     "again, or choose a date range to run it on."
                 )
-        elif ((attrs.get("scope") or {}).get("compare") or {}).get("split"):
-            # Rows handed over are put in their groups by their spans, read
-            # over the split's days: they carry none of their own.
-            split = attrs["scope"]["compare"]["split"]
-            if not (split.get("window") or attrs["scope"].get("window")):
-                raise serializers.ValidationError(
-                    "A report split by version or model needs the days its rows ran in."
-                )
         return attrs
 
 
@@ -1835,7 +1827,13 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         handed = None
         if population and found is not None:
             # Rows handed over (a topic's sessions) are put in their groups
-            # over the split's days, in a uniform order, half from each.
+            # over the split's days, in a uniform order, half from each. They
+            # carry no days of their own, so a split sent or carried needs its
+            # own or the scope's.
+            if not (split.get("window") or scope.get("window")):
+                return self._gm.bad_request(
+                    "A report split by version or model needs the days its rows ran in."
+                )
             start, end = _split_window(split, scope)
             if start is None:
                 return self._gm.bad_request("Use ISO times for the split's days.")
