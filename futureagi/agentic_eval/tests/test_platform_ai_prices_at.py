@@ -122,6 +122,8 @@ def test_a_step_moves_every_rate_of_a_model_alike():
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
         "google/gemini-2.5-pro",
+        "gemini/gemini-2.5-pro",
+        "vertex/gemini-2.5-pro",
         "vertex_ai/gemini-2.0-flash",
         "openrouter/google/gemini-2.5-flash",
     ],
@@ -137,3 +139,45 @@ def test_a_model_that_leaves_per_character_pricing_keeps_its_charge(
         )
         charged.append(model_pricing.platform_model_cost(model, 0.25))
     assert charged == [0.25, 0.25]
+
+
+@pytest.mark.parametrize(
+    ("model", "factor"),
+    [
+        ("gemini-2.5-pro", 0.5),
+        ("gemini/gemini-2.5-pro", 0.5),
+        ("google/gemini-2.5-pro", 0.5),
+        ("vertex/gemini-2.5-pro", 1.0),
+        ("openrouter/google/gemini-2.5-pro", 1.0),
+    ],
+)
+def test_a_later_row_of_such_a_model_is_held_like_any_other(
+    settings, monkeypatch, model, factor
+):
+    """A step on a model that priced by the character until its token prices
+    began, under the names that take the row and two that do not."""
+    base = model_pricing._catalogue_pricing("gemini-2.5-pro")[1]
+    rates = {
+        row_field: base.get(field, 1.0) / 1_000_000
+        for field, row_field in model_pricing._PER_1M_FROM_ROW
+    }
+    monkeypatch.setitem(
+        model_pricing._PRICE_SCHEDULE,
+        "gemini/gemini-2.5-pro",
+        (
+            (datetime(2026, 1, 1, tzinfo=UTC), rates),
+            (
+                datetime(2027, 3, 1, tzinfo=UTC),
+                {field: 2 * rate for field, rate in rates.items()},
+            ),
+        ),
+    )
+    settings.PLATFORM_AI_PRICES_AT = HELD
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 3, 2, tzinfo=UTC)
+    )
+
+    assert model_pricing.platform_model_cost(model, 0.25) == pytest.approx(
+        0.25 * factor
+    )
+    assert "input_per_1k_characters" in model_pricing.get_model_pricing(model, at=HELD)
