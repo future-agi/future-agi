@@ -220,12 +220,26 @@ export const saveLine = (changes = []) => {
 // The server keeps a version name of at most 80 characters.
 export const NAME_LIMIT = 80;
 
-// The version name Save suggests: the first accepted change's own words, cut to the limit.
-export const suggestedName = (changes = []) =>
-  (changes.find((one) => one.decision === "accepted")?.summary ?? "").slice(
-    0,
-    NAME_LIMIT,
-  );
+const SCENARIO_VERBS = { added: "Add", removed: "Remove" };
+
+// The version name Save suggests, cut to the limit: the accepted change's own words, "Add 41 scenarios" where all of
+// them did that, or the first one's words and how many more there are.
+export const suggestedName = (changes = []) => {
+  const accepted = changes.filter((one) => one.decision === "accepted");
+  const [first, ...others] = accepted;
+  if (!first) return "";
+  const words = first.summary ?? "";
+  if (!others.length) return words.slice(0, NAME_LIMIT);
+  if (
+    first.kind === "scenario" &&
+    others.every(
+      (one) => one.kind === first.kind && one.action === first.action,
+    )
+  )
+    return `${SCENARIO_VERBS[first.action] ?? "Change"} ${accepted.length} scenarios`;
+  const more = ` and ${others.length} more`;
+  return `${words.slice(0, NAME_LIMIT - more.length)}${more}`;
+};
 
 // "Add scenario refund_late" under a "Scenarios" heading: the heading and the sign already say what and how.
 const VERB_AND_KIND =

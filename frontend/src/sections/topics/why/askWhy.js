@@ -107,12 +107,14 @@ export function askStep(timeline, configId, answer, rule = ASK_STEP) {
 }
 
 /**
- * The answer the link asks about: the one in focus, else the question's
- * "No" when it has one; "" otherwise.
+ * The answer the link asks about: the one in focus, else the one you want
+ * less of (`unwanted`), else the question's "No" when it has one; ""
+ * otherwise.
  */
-export function askWhyAnswer(labels, focus) {
+export function askWhyAnswer(labels, focus, unwanted = null) {
   if (isText(focus)) return focus;
   const list = Array.isArray(labels) ? labels : [];
+  if (isText(unwanted) && list.includes(unwanted)) return unwanted;
   return list.find((label) => String(label).toLowerCase() === "no") ?? "";
 }
 

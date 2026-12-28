@@ -103,10 +103,10 @@ describe("the answers table inside the hub", () => {
 
   it("shows 25 more a click and reads the next page once it runs out", () => {
     const { onLoadMore } = renderTable();
-    fireEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show 25 more/ }));
     expect(bodyRows()).toHaveLength(HUB_FIRST_ROWS + HUB_MORE_ROWS);
     expect(onLoadMore).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show 25 more/ }));
     // 60 rows wanted, 50 loaded: the next page is read.
     expect(bodyRows()).toHaveLength(50);
     expect(onLoadMore).toHaveBeenCalledTimes(1);

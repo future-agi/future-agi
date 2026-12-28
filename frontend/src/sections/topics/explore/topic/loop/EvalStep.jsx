@@ -65,9 +65,8 @@ import {
 import { CreatedDrawer, LoopStep, useTile } from "./LoopParts";
 import { SplitBar } from "./LoopVisuals";
 
-// Step 1, Create eval (topic.js:377-397, 522-563): a yes/no question,
-// written from the topic's reported fix, asked of the topic's sessions in
-// the window now, then of every new session by a live eval task. It is done
+// Step 1, Create eval (topic.js:377-397, 522-563): a yes/no question, asked
+// of the topic's sessions in the window now, then of every new session by a live eval task. It is done
 // while that task answers. On a project that counts runs or calls it asks
 // each trace. It watches the whole topic from now on, so a filter on the
 // page closes the step, as it closes Track.
@@ -336,6 +335,9 @@ export default function EvalStep({
               question,
               answerType: ANSWER_TYPES.YES_NO,
               name: evalName(topic.name, lens),
+              // Yes passes, whatever words the topic's name brings in.
+              problemAnswer: "No",
+              forTopic: true,
             },
           ],
           topic: topicRef,
@@ -598,6 +600,11 @@ export default function EvalStep({
             onChange={(event) => setPassesWhen(event.target.value)}
             helperText={`Asked of each ${units.one}: “${question}”`}
           />
+          {topic.root_cause?.fix && (
+            <Typography variant="s1" color="text.secondary">
+              {`Suggested fix for the agent: ${topic.root_cause.fix}`}
+            </Typography>
+          )}
           <Preview rows={examples.data?.rows ?? []} lens={lens} />
         </ConfirmStepDrawer>
       )}

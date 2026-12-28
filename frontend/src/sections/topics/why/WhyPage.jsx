@@ -39,6 +39,7 @@ import Section from "src/components/section";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
@@ -106,15 +107,15 @@ import {
   causeRows,
   changeIsWorse,
   chanceChangeOf,
+  changeChip,
   changeOf,
+  changePair,
   untestedChange,
   compareGroups,
-  deltaChip,
   deltaTip,
   asksAboutChange,
   eventById,
   filterText,
-  formatPair,
   gridMeasure,
   guardNextVersion,
   guardOffer,
@@ -137,7 +138,6 @@ import {
   useWhyExplanation,
   waterfallModel,
   whereModel,
-  wholePoints,
 } from "./whyApi";
 
 // /dashboard/insights/:observeId/reports/why/:explanationId: one saved
@@ -448,7 +448,7 @@ function Frame({
       sx={{
         px: { xs: 2, md: 3 },
         pt: 2,
-        pb: 5,
+        pb: FAB_CLEARANCE_PB,
         maxWidth: 2400,
         mx: "auto",
         containerType: "inline-size",
@@ -1103,7 +1103,7 @@ function DeltaBadge({ explanation, worse }) {
   const change = lastWeek ?? found;
   const tip = lastWeek
     ? [
-        formatPair(lastWeek.before, lastWeek.after, unit).join(" → "),
+        changePair(lastWeek.before, lastWeek.after, unit).join(" → "),
         `Before ${lastWeek.windows.before}`,
         `After ${lastWeek.windows.after}`,
       ].join(" · ")
@@ -1129,17 +1129,11 @@ function DeltaBadge({ explanation, worse }) {
           }}
         >
           {/* The after level as the title and the hover write it. */}
-          {formatPair(change.before, change.after, unit)[1]}
+          {changePair(change.before, change.after, unit)[1]}
         </Typography>
         {/* A rate's points as its levels write them, so "61%" reads "↓31"
             beside "92%" on the title, the waterfall and "overall". */}
-        <WhyDelta
-          worse={tone}
-          change={deltaChip(
-            wholePoints(change.before, change.after, unit) ?? change.delta,
-            unit,
-          )}
-        />
+        <WhyDelta worse={tone} change={changeChip(change, unit)} />
       </Stack>
     </Tooltip>
   );

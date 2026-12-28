@@ -507,14 +507,22 @@ class TestBulkRemove:
         item = QueueItem.objects.get(pk=item_ids[0])
         self._seed_child_rows(item, label, user, organization, workspace)
 
-        resp = auth_client.post(
-            bulk_remove_url(queue_id),
-            {"item_ids": [str(item.id)]},
-            format="json",
+        body = {"item_ids": [str(item.id)]}
+        counts = {"removed": 1, "answers_removed": 1, "answers_kept": 0}
+
+        counted = auth_client.post(
+            bulk_remove_url(queue_id), {**body, "dry_run": True}, format="json"
         )
 
+        assert _result(counted) == counts
+        item.refresh_from_db()
+        assert item.deleted is False
+        assert Score.objects.filter(queue_item=item, deleted=False).count() == 1
+
+        resp = auth_client.post(bulk_remove_url(queue_id), body, format="json")
+
         assert resp.status_code == status.HTTP_200_OK
-        assert _result(resp)["removed"] == 1
+        assert _result(resp) == counts
         self._assert_child_rows_deleted(item.id)
 
 
