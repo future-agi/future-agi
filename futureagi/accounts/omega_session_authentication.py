@@ -4,8 +4,9 @@ Two credentials, never combined in one request:
 
 - A browser access token (``Authorization: Bearer``). It must be an active ACCESS row of an
   active user whose ``interactive_auth_at`` (the last password, passkey or second-factor
-  check in that session) is at most ``OMEGA_SESSION_MAX_AUTH_AGE_SECONDS`` old (default 12
-  hours). A session with no such check (a refresh, an SSO or invite sign-in, a support
+  check in that session, or the password set as it began) is at most
+  ``OMEGA_SESSION_MAX_AUTH_AGE_SECONDS`` old (default 12 hours). A session with no such check
+  (a refresh, an SSO sign-in, an invite accepted by an account already in use, a support
   session, a reset link) or an older one is refused ``401 omega_reauthentication_required``:
   the person signs in again.
 - A personal API key (``X-Api-Key`` and ``X-Secret-Key``), admitted by

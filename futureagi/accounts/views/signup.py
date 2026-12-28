@@ -569,7 +569,9 @@ def _login_payload(user):
         org and org.is_new and membership and is_owner_membership(membership)
     )
 
-    return {**issue_tokens(user), "new_org": new_org}
+    # This sign-up set the password, where one was given.
+    tokens = issue_tokens(user, interactive=user.has_usable_password())
+    return {**tokens, "new_org": new_org}
 
 
 _UNIFORM_OPEN_SIGNUP_MESSAGE = (
@@ -1723,7 +1725,8 @@ def change_password(request):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
-            tokens = issue_tokens(user, accept_invites=False)
+            # The current password was checked above.
+            tokens = issue_tokens(user, accept_invites=False, interactive=True)
 
             transaction.on_commit(
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
@@ -1969,7 +1972,10 @@ def accept_invitation_mail(request, uidb64, token):
                 selected_organization_id=str(org.id),
                 currentOrganizationId=str(org.id),
             )
-            tokens = issue_tokens(user, accept_invites=False)
+            # An invitee who was already active typed no password here.
+            tokens = issue_tokens(
+                user, accept_invites=False, interactive=activated_password
+            )
 
         saved = True
         if is_new_invitee:

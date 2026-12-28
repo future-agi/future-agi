@@ -211,7 +211,7 @@ class TestBrowserSession:
     def test_a_refreshed_session_from_issue_tokens_is_refused(
         self, client, user, workspace, signer, rollout
     ):
-        # issue_tokens without interactive=True is what refresh, SSO and invite paths use.
+        # issue_tokens without interactive=True is what the refresh and SSO paths use.
         access = issue_tokens(user)["access"]
         response = exchange(
             client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {access}"
