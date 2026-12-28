@@ -121010,6 +121010,14 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "lock",
+                        "in": "query",
+                        "description": "Compare on this lock, active or not: its attempts, held-out scores and scenarios only.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -121298,6 +121306,31 @@
                 ],
                 "x-runtime-response-validation": true
             },
+            "delete": {
+                "operationId": "simulate_api_rl-ui_ready_runs_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "204": {
+                        "description": "Deleted"
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
+            },
             "parameters": [
                 {
                     "name": "suite_release_id",
@@ -121483,6 +121516,68 @@
                         "type": "integer",
                         "maximum": 200,
                         "minimum": 1
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Part of the run's name or the environment's name, any case.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "environment_id",
+                        "in": "query",
+                        "description": "One built environment.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "suite_release_id",
+                        "in": "query",
+                        "description": "One ready-made environment; not together with environment_id.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "The run's state.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "running",
+                            "finished",
+                            "cancelled"
+                        ]
+                    },
+                    {
+                        "name": "trains",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "model",
+                            "agent"
+                        ]
+                    },
+                    {
+                        "name": "started_after",
+                        "in": "query",
+                        "description": "Runs started at or after this time.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "started_before",
+                        "in": "query",
+                        "description": "Runs started before this time.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
                     }
                 ],
                 "responses": {
@@ -121681,6 +121776,14 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "lock",
+                        "in": "query",
+                        "description": "Compare on this lock, active or not: its attempts, held-out scores and scenarios only.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -122001,6 +122104,31 @@
                     "simulate"
                 ],
                 "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "simulate_api_rl-ui_runs_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "204": {
+                        "description": "Deleted"
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
             },
             "parameters": [
                 {
@@ -343732,6 +343860,43 @@
             },
             "x-nullable": true
         },
+        "RlUiCompareWith": {
+            "description": "The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
+            "required": [
+                "run_ref",
+                "name",
+                "basis",
+                "lock_id"
+            ],
+            "type": "object",
+            "properties": {
+                "run_ref": {
+                    "title": "Run ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "basis": {
+                    "title": "Basis",
+                    "type": "string",
+                    "enum": [
+                        "previous"
+                    ]
+                },
+                "lock_id": {
+                    "title": "Lock id",
+                    "description": "The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RlUiRunRow": {
             "required": [
                 "run_ref",
@@ -343752,6 +343917,7 @@
                 "credits_partial",
                 "held_out",
                 "reward_versions",
+                "compare_with",
                 "started_at",
                 "ended_at"
             ],
@@ -343842,6 +344008,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "compare_with": {
+                    "$ref": "#/definitions/RlUiCompareWith"
                 },
                 "started_at": {
                     "title": "Started at",
@@ -344538,6 +344707,34 @@
                 }
             }
         },
+        "RlUiWorkspaceEnvironment": {
+            "description": "Every environment of the unfiltered list, whatever the page or filters.",
+            "required": [
+                "environment_id",
+                "suite_release_id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "RlUiWorkspaceRunRow": {
             "required": [
                 "environment_id",
@@ -344577,6 +344774,7 @@
                 "count",
                 "page",
                 "page_size",
+                "environments",
                 "results"
             ],
             "type": "object",
@@ -344592,6 +344790,13 @@
                 "page_size": {
                     "title": "Page size",
                     "type": "integer"
+                },
+                "environments": {
+                    "description": "Every environment of the unfiltered list, whatever the page or filters.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiWorkspaceEnvironment"
+                    }
                 },
                 "results": {
                     "type": "array",
