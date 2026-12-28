@@ -65,6 +65,7 @@ from tracer.serializers.topics_edit_tools import (
     TopicEditV2ResponseSerializer,
 )
 from tracer.services.topics import alerts as topic_alerts
+from tracer.services.topics import night
 from tracer.services.topics.gate import topics_gated
 from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
@@ -140,7 +141,7 @@ def _list_versions(project, lens: str, current: int) -> dict:
     topic list (the setup version the current list grew from): when Topics
     made it and how many topics it found, for the history's first entry.
     A topic first seen within a day of the setup was found by it; one the
-    nightly run found later was not."""
+    nightly run found later was not, also where its sessions are older."""
     versions = TopicTaxonomyVersion.objects.filter(project=project, lens=lens)
     newest = versions.filter(version=current).first() if current else None
     setups = versions.filter(source=TopicTaxonomySource.SETUP)
@@ -148,12 +149,15 @@ def _list_versions(project, lens: str, current: int) -> dict:
     first = None
     if setup is not None:
         at = _version_at(setup)
-        found = Topic.objects.filter(
-            project=project,
-            lens=lens,
-            parent__isnull=True,
-            origin=TopicOrigin.DISCOVERED,
+        found = night.in_sight(
+            Topic.objects.filter(
+                project=project,
+                lens=lens,
+                parent__isnull=True,
+                origin=TopicOrigin.DISCOVERED,
+            )
         ).exclude(name__iexact=OTHER_TOPIC)
+        found = found.exclude(created_version__gt=setup.version)
         if at is not None:
             found = found.filter(
                 Q(first_seen_at__isnull=True)
@@ -519,6 +523,7 @@ class _Change:
         topic.human_locked = True
         topic.named_by = "human"
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return _Done(payload, [str(topic.id)], self.next_version())
 
     def hide(self) -> _Done:
@@ -941,6 +946,7 @@ class _Change:
             topic.description = payload.get("description_from") or ""
             fields.append("description")
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return {"topic_ids": [str(topic.id)], "name": topic.name}, []
 
     def _undo_hide(self, payload):

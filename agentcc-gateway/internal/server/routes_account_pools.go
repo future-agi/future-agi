@@ -435,6 +435,7 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 			if info, ok := db.Get(pm.ID); ok {
 				enrichModelObject(&em, info)
 			}
+			enrichStatedFreePricing(&em, db, pm.ID, pm.Provider, "")
 		}
 		existing = append(existing, em)
 	}

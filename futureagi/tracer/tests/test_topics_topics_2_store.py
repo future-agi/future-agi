@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
@@ -24,6 +27,7 @@ from tracer.models.topics import (
     TopicStatus,
 )
 from tracer.services.topics import store
+from tracer.services.topics.sweep import window_filter
 
 pytestmark = pytest.mark.django_db
 
@@ -101,6 +105,42 @@ def test_assign_writes_one_row_per_lens_and_copies_the_unit(observe_project):
     assert again.unit_id == "s1"
     assert again.started_at == reading.started_at
     assert again.taxonomy_version == 4
+
+
+def test_an_earlier_start_moves_every_assignment_of_the_unit(observe_project):
+    """A session whose first spans arrive late begins earlier than was read:
+    its place in every grouping says so too, also one this read does not sort
+    again, so a week holds the same sessions in each."""
+    reading = fact(observe_project, "s1")
+    other = fact(observe_project, "s2")
+    refunds = topic(observe_project, "Refunds")
+    looked = topic(observe_project, "Looked up the order", lens="did")
+    for row, lens, owner, by in (
+        (reading, "want", refunds, "human"),
+        (reading, "did", looked, "centroid"),
+        (other, "want", refunds, "centroid"),
+    ):
+        store.assign(
+            observe_project,
+            lens,
+            row,
+            str(owner.id),
+            assigned_by=by,
+            taxonomy_version=1,
+        )
+    earlier = NOW - timedelta(days=3)
+
+    fact(observe_project, "s1", started=earlier)
+
+    starts = TopicAssignment.objects.values_list("unit_id", "lens", "started_at")
+    assert {(unit, lens): at for unit, lens, at in starts} == {
+        ("s1", "want"): earlier,
+        ("s1", "did"): earlier,
+        ("s2", "want"): other.started_at,
+    }
+    # Who placed it, and where, is as it was.
+    kept = TopicAssignment.objects.get(unit_id="s1", lens="want")
+    assert (kept.assigned_by, str(kept.topic_id)) == ("human", str(refunds.id))
 
 
 def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
@@ -583,6 +623,44 @@ def test_erase_units_removes_rows_for_good_and_quotes_citing_them(observe_projec
     assert refunds.root_cause["evidence"] == []
 
 
+@pytest.mark.parametrize(("removed", "count"), [("tombstoned", 2), ("erased", 3)])
+def test_a_removal_looks_its_facts_up_by_index_while_it_holds_the_project(
+    observe_project, removed, count
+):
+    """Every writer of the project waits until a removal is done, so what it
+    asks for once it holds the project is what the indexes find: facts by their
+    own ids, or units with the kind they are of. An erasure reads those
+    tombstoned before, which no index finds, ahead of it."""
+    fact(observe_project, "s1", summary="Read before")
+    store.tombstone_units(str(observe_project.id), ["s1"])
+    fact(observe_project, "s1")
+    fact(observe_project, "t1", unit="traces")
+    kept = fact(observe_project, "s2")
+
+    with CaptureQueriesContext(connection) as asked:
+        found = REMOVALS[removed](str(observe_project.id), ["s1", "t1"])
+
+    assert found == count
+    assert list(TopicSessionFact.objects.all()) == [kept]
+    said = [query["sql"] for query in asked]
+    held = next(n for n, sql in enumerate(said) if "FOR NO KEY UPDATE" in sql)
+    assert '"tracer_project"' in said[held]
+    of_facts = [
+        sql.partition(" WHERE ")[2]
+        for sql in said[held:]
+        if sql.startswith(
+            (
+                'SELECT "tracer_topic_session_fact"',
+                'UPDATE "tracer_topic_session_fact"',
+                'DELETE FROM "tracer_topic_session_fact"',
+            )
+        )
+    ]
+    assert of_facts
+    for where in of_facts:
+        assert '"unit" IN' in where or '"id" IN' in where, where
+
+
 # ─── The report bridge ───────────────────────────────────────────────────────
 def test_report_facts_read_a_runs_kept_units(observe_project, organization, workspace):
     config = InsightConfig.objects.create(
@@ -631,25 +709,82 @@ def test_report_facts_read_a_runs_kept_units(observe_project, organization, work
     assert row["feeling"] == "" and row["signals"] == {} and row["attrs"] == {}
 
 
-def test_coverage_refreshes_after_a_sweep_and_never_understates_total(
-    observe_project, monkeypatch
+@pytest.fixture
+def began(monkeypatch):
+    """How many sessions Observe holds that began in the week, and what was
+    asked to count them."""
+    from tracer.services.topics import session_source
+
+    half_past = NOW.replace(minute=30, second=0, microsecond=0)
+    week = SimpleNamespace(count=0, asked=[], now=half_past)
+    monkeypatch.setattr(store, "timezone", SimpleNamespace(now=lambda: week.now))
+
+    def count_started(project_id, unit, filters, start):
+        week.asked.append((unit, filters, start))
+        if isinstance(week.count, Exception):
+            raise week.count
+        return week.count
+
+    monkeypatch.setattr(session_source, "count_started", count_started)
+    return week
+
+
+def coverage_of(project) -> tuple:
+    found = store.coverage(project)
+    return found["sessions_sorted"], found["sessions_total"]
+
+
+def test_coverage_sets_the_read_against_those_that_began_in_the_week(
+    observe_project, began
 ):
-    from types import SimpleNamespace
+    """Counted once an hour, up to that hour: a session read in between takes
+    one from those not read, and one that began since is not missing yet."""
+    began.count = 3
+    fact(observe_project, "first")
+    assert coverage_of(observe_project) == (1, 3)
+    fact(observe_project, "second")
+    assert coverage_of(observe_project) == (2, 3)
+    fact(observe_project, "just now", started=began.now - timedelta(minutes=5))
+    assert coverage_of(observe_project) == (3, 4)
+    # Read, but begun before the week: in neither number.
+    fact(observe_project, "long", started=NOW - timedelta(days=9))
+    assert coverage_of(observe_project) == (3, 4)
 
-    from tracer.services import instant_eval_rows
+    hour = began.now.replace(minute=0)
+    week = (hour - timedelta(days=7), hour)
+    assert began.asked == [("sessions", [window_filter(*week)], week[0])]
+    # The next hour has a count of its own.
+    began.now += timedelta(hours=1)
+    began.count = 5
+    assert coverage_of(observe_project) == (3, 5)
 
-    totals = iter((1, 2, 2))
 
-    def count(*args, **kwargs):
-        return SimpleNamespace(count=next(totals))
-
-    monkeypatch.setattr(instant_eval_rows, "count_population", count)
-    fact(observe_project, "initial")
-    assert store.coverage(observe_project)["sessions_total"] == 1
-    assert store.coverage(observe_project)["sessions_total"] == 1
-    fact(observe_project, "later")
-    assert store.coverage(observe_project)["sessions_total"] == 2
+def test_coverage_counts_the_week_again_when_its_count_cannot_hold(
+    observe_project, began
+):
+    began.count = 2
+    fact(observe_project, "first")
+    fact(observe_project, "second")
+    assert coverage_of(observe_project) == (2, 2)
+    # One was erased, here and in Observe.
+    store.tombstone_units(str(observe_project.pk), ["first"])
+    began.count = 1
+    assert coverage_of(observe_project) == (1, 1)
+    # One that began in the week came late.
+    fact(observe_project, "late")
+    began.count = 2
+    assert coverage_of(observe_project) == (2, 2)
+    assert len(began.asked) == 3
+    # More read than Observe holds: no total, and not asked for by every page.
     fact(observe_project, "newer")
-    coverage = store.coverage(observe_project)
-    assert coverage["sessions_sorted"] == 3
-    assert coverage["sessions_total"] is None
+    assert coverage_of(observe_project) == (3, None)
+    assert coverage_of(observe_project) == (3, None)
+    assert len(began.asked) == 4
+
+
+def test_coverage_without_a_count_has_no_total(observe_project, began):
+    began.count = RuntimeError("ClickHouse is away")
+    fact(observe_project, "first")
+    for _ in range(3):
+        assert coverage_of(observe_project) == (1, None)
+    assert len(began.asked) == 1

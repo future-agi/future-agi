@@ -193,17 +193,15 @@ def deleted_traces_of_sessions(
     return [str(row["trace_id"]) for row in rows]
 
 
-def every_span_deleted(project_id, *, trace_ids=(), session_ids=()) -> bool:
-    """Whether ClickHouse holds spans of these traces, or of these sessions,
-    and each one is deleted.
-
-    False when it holds none: retention drops a span's rows with its text and
-    leaves no tombstone, so a unit that aged out is not one a person deleted.
-    A span belongs to the session its newest version carries.
-    """
+def span_counts(
+    project_id, *, trace_ids=(), session_ids=()
+) -> dict[str, tuple[int, int]]:
+    """``{id: (spans, live spans)}`` of these traces, or of these sessions, in
+    one read; an id ClickHouse holds no span of is absent. A span belongs to
+    the session its newest version carries."""
     traces, sessions = _ids(trace_ids), _ids(session_ids)
     if not traces and not sessions:
-        return False
+        return {}
     params: dict = {"project_id": str(project_id)}
     if sessions:
         params["session_ids"] = sessions
@@ -213,23 +211,25 @@ def every_span_deleted(project_id, *, trace_ids=(), session_ids=()) -> bool:
                 PREWHERE project_id = %(project_id)s
                 WHERE trace_session_id IN %(session_ids)s
             )"""
-        of_unit = "WHERE latest.2 IN %(session_ids)s"
+        unit, of_unit = "toString(latest.2)", "WHERE latest.2 IN %(session_ids)s"
     else:
         params["trace_ids"] = traces
-        of_traces, of_unit = "%(trace_ids)s", ""
+        of_traces, unit, of_unit = "%(trace_ids)s", "trace_id", ""
     rows = (
         V2AnalyticsQueryService()
         .execute_ch_query(
             f"""
-        SELECT count() AS n_spans, countIf(latest.1 = 0) AS n_live
+        SELECT {unit} AS unit_id, count() AS n_spans, countIf(latest.1 = 0) AS n_live
         FROM (
-            SELECT argMax(tuple(is_deleted, trace_session_id), _version) AS latest
+            SELECT trace_id,
+                   argMax(tuple(is_deleted, trace_session_id), _version) AS latest
             FROM spans
             PREWHERE project_id = %(project_id)s
             WHERE trace_id IN {of_traces}
             GROUP BY {_LIVE_IDENTITY}
         )
         {of_unit}
+        GROUP BY unit_id
         """,
             params,
             timeout_ms=_READ_TIMEOUT_MS,
@@ -238,7 +238,19 @@ def every_span_deleted(project_id, *, trace_ids=(), session_ids=()) -> bool:
         )
         .data
     )
-    return bool(rows) and int(rows[0]["n_spans"]) > 0 and int(rows[0]["n_live"]) == 0
+    return {
+        str(row["unit_id"]): (int(row["n_spans"]), int(row["n_live"])) for row in rows
+    }
+
+
+def every_span_deleted(counts) -> bool:
+    """Whether a unit whose ids have these ``span_counts`` was deleted.
+
+    False when there are none: retention drops a span's rows with its text and
+    leaves no tombstone, so a unit that aged out is not one a person deleted.
+    """
+    counts = list(counts)
+    return bool(counts) and not any(live for _, live in counts)
 
 
 def deleted_trace_ids(

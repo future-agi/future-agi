@@ -482,6 +482,26 @@ const NULLABLE_REFS = {
   RlUiSupport: ["lock"],
   RlUiCompareTraining: [],
   RlUiCompareHeadline: [],
+  // A topic's conversation: one in no topic, with no reading, or whose text is
+  // stored has null there; a message that is no tool call has no tool, one shown
+  // whole no cut, and a reading may name no turn. What was not measured is null.
+  TopicTranscript: ["topic", "reading", "diagnosis"],
+  TopicTranscriptTurn: ["tool"],
+  TopicTranscriptLinks: [],
+  TopicTranscriptExchange: [],
+  // Nobody checked it; somebody whose account is gone; no turn named.
+  TopicDiagnosis: ["verdict"],
+  TopicVerdict: ["by"],
+  // Null takes back what one said before.
+  TopicVerdictRequest: [],
+  TopicDiagnosisQuote: [],
+  TopicDiagnosisMetrics: [],
+  TopicDiagnosisEval: [],
+  // A card of a unit marked deleted has no diagnosis; only the list of those
+  // that ended badly counts days, only the ids say how many are checked, and a
+  // last page has no next one.
+  TopicExampleCard: ["diagnosis"],
+  TopicSessions: ["daily", "checked"],
   // Dataset table columns and upload progress carry null for unset column
   // flags/scores and unreached lifecycle timestamps or error messages.
   DatasetTableColumn: [],
@@ -1846,6 +1866,8 @@ export type ${jsonAlias} = JsonValueApi;`,
       ["model", "string"],
       ["provider", "string"],
       ["user_id", "string"],
+      // Null for a trace in no session.
+      ["trace_session_id", "string"],
       ["cost", "number"],
       ["total_tokens", "number"],
       ["prompt_tokens", "number"],
@@ -3045,6 +3067,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "model",
       "provider",
       "user_id",
+      "trace_session_id",
       "cost",
       "total_tokens",
       "prompt_tokens",

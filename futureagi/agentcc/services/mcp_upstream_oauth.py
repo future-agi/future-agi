@@ -117,6 +117,7 @@ from agentcc.models.mcp_upstream_oauth import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import connector_catalog_ref, has_catalog_ref_key
 from agentcc.services import (
+    connector_borrowed_sign_in,
     connector_icon,
     connector_k2,
     connector_org_app_oauth,
@@ -125,7 +126,11 @@ from agentcc.services import (
 )
 from agentcc.services import mcp_connect_clients as connect_clients
 from agentcc.services import mcp_shared_oauth as shared_account
-from agentcc.services.connector_oauth_discovery import ConnectRefused
+from agentcc.services.connector_oauth_discovery import (
+    ConnectRefused,
+    endpoint_of,
+    is_canonical_endpoint_url,
+)
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
@@ -1032,9 +1037,9 @@ def _protected_resource(server_url: str) -> tuple[dict, bool]:
 
 
 def _authorization_server(issuer: str) -> dict:
-    parts = urlsplit(issuer)
-    if parts.scheme not in ("https", "http") or not parts.netloc or parts.query:
+    if not is_canonical_endpoint_url(issuer, allow_http=True, allow_query=False):
         raise _discovery("the authorization server's issuer is not a URL")
+    parts = urlsplit(issuer)
     root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
     path = parts.path.rstrip("/")
     busy: list[int] = []
@@ -1094,19 +1099,6 @@ def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
     )
 
 
-def endpoint_of(meta: dict, name: str, issuer: str, *, required=False) -> str:
-    value = meta.get(name)
-    if value is None and not required:
-        return ""
-    if not isinstance(value, str):
-        raise _discovery(f"the authorization server's {name} is missing")
-    scheme = urlsplit(value).scheme
-    # Plain http only for an issuer the operator's list opened to plain http.
-    if scheme != "https" and not (scheme == "http" and issuer.startswith("http://")):
-        raise _discovery(f"the authorization server's {name} is not https")
-    return value
-
-
 # --- The client ---------------------------------------------------------------
 
 
@@ -1137,10 +1129,13 @@ def choose_client(
         raise ConnectRefused(refused[0], refused[1], 409)
     if chosen is not None:
         return chosen
+    # From here on it is a client of Future AGI's own, or of the organization's app.
+    entry = server_entry(org.pk, server_id, include_hidden=hosted) or {}
+    if not _catalog_callback_app(entry)[0]:
+        # A catalogue app at its own address may sign in at another vendor's.
+        connector_borrowed_sign_in.refuse(str(entry.get("url") or ""), found)
     registers_at = confirmed_host(org, server_id)
-    if hosted or (
-        registers_at and has_catalog_ref_key(server_entry(org.pk, server_id))
-    ):
+    if hosted or (registers_at and has_catalog_ref_key(entry)):
         require_app_registration()
     if uses_client_document(found, registers_at):
         return connect_clients.Client(

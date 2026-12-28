@@ -33,6 +33,15 @@ HAND_OFFS_INCOMPLETE = "hand_offs_incomplete"
 # Failure codes of a trial the harness held as the scenario's problem, not the agent's: its checks were never graded,
 # so no platform evaluation grades it either.
 SCENARIO_FAILURE_CODES = frozenset({"actor_missing", "worker_limits_not_enforced"})
+# Trial endings said in the customer copy registry's own words, on the call and wherever a run is read.
+REGISTRY_TRIAL_FAILURES = frozenset(
+    {"evidence_missing", "target_agent_stalled", "vapi_target_id_unavailable"}
+)
+# Failures whose code settles the domain, whichever one the harness sealed them with.
+FAILURE_DOMAIN_BY_CODE: Mapping[str, str] = {
+    "check_broken": "grading",
+    "evidence_missing": "artifact",
+}
 # The cancel reason and failure code of a run the user stopped; a fix ending or an environment delete has its own.
 USER_CANCELED = "user_canceled"
 # Connectors whose build seals a provider target record for the agent.
@@ -55,6 +64,15 @@ _BLOCKED_HOST = re.compile(
     rf"^(?:{_DNS_LABEL}\.)+(?:[a-z]{{2,63}}|xn--[a-z0-9-]{{1,58}}[a-z0-9])$"
 )
 _MAX_BLOCKED_HOSTS = 10
+
+
+def failure_domain_of(failure: Mapping[str, Any] | None) -> str:
+    """The domain a receipt's failure counts under, so one stored before ingest settled it reads like a new one."""
+    if not isinstance(failure, Mapping):
+        return ""
+    code = str(failure.get("code") or "").strip().lower()
+    domain = str(failure.get("domain") or "").strip().lower()
+    return FAILURE_DOMAIN_BY_CODE.get(code, domain)
 
 
 def blocked_hosts_from(failure: Mapping[str, Any] | None) -> list[str]:

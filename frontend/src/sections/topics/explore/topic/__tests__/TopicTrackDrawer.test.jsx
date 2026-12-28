@@ -105,7 +105,9 @@ describe("the Track drawer", () => {
       }),
       { target: { value: "95" } },
     );
-    expect(screen.getByText("Fires at once: it is 62% now")).toBeVisible();
+    expect(
+      screen.getByText("It is past this line already: 62% now"),
+    ).toBeVisible();
     expect(h.chart.mock.calls.at(-1)[0].threshold.label).toBe(
       "Alert below 95%",
     );

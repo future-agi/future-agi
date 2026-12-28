@@ -26,7 +26,7 @@ from tracer.models.topics import (
     TopicTaxonomySource,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import store
+from tracer.services.topics import analytics, night, store
 
 pytestmark = pytest.mark.django_db
 
@@ -265,6 +265,54 @@ def test_absorb_merged_moves_close_unsorted_units_into_the_target(project):
     assert _row(project, near_stale).topic_id is None
 
 
+def test_absorbing_moves_the_stamp_the_kept_reads_rest_on(project):
+    """The merge itself drops the reads' copies as it is clicked; its
+    sessions move later, with no topic or edit touched, so moving them drops
+    the copies made in between. Moving none drops nothing."""
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    _merged(project, target, E1, version=3)
+    unit(project, E2)
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1") == 0
+    assert analytics.lens_stamp(project, LENS) == before
+
+    unit(project, [0.95, 0.05, 0.0])
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1") == 1
+    assert analytics.lens_stamp(project, LENS) != before
+
+
+def test_in_the_nightly_run_a_merged_suggestions_units_wait_for_its_end(project):
+    """Those that follow a person's own merge are seen at once, also then."""
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    item = _merged(project, target, E1, version=3)
+    marked, near = unit(project, E2), unit(project, [0.95, 0.05, 0.0])
+    store.mark_suggestion(project, LENS, [marked.pk], item.id)
+    night.begin(project)
+    now = timezone.now()
+
+    moved = refit_module.absorb_merged(project, LENS, now, "hash-v1", tonight=True)
+
+    assert moved == 2
+    (place,) = night.waiting_for(project, LENS, target.pk)
+    rows = [_row(project, fact) for fact in (marked, near)]
+    assert {(row.topic_id, str(row.sub_topic_id)) for row in rows} == {(None, place)}
+    # As a refit's moves, so that reopening the merge finds them.
+    assert {(row.assigned_by, row.taxonomy_version) for row in rows} == {("refit", 3)}
+
+    later = unit(project, [0.95, 0.05, 0.0])
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, now, "hash-v1") == 1
+    assert _row(project, later).topic_id == target.pk
+    assert analytics.lens_stamp(project, LENS) != before
+
+    assert night.settle(project)
+    night.end(project)
+    rows = [_row(project, fact) for fact in (marked, near)]
+    assert {(row.topic_id, row.sub_topic_id) for row in rows} == {(target.pk, None)}
+    assert {(row.assigned_by, row.taxonomy_version) for row in rows} == {("refit", 3)}
+
+
 def test_absorb_merged_leaves_out_a_unit_removed_since_it_was_loaded(
     project, monkeypatch
 ):
@@ -359,6 +407,27 @@ def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
         assert str(row.topic_id) == str(added.id)
         assert row.taxonomy_version == 2
     assert _row(project, left).topic_id is None
+
+
+def test_the_nightly_run_marks_a_hand_over_at_its_end(project, embedder):
+    """A mark moves every page of the lens. It was left for the end in what
+    the run keeps for 45 minutes, and lost when it took longer."""
+    human = Topic.objects.create(project=project, lens=LENS, name="Talk to a human")
+    setup_version(project, [(human, E1)])
+    for _ in range(40):
+        unit(project, E1, human, outcome="escalated")
+    night.begin(project)
+
+    refit_module.refit(str(project.id), LENS)
+
+    human.refresh_from_db()
+    assert not human.expected_handoff
+    found = refit_module.handoffs_of(str(project.id), [LENS, "feel"])
+    assert found == [str(human.id)]
+    night.end(project, found)
+    human.refresh_from_db()
+    assert human.expected_handoff
+    assert refit_module.handoffs_of(str(project.id), [LENS]) == []
 
 
 def test_mark_handoffs_needs_the_words_and_mostly_escalated(project):

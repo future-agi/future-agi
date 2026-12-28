@@ -20,6 +20,7 @@ import {
   isFixedScope,
   lastScope,
   reanchorScope,
+  sameTopicsDays,
   sampleSentence,
   sampleShareTip,
   sampleSizeOptions,
@@ -520,6 +521,54 @@ describe("spreadPick", () => {
 
   it("returns everything when there are few items", () => {
     expect(spreadPick([1, 2], 3)).toEqual([1, 2]);
+  });
+});
+
+describe("sameTopicsDays", () => {
+  const NOW = Date.parse("2026-12-25T12:00:00Z");
+  const run = (scope, started_at = "2026-12-25T09:00:00Z") => ({
+    started_at,
+    scope,
+  });
+  const dates = {
+    column_id: "created_at",
+    filter_config: {
+      filter_type: "datetime",
+      filter_op: "between",
+      filter_value: ["2026-12-18T00:00:00Z", "2026-12-26T00:00:00Z"],
+    },
+  };
+  const country = {
+    column_id: "country",
+    filter_config: { filter_type: "text", filter_op: "equals" },
+  };
+
+  it("is the period Topics shows for the days a run read", () => {
+    expect(sameTopicsDays(run({ preset: "7D", filters: [dates] }), NOW)).toBe(
+      7,
+    );
+    expect(sameTopicsDays(run({ preset: "30D" }), NOW)).toBe(30);
+    expect(sameTopicsDays(run({ preset: "3M" }), NOW)).toBe(90);
+  });
+
+  it("is none for a period Topics does not offer, or a part of the data", () => {
+    expect(sameTopicsDays(run({ preset: "12M" }), NOW)).toBeNull();
+    expect(sameTopicsDays(run({ preset: "Custom" }), NOW)).toBeNull();
+    expect(sameTopicsDays(run({}), NOW)).toBeNull();
+    expect(sameTopicsDays(null, NOW)).toBeNull();
+    expect(
+      sameTopicsDays(run({ preset: "7D", filters: [dates, country] }), NOW),
+    ).toBeNull();
+    expect(
+      sameTopicsDays(run({ preset: "7D", search: "acme" }), NOW),
+    ).toBeNull();
+  });
+
+  it("is none once a seventh of the days has passed", () => {
+    const yesterday = "2026-12-24T11:00:00Z";
+    expect(sameTopicsDays(run({ preset: "7D" }, yesterday), NOW)).toBeNull();
+    expect(sameTopicsDays(run({ preset: "30D" }, yesterday), NOW)).toBe(30);
+    expect(sameTopicsDays(run({ preset: "7D" }, ""), NOW)).toBeNull();
   });
 });
 

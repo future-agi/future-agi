@@ -26,6 +26,7 @@ from django.db.models import Q
 from redis.exceptions import NoScriptError, RedisError
 
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
+from ee.usage.services import emitter as _emitter
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import get_redis
 
@@ -122,13 +123,23 @@ def is_v2_first_plan_hint(plan: str | None) -> bool:
     return normalized in V2_SUBSCRIPTION_PLANS
 
 
+def _cache_redis():
+    """Short-timeout Redis for DB-backed caches on the request path.
+
+    Honors tests that patch ``metering.get_redis`` directly.
+    """
+    if get_redis is not _emitter.get_redis:
+        return get_redis()
+    return _emitter.get_request_redis()
+
+
 def get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
     """Get org's plan from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"plan:{org_id}"
     r = None
     if use_cache:
         try:
-            r = get_redis()
+            r = _cache_redis()
             cached = r.get(cache_key)
             if cached:
                 return cached if isinstance(cached, str) else cached.decode()
@@ -162,7 +173,7 @@ def _get_cached_billing_status(org_id: str) -> str:
     """Get org's billing status from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"billing_status:{org_id}"
     try:
-        r = get_redis()
+        r = _cache_redis()
         cached = r.get(cache_key)
         if cached:
             return cached if isinstance(cached, str) else cached.decode()

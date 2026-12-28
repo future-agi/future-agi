@@ -54,7 +54,7 @@ ItemTitle.propTypes = { item: PropTypes.object.isRequired };
 const WIDE = "@container (min-width: 560px)";
 
 /** One thing on which they differ, with what each said. */
-function Difference({ projectId, entries, index, label, scale, itemsFrom }) {
+function Difference({ projectId, entries, index, label, scale }) {
   const entry = entries[index];
   return (
     <Box
@@ -64,7 +64,7 @@ function Difference({ projectId, entries, index, label, scale, itemsFrom }) {
       <ItemLink
         entries={entries}
         index={index}
-        href={itemHref(projectId, entry.item, itemsFrom)}
+        href={itemHref(projectId, entry.item)}
         data-testid="score-difference"
         sx={{
           ...OPENS_SX,
@@ -129,7 +129,6 @@ Difference.propTypes = {
   index: PropTypes.number.isRequired,
   label: PropTypes.object.isRequired,
   scale: PropTypes.object,
-  itemsFrom: PropTypes.string,
 };
 
 /** The differences by how they stand; `counts` says how many there are of
@@ -334,7 +333,6 @@ export default function Agreement({ projectId, report }) {
           projectId={projectId}
           label={distribution.label}
           scale={scale}
-          itemsFrom={details.items_from}
         />
       )}
     </Part>

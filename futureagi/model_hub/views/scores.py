@@ -1093,33 +1093,48 @@ class ScoreViewSet(viewsets.ModelViewSet):
             from model_hub.models.annotation_queues import QueueItemNote
             from model_hub.views.annotation_queues import _user_exclusively_in_org
 
-            if span_notes_target is not None and _user_exclusively_in_org(
-                request.user, request.organization
+            if (
+                span_notes_target is not None
+                and span_notes_pk is not None
+                and _user_exclusively_in_org(request.user, request.organization)
             ):
-                if span_notes:
-                    from tracer.models.observation_span import ObservationSpan
-
-                    note_defaults = {
-                        "notes": span_notes,
-                        "created_by_annotator": request.user.email,
-                        "organization": request.organization,
-                    }
-                    if (
-                        isinstance(span_notes_target, ObservationSpan)
-                        and span_notes_target.project_id is not None
-                    ):
-                        note_defaults["project"] = span_notes_target.project
-                    SpanNotes.objects.update_or_create(
-                        span_id=span_notes_pk,
-                        created_by_user=request.user,
-                        defaults=note_defaults,
+                note_project_id = (
+                    getattr(span_notes_target, "project_id", None) or tracer_project_id
+                )
+                existing_qs = SpanNotes.objects.filter(
+                    Q(organization=request.organization) | Q(organization__isnull=True),
+                    span_id=span_notes_pk,
+                    created_by_user=request.user,
+                )
+                if note_project_id is not None:
+                    existing_qs = existing_qs.filter(
+                        Q(project_id=note_project_id) | Q(project_id__isnull=True)
                     )
+                if span_notes:
+                    span_note = existing_qs.first()
+                    if span_note is not None:
+                        span_note.notes = span_notes
+                        span_note.created_by_annotator = request.user.email
+                        update_fields = ["notes", "created_by_annotator"]
+                        if span_note.organization_id is None:
+                            span_note.organization = request.organization
+                            update_fields.append("organization")
+                        if span_note.project_id is None and note_project_id is not None:
+                            span_note.project_id = note_project_id
+                            update_fields.append("project")
+                        span_note.save(update_fields=update_fields)
+                    else:
+                        SpanNotes.objects.create(
+                            span_id=span_notes_pk,
+                            created_by_user=request.user,
+                            organization=request.organization,
+                            project_id=note_project_id,
+                            notes=span_notes,
+                            created_by_annotator=request.user.email,
+                        )
                 else:
                     # User explicitly cleared the notes field — delete the SpanNote
-                    SpanNotes.objects.filter(
-                        span_id=span_notes_pk,
-                        created_by_user=request.user,
-                    ).delete()
+                    existing_qs.delete()
 
             if span_notes is not None and queue_item is not None:
                 if span_notes:

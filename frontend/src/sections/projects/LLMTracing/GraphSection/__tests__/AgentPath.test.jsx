@@ -25,6 +25,13 @@ describe("AgentPath failure state", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("gives the server's reason where asking again would not help", () => {
+    render(<AgentPath isLoading={false} isError refusal="Too many calls." />);
+
+    expect(screen.getByText("Too many calls.")).toBeInTheDocument();
+    expect(screen.queryByText(/Please retry/)).not.toBeInTheDocument();
+  });
+
   it("shows the exact empty state after a completed query", () => {
     render(
       <AgentPath
@@ -110,6 +117,36 @@ describe("AgentPath failure state", () => {
     expect(
       screen.queryByText("No agent path data available for this time range"),
     ).not.toBeInTheDocument();
+  });
+
+  it("draws a refusal alone, though polling is paused too", () => {
+    render(
+      <AgentPath
+        isLoading={false}
+        isError
+        refusal="Too many calls."
+        pollingPaused
+      />,
+    );
+
+    expect(screen.getByText("Too many calls.")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("draws a pause alone, though the last read was refused", () => {
+    render(
+      <AgentPath
+        isLoading={false}
+        isError={false}
+        refusal="Too many calls."
+        pollingPaused
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      AGGREGATION_POLLING_PAUSED_MESSAGE,
+    );
+    expect(screen.queryByText("Too many calls.")).not.toBeInTheDocument();
   });
 
   it("keeps rendering the agent path flow when polling is paused with existing data", () => {

@@ -1147,11 +1147,25 @@ def _normalize_storage_mode(mode: Any) -> str:
     return "off"
 
 
-def _default_log_storage_mode() -> str:
+def stored_logs_before_the_price(org_id: Any) -> bool:
+    """Whether this organization was there before stored logs had a price, and has
+    bought no plan since on which they have one."""
+    if not org_id:
+        return False
+    try:
+        from ee.cloud.billing.existing_companies import stores_logs_as_before
+    except ImportError:
+        return False
+    return bool(stores_logs_as_before(str(org_id)))
+
+
+def _default_log_storage_mode(org_id: Any = None) -> str:
     """The mode for an organization that never chose one.
 
     On Future AGI Cloud, stored gateway logs are billed per GB, so an
-    organization stores nothing until it turns storage on: ``"off"``. A
+    organization stores nothing until it turns storage on: ``"off"``. One that
+    was there before storage had a price goes on storing: the storage price goes
+    by the saved mode, and it has saved none, so it still pays nothing. A
     self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
     never bills storage, keeps the logs on the operator's own database and has
     no screen to change the mode, so it keeps storing them as it did before
@@ -1162,13 +1176,15 @@ def _default_log_storage_mode() -> str:
     except ImportError:
         return "raw_050"
     try:
-        return "off" if DeploymentMode.is_cloud() else "raw_050"
+        if DeploymentMode.is_cloud() and not stored_logs_before_the_price(org_id):
+            return "off"
+        return "raw_050"
     except Exception:
         logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
         return "off"
 
 
-def _gateway_log_storage_mode(org) -> str:
+def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
     """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
 
     Resolution order:
@@ -1177,9 +1193,13 @@ def _gateway_log_storage_mode(org) -> str:
        (``gateway_log_storage_mode``: 0 = off, 1 = raw_050, 2 = observe_100;
        or boolean ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud).
+    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud,
+       unless the organization was there before stored logs had a price and has
+       bought no plan since).
     5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
        fault never persists ZDR payloads.
+
+    ``not_chosen`` is returned in place of step 4.
     """
     if org is None:
         return "off"
@@ -1262,13 +1282,28 @@ def _gateway_log_storage_mode(org) -> str:
             if raw_mode is not None:
                 return _normalize_storage_mode(raw_mode)
 
-        return _default_log_storage_mode()
+        if not_chosen is not None:
+            return not_chosen
+        return _default_log_storage_mode(org.id)
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed on lookup fault
         logger.exception(
             "gateway_log_storage_mode_lookup_failed",
             org_id=str(getattr(org, "id", "")),
         )
         return "off"
+
+
+def _stores_without_a_choice(org) -> bool:
+    """Whether the logs of this organization, which are stored, are so only because they
+    were before storage had a price. Then they are no paid storage, also when it chooses
+    a mode later in the month. When that cannot be read they are not reported either."""
+    try:
+        return stored_logs_before_the_price(org.id) and (
+            _gateway_log_storage_mode(org, not_chosen="nothing") in ("nothing", "off")
+        )
+    except Exception:  # noqa: BLE001 - nobody pays for a choice that could not be read
+        logger.exception("gateway_log_storage_choice_unread", org_id=str(org.id))
+        return True
 
 
 def _entry_marked_zdr_off(entry) -> bool:
@@ -1590,7 +1625,7 @@ def _ingest_org_logs(org, logs):
             for o, e in billed_pairs
             if not _refused_by_usage_limit(e) and not _is_refused_credit_repeat(e)
         )
-        if storage_mode in STORED_LOG_MODES
+        if storage_mode in STORED_LOG_MODES and not _stores_without_a_choice(org)
         else 0
     )
     _meter_requests(

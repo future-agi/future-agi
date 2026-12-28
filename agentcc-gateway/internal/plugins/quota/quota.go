@@ -94,17 +94,27 @@ func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
 	return credits.Val() != "" || total.Val() != "", nil
 }
 
-// TotalSpendPaused reports whether the platform has paused everything the org
-// spends. A pause of its model credits alone is not one.
-func (p *Plugin) TotalSpendPaused(ctx context.Context, orgID string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
-	defer cancel()
+// TotalSpendPause is what the platform wrote when it paused everything an org spends:
+// the month of the pause ("2026-12"), and "" while it has not. Err says that it was not
+// read. A pause of the org's model credits alone is not one.
+type TotalSpendPause struct {
+	Month string
+	Err   error
+}
 
-	total, err := p.rdb.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID)).Result()
-	if err == redis.Nil {
-		return false, nil
+// TotalSpendPauses asks rdb for the pauses of all orgIDs in one round trip.
+func TotalSpendPauses(ctx context.Context, rdb RedisClient, orgIDs []string) []TotalSpendPause {
+	pipe := rdb.Pipeline()
+	months := make([]*redis.StringCmd, len(orgIDs))
+	for i, orgID := range orgIDs {
+		months[i] = pipe.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID))
 	}
-	return total != "", err
+	_, err := pipe.Exec(ctx)
+	pauses := make([]TotalSpendPause, len(orgIDs))
+	for i, month := range months {
+		pauses[i] = TotalSpendPause{month.Val(), pausesRead(err, month)}
+	}
+	return pauses
 }
 
 // readPauses runs pipe and fails when one of the pauses in it was not read. Another
@@ -114,6 +124,11 @@ func (p *Plugin) TotalSpendPaused(ctx context.Context, orgID string) (bool, erro
 // then no command has an error of its own.
 func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.StringCmd) error {
 	_, err := pipe.Exec(ctx)
+	return pausesRead(err, pauses...)
+}
+
+// pausesRead is readPauses after Exec, which returned err.
+func pausesRead(err error, pauses ...*redis.StringCmd) error {
 	if err == redis.Nil {
 		err = nil
 	}

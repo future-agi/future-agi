@@ -1,4 +1,4 @@
-import { test, expect } from '../../lib/scope-actors';
+import { test, expect as expectNow } from '../../lib/scope-actors';
 import type { Page } from '@playwright/test';
 import { newBackendRequest } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
@@ -6,6 +6,10 @@ import { E2E } from '../../lib/env';
 import { sendTrace } from '../../lib/otlp';
 import { TRACE_LIST_PATH, UI_READY } from '../../lib/saved-view-dates';
 import { POLL } from '../../lib/state-probe';
+
+// What the page shows waits on reads of the store, on a busy stack for longer
+// than the 10 seconds an expectation has by itself.
+const expect = expectNow.configure({ timeout: UI_READY });
 
 // The Annotation scores tab (frontend/src/sections/projects/ScoreAnalytics):
 // every score of the project at once, one score in full, and the traces behind
@@ -45,7 +49,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       'open the score and read the answer, the bars, who scored and whether the two agree',
       'press the thumbs down bar and see exactly the traces that were thumbed down in the Trace list',
       'open the score given to sessions, press its thumbs down bar and see exactly those sessions in the Sessions list',
-      'open the session on which the two people differ beside the page, and the Trace list its link leads to',
+      'open the session on which the two people differ beside the page, and the page of its own its link leads to',
       'open the trace on which they differ beside the page, read what each said and close it again',
       'pick one of the two people by name, then ask for the scores of end users, of which there are none, and return to everyone',
       'open a range without scores and take the offered range that has them',
@@ -113,7 +117,9 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
 
   await test.step('nobody has scored: what scores are and how to begin', async () => {
     await page.goto(scoresPage, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText('No scores in this project yet')).toBeVisible();
+    // The first check after each page load waits UI_READY: a full load on a busy
+    // runner can take longer than the 10 s an expect gets by default.
+    await expect(page.getByText('No scores in this project yet')).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(/A score is what a person, an end user or your own code says/)).toBeVisible();
     // No label belongs to this project yet: one is made first, and nothing else
     // is offered. The example names a trace of the project.
@@ -166,7 +172,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       if (request.method() === 'GET' && pathname.startsWith(ONE)) asked.push(pathname);
     });
     await page.goto(scoresPage, { waitUntil: 'domcontentloaded' });
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(2, { timeout: UI_READY });
     await expect(row).toContainText('42% thumbs up');
     await expect(row).toContainText('2 people');
     await expect(rows.filter({ hasText: `Solved ${suffix}` })).toContainText('50% thumbs up');
@@ -233,24 +239,25 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(page.getByText(`2 sessions with Solved ${suffix}`).first()).toBeVisible();
   });
 
-  await test.step('the session on which the two differ, beside the page and as a list of its traces', async () => {
+  await test.step('the session on which the two differ, beside the page and as a page of its own', async () => {
     await page.goto(`${scoresPage}?score=${solved}`, { waitUntil: 'domcontentloaded' });
     const difference = page.getByTestId('score-difference');
-    await expect(difference).toHaveCount(1);
+    await expect(difference).toHaveCount(1, { timeout: UI_READY });
     await difference.click();
     await expect(page.getByTestId('score-said')).toContainText('Thumbs down');
     await expect(page.getByRole('dialog').getByText('Question 2?').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('score-said')).toHaveCount(0);
-    // Opened as a link, it is the Trace list with the traces of that session.
+    // Opened as a link, it is the session at its own address.
+    await expect(difference).toHaveAttribute('href', `/dashboard/observe/${pid}/session/${sessions[1]}`);
     await page.goto((await difference.getAttribute('href'))!, { waitUntil: 'domcontentloaded' });
-    await expect.poll(() => rowIds(page), { timeout: UI_READY }).toEqual([traces[1]]);
+    await expect(page.getByTestId('session-screen').getByText('Question 2?').first()).toBeVisible({ timeout: UI_READY });
   });
 
   await test.step('the trace on which the two differ, with what each said', async () => {
     await page.goto(oneScore, { waitUntil: 'domcontentloaded' });
     const difference = page.getByTestId('score-difference');
-    await expect(difference).toContainText('Question 3?');
+    await expect(difference).toContainText('Question 3?', { timeout: UI_READY });
     await expect(difference).toContainText('Thumbs up');
     await expect(difference).toContainText('Thumbs down');
     await expect(difference).toHaveAttribute('href', `/dashboard/observe/${pid}/trace/${traces[2]}`);
@@ -277,7 +284,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(page).toHaveURL(/person=/);
     await expect(page.getByText(/From 6 answers on 6 traces\./)).toBeVisible();
     await page.goto(`${oneScore}&source=end_user`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(`No Helpful ${suffix} answers from end users in this range`)).toBeVisible();
+    await expect(page.getByText(`No Helpful ${suffix} answers from end users in this range`)).toBeVisible({ timeout: UI_READY });
     await page.getByRole('button', { name: 'Show scores from everyone' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Helpful ${suffix}: 42% thumbs up`);
   });
@@ -287,7 +294,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await page.goto(`${scoresPage}?scoreDateFilter=${encodeURIComponent(JSON.stringify(dates))}`, {
       waitUntil: 'domcontentloaded',
     });
-    await expect(page.getByText('No scores in this range')).toBeVisible();
+    await expect(page.getByText('No scores in this range')).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(/The last one was given on/)).toBeVisible();
     await page.getByRole('button', { name: /^Show / }).click();
     await expect(row).toHaveCount(1);
@@ -309,7 +316,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
   await test.step('the owner answers again and the two agree on every trace', async () => {
     await page.goto(oneScore, { waitUntil: 'domcontentloaded' });
     // Open, and the owner is one of the two: nothing waits for them.
-    await expect(page.getByTestId('score-differ')).toHaveText('The reviewers differ on 1, and it is open: no answer has more than half. You have answered it.');
+    await expect(page.getByTestId('score-differ')).toHaveText('The reviewers differ on 1, and it is open: no answer has more than half. You have answered it.', { timeout: UI_READY });
     await page.getByRole('button', { name: 'Look at it' }).click();
     const said = page.getByTestId('score-said');
     const saved = page.waitForResponse((response) =>

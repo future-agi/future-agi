@@ -640,6 +640,30 @@ def test_a_unit_whose_full_content_cannot_be_read_gives_no_ask(
     assert examples[kept.unit_id]["ask"] == "Refund please"
 
 
+def test_an_examples_long_summary_ends_at_a_word_and_says_it_was_cut(
+    auth_client, observe_project, no_text
+):
+    p = observe_project
+    live(p)
+    refund = topic(p, "Refund status")
+    said_done = topic(p, "Said done but tool failed", lens="short")
+    told = "The user asked the agent to finish a story, and the answer " * 9
+    seed(p, 1, want=refund, short=said_done, summary=told)
+
+    response = post(
+        auth_client,
+        CELL,
+        p,
+        row_topic_id=str(refund.id),
+        col_topic_id=str(said_done.id),
+    )
+
+    [example] = response.json()["result"]["examples"]
+    cut = example["summary"]
+    assert cut.endswith("…") and 300 < len(cut) <= 401
+    assert told.startswith(cut[:-1]) and told[len(cut) - 1] in " ,"
+
+
 def test_the_cell_needs_two_known_topics_of_two_lenses(
     auth_client, observe_project, no_text
 ):

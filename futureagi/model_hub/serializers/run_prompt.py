@@ -487,6 +487,7 @@ class PromptConfigSerializer(serializers.Serializer):
 
         from agentic_eval.core_evals.run_prompt.available_models import (
             AVAILABLE_MODELS,
+            RETIRED_MODELS,
         )
 
         bare_name = model_name.rsplit("/", 1)[-1]
@@ -498,6 +499,10 @@ class PromptConfigSerializer(serializers.Serializer):
                 isinstance(entry_name, str)
                 and entry_name.rsplit("/", 1)[-1] == bare_name
             ):
+                return True
+
+        for entry in RETIRED_MODELS:
+            if isinstance(entry, dict) and entry.get("model_name") == model_name:
                 return True
 
         model_cost = getattr(litellm, "model_cost", None)

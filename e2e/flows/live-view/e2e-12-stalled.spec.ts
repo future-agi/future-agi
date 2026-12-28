@@ -79,7 +79,9 @@ test(
         preTerminalDelaySeconds: 10,
         // Keep trial 0 alive with heartbeats while the browser navigates and hydrates
         // so the stall window starts after live-run-header is visible, not during cold load.
-        trialActiveDelaySeconds: 12,
+        // The guest goes quiet a few seconds after submit plus this delay, and the header has
+        // to show within about 13 s of that. A CI runner can take 30 s to show it.
+        trialActiveDelaySeconds: 35,
         trialActiveDelayRef: 0,
       });
       environmentId = seeded.environmentId;
@@ -112,19 +114,26 @@ test(
         const stalledLocator = page.getByText(LIVE_VIEW_COPY.stalledLine);
         await expect(stalledLocator).toHaveCount(0);
 
-        let preThresholdChecks = 0;
-        while (Date.now() - freshLastEventMs < 13_000) {
-          const latestSample = monitor.samples.at(-1);
-          const refEventMs = latestSample?.run.last_event_at
-            ? Math.max(freshLastEventMs, Date.parse(latestSample.run.last_event_at))
-            : freshLastEventMs;
-          if (Date.now() - refEventMs < 13_500) {
+        // The guest can still be heartbeating when the page arrives, so keep checking until its
+        // latest event is 13 s old. The snapshot is read here: the page need not poll /live/
+        // while its socket is delivering.
+        let lastEventMs = freshLastEventMs;
+        const checkedAfterEventMs: number[] = [];
+        const quietDeadlineMs = Date.now() + 90_000;
+        while (Date.now() - lastEventMs < 13_000) {
+          expect(Date.now(), 'the guest never stayed quiet for 13 s').toBeLessThan(quietDeadlineMs);
+          if (Date.now() - lastEventMs < 13_500) {
             expect(await stalledLocator.count()).toBe(0);
-            preThresholdChecks += 1;
+            checkedAfterEventMs.push(lastEventMs);
           }
           await page.waitForTimeout(1_000);
+          const snapshot = await actor.api.get<LiveRunSnapshot>(
+            LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+          );
+          lastEventMs = Math.max(lastEventMs, Date.parse(snapshot.run.last_event_at ?? ''));
         }
-        expect(preThresholdChecks).toBeGreaterThanOrEqual(2);
+        // Only checks made after the guest's last event saw real silence.
+        expect(checkedAfterEventMs.filter((ms) => ms === lastEventMs).length).toBeGreaterThanOrEqual(2);
 
         await expect(stalledLocator).toBeVisible({ timeout: 60_000 });
         const stalledText = (await stalledLocator.first().textContent()) ?? '';

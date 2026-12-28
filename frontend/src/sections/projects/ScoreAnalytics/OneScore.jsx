@@ -122,12 +122,21 @@ function useOpened() {
   const [opened, setOpened] = useState(null);
   const open = useCallback(
     (entries, index, { more, opener } = {}) =>
-      setOpened({ entries, index, opener, ...more }),
+      setOpened((last) => ({
+        entries,
+        index,
+        opener,
+        ...more,
+        // Another number for every press: the same one opens again.
+        press: (last?.press ?? 0) + 1,
+      })),
     [],
   );
   const move = (index) => setOpened((last) => last && { ...last, index });
-  /** The next page of a list that is longer than what is shown of it. */
-  const readOn = async () => {
+  /** The next page of a list that is longer than what is shown of it, and a
+   * step to its first one: with `stays` the drawer takes that itself. Answers
+   * whether there was more. */
+  const readOn = async ({ stays = false } = {}) => {
     const { entries, read } = opened;
     const page = await read(entries.length).catch(() => []);
     // One written meanwhile moved the rest down: none is listed twice.
@@ -135,9 +144,14 @@ function useOpened() {
     const found = page.filter((entry) => !listed.has(entry.key));
     setOpened((last) =>
       last?.entries === entries && found.length
-        ? { ...last, entries: [...entries, ...found], index: entries.length }
+        ? {
+            ...last,
+            entries: [...entries, ...found],
+            index: stays ? last.index : entries.length,
+          }
         : last,
     );
+    return found.length > 0;
   };
   // The keys go on in the list, at what was open last; where that one is not
   // listed, at what had opened it.
@@ -306,7 +320,6 @@ export default function OneScore({
               label={label}
               scale={scale}
               agreement={report.agreement}
-              itemsFrom={itemsFrom}
             />
           </Part>
         )}
