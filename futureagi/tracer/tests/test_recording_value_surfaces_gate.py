@@ -23,7 +23,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from clickhouse_driver.errors import ServerException
 
-from tracer.services.clickhouse import value_recording_gate
+from tracer.services.clickhouse import read_budget, value_recording_gate
 from tracer.services.clickhouse.exact_attribute_detail import (
     read_exact_attribute_detail,
 )
@@ -2036,9 +2036,10 @@ def test_decide_url_values_slice_failure_keeps_decided(monkeypatch):
     assert verdicts.omitted == {URL_C, URL_D}
     assert verdicts.errored is True
     assert len(_source_params(store)) == 3
-    # One shared deadline: no statement gets more time than the one before.
+    # One walk budget, half of what was left: no statement gets more time
+    # than the one before.
     assert store.source_timeouts == sorted(store.source_timeouts, reverse=True)
-    assert all(0 < timeout <= 60_000 for timeout in store.source_timeouts)
+    assert all(0 < timeout <= 30_000 for timeout in store.source_timeouts)
 
 
 @pytest.mark.unit
@@ -2299,3 +2300,99 @@ def test_dashboard_url_breakdown_12m_window_stays_under_read_cap(monkeypatch, pa
     source_calls = _source_params(store)
     assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in source_calls)
     assert source_calls[-1]["sv_from"] == _micros(year_start)
+
+
+@pytest.mark.unit
+def test_dashboard_url_breakdown_walk_stops_at_its_budget_and_leaves_the_rest(
+    monkeypatch,
+):
+    # A 12M walk where each day lookup takes 100 ms would need 36.5 s, far
+    # past a 10 s request wall. The walk stops at its own budget (half of
+    # what was left), drops only the URLs still undecided, and leaves the
+    # other half of the request wall for the reads after the gate.
+    _stub_recording_visibility(monkeypatch)
+    now = [1_000.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def slow_day(_number: int, _params: dict[str, Any]) -> BaseException | None:
+        now[0] += 0.1
+        return None
+
+    year_start = SLICE_END - timedelta(days=365)
+    url_new = "https://api.example.test/new"
+    url_old = "https://api.example.test/old"
+    spec: _SliceSpec = {
+        url_new: {"new-keep": (True, [_in_slice(1)])},
+        url_old: {"old-keep": (True, [_in_slice(200)])},
+    }
+    metric = {
+        "id": "m_spans",
+        "name": "span_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    config = _dashboard_config(
+        metric=metric,
+        breakdowns=[
+            {"type": "custom_attribute", "name": "http.url", "attribute_type": "string"}
+        ],
+    )
+    config["time_range"] = {
+        "preset": "custom",
+        "custom_start": year_start.isoformat(),
+        "custom_end": SLICE_END.isoformat(),
+    }
+    builder = DashboardQueryBuilderV2(config)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    other_info = {**metric_info, "id": "m_other"}
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": label, "value": count}
+        for count, label in enumerate([url_new, url_old, "plain"], 1)
+    ]
+    other_rows = [{"time_bucket": bucket, "breakdown_value": "plain", "value": 7}]
+    store = _sliced_store(spec, fail_source=slow_day)
+    deadline = ReadDeadline.start(10_000)
+
+    [(info, gated), other] = builder.gate_breakdown_results(
+        [(metric_info, rows), (other_info, other_rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=deadline,
+        trace_execute=store,
+    )
+
+    assert {row["breakdown_value"] for row in gated} == {url_new, "plain"}
+    assert info["query_complete"] is True
+    assert info["query_status"] == "complete"
+    assert other == (other_info, other_rows)
+    source_calls = _source_params(store)
+    # 5 s walk budget / 100 ms per day lookup.
+    assert len(source_calls) == 50
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in source_calls)
+    assert deadline.remaining_ms() >= 4_900
+
+    # The same walk, decided directly: the undecided URL is omitted, errored.
+    decide_store = _sliced_store(spec, fail_source=slow_day)
+    decide_deadline = ReadDeadline.start(10_000)
+    verdicts = decide_url_values(
+        [url_new, url_old],
+        project_ids=[PROJECT_ID],
+        value_sql="attrs_string[%(sv_key)s]",
+        held_sql="mapContains(attrs_string, %(sv_key)s)",
+        attribute_key="http.url",
+        window_start=year_start,
+        window_end=SLICE_END,
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=decide_deadline,
+        trace_execute=decide_store,
+        slice_window=True,
+    )
+    assert verdicts.served == {url_new}
+    assert verdicts.omitted == {url_old}
+    assert verdicts.errored is True
+    assert decide_deadline.remaining_ms() >= 4_900

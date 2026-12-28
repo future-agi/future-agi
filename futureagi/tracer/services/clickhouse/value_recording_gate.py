@@ -55,8 +55,10 @@ DEFAULT_URL_SOURCE_TRACES: int = 16
 # Fallback wall budget when a caller does not supply a ReadDeadline.
 DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
 # Widest time slice one source lookup scans when a caller walks its window.
-# The walk has no slice-count cap: the shared ReadDeadline bounds it.
 _URL_SOURCE_SLICE: timedelta = timedelta(hours=24)
+# Share of what is left of a caller's deadline that one walk of more than one
+# slice may spend; the rest stays for the caller's later reads.
+_URL_SLICE_WALK_SHARE: float = 0.5
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
@@ -363,9 +365,12 @@ def decide_url_values(
     caps. A value's source traces build up across slices in whole-window
     order, up to ``source_trace_limit``, and a value stops being looked up
     once decided. A slice that fails omits only the values still undecided.
-    The walk has no slice-count cap: it shares ``deadline``, and a deadline
-    that runs out mid-walk omits the values still undecided and sets
-    ``errored``. A single busy 24 h slice can still hit the read caps.
+    When the caller passes ``deadline`` and the window spans more than one
+    slice, the slices run on their own budget of ``_URL_SLICE_WALK_SHARE`` of
+    what is left of it, so a long walk leaves time for the caller's later
+    reads; running that budget out omits the values still undecided and sets
+    ``errored``. The all-time pass stays on ``deadline``. A single busy 24 h
+    slice can still hit the read caps.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -382,9 +387,13 @@ def decide_url_values(
     limit = max(1, int(source_trace_limit))
 
     passes: list[tuple[datetime | None, datetime | None]]
+    # Leading passes that are slices of a multi-slice walk on its own budget.
+    walk_passes = 0
     if window_start is not None or window_end is not None:
         if slice_window and window_start is not None and window_end is not None:
             passes = list(_window_slices(window_start, window_end))
+            if deadline is not None and len(passes) > 1:
+                walk_passes = len(passes)
         else:
             passes = [(window_start, window_end)]
         if widen_on_miss:
@@ -401,6 +410,7 @@ def decide_url_values(
     acc: dict[str, list[TraceKey]] = {}
     withheld: set[TraceKey] = set()
     marked: set[TraceKey] = set()
+    walk_deadline: ReadDeadline | None = None
 
     for pass_index, (pass_start, pass_end) in enumerate(passes):
         if not todo:
@@ -409,6 +419,15 @@ def decide_url_values(
         if pass_start is None and pass_end is None:
             acc, withheld, marked = {}, set(), set()
         try:
+            pass_deadline = active_deadline
+            if pass_index < walk_passes:
+                if walk_deadline is None:
+                    walk_ms = active_deadline.remaining_ms() * _URL_SLICE_WALK_SHARE
+                    walk_deadline = ReadDeadline.start(
+                        max(1, int(walk_ms)),
+                        enforce_on_server=active_deadline.enforce_on_server,
+                    )
+                pass_deadline = walk_deadline
             sources, resource_marked = _source_traces(
                 todo,
                 projects=projects,
@@ -420,7 +439,7 @@ def decide_url_values(
                 use_tag_array=use_tag_array,
                 limit=limit,
                 execute=execute,
-                deadline=active_deadline,
+                deadline=pass_deadline,
             )
             # Keys append in returned order after those of newer slices; only
             # keys new to a value are judged.
@@ -440,7 +459,7 @@ def decide_url_values(
                 value_to_attribute=value_to_attribute,
                 organization=organization,
                 execute=execute,
-                deadline=active_deadline,
+                deadline=pass_deadline,
                 memo=active_memo,
                 resource_marked=marked,
             )
