@@ -33,7 +33,7 @@ CONTEXTS = ('.', 'futureagi', 'frontend', 'agentcc-gateway', 'fi-collector',
             # Skills E2E images: the J6 guest fixture and the native and TypeScript
             # runtimes, each built from its own directory by the Skills harness.
             'e2e/fixtures/skills-r3/j6-guest', 'e2e/stack/native-runtime',
-            'e2e/stack/skills-ts-runtime')
+            'e2e/stack/reading-route', 'e2e/stack/skills-ts-runtime')
 CONTEXT_OVERRIDES = {'e2e/stack/backend/Dockerfile': '.',
                      'e2e/stack/frontend/Dockerfile': '.'}
 
