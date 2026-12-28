@@ -376,3 +376,6 @@ flows/simulate/rl-catalog-and-task-groups.spec.ts	binding page,actor,probe,reque
 flows/simulate/rl-catalog-and-task-groups.spec.ts	send request.get TASK_GROUPS(releaseName	2	backendRequestContext
 flows/tasks/task-eval-cleared-mapping.spec.ts	factory req=request	1	collector
 flows/tasks/task-eval-version-badge.spec.ts	factory req=request	1	collector
+flows/simulate/rl-delete-training-runs.spec.ts	binding page,actor,probe,request	1	backendRequestContext
+flows/simulate/rl-delete-training-runs.spec.ts	send request.post CREATE_SESSION	1	backendRequestContext
+flows/simulate/rl-delete-training-runs.spec.ts	send request.post FINISH_RUN	1	backendRequestContext
