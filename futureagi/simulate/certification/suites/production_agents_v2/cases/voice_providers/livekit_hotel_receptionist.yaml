@@ -1,0 +1,22 @@
+case_key: livekit_hotel_receptionist
+name: LiveKit Hotel Receptionist voice agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: livekit-hotel-agentcc
+  source_fingerprint: d20cb35d364ccfaa2cce4685aaa4bf74821e8633b00d41f7b1d3ab05b9ff953e
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: voice_providers/livekit-hotel-agentcc
+agent:
+  connector: auto
+  credentials:
+  - livekit-voice
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14907
+  reason: compose_interpolation_unsupported_path

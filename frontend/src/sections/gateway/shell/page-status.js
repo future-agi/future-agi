@@ -63,8 +63,6 @@ export const HIDDEN_ORG_CONFIG_TABS = Object.freeze({});
 export const HIDDEN_GATEWAY_CONTROLS = Object.freeze({
   // PATCH /agentcc/connectors/apps/{app_id}/connection/ is not served.
   connectorConnection: true,
-  // GET /agentcc/request-logs/volume/ is not served.
-  requestLogVolume: true,
 });
 
 // Gateway settings tabs, by their ?tab= slug. A hidden tab is left out of the

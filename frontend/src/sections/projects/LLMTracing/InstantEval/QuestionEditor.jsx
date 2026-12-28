@@ -17,6 +17,7 @@ import {
   MAX_CATEGORIES,
   MAX_DEFINITION_LENGTH,
   MAX_QUESTION_LENGTH,
+  readDefinition,
 } from "./instantEvalPayloads";
 
 // Each category can carry a definition: Jev's rule for when to pick it.
@@ -66,7 +67,7 @@ function CategoryEditor({
           <TextField
             size="small"
             fullWidth
-            value={definitions?.[category] || ""}
+            value={readDefinition(definitions, category)}
             placeholder="When should Jev pick this? (optional)"
             onChange={(event) =>
               onChange({
@@ -163,7 +164,7 @@ function CategoryChips({
           size="small"
           variant="outlined"
           label={label}
-          title={definitions?.[label] || label}
+          title={readDefinition(definitions, label) || label}
           onDelete={() => remove(label)}
           // The chip's ×, a button named for its label, as the design
           // draws it.

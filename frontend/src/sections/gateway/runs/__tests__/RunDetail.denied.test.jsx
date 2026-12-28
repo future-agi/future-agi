@@ -10,6 +10,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import RunDetailSection from "../RunDetailSection";
+import { runsApi } from "../testing/runsApi";
 
 // A run's timeline lists its denied MCP tool calls among its requests (the
 // gateway projects each one into the Logs). The timeline reads each row's
@@ -20,8 +21,15 @@ vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
 vi.mock("../../shell/page-status", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -96,9 +104,7 @@ function renderAt(url) {
 
 beforeEach(() => {
   mockGet.mockReset();
-  mockGet.mockResolvedValue({
-    data: { count: 2, results: [DENIED, ANSWERED] },
-  });
+  mockGet.mockImplementation(runsApi([DENIED, ANSWERED]));
 });
 
 describe("a run's timeline with a denied tool call", () => {

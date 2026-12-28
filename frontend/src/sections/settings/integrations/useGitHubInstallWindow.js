@@ -195,7 +195,9 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
     const timer = setInterval(() => {
       if (!popup.current?.closed) return;
       clearInterval(timer);
-      setStatus("checking");
+      // The outcome can be set but not drawn yet, and then this check still
+      // runs once for the old state: it moves on from "waiting" only.
+      setStatus((now) => (now === "waiting" ? "checking" : now));
       Promise.resolve(refresh())
         .catch(() => null)
         .then(() => setStatus((now) => (now === "checking" ? "closed" : now)));

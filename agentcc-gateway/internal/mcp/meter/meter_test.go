@@ -113,6 +113,7 @@ func TestClassify(t *testing.T) {
 		{"upstream timeout attribution", Input{Denied: true, Code: "upstream_error", Attribution: "timeout"}, Class{OutcomeTimeout, "timeout", OriginUpstream, "upstream_error"}},
 		{"upstream time budget used", Input{Denied: true, Code: "upstream_error", Attribution: "upstream", TimedOut: true}, Class{OutcomeTimeout, "timeout", OriginUpstream, "upstream_error"}},
 		{"client went away", Input{Denied: true, Code: "upstream_error", Cancelled: true, TimedOut: true}, Class{OutcomeCancelled, "cancelled", OriginClient, "upstream_error"}},
+		{"an answer that the gateway could not take", Input{Denied: true, Code: "upstream_error", Attribution: "gateway", TimedOut: true}, Class{OutcomeError, "unknown", OriginGateway, "upstream_error"}},
 		{"network", Input{Denied: true, Code: "upstream_error", Attribution: "network"}, Class{OutcomeError, "network", OriginNetwork, "upstream_error"}},
 		{"upstream failure", Input{Denied: true, Code: "upstream_error", Attribution: "upstream"}, Class{OutcomeError, "unknown", OriginUpstream, "upstream_error"}},
 		{"cancelled before any answer", Input{Cancelled: true}, Class{OutcomeCancelled, "cancelled", OriginClient, ""}},
@@ -133,6 +134,12 @@ func TestErrorMessageScrubbedAndCut(t *testing.T) {
 	}
 	if n := len([]rune(got)); n != MaxErrorMessage {
 		t.Fatalf("message is %d characters, want %d", n, MaxErrorMessage)
+	}
+	if !strings.HasSuffix(got, "é…") {
+		t.Fatalf("a cut message ends with %q, want the cut marked", got[len(got)-8:])
+	}
+	if full := strings.Repeat("é", MaxErrorMessage); ErrorMessage(full, nil) != full {
+		t.Fatal("a message of exactly the limit was changed")
 	}
 	if got := ErrorMessage("short", nil); got != "short" {
 		t.Fatalf("unscrubbed short message = %q", got)

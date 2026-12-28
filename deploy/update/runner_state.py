@@ -32,13 +32,25 @@ from .schedule import retry_deadline, successful_check_deadline, utc
 MAX_COUNTER = 2**63 - 1
 MAX_DOCUMENT_BYTES = 65536
 MAX_EVENTS = 1000
+# Fixed text only: the refusal crosses to the terminal and never names the path.
+PATH_SCOPE = ('the checkout, its .env or Compose files, your home directory, the backup destination '
+              'or one of their parent directories')
+PATH_FOREIGN_OWNER = (PATH_SCOPE + ' is owned by another user (only you or root may own them). '
+                      'Run this command as the user that owns the checkout, or give the files back to that '
+                      'user with chown')
+PATH_WRITABLE = (PATH_SCOPE + ' is group- or world-writable. A clone made with umask 0002, the default of a login '
+                 'on Ubuntu, is. Remove group and other write permission (for example `chmod -R go-w` on the checkout) '
+                 'and check its parent directories (`namei -l` with its full path lists them), then retry')
 _HASH = re.compile(r"[0-9a-f]{64}")
 _TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
 
 class StoreError(RuntimeError):
-    def __init__(self, reason_code: ReasonCode = ReasonCode.CONTROL_INVALID) -> None:
+    """prerequisite is fixed text that names a failed check of the folder, or empty."""
+
+    def __init__(self, reason_code: ReasonCode = ReasonCode.CONTROL_INVALID, prerequisite: str = '') -> None:
         self.reason_code = reason_code
+        self.prerequisite = prerequisite
         super().__init__(reason_code.value)
 
 
@@ -367,7 +379,10 @@ class RunnerStateStore:
             fd = os.open(str(self.checkout), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
             fds.append(fd)
             checkout_info = os.fstat(fd)
-            _require(checkout_info.st_uid == os.geteuid() and not (checkout_info.st_mode & 0o022))
+            if checkout_info.st_uid != os.geteuid():
+                raise StoreError(prerequisite=PATH_FOREIGN_OWNER)
+            if checkout_info.st_mode & 0o022:
+                raise StoreError(prerequisite=PATH_WRITABLE)
             parts = [".futureagi-updates", "automation"]
             if not global_lock:
                 parts.append(self.selection_hash)

@@ -60,7 +60,13 @@ export function buildJevMapping(outputType, choiceScores, draft = {}) {
             descriptions: Object.fromEntries(
               labels.map((label) => [
                 label,
-                draft.choice?.descriptions?.[label] ?? "",
+                draft.choice?.descriptions &&
+                Object.prototype.hasOwnProperty.call(
+                  draft.choice.descriptions,
+                  label,
+                )
+                  ? (draft.choice.descriptions[label] ?? "")
+                  : "",
               ]),
             ),
           }

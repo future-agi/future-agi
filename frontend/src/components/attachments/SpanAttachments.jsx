@@ -321,6 +321,7 @@ function SpanAttachmentsConsumer(props) {
 
 function SpanAttachmentsBody({
   context,
+  span,
   allSpans,
   isRootSpan = false,
   traceStartTime,
@@ -356,7 +357,15 @@ function SpanAttachmentsBody({
     (frame) => frame.parent.span_id === parent?.span_id,
   );
   const showFilmstrip = frames.length > 0 && (spanFrame >= 0 || isRootSpan);
-  if (!active || !parent || (!groups.length && !showFilmstrip)) return null;
+  const spanCut = Boolean(span?.attachments_truncated);
+  const traceCut = Boolean(span?.attachments_trace_truncated);
+  if (
+    !active ||
+    !parent ||
+    (!groups.length && !showFilmstrip && !spanCut && !traceCut)
+  ) {
+    return null;
+  }
 
   return (
     <Stack spacing={1.5} sx={{ mt: 1.5 }} aria-label="Span attachments">
@@ -420,11 +429,19 @@ function SpanAttachmentsBody({
           onSelectSpan={onSelectSpan}
         />
       )}
+      {(spanCut || traceCut) && (
+        <Typography variant="caption" color="text.secondary">
+          {spanCut
+            ? "Not every attachment on this span is shown."
+            : "Not every attachment in this trace is shown."}
+        </Typography>
+      )}
     </Stack>
   );
 }
 SpanAttachmentsBody.propTypes = {
   context: PropTypes.object.isRequired,
+  span: PropTypes.object,
   allSpans: PropTypes.array,
   isRootSpan: PropTypes.bool,
   traceStartTime: PropTypes.oneOfType([

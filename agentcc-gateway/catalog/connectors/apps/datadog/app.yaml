@@ -1,11 +1,11 @@
 schema: "connector-manifest/v1#app"
 id: datadog
-version: 1.0.1
+version: 1.0.2
 name: Datadog
 description: "Observability data: APM, logs, metrics, monitors and dashboards."
 vendor:
   name: Datadog
-  domains: [datadoghq.com]
+  domains: [datadoghq.com, datadoghq.eu]
 eeCategory: developer
 group: other
 categories: [developer, observability]

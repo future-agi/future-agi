@@ -64,6 +64,19 @@ _BUDGET_REFUSAL_CODES = frozenset(
         "token_rate_limit_exceeded",
     }
 )
+# ``metadata.reason`` of a 403 ``model_not_permitted`` that an organization's
+# own rule made (its provider lock or its data policy). The key's own limits
+# answer with the same code and another reason, and are not listed here.
+_ORG_RULE_REFUSAL_REASONS = frozenset(
+    {
+        "org_provider_denied",
+        "data_policy_zdr",
+        "data_policy_collection",
+        "region_not_allowed",
+        "region_unpinnable_on_aggregator",
+        "preview_blocked_in_env",
+    }
+)
 
 
 def _resolve_organization(organization_or_id: Any):
@@ -298,19 +311,24 @@ def extract_plain_provider_key(api_key: Any) -> str | None:
     return None
 
 
+def _gateway_error_detail(err: BaseException) -> dict[str, Any]:
+    """The gateway's ``error`` object. The OpenAI SDK sets ``body`` to it, a
+    raw response body holds it under ``error``."""
+    body = getattr(err, "body", None)
+    if not isinstance(body, dict):
+        return {}
+    inner = body.get("error")
+    return inner if isinstance(inner, dict) else body
+
+
 def _extract_gateway_error_fields(err: BaseException) -> tuple[int | None, str, str]:
     status = getattr(err, "status_code", None)
     if status is None:
         resp = getattr(err, "response", None)
         status = getattr(resp, "status_code", None)
-    err_type = ""
-    err_code = ""
-    body = getattr(err, "body", None)
-    if isinstance(body, dict):
-        inner = body.get("error") if isinstance(body.get("error"), dict) else body
-        if isinstance(inner, dict):
-            err_type = str(inner.get("type") or "").strip().lower()
-            err_code = str(inner.get("code") or "").strip().lower()
+    detail = _gateway_error_detail(err)
+    err_type = str(detail.get("type") or "").strip().lower()
+    err_code = str(detail.get("code") or "").strip().lower()
     if not err_type:
         err_type = str(getattr(err, "type", "") or "").strip().lower()
     if not err_code:
@@ -318,12 +336,30 @@ def _extract_gateway_error_fields(err: BaseException) -> tuple[int | None, str, 
     return (status if isinstance(status, int) else None), err_type, err_code
 
 
+def _refusal_reason(err: BaseException) -> str:
+    """The reason the gateway names in a refusal's metadata, else ""."""
+    metadata = _gateway_error_detail(err).get("metadata")
+    reason = metadata.get("reason") if isinstance(metadata, dict) else None
+    return reason if isinstance(reason, str) else ""
+
+
+def is_org_rule_refusal(err: BaseException) -> bool:
+    """Whether the gateway refused the call by the organization's provider lock
+    or data policy. Such a call must not be sent to a provider another way."""
+    status, _, err_code = _extract_gateway_error_fields(err)
+    if status != 403 or err_code != "model_not_permitted":
+        return False
+    return _refusal_reason(err) in _ORG_RULE_REFUSAL_REASONS
+
+
 def is_gateway_policy_refusal(err: BaseException) -> bool:
     """Return True ONLY for genuine gateway policy refusals.
 
-    Includes guardrail refusals (403), budget/rate-limit refusals (429), and
+    Includes the organization's provider lock and data policy (403), guardrail
+    refusals (403), budget/rate-limit refusals (429), and
     fail-closed gateway policy refusals (``503 guardrail_unavailable``,
-    ``402 call_cap_unenforceable``).
+    ``402 call_cap_unenforceable``, and ``503 budget_state_unavailable`` of a
+    budget whose spend the gateway has not read yet).
 
     Never treats ``403 org_mismatch``, ``403 provider_key_header_not_allowed``,
     ``403 key_scope_denied``, or generic permission/upstream errors as policy
@@ -338,14 +374,23 @@ def is_gateway_policy_refusal(err: BaseException) -> bool:
             "invalid_api_key",
         ):
             return False
-        return err_type == "guardrail_error" or err_code in _GUARDRAIL_REFUSAL_CODES
+        return (
+            err_type == "guardrail_error"
+            or err_code in _GUARDRAIL_REFUSAL_CODES
+            or is_org_rule_refusal(err)
+        )
     if status == 429:
         return err_code in _BUDGET_REFUSAL_CODES or err_type in (
             "budget_error",
             "rate_limit_error",
         )
     if status == 503:
-        return err_code == "guardrail_unavailable"
+        # Sent another way, a call that a budget holds would not count in it. The
+        # same code under another reason is a gateway without its Redis.
+        return err_code == "guardrail_unavailable" or (
+            err_code == "budget_state_unavailable"
+            and _refusal_reason(err) == "spend_not_read"
+        )
     if status == 402:
         return err_code == "call_cap_unenforceable"
     return False

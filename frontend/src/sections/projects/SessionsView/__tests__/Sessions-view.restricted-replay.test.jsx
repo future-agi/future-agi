@@ -3,6 +3,7 @@ import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
+import { OBSERVE_WRITE_NOTICE } from "../../LLMTracing/bulkActionPermissions";
 import { EVIDENCE_ACTION_ID } from "src/sections/simulate/environments/evidence/evidence.constants";
 import { HANDOFF_COPY } from "src/sections/simulate/environments/evidence/reviewCopy";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
@@ -85,8 +86,19 @@ vi.mock("src/sections/projects/UsersView/useProjectFilterField", () => ({
 vi.mock("src/sections/projects/LLMTracing/useCursorAttributeInventory", () => ({
   useCursorAttributeInventory: () => ({ data: [] }),
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({
+    isReady: true,
+    currentOrganizationId: "org-1",
+    currentOrganizationRole: harness.orgRole ?? "Admin",
+  }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: "workspace-1" }),
+  useWorkspace: () => ({
+    isReady: true,
+    currentWorkspaceId: "workspace-1",
+    currentWorkspaceRole: harness.wsRole ?? "workspace_admin",
+  }),
 }));
 vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
   useReplaySessionsStoreShallow: (selector) =>
@@ -267,5 +279,34 @@ describe("Sessions create environment test", () => {
       }),
     );
     expect(harness.handoffProps.ids).toBeUndefined();
+  });
+
+  it("disables Replay Sessions and Add to annotation queue for a workspace viewer and enables them for a member", async () => {
+    harness.user = { restrict_simulate_to_environments: false };
+    harness.orgRole = "Member";
+    harness.wsRole = "workspace_viewer";
+    try {
+      const viewerRender = renderView();
+      const viewerActions = await lastBulkActions();
+      for (const id of ["replay", "annotation-queue"]) {
+        expect(viewerActions.find((a) => a.id === id)).toMatchObject({
+          disabled: true,
+          disabledReason: OBSERVE_WRITE_NOTICE,
+        });
+      }
+      viewerRender.unmount();
+
+      harness.toolbarProps = [];
+      harness.wsRole = "workspace_member";
+      const memberRender = renderView();
+      const memberActions = await lastBulkActions();
+      for (const id of ["replay", "annotation-queue"]) {
+        expect(memberActions.find((a) => a.id === id)?.disabled).toBe(false);
+      }
+      memberRender.unmount();
+    } finally {
+      harness.orgRole = "Admin";
+      harness.wsRole = "workspace_admin";
+    }
   });
 });

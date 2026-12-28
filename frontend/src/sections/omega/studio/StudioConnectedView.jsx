@@ -6,6 +6,7 @@ import Typography from "@mui/material/Typography";
 
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 
+import { useBlockedByPage } from "./blocked-by-page";
 import {
   serverDisplayName,
   studioDirectHref,
@@ -24,6 +25,7 @@ import {
   needsLinkReason,
 } from "./studio-copy";
 import { surfaceCopy } from "./surface-copy";
+import { useServerStopped } from "./use-server-stopped";
 
 const WAITING = new Set([EMBED_STATUS.connecting, EMBED_STATUS.diagnosing]);
 
@@ -39,7 +41,7 @@ function studioGateCopy(connection, hostOrigin, onPasteLink) {
     testId: "studio-gate-paste-link",
   };
   return {
-    ...surfaceCopy(hostOrigin),
+    ...surfaceCopy(hostOrigin, connection.origin),
     needsKey: needsKeyGateCopy(connection),
     waitingNote: connection.hasKey ? undefined : needsLinkReason(connection),
     action: (status) => {
@@ -64,13 +66,13 @@ const DOT_COLOR = {
   [EMBED_STATUS.needsKey]: "warning.main",
   [EMBED_STATUS.refused]: "error.main",
   [EMBED_STATUS.timeout]: "error.main",
+  lost: "error.main",
 };
 
 function StatusLine({ url, status, hasKey }) {
   // A connection with no key cannot become connected: while it waits, the bar
   // says what it needs rather than "Connecting…".
-  const shown =
-    !hasKey && WAITING.has(status) ? EMBED_STATUS.needsKey : status;
+  const shown = !hasKey && WAITING.has(status) ? EMBED_STATUS.needsKey : status;
   return (
     <Box
       data-testid="studio-status"
@@ -126,10 +128,16 @@ export default function StudioConnectedView({
   onPasteLink,
 }) {
   const direct = studioDirectHref(connection.url);
+  const stopped = useServerStopped(
+    connection.origin,
+    status === EMBED_STATUS.connected,
+  );
   const copy = useMemo(
     () => studioGateCopy(connection, hostOrigin, onPasteLink),
     [connection, hostOrigin, onPasteLink],
   );
+
+  const explainNoHello = useBlockedByPage(connection.origin);
 
   const openLocal = () => window.open(direct, "_blank", "noopener,noreferrer");
 
@@ -165,7 +173,7 @@ export default function StudioConnectedView({
           </Typography>
           <StatusLine
             url={connection.url}
-            status={status}
+            status={stopped ? "lost" : status}
             hasKey={Boolean(connection.hasKey)}
           />
         </Box>
@@ -224,6 +232,7 @@ export default function StudioConnectedView({
           title="Omega Studio"
           probePath={STUDIO_PROBE_PATH}
           helloTimeoutMs={STUDIO_HELLO_TIMEOUT_MS}
+          explainNoHello={explainNoHello}
           // The key came from a link: connected only once Studio's own server
           // has accepted it (its gate says "ready").
           requireGate

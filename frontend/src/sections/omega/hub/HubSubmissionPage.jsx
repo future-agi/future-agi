@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -8,6 +8,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useParams } from "react-router-dom";
 
+import { ConfirmDialog } from "src/components/custom-dialog";
 import { RouterLink } from "src/routes/components";
 
 import { hubPaths } from "./constants";
@@ -34,6 +35,7 @@ import {
   HubSkeletonPage,
   HubState,
 } from "./components/HubStates";
+import { NO_ANSWER, problemText } from "./components/PublisherSettings";
 import StatusTimeline, {
   StatusChip,
   StepTracker,
@@ -57,6 +59,15 @@ function title(row) {
     : `${row.publisher}/…`;
 }
 
+// Uploads that only a new one answers, or nobody: withdrawing puts them away.
+const ANSWERED_WITH_AN_UPLOAD = new Set(["checks_failed", "changes_requested"]);
+
+// What withdrawing costs. Nothing brings a withdrawn upload back.
+const withdrawText = (status) =>
+  ANSWERED_WITH_AN_UPLOAD.has(status)
+    ? "It leaves “Needs you”, and its findings are not shown any more. This cannot be undone. You can still publish the entry with a new upload."
+    : `${status === "in_review" ? "It loses its place in the review queue. " : ""}This cannot be undone. To publish this version later, upload it again; the checks and the review then start from the beginning.`;
+
 // The ids the findings of a failed upload carry, so each failed check in
 // the Automated checks list links down to its own.
 const FINDINGS_ANCHOR = "hub-check-";
@@ -65,11 +76,11 @@ const FINDINGS_ANCHOR = "hub-check-";
 // the Publish page. While this server runs no Hub checker it stays a link,
 // as each row's Upload a new version on My submissions does, and carries the
 // page's line that uploads are off (`offId`, its id) as its description.
-function UploadNewVersion({ testId, offId }) {
+function UploadNewVersion({ testId, offId, href }) {
   return (
     <Button
       component={RouterLink}
-      href={hubPaths.publish}
+      href={href}
       size="small"
       variant="contained"
       aria-describedby={offId}
@@ -83,6 +94,7 @@ function UploadNewVersion({ testId, offId }) {
 UploadNewVersion.propTypes = {
   testId: PropTypes.string.isRequired,
   offId: PropTypes.string,
+  href: PropTypes.string.isRequired,
 };
 
 // Beside the action at the top right, the line is as wide as the status and
@@ -121,7 +133,7 @@ UploadsOffLine.propTypes = {
 // The line under a section's words that says what to do, with the way to
 // do it beside it, and under them the page's line that uploads are off
 // (`off`) when this is where it goes.
-function Resubmit({ children, offId, off }) {
+function Resubmit({ children, offId, off, href }) {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
       <Box
@@ -135,7 +147,7 @@ function Resubmit({ children, offId, off }) {
         <Typography typography="s2" color="text.secondary">
           {children}
         </Typography>
-        <UploadNewVersion testId="hub-resubmit" offId={offId} />
+        <UploadNewVersion testId="hub-resubmit" offId={offId} href={href} />
       </Box>
       {off}
     </Box>
@@ -143,6 +155,7 @@ function Resubmit({ children, offId, off }) {
 }
 
 Resubmit.propTypes = {
+  href: PropTypes.string.isRequired,
   children: PropTypes.node,
   offId: PropTypes.string,
   off: PropTypes.node,
@@ -251,6 +264,7 @@ export default function HubSubmissionPage() {
   // My submissions, read as its page reads it, so the two share one answer.
   const mine = useMySubmissions(undefined, { live: uploads !== "unchecked" });
   const withdraw = useWithdraw(id);
+  const [withdrawing, setWithdrawing] = useState(false);
   const row = submission.data;
   const back = { href: hubPaths.submissions, label: "My submissions" };
 
@@ -303,6 +317,7 @@ export default function HubSubmissionPage() {
   // says so, shown once: beside the one at the top right, or, without it,
   // beside the one where the findings or the maintainer's reasons are.
   const offFor = uploadsOff ? offId : undefined;
+  const answerHref = hubPaths.answer(row.publisher, row.name || row.hints?.name);
   const offLine = (end) =>
     uploadsOff && <UploadsOffLine id={offId} text={offCopy.title} end={end} />;
   const resubmitOff = yours ? null : offLine(false);
@@ -332,7 +347,11 @@ export default function HubSubmissionPage() {
               stalled={stalled || Boolean(row.checksStopped)}
             />
             {yours && (
-              <UploadNewVersion testId="hub-next-action" offId={offFor} />
+              <UploadNewVersion
+                testId="hub-next-action"
+                offId={offFor}
+                href={answerHref}
+              />
             )}
           </Box>
           {yours && offLine(true)}
@@ -415,7 +434,7 @@ export default function HubSubmissionPage() {
             </Typography>
             <ChangeNotesList notes={decision.notes} />
             {row.status === "changes_requested" && (
-              <Resubmit offId={offFor} off={resubmitOff}>
+              <Resubmit offId={offFor} off={resubmitOff} href={answerHref}>
                 Upload a fixed version; it goes through the checks and a fresh
                 review.
               </Resubmit>
@@ -474,7 +493,7 @@ export default function HubSubmissionPage() {
             onlyProblems
             anchorPrefix={FINDINGS_ANCHOR}
           />
-          <Resubmit offId={offFor} off={resubmitOff}>
+          <Resubmit offId={offFor} off={resubmitOff} href={answerHref}>
             Upload a fixed version; it goes through the checks again.
           </Resubmit>
         </HubSection>
@@ -498,20 +517,51 @@ export default function HubSubmissionPage() {
             color="inherit"
             size="small"
             variant="outlined"
-            disabled={withdraw.isPending}
-            onClick={() => withdraw.mutate()}
+            onClick={() => {
+              withdraw.reset();
+              setWithdrawing(true);
+            }}
             data-testid="hub-withdraw"
             sx={{ borderColor: "divider" }}
           >
             Withdraw this submission
           </Button>
-          {withdraw.isError && (
-            <Alert severity="error" sx={{ mt: 1 }}>
-              {withdraw.error.message}
-            </Alert>
-          )}
         </Box>
       )}
+      <ConfirmDialog
+        open={withdrawing}
+        title="Withdraw this submission?"
+        onClose={() => !withdraw.isPending && setWithdrawing(false)}
+        closeDisabled={withdraw.isPending}
+        content={
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            <Typography typography="s2">{withdrawText(row.status)}</Typography>
+            {withdraw.isError && (
+              <Alert severity="error">
+                {problemText(
+                  withdraw.error,
+                  `The submission was not withdrawn. ${NO_ANSWER}`,
+                )}
+              </Alert>
+            )}
+          </Box>
+        }
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            disabled={withdraw.isPending}
+            onClick={() =>
+              withdraw.mutate(row.status, {
+                onSuccess: () => setWithdrawing(false),
+              })
+            }
+            data-testid="hub-withdraw-confirm"
+          >
+            Withdraw
+          </Button>
+        }
+      />
     </HubFrame>
   );
 }

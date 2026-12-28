@@ -17,6 +17,7 @@ from agentcc.guardrail_config_validation import canonical_check_name
 from agentcc.guardrail_settings import same_destination
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.org_config_history import record_guardrail_change
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL, SENSITIVE_KEYS
 
 logger = structlog.get_logger(__name__)
@@ -860,7 +861,8 @@ def sync_guardrail_policies(org, user=None, *, push=True):
     """
     Collect all active guardrail policies for the org, merge their checks
     into a single guardrail config, update the active org config version, and
-    push to the gateway.
+    push to the gateway. The settings history names ``user`` when that changed
+    the checks of the version.
 
     Returns:
         True on successful gateway push, False on failure or skip.
@@ -958,10 +960,13 @@ def sync_guardrail_policies(org, user=None, *, push=True):
             # creating a new version. This prevents unbounded version
             # accumulation — only explicit user saves from the org config UI
             # should create new versions.
+            before = copy.deepcopy(active_config.guardrails)
             active_config.guardrails = _with_synced_checks(
                 active_config.guardrails, checks
             )
             active_config.save(update_fields=["guardrails", "updated_at"])
+            if user is not None and active_config.guardrails != before:
+                record_guardrail_change(org, user, active_config)
             if push:
                 # Checked as every other org-config save is, before the commit,
                 # so a config the gateway cannot take is not kept. A caller

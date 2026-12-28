@@ -9,6 +9,12 @@ import { useDeploymentsApi } from "../api/DeploymentsApiContext";
 
 const STEPS = [1, 5, 25, 50, 100];
 
+const DEFAULT_UNSUPPORTED_MESSAGE =
+  "Canary traffic controls are not supported on this deployment runtime yet (HTTP 501).";
+
+const httpStatusOf = (err) =>
+  err?.status ?? err?.statusCode ?? err?.response?.status ?? null;
+
 function GateGauge({
   label,
   actualLabel,
@@ -108,8 +114,13 @@ export default function CanaryDeckBar({ deployment, onUpdated }) {
   const [busyAction, setBusyAction] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [unsupportedState, setUnsupportedState] = useState(null);
   const [overrideTrafficPct, setOverrideTrafficPct] = useState(null);
   const [overrideStatus, setOverrideStatus] = useState(null);
+  const unsupportedMessage =
+    unsupportedState && unsupportedState.deploymentId === deployment?.id
+      ? unsupportedState.message
+      : "";
 
   if (!canary || canary.status === "none") {
     return (
@@ -157,7 +168,7 @@ export default function CanaryDeckBar({ deployment, onUpdated }) {
     typeof metrics.sampleCount === "number" ? metrics.sampleCount : null;
 
   const handlePromote = async () => {
-    if (!deployment?.id || busyAction) return;
+    if (!deployment?.id || busyAction || unsupportedMessage) return;
     const nextPct = STEPS.find((s) => s > trafficPct) ?? 100;
     setBusyAction("promote");
     setError("");
@@ -180,14 +191,21 @@ export default function CanaryDeckBar({ deployment, onUpdated }) {
       }
       if (onUpdated) onUpdated(updated);
     } catch (err) {
-      setError(err?.message || "Failed to promote canary step.");
+      if (httpStatusOf(err) === 501) {
+        setUnsupportedState({
+          deploymentId: deployment.id,
+          message: err?.message || DEFAULT_UNSUPPORTED_MESSAGE,
+        });
+      } else {
+        setError(err?.message || "Failed to promote canary step.");
+      }
     } finally {
       setBusyAction("");
     }
   };
 
   const handleRollback = async () => {
-    if (!deployment?.id || busyAction) return;
+    if (!deployment?.id || busyAction || unsupportedMessage) return;
     setBusyAction("rollback");
     setError("");
     setNotice("");
@@ -202,7 +220,14 @@ export default function CanaryDeckBar({ deployment, onUpdated }) {
       );
       if (onUpdated) onUpdated(updated);
     } catch (err) {
-      setError(err?.message || "Failed to roll back canary.");
+      if (httpStatusOf(err) === 501) {
+        setUnsupportedState({
+          deploymentId: deployment.id,
+          message: err?.message || DEFAULT_UNSUPPORTED_MESSAGE,
+        });
+      } else {
+        setError(err?.message || "Failed to roll back canary.");
+      }
     } finally {
       setBusyAction("");
     }
@@ -256,7 +281,7 @@ export default function CanaryDeckBar({ deployment, onUpdated }) {
                 size="small"
                 variant="contained"
                 color="primary"
-                disabled={Boolean(busyAction)}
+                disabled={Boolean(busyAction) || Boolean(unsupportedMessage)}
                 onClick={handlePromote}
                 data-testid="canary-promote-btn"
               >
@@ -268,7 +293,7 @@ export default function CanaryDeckBar({ deployment, onUpdated }) {
                 size="small"
                 variant="outlined"
                 color="error"
-                disabled={Boolean(busyAction)}
+                disabled={Boolean(busyAction) || Boolean(unsupportedMessage)}
                 onClick={handleRollback}
                 data-testid="canary-rollback-btn"
               >
@@ -381,6 +406,13 @@ export default function CanaryDeckBar({ deployment, onUpdated }) {
         />
       </Box>
 
+      {unsupportedMessage && (
+        <Box sx={{ px: 2, pb: 1.5 }}>
+          <Alert severity="info" data-testid="canary-unsupported">
+            {unsupportedMessage}
+          </Alert>
+        </Box>
+      )}
       {error && (
         <Box sx={{ px: 2, pb: 1.5 }}>
           <Alert severity="error" data-testid="canary-error">

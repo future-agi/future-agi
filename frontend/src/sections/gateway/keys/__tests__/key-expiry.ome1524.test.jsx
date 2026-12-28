@@ -78,7 +78,7 @@ describe("OME-1524: expired gateway keys are never shown or selectable as active
       </ThemeProvider>,
     );
 
-    const input = screen.getByLabelText("API keys");
+    const input = screen.getByRole("combobox", { name: "API keys" });
     await user.click(input);
 
     const listbox = await screen.findByRole("listbox");

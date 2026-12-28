@@ -43,6 +43,9 @@ describe("McpAnalyticsKpiStrip", () => {
       "200 ms",
     );
     expect(screen.getByTestId("mcp-kpi-guardrails")).toHaveTextContent("3");
+    expect(screen.getByTestId("mcp-kpi-guardrails")).toHaveTextContent(
+      "Calls that a guardrail blocked",
+    );
     expect(screen.getByTestId("mcp-kpi-actors")).toHaveTextContent(
       "7 users · 4 keys",
     );

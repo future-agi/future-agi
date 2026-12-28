@@ -35,6 +35,7 @@ import {
   useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import BoundedCursorPaginationControl from "src/components/BoundedCursorPaginationControl";
 import ReactApexChart from "react-apexcharts";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -62,6 +63,7 @@ import {
   QUERY_FAILED_RETRY_MESSAGE,
   createAggregationPollController,
   getAggregationRefreshState,
+  getChartRefusalMessage,
   getExactAggregationReadState,
   getQueryCompletedAt,
   getRenderableGraphData,
@@ -408,6 +410,9 @@ const PrimaryGraph = ({
   observeType,
   // Voice population only: the Voice list's "exclude simulation calls" toggle.
   removeSimulationCalls = false,
+  // Optional: the topic the list under it is narrowed to
+  // ("<lens>:<topic id>"), so the chart is of the same rows.
+  topic,
 }) => {
   const { observeId } = useParams();
   const excludeSimulationCalls =
@@ -671,6 +676,7 @@ const PrimaryGraph = ({
     data: graphData,
     isLoading,
     isError: rawGraphError,
+    error: graphReadError,
     refetch,
   } = useQuery({
     queryKey: [
@@ -691,6 +697,7 @@ const PrimaryGraph = ({
       observeType,
       excludeSimulationCalls,
       ...(splitEnabled ? ["skill_version"] : []),
+      ...(topic ? [{ topic }] : []),
     ],
     queryFn: async ({ queryKey, signal }) => {
       const refresh = forceRefreshRef.current;
@@ -724,6 +731,7 @@ const PrimaryGraph = ({
                 ...(excludeSimulationCalls && {
                   remove_simulation_calls: true,
                 }),
+                ...(topic && { topic }),
               },
               {
                 params: refresh ? { refresh: true } : undefined,
@@ -800,6 +808,7 @@ const PrimaryGraph = ({
         combinedFilters,
         apiEndpoint,
         splitEnabled,
+        topic,
       ]),
     [
       apiEndpoint,
@@ -808,6 +817,7 @@ const PrimaryGraph = ({
       effectiveObserveId,
       selectedInterval,
       selectedMetric,
+      topic,
     ],
   );
   const [lastExactSnapshot, setLastExactSnapshot] = useState(null);
@@ -958,7 +968,7 @@ const PrimaryGraph = ({
   const graphStatusMessage = skillFilterBlocked
     ? OBSERVE_SKILL_COPY.skillsUnavailable
     : graphReadFailed
-    ? QUERY_FAILED_RETRY_MESSAGE
+    ? getChartRefusalMessage(graphReadError) || QUERY_FAILED_RETRY_MESSAGE
     : aggregationPollingPaused
       ? AGGREGATION_POLLING_PAUSED_MESSAGE
       : !displaySnapshot &&
@@ -1173,6 +1183,12 @@ const PrimaryGraph = ({
         theme: theme.palette.mode,
         x: { format: "dd MMM yyyy HH:mm" },
         y: {
+          title: {
+            formatter: (name) =>
+              name != null && String(name) !== ""
+                ? `${escapeHtml(String(name))}: `
+                : "",
+          },
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
             if (seriesIndex === 0 && isIncompleteCost(coverage))
@@ -1538,6 +1554,7 @@ const PrimaryGraph = ({
                   metric={metricDef}
                   filters={combinedFilters}
                   interval={selectedInterval}
+                  topic={topic}
                 />
               </React.Suspense>
             )}
@@ -1650,6 +1667,7 @@ PrimaryGraph.propTypes = {
   onFilterToggle: PropTypes.func,
   observeType: PropTypes.oneOf(["trace", "voice"]),
   removeSimulationCalls: PropTypes.bool,
+  topic: PropTypes.string,
 };
 
 export default React.memo(PrimaryGraph);

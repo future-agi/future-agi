@@ -34,10 +34,10 @@ import { isUnsorted } from "./topic/topicChips";
 import { Delta, TopicChip, panel, titleStyle } from "./TopicAttention";
 import {
   compactCount,
+  shownChange,
   shownChips,
   splitOrder,
   splitTone,
-  strongChange,
   worsened,
 } from "./live/liveModel";
 
@@ -132,15 +132,72 @@ function SortingBar() {
 }
 
 /**
- * Under the bars of Where AI falls short: the sessions with no problem,
- * a hatched grey bar on the same scale ("No problem · 72%").
+ * Under the bars: the sessions in none of the topics (`otherRow`), on the
+ * same scale, so the rows add up to every session ("Other · 63%"). It opens
+ * nothing and is drawn calm: it is no topic.
  */
-function NoProblemRow({ noProblem, max, units, grid }) {
-  const tip = `These ${units} went fine, so they are not on this tab`;
+function OtherRow({ other, max, model, grid, slot, tip, feel }) {
+  const { measure } = model;
+  return (
+    <Box
+      data-testid="other-row"
+      sx={{
+        ...grid,
+        py: 1,
+        pr: "48px",
+        minHeight: 40,
+        typography: "s1",
+        color: "text.secondary",
+        borderTop: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      <Tooltip title={tip} arrow describeChild placement="top-start">
+        <span>{`${other.name} · ${formatPercent(other.share)}`}</span>
+      </Tooltip>
+      <Tooltip
+        title={`${formatCount(other.sessions)} ${model.unit_label?.many || "sessions"}`}
+        arrow
+        describeChild
+      >
+        <Box sx={right}>{compactCount(other.sessions)}</Box>
+      </Tooltip>
+      <Box className="topic-bar">
+        <OutcomeBar
+          topic={other}
+          max={max}
+          soft
+          muted
+          labels={model.outcome_labels}
+          feel={feel}
+        />
+      </Box>
+      <Box sx={{ ...right, pr: `${slot + 6}px` }}>
+        {metric(other.measure?.value, measure.unit)}
+      </Box>
+    </Box>
+  );
+}
+OtherRow.propTypes = {
+  other: PropTypes.object.isRequired,
+  max: PropTypes.number.isRequired,
+  model: PropTypes.object.isRequired,
+  grid: PropTypes.object.isRequired,
+  slot: PropTypes.number.isRequired,
+  tip: PropTypes.string.isRequired,
+  feel: PropTypes.bool,
+};
+
+/**
+ * Under the bars: the sessions that have nothing to sort, a hatched grey bar
+ * on the same scale. Where AI falls short, those with no problem ("No
+ * problem · 72%"); on How users feel, those whose user showed no feeling.
+ */
+function NothingToSortRow({ name, tip, counted, max, grid, testId }) {
   return (
     <Tooltip title={tip} arrow describeChild placement="top-start">
       <Box
-        data-testid="no-problem-row"
+        data-testid={testId}
         sx={{
           ...grid,
           py: 1,
@@ -151,14 +208,16 @@ function NoProblemRow({ noProblem, max, units, grid }) {
           borderColor: "divider",
         }}
       >
-        <span>No problem · {formatPercent(noProblem.share)}</span>
-        <Box sx={right}>{compactCount(noProblem.sessions)}</Box>
+        <span>
+          {name} · {formatPercent(counted.share)}
+        </span>
+        <Box sx={right}>{compactCount(counted.sessions)}</Box>
         <Box className="topic-bar">
           <Box
             sx={{
               height: 12,
               borderRadius: "3px",
-              width: `${Math.min(100, (100 * noProblem.sessions) / (max || 1))}%`,
+              width: `${Math.min(100, (100 * counted.sessions) / (max || 1))}%`,
               backgroundImage: stripes,
             }}
           />
@@ -168,11 +227,14 @@ function NoProblemRow({ noProblem, max, units, grid }) {
     </Tooltip>
   );
 }
-NoProblemRow.propTypes = {
-  noProblem: PropTypes.object.isRequired,
+NothingToSortRow.propTypes = {
+  name: PropTypes.string.isRequired,
+  tip: PropTypes.string.isRequired,
+  // {sessions, share} of them.
+  counted: PropTypes.object.isRequired,
   max: PropTypes.number,
-  units: PropTypes.string,
   grid: PropTypes.object.isRequired,
+  testId: PropTypes.string.isRequired,
 };
 
 /**
@@ -295,7 +357,10 @@ function TopicGrid({
   askDenied,
   limit,
   highlight = null,
+  other = null,
+  otherNote = "",
   noProblem = null,
+  noFeeling = null,
   tableSort,
   onTableSort,
   feel = false,
@@ -327,7 +392,11 @@ function TopicGrid({
   const measured =
     view === "matrix" &&
     topics.some((t) => t.daily.some((p) => Number.isFinite(p.value)));
-  const max = Math.max(1, ...topics.map((t) => t.sessions));
+  const max = Math.max(
+    1,
+    other?.sessions ?? 0,
+    ...topics.map((t) => t.sessions),
+  );
   const cellMax =
     (split || measured) && measure.unit === "pct"
       ? 1
@@ -384,7 +453,10 @@ function TopicGrid({
         handoffs={handoffs}
         askDenied={askDenied}
         limit={limit}
+        other={other}
+        otherNote={otherNote}
         noProblem={noProblem}
+        noFeeling={noFeeling}
         sort={tableSort}
         onSort={onTableSort}
         feel={feel}
@@ -473,7 +545,7 @@ function TopicGrid({
         )}
         {!empty &&
           topics.slice(0, limit).map((topic) => {
-            const strong = !live || strongChange(topic.measure, measure.unit);
+            const changed = !live || shownChange(topic.measure, measure.unit);
             // A topic still sorting its last 30 days reads greyed, with a
             // striped bar and "Sorting" where its value will be.
             const sorting = live && isSortingRow(topic);
@@ -481,7 +553,7 @@ function TopicGrid({
             const unsorted = live && !sorting && isUnsorted(topic);
             // On live rows the change chip already says the topic got worse.
             const chips = shownChips(topic.chips, [
-              ...(live && strong ? ["got_worse"] : []),
+              ...(live && changed ? ["got_worse"] : []),
               ...(sorting ? ["sorting"] : []),
             ]);
             // The chip opens the explainer where a change is explained or
@@ -497,7 +569,7 @@ function TopicGrid({
                       : seeWhyTip(topic.why),
                   }
                 : {};
-            const delta = strong && (
+            const delta = changed && (
               <Delta
                 reading={topic.measure}
                 measure={measure}
@@ -742,11 +814,34 @@ function TopicGrid({
               </Box>
             );
           })}
-        {!empty && bars && live && noProblem?.sessions > 0 && (
-          <NoProblemRow
-            noProblem={noProblem}
+        {!empty && bars && live && other && (
+          <OtherRow
+            other={other}
             max={max}
-            units={model.unit_label?.many || "sessions"}
+            model={model}
+            grid={grid}
+            slot={slot}
+            tip={otherNote}
+            feel={feel}
+          />
+        )}
+        {!empty && bars && live && noProblem?.sessions > 0 && (
+          <NothingToSortRow
+            testId="no-problem-row"
+            name="No problem"
+            tip={`These ${model.unit_label?.many || "sessions"} went fine, so they are not on this tab`}
+            counted={noProblem}
+            max={max}
+            grid={grid}
+          />
+        )}
+        {!empty && bars && live && noFeeling && (
+          <NothingToSortRow
+            testId="no-feeling-row"
+            name={noFeeling.name}
+            tip={noFeeling.tip}
+            counted={noFeeling}
+            max={max}
             grid={grid}
           />
         )}
@@ -765,9 +860,15 @@ TopicGrid.propTypes = {
   limit: PropTypes.number.isRequired,
   // The topic whose attention card is under the pointer: its row is marked.
   highlight: PropTypes.string,
+  // Live Topics: the sessions in none of the topics (otherRow), drawn after
+  // them, and what they are.
+  other: PropTypes.object,
+  otherNote: PropTypes.string,
   // Where AI falls short: {sessions, share} with no problem, drawn under
   // the bars.
   noProblem: PropTypes.object,
+  // How users feel: those whose user showed no feeling (noFeelingRow).
+  noFeeling: PropTypes.object,
   // Live Table: the header sort ({key, direction, label}) the page holds,
   // so its Sort button names it, and where a header click sends it.
   tableSort: PropTypes.object,
@@ -881,7 +982,10 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
               </Stack>
             ) : (
               <OutcomeLegend
-                topics={topics}
+                // Its shares are of every session drawn, Other's too.
+                topics={
+                  props.other?.outcomes ? [...topics, props.other] : topics
+                }
                 soft={model.source === "live"}
                 live={model.source === "live"}
                 labels={model.outcome_labels}
@@ -1083,28 +1187,18 @@ export function ExploreTiles({ topics, onView, views, sectionRef }) {
                         ))}
                       </g>
                     );
+                  // The Table: each topic by its sessions, and nothing drawn
+                  // for the columns this tile has no numbers of.
                   return (
-                    <g key={t.id}>
-                      <rect
-                        x="5"
-                        y={8 + 15 * i}
-                        width={32 + (78 * t.sessions) / max}
-                        height="5"
-                        rx="2"
-                        fill={theme.palette.text.disabled}
-                      />
-                      {[130, 164, 198].map((x) => (
-                        <rect
-                          key={x}
-                          x={x}
-                          y={8 + 15 * i}
-                          width="18"
-                          height="5"
-                          rx="2"
-                          fill={theme.palette.divider}
-                        />
-                      ))}
-                    </g>
+                    <rect
+                      key={t.id}
+                      x="5"
+                      y={8 + 15 * i}
+                      width={(210 * t.sessions) / max}
+                      height="5"
+                      rx="2"
+                      fill={theme.palette.text.disabled}
+                    />
                   );
                 })}
               </Box>

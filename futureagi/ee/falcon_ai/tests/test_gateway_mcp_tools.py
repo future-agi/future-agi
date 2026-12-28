@@ -79,12 +79,31 @@ def test_gateway_client_mcp_call_tool_enforces_org_id_and_posts_payload():
             "vs": "vs-1",
         },
         timeout=30.0,
+        repeatable=False,
     )
 
     with pytest.raises(ValueError, match="org_id"):
         client.mcp_call_tool(org_id="", name="github__list_issues")
     with pytest.raises(ValueError, match="tool name"):
         client.mcp_call_tool(org_id="org-1", name="   ")
+
+
+def test_a_tool_call_is_not_marked_as_a_test_run():
+    """A test run is not counted by the virtual server's tool call limits."""
+    client = GatewayClient("http://gw.internal:8080", admin_token="unit-fixture")
+    wrapper = _fake_gateway_wrapper()
+    with (
+        patch.object(client, "_request", return_value={"content": []}) as req,
+        patch(
+            "agentcc.services.gateway_client.get_gateway_client", return_value=client
+        ),
+    ):
+        for virtual_server in ("", "vs-1"):
+            wrapper._virtual_server = virtual_server
+            wrapper._call_gateway_sync({"repo": "future-agi"})
+    bodies = [call.kwargs["json_body"] for call in req.call_args_list]
+    assert [body.get("vs") for body in bodies] == [None, "vs-1"]
+    assert not any("test_run" in body for body in bodies)
 
 
 def test_load_gateway_mcp_tools_filters_org_servers_and_quarantined_tools():
@@ -209,6 +228,7 @@ def test_load_gateway_mcp_tools_handles_gateway_error_without_leaking_message(ca
     assert "sensitive-fixture-value" not in caplog.text
 
 
+@pytest.mark.django_db
 @pytest.mark.asyncio
 async def test_gateway_wrapper_executes_sync_and_async_and_enforces_live_org_scope(
     caplog,

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import AnnotationQueueTable from "../annotation-queue-table";
 
@@ -20,16 +20,27 @@ vi.mock("src/hooks/use-ag-theme", () => ({
 
 vi.mock("src/styles/clean-data-table.css", () => ({}));
 
+let mockRole = "admin";
+
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
     user: { id: "user-1", pk: "user-1" },
-    role: "admin",
+    role: mockRole,
   }),
 }));
 
 vi.mock("src/utils/rolePermissionMapping", () => ({
   PERMISSIONS: { CREATE: "create" },
-  RolePermission: { DATASETS: { create: { admin: true } } },
+  RolePermission: {
+    DATASETS: {
+      create: {
+        admin: true,
+        Viewer: false,
+        viewer: false,
+        workspace_viewer: false,
+      },
+    },
+  },
 }));
 
 vi.mock("src/routes/paths", () => ({
@@ -163,6 +174,10 @@ const defaultProps = {
 };
 
 describe("AnnotationQueueTable", () => {
+  beforeEach(() => {
+    mockRole = "admin";
+  });
+
   it("renders table headers", () => {
     render(<AnnotationQueueTable {...defaultProps} />);
 
@@ -371,6 +386,65 @@ describe("AnnotationQueueTable", () => {
 
       expect(screen.getByText("Edit")).toBeInTheDocument();
       expect(screen.getByText("Archive")).toBeInTheDocument();
+    });
+
+    it.each(["Viewer", "workspace_viewer"])(
+      "hides queue actions for a %s who holds the queue manager role",
+      (viewerRole) => {
+        mockRole = viewerRole;
+        render(
+          <AnnotationQueueTable
+            {...defaultProps}
+            data={[
+              {
+                ...MOCK_QUEUES[0],
+                viewer_role: "manager",
+                viewer_roles: ["manager"],
+              },
+            ]}
+          />,
+        );
+
+        expect(
+          screen.queryByRole("button", { name: /queue actions/i }),
+        ).not.toBeInTheDocument();
+        const menuIcons = screen
+          .queryAllByTestId("iconify")
+          .filter(
+            (el) =>
+              el.getAttribute("data-icon") ===
+              "solar:menu-dots-vertical-linear",
+          );
+        expect(menuIcons).toHaveLength(0);
+      },
+    );
+
+    it("hides restore action for a workspace viewer who holds the queue manager role in archived view", () => {
+      mockRole = "workspace_viewer";
+      render(
+        <AnnotationQueueTable
+          {...defaultProps}
+          archivedView
+          data={[
+            {
+              ...MOCK_QUEUES[0],
+              viewer_role: "manager",
+              viewer_roles: ["manager"],
+            },
+          ]}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: /restore queue/i }),
+      ).not.toBeInTheDocument();
+      const menuIcons = screen
+        .queryAllByTestId("iconify")
+        .filter(
+          (el) =>
+            el.getAttribute("data-icon") === "solar:menu-dots-vertical-linear",
+        );
+      expect(menuIcons).toHaveLength(0);
     });
 
     it("shows status transition for draft queue (Activate)", async () => {

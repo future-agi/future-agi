@@ -337,8 +337,9 @@ def test_evidence_statement_computes_row_evidence_once_without_alias_expansion()
     assert sr._KEY_FILTER == sr._KEY_SCAN + "\nGROUP BY project_id, trace_id"
     assert sql.count("GROUP BY project_id, trace_id") == 1
     assert "%(ev_pairs)s" in sql
-    assert not re.search(r"\bLIMIT\b", sql, flags=re.IGNORECASE)
-    assert not re.search(r"\bFINAL\b", sql, flags=re.IGNORECASE)
+    code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", sql)
+    assert not re.search(r"\bLIMIT\b", code, flags=re.IGNORECASE)
+    assert not re.search(r"\bFINAL\b", code, flags=re.IGNORECASE)
     assert "start_time" not in sql
 
 

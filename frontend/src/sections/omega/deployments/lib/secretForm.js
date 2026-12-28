@@ -8,7 +8,7 @@
 
 import { OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
 
-import { RESERVED_ENV_NAMES } from "./settingsForm";
+import { RESERVED_ENV_NAMES } from "./envNames";
 import { SECRET_NAME_PATTERN, reservedNameReason } from "./vaultNames";
 
 export const SECRET_KINDS = [
@@ -73,10 +73,11 @@ export const canManageSecretsFor = (role) =>
 /**
  * "Used in 2 places" from a public record's bindingCount. A binding is made
  * when something that picks the secret first starts: a deployment, or an
- * agent in the Omega Console, so the count is not deployments alone.
+ * agent in the Omega Console, so the count is not deployments alone. One that
+ * was read before (`lastUsedAt`) had such a place, which is gone.
  */
-export function usageLabel(bindingCount) {
-  if (!bindingCount) return "Not used yet";
+export function usageLabel({ bindingCount, lastUsedAt }) {
+  if (!bindingCount) return lastUsedAt ? "Not used now" : "Not used yet";
   return bindingCount === 1
     ? "Used in 1 place"
     : `Used in ${bindingCount} places`;

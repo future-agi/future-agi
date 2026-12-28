@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
 from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
+from tfc.settings.retention_deletes import read_retention_deletes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
@@ -294,6 +295,8 @@ CORS_ALLOW_HEADERS = (
         "idempotency-key",
         # Immutable Context continuations carry the credential-bound lease.
         "x-context-resolution",
+        # The web app names the unit of a run credit limit it saves.
+        "x-fi-credit-unit",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -454,6 +457,12 @@ def _env_switch(name: str, default: bool) -> bool:
     if value in {"0", "false", "no", "off"}:
         return False
     raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Whether the nightly retention jobs delete expired data for good. None, not set: they
+# count and log it, and delete only by days that the people of a self-hosted server
+# entered themselves (tfc/retention_switch.py).
+RETENTION_DELETES_DATA = read_retention_deletes(os.getenv("RETENTION_DELETES_DATA"))
 
 
 # The Django admin at admin/. Off: its URLs are not registered, so every admin
@@ -951,22 +960,36 @@ TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() 
 TOPICS_FAULT_SWITCH = False
 
 
+# Topics' reader connections (_topics_reader_connections): what one web process
+# has when it is alone, the least one of several keeps, and the most they hold
+# together, a third of the 300 connections the Distributed Compose file and the
+# Helm chart's bundled Postgres allow (Standalone allows 200).
+_TOPICS_READERS_ALONE = 32
+_TOPICS_READERS_EACH = 12
+_TOPICS_READERS_TOGETHER = 96
+
+
 def _topics_reader_connections(environ) -> int:
     """How many extra database connections one process's Topics reads may
     hold together to read their parts at once
     (tracer.services.topics.analytics.prefetch); past it a read reads its
-    parts one after another, and 0 always does. Unset, the web workers
-    (GRANIAN_WORKERS, one by default) share 32 between them, far inside
-    Postgres's connections."""
+    parts one after another, and 0 always does.
+
+    Unset, it follows the web processes of this container (GRANIAN_WORKERS,
+    one by default): 32 for one, 16 each for two, 12 each up to eight, then
+    their share of 96, never under 2. A filtered topic page and All projects
+    read about as fast with 12 as with 32, and about a third slower with 4.
+    Every replica holds as many again: see deploy/env-reference.toml."""
     try:
         workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
     except ValueError:
         workers = 1
     from tfc.utils.env import env_int
 
+    each = max(_TOPICS_READERS_EACH, _TOPICS_READERS_ALONE // workers)
     return env_int(
         "TOPICS_READER_CONNECTIONS",
-        max(2, 32 // workers),
+        max(2, min(each, _TOPICS_READERS_TOGETHER // workers)),
         env=environ,
         minimum=0,
         maximum=256,
@@ -974,6 +997,16 @@ def _topics_reader_connections(environ) -> int:
 
 
 TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
+
+# The memory a Topics grouped read (a window's units by topic, their
+# distinct users) may use for its hashes and sorts, set for that read's
+# transaction only (tracer.services.topics.pg_memory.roomy), e.g. "64MB";
+# "0" (the default) leaves Postgres's own (4MB by default, where these
+# reads spill to disk). A parallel hash join takes it from the database's
+# shared memory (/dev/shm): raise it only where Postgres has room there
+# (Docker's default 64 MB is too little; a read that finds too little is
+# read again without parallel workers, pg_memory.parallel_fallback).
+TOPICS_READ_WORK_MEM = os.environ.get("TOPICS_READ_WORK_MEM", "0").strip()
 
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is
@@ -1224,6 +1257,19 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
     SLACK_WEBHOOK_CHANNEL,
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
+PRODUCTION_CERTIFICATION_SLACK_WEBHOOK = os.getenv(
+    "PRODUCTION_CERTIFICATION_SLACK_WEBHOOK", ""
+).strip()
+# Comma-separated organization UUIDs allowed to create certification
+# campaigns. Empty = feature denied for everyone (safe until approved).
+PRODUCTION_CERTIFICATION_ORG_ALLOWLIST = os.getenv(
+    "PRODUCTION_CERTIFICATION_ORG_ALLOWLIST", ""
+).strip()
+# Base https:// URL of the standalone cert-echo target (e.g. Cloud Run) used by
+# remote chat/CUA certification cases; never hardcoded in the public repository.
+PRODUCTION_CERTIFICATION_ECHO_BASE_URL = (
+    os.getenv("PRODUCTION_CERTIFICATION_ECHO_BASE_URL", "").strip().rstrip("/")
+)
 
 
 def _launch_waitlist_enabled() -> bool:
@@ -2388,6 +2434,13 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
+from .stripe_billing import (  # noqa: E402
+    reject_stripe_on_self_hosted,
+    resolve_accept_live,
+)
+
+reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
+
 STRIPE_REDIRECT_DOMAIN = os.getenv("STRIPE_REDIRECT_DOMAIN")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
 BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
@@ -2405,8 +2458,6 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
-
-from .stripe_billing import resolve_accept_live  # noqa: E402
 
 BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
     os.environ
@@ -2862,6 +2913,11 @@ ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
+# Mails to owners and workspace admins when a plan limit or used-up credits block their
+# continuous evals. Each blocked eval records why either way.
+EVAL_BLOCK_EMAILS_ENABLED = (
+    os.getenv("EVAL_BLOCK_EMAILS_ENABLED", "false").strip().lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
@@ -2898,6 +2954,11 @@ AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
 AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
     "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
 )
+# The longest that one database query of the gateway's analytics and log pages
+# may run (0 disables the limit).
+AGENTCC_READ_QUERY_TIMEOUT_SECONDS = env_int(
+    "AGENTCC_READ_QUERY_TIMEOUT_SECONDS", 60, minimum=0
+)
 
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
@@ -2921,6 +2982,23 @@ SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
 # queue-to-outcome p99 and longest successes, including retries and fallback.
 # Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
 PROMPT_JOB_DELIVERY_V1 = False
+
+
+def _platform_ai_prices_at(env, *, cloud):
+    """The last instant whose model prices the platform's own AI features
+    charge; None follows the price schedule. Unset or blank, Cloud keeps the
+    prices of 31 December 2026, a self-hosted install the current ones."""
+    name = "PLATFORM_AI_PRICES_AT"
+    value = env.get(name, "").strip()
+    if value.lower() == "current" or not (value or cloud):
+        return None
+    return env_datetime(name, env={name: value or "2026-12-31T23:59:59+00:00"})
+
+
+# The API and the workers must agree. The gateway and trace costs don't read it.
+PLATFORM_AI_PRICES_AT = _platform_ai_prices_at(
+    os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT)
+)
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
@@ -3264,6 +3342,7 @@ from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_ESTIMATES_PER_MINUTE,
     SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H,
     SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H,
+    SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES,
     SQL_WORKBENCH_MAX_ORG_QUERIES_24H,
     SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H,
     SQL_WORKBENCH_RESULT_CACHE_SECONDS,

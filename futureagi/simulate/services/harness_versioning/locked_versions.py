@@ -1148,8 +1148,10 @@ class ReadyReleaseRef(TypedDict):
     test: int | None
 
 
-def _ready_names(release_ids: Collection[UUID]) -> dict[UUID, str]:
+def ready_names(release_ids: Collection[UUID]) -> dict[UUID, str]:
     """Each ready release's name: its catalogue title, else its suite's name."""
+    if not release_ids:
+        return {}
     rows = HarnessSuiteRelease._base_manager.filter(id__in=release_ids).values_list(
         "id", "name", "environment__manifest"
     )
@@ -1244,7 +1246,7 @@ def locked_version_items(job: HostedHarnessJob) -> list[LockedVersionItem]:
         key=lambda locked_version: locked_version.locked_at,
         reverse=True,
     )
-    names = _ready_names(
+    names = ready_names(
         {one.ready_release_id for one in locked_versions if one.ready_release_id}
     )
     return [
@@ -1322,7 +1324,7 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     line = ready_line(job) if pair is not None else None
     if line is not None:
         preview["ready_release"] = _ready_ref(
-            line.release.id, _ready_names([line.release.id])
+            line.release.id, ready_names([line.release.id])
         )
         preview["test_target"] = sum(
             split == TaskSplit.TEST for split in line.splits.values()
@@ -1341,7 +1343,7 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     preview["test_target"] = plan.test_target
     if line is not None:
         preview["ready_release"] = _ready_ref(
-            line.release.id, _ready_names([line.release.id])
+            line.release.id, ready_names([line.release.id])
         )
         preview["comparable_with_ready"] = line.comparable
     return preview

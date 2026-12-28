@@ -780,7 +780,7 @@
               "properties": {
                 "attribution": {
                   "type": "string",
-                  "enum": ["upstream", "network", "timeout"]
+                  "enum": ["upstream", "network", "timeout", "gateway"]
                 },
                 "upstream_code": {
                   "anyOf": [

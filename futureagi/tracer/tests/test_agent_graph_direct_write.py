@@ -134,7 +134,7 @@ def test_agent_graph_cache_identity_invalidates_retired_path_payloads(monkeypatc
     assert identity == {
         "project_id": PROJECT_ID,
         "filters": [FINAL_STATUS_FILTER],
-        "payload_version": 8,
+        "payload_version": 9,
     }
 
 
@@ -255,6 +255,62 @@ def test_agent_graph_membership_is_global_but_unfiltered_scan_stays_bounded():
     assert (
         "toStartOfHour(start_time) < toDateTime64(%(end_date)s" in unfiltered_prewhere
     )
+
+
+def _topic_units(column_id):
+    return {
+        "column_id": column_id,
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": [
+                "44444444-4444-4444-8444-444444444444",
+                "55555555-5555-4555-8555-555555555555",
+            ],
+        },
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("column_id", ["trace_id", "session_id"])
+def test_agent_graph_of_a_topic_reads_only_its_period(column_id):
+    """A topic's units are of the traces whose root is in the window, so the
+    read keeps the window. Trace ids narrow it too: every span has its own
+    trace's. A session's may be on the root alone, and stays a match."""
+
+    def prewhere(filters):
+        query, params = AgentGraphQueryBuilderV2(
+            project_id=PROJECT_ID, filters=filters, topic_units=[units]
+        ).build()
+        # The plan names a filter's ids by its place; the topic's is last.
+        ids = f"%(graph_filter_{len(filters)}_col_1)s"
+        assert list(params[ids[2:-2]]) == units["filter_config"]["filter_value"]
+        assert query.count("FROM spans") == 1
+        assert ids in query.split("PREWHERE", 1)[0]
+        return query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0], ids
+
+    start = datetime(2026, 8, 1, tzinfo=UTC)
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start, start + timedelta(hours=1)],
+        },
+    }
+    units = _topic_units(column_id)
+    by_trace = column_id == "trace_id"
+
+    read, ids = prewhere([window])
+    assert "toStartOfHour(start_time) >= " in read
+    assert "toStartOfHour(start_time) < " in read
+    assert (f"trace_id IN {ids}" in read) is by_trace
+    assert "trace_session_id" not in read
+
+    # Another filter's match may be a span outside the window.
+    read, ids = prewhere([window, FINAL_STATUS_FILTER])
+    assert "start_time" not in read
+    assert (f"trace_id IN {ids}" in read) is by_trace
 
 
 @pytest.mark.unit
@@ -794,6 +850,42 @@ def test_exact_agent_graph_reader_executes_only_one_statement():
 
 
 @pytest.mark.unit
+def test_exact_agent_graph_reader_keeps_a_topics_read_to_its_period(monkeypatch):
+    """The reader hands the builder the topic's ids apart from the filters:
+    among them they would open the read to the project's whole history."""
+    from tracer.services.clickhouse import exact_graph_reads
+
+    named = {"column_id": "insights_topic", "filter_config": {}}
+    units = _topic_units("trace_id")
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "_with_topic_units",
+        lambda _project_id, filters, _started: [
+            units if item is named else item for item in filters
+        ],
+    )
+    analytics = MagicMock()
+    analytics.execute_ch_query.return_value = SimpleNamespace(
+        data=[], columns=[], row_count=0
+    )
+
+    def prewhere(filters):
+        exact_graph_reads.read_exact_agent_graph(
+            analytics=analytics, project_id=PROJECT_ID, filters=filters
+        )
+        query = analytics.execute_ch_query.call_args.args[0]
+        return query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
+
+    read = prewhere([named])
+    assert "toStartOfHour(start_time) >= " in read
+    assert "trace_id IN %(" in read
+
+    read = prewhere([named, FINAL_STATUS_FILTER])
+    assert "start_time" not in read
+    assert "trace_id IN %(" in read
+
+
+@pytest.mark.unit
 def test_exact_aggregation_worker_routes_agent_graph_without_interval(monkeypatch):
     from tracer.services.clickhouse import exact_graph_reads
     from tracer.tasks import exact_aggregation
@@ -848,3 +940,79 @@ def test_agent_graph_error_boundary_is_typed_and_sanitized(
         assert response.data["code"] == "service_unavailable"
     else:
         assert response.data["code"] == "server_error"
+
+
+@pytest.mark.unit
+def test_agent_graph_formatter_labels_blank_span_name():
+    from tracer.serializers.trace import TraceAgentGraphResultSerializer
+
+    builder = AgentGraphQueryBuilderV2(
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+    )
+    rows = [
+        {
+            "row_kind": "node",
+            "source_node": "root",
+            "source_type": "agent",
+            "target_node": "",
+            "target_type": "unknown",
+            "item_count": 2,
+            "avg_latency_ms": 12.5,
+            "total_tokens": 100,
+            "total_cost": 0.001,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+        {
+            "row_kind": "node",
+            "source_node": "",
+            "source_type": "llm",
+            "target_node": "",
+            "target_type": "unknown",
+            "item_count": 1,
+            "avg_latency_ms": 5.0,
+            "total_tokens": 25,
+            "total_cost": 0.0002,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+        {
+            "row_kind": "hierarchy",
+            "source_node": "root",
+            "source_type": "agent",
+            "target_node": "",
+            "target_type": "llm",
+            "item_count": 1,
+            "avg_latency_ms": 5.0,
+            "total_tokens": 25,
+            "total_cost": 0.0002,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+    ]
+
+    payload = builder.format_result(rows)
+    unnamed_node = next(node for node in payload["nodes"] if node["id"] == "llm:")
+    assert unnamed_node["name"] == "(unnamed)"
+    assert unnamed_node["type"] == "llm"
+    assert payload["edges"][0]["source"] == "agent:root"
+    assert payload["edges"][0]["target"] == "llm:"
+
+    serializer = TraceAgentGraphResultSerializer(data=payload)
+    assert serializer.is_valid(), serializer.errors

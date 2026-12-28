@@ -30,6 +30,8 @@ export const MINT_STATE = Object.freeze({
   REFUSED: "refused",
   // The exchange refused a viewer (403 omega_viewer_not_admitted, CP P10).
   VIEWER: "viewer",
+  // The exchange signed a key for an operator, and the Omega gateway takes none.
+  OPERATOR: "operator",
   // The user has no accessible workspace in this organization (403 workspace_required).
   NO_WORKSPACE: "no-workspace",
   UNAVAILABLE: "unavailable",
@@ -82,6 +84,18 @@ const isAssertion = (value) =>
   value.startsWith(ASSERTION_PREFIX) &&
   value.length <= MAX_TOKEN_LENGTH;
 
+// The role a key was signed for, or null when it cannot be read. Only for what
+// the page says: the gateway and the Console check the signature.
+function roleOf(token) {
+  try {
+    const claims = token.slice(ASSERTION_PREFIX.length).split(".")[1];
+    const json = atob(claims.replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(json).role ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const clampCount = (count) =>
   Number.isInteger(count) && count > 1 ? Math.min(count, MAX_KEYS_PER_MINT) : 1;
 
@@ -132,6 +146,11 @@ export function createAssertionMinter({
         state: MINT_STATE.UNAVAILABLE,
         code: "invalid_session_exchange_response",
       });
+    }
+    // The gateway refuses an operator's key (services/omega-gateway/src/
+    // assertion.mjs), so it is no use to the frame, and the page says why.
+    if (roleOf(tokens[0]) === "operator") {
+      throw new AssertionMintError({ state: MINT_STATE.OPERATOR });
     }
     const lifetime = Number.isInteger(response.data.expiresIn)
       ? response.data.expiresIn

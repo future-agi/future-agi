@@ -1,13 +1,13 @@
 import { Box, Button, Divider, Typography, useTheme } from "@mui/material";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Iconify from "src/components/iconify";
 import AddNewVersionDrawer from "./AddNewVersionDrawer";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router";
 import { agentDetailPath } from "src/sections/agent-playground/connected/detail/agentDetailTabs";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
 import VersionList from "src/components/VersionList/VersionList";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const VersionManagement = ({
   agentId,
@@ -16,12 +16,13 @@ const VersionManagement = ({
   fetchNextVersions,
   hasNextVersions,
   isFetchingNextVersions,
+  selectedVersion,
+  onVersionChange,
 }) => {
   const theme = useTheme();
   const navigate = useNavigate();
+  const { canEdit } = useSimulationAccess();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { selectedVersion, setSelectedVersion, setLatestVersionNumber } =
-    useAgentDetailsStore();
 
   const scrollContainerRef = useScrollEnd(() => {
     if (hasNextVersions && !isFetchingNextVersions) {
@@ -32,10 +33,6 @@ const VersionManagement = ({
   const latestVersionNumber = versions?.length
     ? Math.max(...versions.map((v) => v.version_number))
     : 0;
-
-  useEffect(() => {
-    setLatestVersionNumber(latestVersionNumber);
-  }, [latestVersionNumber, setLatestVersionNumber]);
 
   return (
     <Box
@@ -68,6 +65,7 @@ const VersionManagement = ({
           variant="contained"
           size="small"
           fullWidth
+          disabled={!connected && !canEdit}
           startIcon={
             <Iconify
               icon={
@@ -100,7 +98,7 @@ const VersionManagement = ({
       <VersionList
         versions={versions}
         selectedVersion={selectedVersion}
-        onVersionChange={setSelectedVersion}
+        onVersionChange={onVersionChange}
         isFetchingNextVersions={isFetchingNextVersions}
         scrollContainerRef={scrollContainerRef}
       />
@@ -109,6 +107,8 @@ const VersionManagement = ({
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         latestVersion={latestVersionNumber}
+        versionId={selectedVersion}
+        onVersionChange={onVersionChange}
       />
     </Box>
   );
@@ -121,6 +121,8 @@ VersionManagement.propTypes = {
   fetchNextVersions: PropTypes.func,
   hasNextVersions: PropTypes.bool,
   isFetchingNextVersions: PropTypes.bool,
+  selectedVersion: PropTypes.string,
+  onVersionChange: PropTypes.func,
 };
 
 export default VersionManagement;

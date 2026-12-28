@@ -6,9 +6,9 @@ import {
   LIVE_STOP_BANNER_VARIANT,
   RUN_STOP_CONFIRMED_BY,
   RUN_STOP_KIND,
-  RUN_STOP_STATUS,
   resolveLiveStopChipStatus,
 } from "../liveStop.constants";
+import { RUN_STOP_STATUS } from "src/api/simulate-environments/runLifecycle";
 
 const REQUESTED_AT = "2026-12-04T10:15:00.000Z";
 const CONFIRMED_AT = "2026-12-04T10:15:42.000Z";

@@ -1,0 +1,3 @@
+We looked at your report about {{ ref }} and asked the publisher to look at the problem.
+
+Your report stays open. You get another email when a maintainer has decided.

@@ -30,19 +30,23 @@ import KeysNotChecked from "src/sections/simulate/environments/components/KeysNo
 import {
   DISABLED_FALLBACK,
   NAME_FIRST_REASON,
-} from "src/sections/simulate/environments/panels/preflightCopy";
+} from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
-import EntryPicker from "./EntryPicker";
+import EntryPicker from "src/sections/common/agents/EntryPicker";
 import {
   UPLOAD_ENTRY_HELP,
   entryError,
   entryOptionsOf,
   pickedEntry,
-} from "./entryFile";
+} from "src/sections/common/agents/entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { TextLink } from "./connectBits";
-import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/common/agents/envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -64,7 +68,7 @@ import { UPLOAD_SOURCE } from "./connectSources";
 import { ACTION_SX } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
-import { ZIP_KIND, kindOf } from "./uploadKind";
+import { ZIP_KIND, kindOf } from "src/sections/common/agents/uploadKind";
 import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
 import {
   PROJECT_KEPT_ON_RECONNECT,
@@ -74,7 +78,8 @@ import {
 
 const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
 
-const defaultName = (picked, folder) => folder?.name || picked?.name || "";
+const defaultName = (picked, folder) =>
+  folder?.uploadedName || folder?.name || picked?.name || "";
 
 const NO_REQUIRED = { key: "", names: [] };
 const NO_FEEDBACK = { key: "", missing: [], missingFiles: [], rejected: [] };
@@ -253,7 +258,7 @@ export default function UploadConnectFlow({
     picked,
     manual,
     onPick: setPicked,
-    settledScanId: draft.scanId || null,
+    settledScanId: draft.picked || draft.manual ? draft.scanId || null : null,
   });
 
   const envNames = manual ? [] : picked?.envNames || [];

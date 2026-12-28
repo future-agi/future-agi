@@ -12,8 +12,11 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
+from accounts.models.workspace import Workspace
+from tfc.middleware.workspace_context import set_workspace_context
 from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
+from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.services import embedding_projection as ep
@@ -138,6 +141,60 @@ def test_soft_delete_projects_rollback_keeps_media_objects(project):
 
     delete_media.assert_not_called()
     assert ObserveMedia.no_workspace_objects.filter(pk=media.pk).exists()
+
+
+def test_soft_delete_projects_disables_observability_provider(
+    project, organization, workspace, user
+):
+    other_project = Project.objects.create(
+        name="Other live voice project",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+    other_workspace = Workspace.objects.create(
+        name="Secondary workspace",
+        organization=organization,
+    )
+    same_ws_provider = ObservabilityProvider.no_workspace_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    cross_ws_provider = ObservabilityProvider.no_workspace_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=other_workspace,
+    )
+    other_provider = ObservabilityProvider.no_workspace_objects.create(
+        project=other_project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    set_workspace_context(
+        workspace=project.workspace,
+        organization=project.organization,
+        user=user,
+    )
+    with patch(DELETE_MEDIA), patch(PUBLISH_INVALIDATION):
+        soft_delete_projects(Project.objects.filter(pk=project.pk), "observe")
+
+    same_ws_provider.refresh_from_db()
+    cross_ws_provider.refresh_from_db()
+    other_provider.refresh_from_db()
+    assert same_ws_provider.enabled is False
+    assert same_ws_provider.deleted is False
+    assert cross_ws_provider.enabled is False
+    assert cross_ws_provider.deleted is False
+    assert other_provider.enabled is True
 
 
 def test_embed_trace_inputs_invalidates_cached_projection_per_project(

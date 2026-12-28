@@ -64,7 +64,11 @@ var secondList = sync.OnceValue(func() *modeldb.ModelDB {
 // second list and from the response. Only a provider named openrouter is a
 // trusted vendor.
 func fallbackPlugin(store *tenant.Store, overrides map[string]modeldb.ModelOverride) *Plugin {
-	db := modeldb.New(modeldb.BundledModels, overrides)
+	return pluginOver(modeldb.New(modeldb.BundledModels, overrides), store)
+}
+
+// pluginOver is fallbackPlugin with db as its first list.
+func pluginOver(db *modeldb.ModelDB, store *tenant.Store) *Plugin {
 	p := New(true, func() *modeldb.ModelDB { return db }, store, map[string]float64{"half-": 0.5})
 	p.SetReportedCostVendors(func(rc *models.RequestContext) string {
 		if rc.Provider == "openrouter" {
@@ -101,7 +105,7 @@ func checkPriced(t *testing.T, rc *models.RequestContext, cost, source, fallback
 	}
 }
 
-// Every response states a cost of $0.50 and, but for the last three, the
+// Every response states a cost of $0.50 and, but for the last five, the
 // model is priced differently in the second list, so a request priced one
 // step too late shows another number.
 func TestCostSourceOrder(t *testing.T) {
@@ -122,7 +126,9 @@ func TestCostSourceOrder(t *testing.T) {
 		{"4 the second list, trusted vendor stated nothing", "openrouter", "acme/new-model", `{"prompt_tokens":1000,"completion_tokens":100}`, "0.001200", "catalogue", FallbackCatalogue},
 		{"4 the second list states it is free", "acme", "free-model", usage, "", "catalogue", FallbackCatalogue},
 		{"5 the response", "acme", "nobody-lists-this", usage, "0.500000", "provider_reported", FallbackResponse},
-		{"6 no price", "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100}`, "", "unpriced", ""},
+		{"5 the response, though another vendor lists the model", "azure", "grok-4.7", usage, "0.500000", "provider_reported", FallbackResponse},
+		{"6 the list price of the model's vendor", "azure", "grok-4.7", `{"prompt_tokens":1000,"completion_tokens":100}`, "0.002600", "catalogue", ""},
+		{"7 no price", "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100}`, "", "unpriced", ""},
 	} {
 		for _, endpoint := range []string{"", "chat", "completion", "responses", "messages", "anthropic_messages", "genai_generate", "genai_stream"} {
 			t.Run(tc.name+"/"+endpoint, func(t *testing.T) {
@@ -140,13 +146,11 @@ func TestCostSourceOrder(t *testing.T) {
 // bundled one without the 5-6 models, so they stay new here once it has them.
 func TestSecondListPricesANewClaudeModel(t *testing.T) {
 	older := maps.Clone(modeldb.BundledModels)
-	maps.DeleteFunc(older, func(id string, _ *modeldb.ModelInfo) bool { return strings.Contains(id, "-5-6") })
+	maps.DeleteFunc(older, func(id string, _ *modeldb.ModelInfo) bool {
+		return strings.Contains(id, "-5-6") || strings.Contains(id, "-5.6")
+	})
 	first := modeldb.New(older, nil)
-	newPlugin := func() *Plugin {
-		p := fallbackPlugin(nil, nil)
-		p.modelDB = func() *modeldb.ModelDB { return first }
-		return p
-	}
+	newPlugin := func() *Plugin { return pluginOver(first, nil) }
 	for model, want := range map[string]string{"claude-opus-5-6": "0.006000", "claude-sonnet-5-6": "0.003000"} {
 		t.Run(model, func(t *testing.T) {
 			const usage = `{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}`
@@ -246,10 +250,12 @@ func TestSecondListDoesNotReplaceAnEntryOfTheFirst(t *testing.T) {
 		"acme/image-line": {Provider: "acme", Mode: "chat", Pricing: &modeldb.PricingOverride{InputPerToken: &rate, OutputPerToken: &rate, OutputPerImage: &rate}},
 		"acme/new-rerank": {Provider: "acme", Mode: "rerank", Pricing: &modeldb.PricingOverride{InputPerQuery: &zero}},
 	}
+	drawn := answeredRC(t, "acme", "image-line", `{"prompt_tokens":1000,"completion_tokens":100}`)
+	drawn.Response.Choices[0].Message.Images = json.RawMessage(`[{"type":"image_url","image_url":{"url":"https://img.test/1.png"}}]`)
 	rerank := modalityRC("rerank", "new-rerank")
 	rerank.Provider, rerank.RerankResponse = "acme", &models.RerankResponse{}
 	for name, rc := range map[string]*models.RequestContext{
-		"image price":     answeredRC(t, "acme", "image-line", `{"prompt_tokens":1000,"completion_tokens":100}`),
+		"image price":     drawn,
 		"zero unit price": rerank,
 	} {
 		t.Run(name, func(t *testing.T) {

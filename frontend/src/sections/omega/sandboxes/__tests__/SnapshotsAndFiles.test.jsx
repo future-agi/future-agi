@@ -116,6 +116,7 @@ describe("Files tab", () => {
         "sbx_0123456789abcdef01234567",
         "notes.txt",
         "second\n",
+        expect.objectContaining({ content: "first\n" }),
       ),
     );
     expect(await screen.findByTestId("file-saved")).toHaveTextContent(
@@ -206,8 +207,10 @@ describe("Files tab", () => {
         screen.queryByTestId("files-truncated-notice"),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
-      "files.watch live · 1 item",
+    await waitFor(() =>
+      expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+        "files.watch live · 1 item",
+      ),
     );
   });
 });
