@@ -52,6 +52,7 @@ import {
 import DeleteViewDialog from "./DeleteViewDialog";
 import ShareViewDialog from "./ShareViewDialog";
 import FixedTab from "./FixedTab";
+import { BAR, hideInNarrowBar } from "./tabBarStyles";
 import CustomViewTab from "./CustomViewTab";
 import { insideOverlay, typingInto } from "./shortcutGuards";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
@@ -554,6 +555,8 @@ const ObserveTabBar = ({
         minHeight: 36,
         columnGap: 1,
         rowGap: 0.75,
+        containerType: "inline-size",
+        containerName: BAR,
       }}
     >
       {/* ── Left: Tabs ── */}
@@ -668,7 +671,11 @@ const ObserveTabBar = ({
                 }}
               >
                 {/* The Insights hub's icon in the sidebar. */}
-                <Iconify icon="solar:chart-2-linear" width={14} />
+                <Iconify
+                  icon="solar:chart-2-linear"
+                  width={14}
+                  sx={hideInNarrowBar}
+                />
                 <Typography
                   component="span"
                   variant="s1"
@@ -708,7 +715,8 @@ const ObserveTabBar = ({
             display: "flex",
             alignItems: "center",
             gap: "4px",
-            flex: 1,
+            // As wide as its views, so "+" stands right after the last tab.
+            flex: "0 1 auto",
             minWidth: 0,
             overflowX: "auto",
             overflowY: "hidden",
@@ -816,7 +824,9 @@ const ObserveTabBar = ({
           alignItems: "center",
           flexWrap: "wrap",
           gap: 1,
-          flexShrink: 0,
+          // The room the tabs leave, or a line of its own, goes to the toolbar:
+          // its search grows and its actions stand at the end.
+          flex: "999 0 auto",
           ml: "auto",
           maxWidth: "100%",
         }}
@@ -829,6 +839,7 @@ const ObserveTabBar = ({
             alignItems: "center",
             flexWrap: "wrap",
             gap: 1,
+            flex: "1 1 auto",
             maxWidth: "100%",
           }}
         />

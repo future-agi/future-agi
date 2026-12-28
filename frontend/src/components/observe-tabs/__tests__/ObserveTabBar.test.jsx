@@ -8,6 +8,7 @@ import {
   within,
   cleanup,
 } from "src/utils/test-utils";
+import { rulesOf } from "src/utils/__tests__/styleRules";
 import React from "react";
 import { Route, Routes } from "react-router-dom";
 import ObserveTabBar from "../ObserveTabBar";
@@ -826,6 +827,17 @@ describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
     expect(window.getComputedStyle(toolbarGroup).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(toolbarGroup).marginLeft).toBe("auto");
     expect(window.getComputedStyle(slot).flexWrap).toBe("wrap");
+  });
+
+  it("gives the toolbar the room the tabs leave, or a whole line of its own", () => {
+    const { container } = renderWithCtx({ activeTab: "traces" });
+    // jsdom has no layout: the grow factor of the generated rule.
+    const grow = (selector) =>
+      parseInt(rulesOf(container.querySelector(selector)).base.flex, 10);
+    expect(grow("[data-observe-toolbar-group]")).toBeGreaterThan(
+      grow("[data-observe-tabs-group]"),
+    );
+    expect(grow("#observe-toolbar-slot")).toBe(1);
   });
 });
 
