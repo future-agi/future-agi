@@ -169,7 +169,13 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
   it("omits the dollar footer when the server does not return extra_retention_monthly_usd (zero fake money)", async () => {
     mockGet.mockResolvedValue({
-      data: { result: { plan: "team", included_days: 30 } },
+      data: {
+        result: {
+          plan: "team",
+          included_days: 30,
+          data_types: [{ data_type: "traces" }],
+        },
+      },
     });
     renderWithQuery(<DataRetentionSection plan="team" />);
 
@@ -184,6 +190,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
           plan: "developer",
           included_days: 14,
           read_only: true,
+          data_types: [{ data_type: "traces" }, { data_type: "gateway_logs" }],
         },
       },
     });
