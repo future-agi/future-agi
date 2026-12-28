@@ -226,6 +226,17 @@ def check_usage(org_id: str, event_type: str, amount: float):
     return with_pause_budgets(org_id, result, amount)
 
 
+def check_ingestion_rate(org_id: str):
+    """Take one unit of the organization's ingestion rate limit: the
+    RateLimitResult, or None where this deployment has no rate limiter.
+    Errors from the limiter propagate to the caller."""
+    try:
+        from ee.usage.services.rate_limiter import RateLimiter
+    except ImportError:
+        return None
+    return RateLimiter.check(org_id, "ingestion")
+
+
 def emit_trace_investigation_usage(event_payload: dict) -> None:
     """Emit a feed-specific credit event through the existing billing path."""
     if is_oss():
