@@ -28,9 +28,9 @@ beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 
-function open(snapshots, { tab = "", state = "destroyed" } = {}) {
+function open(snapshots, { tab = "", state = "destroyed", ...view } = {}) {
   const api = fakeApi({
-    get: vi.fn(async () => sandboxView({ state })),
+    get: vi.fn(async () => sandboxView({ state, ...view })),
     snapshots,
   });
   renderSandboxes(<SandboxDetailPage />, {
@@ -64,6 +64,25 @@ describe("a deleted sandbox whose snapshots are still stored", () => {
     );
     expect(place()).toBe(`/dashboard/sandboxes/${ID}/snapshots`);
   });
+
+  it.each([
+    "Only the member who created this sandbox can change its state.",
+    "A viewer can look at sandboxes, but not change them.",
+  ])(
+    "does not tell a reader to delete what they may not: %s",
+    async (reason) => {
+      open(
+        vi.fn(async () => [snapshot(1)]),
+        { actions: { operate: { available: false, reason } } },
+      );
+      const notice = await screen.findByTestId("sandbox-left");
+      expect(notice).toHaveTextContent(
+        `1 snapshot of its files is still stored, at the latest until this record goes. You can't restore or delete it. ${reason}`,
+      );
+      expect(notice).not.toHaveTextContent("To remove those files now");
+      expect(screen.queryByTestId("sandbox-not-yours")).toBeNull();
+    },
+  );
 
   it.each([
     ["none are left", async () => []],

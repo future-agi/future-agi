@@ -431,8 +431,10 @@ function DetailBody({ id, tab }) {
           {leftCount === 1
             ? "1 snapshot of its files is still stored"
             : `${leftCount} snapshots of its files are still stored`}
-          , at the latest until this record goes. To remove those files now,
-          delete what is under Snapshots.
+          , at the latest until this record goes.{" "}
+          {operateRefusal(sandbox)
+            ? `You can't restore or delete ${leftCount === 1 ? "it" : "them"}. ${operateRefusal(sandbox)}`
+            : "To remove those files now, delete what is under Snapshots."}
         </Alert>
       )}
       {sandbox.state === "hibernated" && <NotSavedNotice sandbox={sandbox} />}
