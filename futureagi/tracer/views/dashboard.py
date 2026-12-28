@@ -6648,7 +6648,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        if getattr(self, "action", None) == "list":
+        if getattr(self, "action", None) == "list" and not getattr(
+            self, "swagger_fake_view", False
+        ):
             from tracer.sql_workbench.service import live_sql_widget_presentation
 
             widgets = list(self.get_queryset().select_related("dashboard__workspace"))
