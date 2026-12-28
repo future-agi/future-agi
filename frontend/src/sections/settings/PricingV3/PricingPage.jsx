@@ -66,8 +66,8 @@ import BankPaymentNotice from "./BankPaymentNotice";
 import {
   endBankPayment,
   forgetBankPayment,
-  goToTheBank,
   useBankPayment,
+  waitForTheBank,
 } from "./bankPayment";
 import CardProblemNotice from "./CardProblemNotice";
 import LatePaymentNotice from "./LatePaymentNotice";
@@ -80,9 +80,11 @@ import {
 import {
   LATE_AFTER_MS,
   forgetPurchase,
+  hasOpenCharge,
   isBoughtPlan,
   isPurchaseOver,
   isPurchaseOvertaken,
+  noteOpenCharge,
   readPurchase,
   savePurchase,
   usePurchaseClock,
@@ -194,6 +196,12 @@ const CHARGED_ON_CONFIRM_IF_SAVED =
 const PLAN_UNKNOWN =
   "It is not known whether your plan was changed. Please check your plan here before you choose it again.";
 
+// The answer "unchanged" to a purchase that this person did not make before.
+const PLAN_IS_THERE =
+  "Your company already has this plan. You were not charged.";
+// The same answer when an earlier step of this person can have been charged.
+const PLAN_IS_ON = "Your company has this plan now.";
+
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
 const ADDON_CHARGE_ID = "addon-exact-charge";
@@ -209,13 +217,14 @@ const removeAddonRequest = (key) =>
   isWarmPoolAddonKey(key) ? { addon: key, target: 0 } : { plan: key };
 
 // The bank wants the customer to confirm the payment, so nothing has changed
-// yet. Sends them to the confirmation page, or passes on the server's message
-// when there is none. True when the reply was such a request.
+// yet. The page says so and offers the way there, or passes on the server's
+// message when there is none. True when the reply was such a request.
 function handlePaymentConfirmation(result, what) {
   if (result?.requires_action !== true) return false;
   const confirmUrl = result.checkout_url || result.hosted_invoice_url;
+  noteOpenCharge();
   if (confirmUrl) {
-    goToTheBank(confirmUrl, what);
+    waitForTheBank(confirmUrl, what);
   } else {
     enqueueSnackbar(
       result.message || "Your bank needs you to confirm this payment.",
@@ -1583,8 +1592,10 @@ export default function PricingPage() {
           if (result?.requires_action === true) {
             isAtTheBank = true;
             setPurchase(null);
+            const isKept = Boolean(readPurchase());
             // Only the billing period that was chosen, as before the card page.
-            if (readPurchase()) savePurchase({ ...bought, since: undefined });
+            if (isKept) savePurchase({ ...bought, since: undefined });
+            if (!cancelled || isKept) handlePaymentConfirmation(result, bought);
           } else {
             waitForPlan({
               ...bought,
@@ -1593,7 +1604,7 @@ export default function PricingPage() {
               isDone: !isPending,
             });
           }
-          if (cancelled) return;
+          if (cancelled || isAtTheBank) return;
           if (isPending) {
             waitOn(
               result?.message ||
@@ -1601,11 +1612,16 @@ export default function PricingPage() {
             );
             return;
           }
-          if (handlePaymentConfirmation(result, bought)) return;
           endBankPayment(result);
-          enqueueSnackbar("Plan upgraded successfully!", {
-            variant: "success",
-          });
+          // "unchanged" is the answer to a buyer whose plan was switched on before
+          // the page asked, and to one whose colleague had bought it. The reply
+          // does not say which, so nothing is said about a charge.
+          enqueueSnackbar(
+            result?.action === "unchanged"
+              ? PLAN_IS_ON
+              : "Plan upgraded successfully!",
+            { variant: "success" },
+          );
           isLimitSaid = announceNewSpendLimit(result);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
@@ -1747,6 +1763,7 @@ export default function PricingPage() {
           before: String(data?.plan_v2 || "").toLowerCase(),
         };
         savePurchase({ ...bought, cap: data?.hard_cap_usd });
+        noteOpenCharge();
         if (!handlePaymentConfirmation(result, bought)) {
           window.location.href = result.checkout_url;
         }
@@ -1757,7 +1774,10 @@ export default function PricingPage() {
     meta: { errorHandled: true },
     onMutate: () => setCardProblem(null),
     onSuccess: (result) => {
-      if (result?.checkout_url) return;
+      if (result?.checkout_url) {
+        if (result.requires_action === true) closeUpgradeDialog();
+        return;
+      }
       const bought = { plan: result?.plan, before: data?.plan_v2 };
       if (handlePaymentConfirmation(result, bought)) {
         closeUpgradeDialog();
@@ -1773,10 +1793,20 @@ export default function PricingPage() {
         closeUpgradeDialog();
         return;
       }
+      const isPaidByAnother =
+        result?.action === "unchanged" &&
+        !purchase &&
+        !bankPayment &&
+        !isPlanDue &&
+        !hasOpenCharge();
       // Chosen again, or another plan, while the page still waited.
       endPurchase();
       endBankPayment(result);
-      enqueueSnackbar("Plan updated successfully!", { variant: "success" });
+      if (isPaidByAnother) enqueueSnackbar(PLAN_IS_THERE, { variant: "info" });
+      else if (result?.action === "unchanged")
+        enqueueSnackbar(PLAN_IS_ON, { variant: "success" });
+      else
+        enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       announceLimitOf(result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
@@ -1786,6 +1816,7 @@ export default function PricingPage() {
     onError: (err) => {
       if (!isRefusal(err)) {
         // No answer, or a fault in the middle: it can have been changed and paid.
+        noteOpenCharge();
         enqueueSnackbar(errorReason({ result: err?.result }, PLAN_UNKNOWN), {
           variant: "warning",
         });
@@ -2078,9 +2109,12 @@ export default function PricingPage() {
     forgetPurchase();
     setPurchase(null);
   }, [purchase, isPlanThere]);
-  // Bought by a colleague, or in another window, and not there yet.
-  const setUpByOthers = purchase ? null : data?.plan_being_set_up;
   const { payment: bankPayment, isPlanDue } = useBankPayment(data, plansReadAt);
+  // Bought by a colleague, or in another window, and not there yet. The plans can
+  // be from before the bank asked: then it is this person's own purchase.
+  const isOwnSetUp =
+    purchase || bankPayment?.plan === data?.plan_being_set_up?.plan;
+  const setUpByOthers = isOwnSetUp ? null : data?.plan_being_set_up;
   const isAnyPlanAwaited = Boolean(setUpByOthers || bankPayment || isPlanDue);
   useEffect(() => {
     if (!isAnyPlanAwaited) return undefined;
@@ -2101,7 +2135,11 @@ export default function PricingPage() {
     />
   ) : (
     bankPayment && (
-      <BankPaymentNotice url={bankPayment.url} onClose={forgetBankPayment} />
+      <BankPaymentNotice
+        payment={bankPayment}
+        onClose={forgetBankPayment}
+        isShownAtOnce
+      />
     )
   );
   // Off only while the page can expect the answer. After that the purchase can

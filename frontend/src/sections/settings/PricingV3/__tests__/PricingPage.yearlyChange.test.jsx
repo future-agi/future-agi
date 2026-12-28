@@ -395,6 +395,26 @@ describe("PricingPage, from monthly to yearly payment", () => {
     await waitFor(() => expect(callsTo(CHANGE)).toHaveLength(2));
   });
 
+  it("closes and says why the bank asks when it wants a confirmation", async () => {
+    changeAnswer = () =>
+      Promise.resolve({
+        data: { result: { requires_action: true, checkout_url: "#bank" } },
+      });
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+
+    fireEvent.click(confirmButton(dialog));
+    const notice = await screen.findByTestId("bank-payment-notice");
+    expect(notice).toHaveTextContent("You are not charged twice");
+    expect(within(notice).getByRole("link", { hidden: true })).toHaveAttribute(
+      "href",
+      "#bank",
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.location.hash).toBe("");
+    sessionStorage.clear();
+  });
+
   it("does not say the payment changed while the bank waits for a confirmation", async () => {
     changeAnswer = () =>
       Promise.resolve({

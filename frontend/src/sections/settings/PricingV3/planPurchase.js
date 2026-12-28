@@ -41,6 +41,27 @@ export function readPurchase() {
   }
 }
 
+// A plan was chosen here and nobody could say whether it was paid. When the server
+// then finds the plan there, it can have been this very purchase.
+const OPEN_CHARGE_KEY = "plan-charge-unknown";
+
+export function noteOpenCharge() {
+  try {
+    sessionStorage.setItem(OPEN_CHARGE_KEY, String(organization()));
+  } catch {
+    // Without storage only this page knows it.
+  }
+}
+
+/** True also when the storage cannot be read. */
+export function hasOpenCharge() {
+  try {
+    return sessionStorage.getItem(OPEN_CHARGE_KEY) === String(organization());
+  } catch {
+    return true;
+  }
+}
+
 export function forgetPurchase() {
   try {
     sessionStorage.removeItem(STORAGE_KEY);

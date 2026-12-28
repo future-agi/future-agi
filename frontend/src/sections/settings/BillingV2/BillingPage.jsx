@@ -49,6 +49,8 @@ import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
 import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
+import BankPaymentNotice from "../PricingV3/BankPaymentNotice";
+import { forgetBankPayment, useBankPayment } from "../PricingV3/bankPayment";
 import LatePaymentNotice from "../PricingV3/LatePaymentNotice";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
@@ -955,6 +957,8 @@ export default function BillingPageV2() {
   );
 
   const [dismissedBanners, setDismissedBanners] = useState(new Set());
+  // Without the plans the list of invoices tells when the payment is over.
+  const { payment: bankPayment } = useBankPayment();
 
   if (isLoading) {
     return (
@@ -1020,6 +1024,9 @@ export default function BillingPageV2() {
         </Stack>
       )}
 
+      {bankPayment && (
+        <BankPaymentNotice payment={bankPayment} onClose={forgetBankPayment} />
+      )}
       <PendingCancelNotice overview={billingData} sx={{ mb: 3 }} />
       <LatePaymentNotice payment={billingData?.late_payment} />
 
