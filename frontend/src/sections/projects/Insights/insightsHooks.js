@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useMediaQuery } from "@mui/material";
 import {
   insightsCreditRefusal,
   insightsErrorMessage,
   isAbort,
 } from "./insightsApi";
+
+/** Whether the screen has room for one column only: a phone, or one narrower
+ * than `from` (px) for a page that needs more. */
+export const useOneColumn = (from = "md") =>
+  !useMediaQuery((theme) => theme.breakpoints.up(from), { noSsr: true });
 
 export function useDebouncedValue(value, delay = 350) {
   const [debounced, setDebounced] = useState(value);

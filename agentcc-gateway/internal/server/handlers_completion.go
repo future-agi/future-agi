@@ -587,7 +587,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// checks have passed the whole answer (heldStream), as on a chat stream.
 	var held *heldStream
 	if holdsTheStream(rc) {
-		if held = newHeldStream(w); held != nil {
+		if held = newHeldStream(rc, w, &h.held); held != nil {
 			sseWriter = streaming.NewSSEWriter(held)
 		}
 	}

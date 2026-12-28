@@ -94,6 +94,7 @@ from tracer.serializers.eval_task import (
     EvalTaskListWithProjectNameQuerySerializer,
     EvalTaskLogsResponseSerializer,
     EvalTaskMessageResponseSerializer,
+    EvalTaskResumeQuerySerializer,
     EvalTaskSerializer,
     EvalTaskUpdateRequestSerializer,
     EvalTaskUpdateResponseSerializer,
@@ -1638,6 +1639,20 @@ def _locked_matching_live_task(validated_data, *, can_see_project):
         offset += _LIVE_TASK_REUSE_BATCH
 
 
+# An Ask run keeps every row it was handed by id (up to a run's whole read).
+_RUN_IDS_KEY = "instant_ids"
+
+
+def _listed_filters(filters):
+    """A task's saved filters as the list shows them: the rows an Ask run was
+    handed are counted, not named. A few such runs would otherwise take a page
+    past what one response may hold, and the list would not load at all."""
+    if not isinstance(filters, dict) or not filters.get(_RUN_IDS_KEY):
+        return filters
+    listed = {key: value for key, value in filters.items() if key != _RUN_IDS_KEY}
+    return {**listed, f"{_RUN_IDS_KEY}_count": len(filters[_RUN_IDS_KEY])}
+
+
 def _serialize_eval_task_list_page(tasks, *, include_project_name):
     datetime_field = DateTimeField()
     result = []
@@ -1649,7 +1664,7 @@ def _serialize_eval_task_list_page(tasks, *, include_project_name):
             "failure_reason": eval_task.visible_failure_reason,
             "run_type": eval_task.run_type,
             "row_type": eval_task.row_type,
-            "filters_applied": eval_task.filters,
+            "filters_applied": _listed_filters(eval_task.filters),
             "created_at": datetime_field.to_representation(eval_task.created_at),
             "evals_applied": [
                 eval_config.name for eval_config in eval_task._list_evals
@@ -3651,7 +3666,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
 
     @validated_request(
         request_serializer=EmptyRequestSerializer,
-        query_serializer=EvalTaskIdQuerySerializer,
+        query_serializer=EvalTaskResumeQuerySerializer,
         responses={
             200: EvalTaskMessageResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -3680,6 +3695,18 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     "Only paused or failed tasks can be resumed."
                 )
 
+            from_now = (
+                request.validated_query_data["from_now"]
+                and eval_task.run_type == RunType.CONTINUOUS
+            )
+            if from_now and eval_task.sampling_policy:
+                # Without a cursor a policy is read from its own start, which
+                # goes back further than a plain resume does.
+                return self._gm.bad_request(
+                    "This task's sampling rule says from when it reads, so it "
+                    "can't go on from now. Resume it without from_now."
+                )
+
             recovered_from = eval_task.status
             undrained = EvalLogger.objects.filter(
                 eval_task_id=str(eval_task.id),
@@ -3687,7 +3714,15 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             ).count()
             eval_task.status = EvalTaskStatus.PENDING
             eval_task.failure_reason = None
-            eval_task.save(update_fields=["status", "failure_reason"])
+            fields = ["status", "failure_reason"]
+            if from_now:
+                # As an explicit rerun does, coverage begins anew here: with no
+                # cursor the next pass is a complete proof from this floor, so
+                # it leaves out what came before and drops what was pending.
+                eval_task.start_time = timezone.now()
+                eval_task.continuous_cursor = None
+                fields += ["start_time", "continuous_cursor"]
+            eval_task.save(update_fields=fields)
 
             # Pause exits the workflow; resuming starts a fresh run that picks up
             # the remaining pending/running entries.

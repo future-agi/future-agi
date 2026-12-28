@@ -98,13 +98,28 @@ export function isUnpriced(log) {
   return Number(log.cost) === 0;
 }
 
+/** What a request's cost reads while the log does not have it yet. */
+export const COST_PENDING = "Cost not known yet";
+
+/** Whether the log does not have the request's cost yet (only a real `true`). */
+export function isCostPending(log) {
+  return log?.metadata?.cost_pending === true;
+}
+
+/** Why a request's cost is unknown, or null when it is known. */
+export function unknownCostText(log) {
+  if (isCostPending(log)) return COST_PENDING;
+  return isUnpriced(log) ? NO_PRICE : null;
+}
+
 /**
  * Whether a request's cost is a control-plane estimate: the gateway tagged it
  * unpriced (so gateway budgets did not count it), while the control plane
- * recorded a positive cost from its catalogue.
+ * recorded a positive cost from its catalogue. A cost that is not known yet is
+ * no estimate.
  */
 export function isEstimatedCost(log) {
-  if (!log) return false;
+  if (!log || isCostPending(log)) return false;
   const taggedUnpriced = [
     log?.cost_source,
     log?.metadata?.cost_source,

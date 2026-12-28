@@ -25,6 +25,7 @@ from rest_framework import status
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.project import Project
@@ -274,6 +275,115 @@ def test_a_start_reads_a_sample_of_every_session_of_the_topic(
     assert every.json()["result"]["error_code"] == "INSTANT_EVAL_CONFIRM"
     assert every.json()["result"]["rows_to_read"] == 13
     assert EvalTask.objects.filter(project=observe_project).count() == 1
+
+
+def test_a_second_start_of_one_step_is_handed_the_first_run(
+    auth_client, observe_project, eval_template, refunds, yes_no, started
+):
+    """Two tabs that press Create eval together read the topic once, also
+    when each saved the question as an evaluator of its own."""
+    refund, *_ = refunds
+    twin = CustomEvalConfig.objects.create(
+        name=f"{yes_no.name} (2)",
+        project=observe_project,
+        eval_template=eval_template,
+        config=yes_no.config,
+        mapping=yes_no.mapping,
+        filters={},
+    )
+    first = _start(
+        auth_client, observe_project, refund, yes_no, sample_size=5, reuse_existing=True
+    ).json()["result"]
+    assert first["reused"] is False
+
+    # Its slot is taken, by the very run that is handed back.
+    with override_settings(INSTANT_EVAL_MAX_ACTIVE_PER_ORG=1):
+        second = _start(
+            auth_client,
+            observe_project,
+            refund,
+            twin,
+            sample_size=5,
+            reuse_existing=True,
+        )
+
+    assert second.status_code == status.HTTP_200_OK, second.content
+    result = second.json()["result"]
+    assert (result["task_id"], result["reused"]) == (first["task_id"], True)
+    # The live task that follows asks the first one's question.
+    assert result["config_ids"] == [str(yes_no.id)]
+    assert len(started) == 1
+
+
+@override_settings(INSTANT_EVAL_MAX_ACTIVE_PER_ORG=10)
+def test_only_the_same_step_is_handed_an_earlier_run(
+    auth_client, observe_project, eval_template, refunds, yes_no, started
+):
+    refund, *_ = refunds
+    other = _question(observe_project, eval_template, "Was the user thanked?")
+
+    def start(question, **extra):
+        body = {"sample_size": 5, "reuse_existing": True, **extra}
+        response = _start(auth_client, observe_project, refund, question, **body)
+        return response.json()["result"]["task_id"]
+
+    first = start(yes_no)
+    # Another question, another number of rows, and a start that asks for a
+    # run of its own each read again.
+    assert start(other) != first
+    assert start(yes_no, sample_size=7) != first
+    assert start(yes_no, reuse_existing=False) != first
+    # A run someone stopped is not handed back.
+    InstantEvalRun.objects.all().update(cancelled_at=IN_WINDOW)
+    assert start(yes_no) != first
+
+
+@override_settings(INSTANT_EVAL_MAX_ACTIVE_PER_ORG=10)
+def test_a_question_reworded_past_what_a_runs_name_holds_is_asked_anew(
+    auth_client, observe_project, eval_template, refunds, started
+):
+    """Two questions that differ only near the end have one name: the run of
+    the first must not be taken for the second's."""
+    refund, *_ = refunds
+    start_of_both = f"Did the agent get this right? {'It is long. ' * 24}"
+
+    def ask(ending):
+        question = CustomEvalConfig.objects.create(
+            name=f"{ending} {uuid.uuid4().hex[:6]}",
+            project=observe_project,
+            eval_template=eval_template,
+            config={
+                "instant_eval": {
+                    "question": f"{start_of_both}{ending}",
+                    "answer_type": "yes_no",
+                    "labels": ["Yes", "No"],
+                    "reads": "transcript",
+                    "unit": "sessions",
+                }
+            },
+            mapping={"transcript": "transcript"},
+            filters={},
+        )
+        response = _start(
+            auth_client,
+            observe_project,
+            refund,
+            question,
+            sample_size=5,
+            reuse_existing=True,
+        )
+        return question, response.json()["result"]
+
+    _, first = ask("It says pending.")
+    reworded, second = ask("It says when the money arrives.")
+
+    names = EvalTask.objects.filter(id__in=[first["task_id"], second["task_id"]])
+    assert len(set(names.values_list("name", flat=True))) == 1
+    assert (second["reused"], second["config_ids"]) == (False, [str(reworded.id)])
+    assert second["task_id"] != first["task_id"]
+    # The same words saved by somebody else are still handed the run.
+    _, again = ask("It says pending.")
+    assert (again["reused"], again["task_id"]) == (True, first["task_id"])
 
 
 @override_settings(INSTANT_EVAL_MAX_ROWS=8)

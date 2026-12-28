@@ -14,7 +14,7 @@ from datetime import timedelta
 import structlog
 from clickhouse_driver.errors import ErrorCodes
 
-from tracer.models.why import RELEASE, ChangeMarker
+from tracer.models.why import KIND_NOTE, RELEASE, ROLLBACK, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
     clickhouse_error_code,
     is_clickhouse_api_read_unavailable_error,
@@ -59,6 +59,13 @@ def _unreadable(exc: Exception) -> bool:
         is_clickhouse_api_read_unavailable_error(exc)
         or clickhouse_error_code(exc) == ErrorCodes.UNKNOWN_IDENTIFIER
     )
+
+
+def is_rollback(event: dict) -> bool:
+    """Whether a release was sent as a rollback: its name is then the release
+    gone back to, not a new one."""
+    metadata = event.get("metadata")
+    return isinstance(metadata, dict) and metadata.get(KIND_NOTE) == ROLLBACK
 
 
 def _span_releases(project, start, end, run) -> tuple[bool, list[tuple]] | None:

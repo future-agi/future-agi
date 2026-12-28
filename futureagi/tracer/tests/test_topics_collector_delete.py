@@ -33,6 +33,7 @@ from tracer.models.topics import (
     Topic,
     TopicAssignment,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicReviewItem,
     TopicSessionFact,
 )
@@ -46,12 +47,13 @@ from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.eval_tasks import entries
 from tracer.services.topics import store, sweep, transcript
 from tracer.tasks import span_tombstones, trace_delete_cascade
+from tracer.tests import test_topics_topic_page_2_sessions as listed
 from tracer.tests._ch_seed import (
     seed_ch_spans,
     seed_ch_trace_sessions,
     seed_ch_traces,
 )
-from tracer.tests._topics import elsewhere, live, switch_on
+from tracer.tests._topics import elsewhere, live, switch_on, topic
 from tracer.tests.test_analysis_retention import instant, report
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -122,6 +124,9 @@ def _read(project, session_id, words="Where is my money?") -> SimpleNamespace:
     TopicMapPoint.objects.create(
         project=project, lens="want", fact=fact, unit_id=session_id
     )
+    TopicReadingVerdict.objects.create(
+        project=project, lens="want", fact=fact, verdict="right", read_at=fact.read_at
+    )
     item = TopicReviewItem.objects.create(
         project=project,
         lens="want",
@@ -151,6 +156,7 @@ def _assert_gone(read) -> None:
     for model in (TopicAssignment, TopicMapPoint):
         rows = model._base_manager.filter(fact_id=read.fact.pk)
         assert set(rows.values_list("deleted", flat=True)) == {True}
+    assert not TopicReadingVerdict.objects.filter(fact_id=read.fact.pk).exists()
     read.item.refresh_from_db()
     read.cause.refresh_from_db()
     assert read.item.quotes == []
@@ -163,6 +169,7 @@ def _assert_kept(read) -> None:
     assert not TopicSessionFact._base_manager.get(pk=read.fact.pk).deleted
     for model in (TopicAssignment, TopicMapPoint):
         assert not model._base_manager.get(fact_id=read.fact.pk).deleted
+    assert TopicReadingVerdict.objects.filter(fact_id=read.fact.pk).exists()
     read.item.refresh_from_db()
     assert len(read.item.quotes) == 1
     for task in read.asked:
@@ -564,6 +571,49 @@ def test_sessions_that_cannot_be_looked_up_leave_no_trace_row_unmarked(
     delete_failing(trace_id, collector_tombstones, "session_ids_of_traces")
 
     assert marked == [[trace_id]]
+
+
+def test_a_topics_list_holds_no_word_of_what_was_deleted(
+    observe_project, auth_client, delete_failing
+):
+    """The spans are gone and the reading waits for the retry: the session is
+    no row of its topic, though it is still counted. One whose text has aged
+    out was not deleted and keeps its reading's words."""
+    live(observe_project)
+    refunds = topic(observe_project, "Late refunds")
+    for n, words in enumerate(("Deleted words", "Kept words", "Aged words"), start=1):
+        quotes = [{"quote": words, "turn": 1}]
+        listed.reading(
+            observe_project,
+            refunds,
+            n,
+            hours_ago=n,
+            outcome="unresolved",
+            broke_turn=1,
+            quotes=quotes,
+            want=words,
+        )
+    trace_id = _trace(observe_project, listed.sid(1))
+    _trace(observe_project, listed.sid(2))
+    delete_failing(trace_id, collector_tombstones, "session_ids_of_traces")
+
+    for query in (
+        {"kind": "all"},
+        {"kind": "all", "words": "true"},
+        {"kind": "ended_badly"},
+        {"kind": "examples"},
+    ):
+        response = listed.read(auth_client, observe_project, refunds.id, **query)
+        body = response.content.decode()
+        assert response.status_code == status.HTTP_200_OK, body
+        result = response.json()["result"]
+        assert [row["unit_id"] for row in result["rows"]] == [
+            listed.sid(2),
+            listed.sid(3),
+        ]
+        assert result["total"] == 3
+        assert "Deleted words" not in body
+        assert "Kept words" in body and "Aged words" in body
 
 
 def _reported(project, session_id) -> InsightRun:
@@ -982,6 +1032,46 @@ def test_a_unit_was_deleted_only_when_all_its_spans_are_tombstones(observe_proje
     assert deleted("sessions", session_id) is True
     # The same spans of another project are not this project's.
     assert transcript.was_deleted(uuid.uuid4(), "sessions", session_id) is False
+
+
+def test_a_whole_list_is_checked_with_one_look_at_each_store(
+    observe_project, monkeypatch
+):
+    """Each session by itself, under every id it is stored under: one merged
+    into an id with a live span is there."""
+    deleted, kept, merged, aged = (str(uuid.uuid4()) for _ in range(4))
+    under = str(uuid.uuid4())
+    traces = [_trace(observe_project, of) for of in (deleted, merged)]
+    for of in (kept, under):
+        _trace(observe_project, of)
+    collector_tombstones.tombstone_spans(observe_project.id, traces, limit=10)
+    asked = []
+    read = collector_tombstones.span_counts
+
+    def counted(*args, **kwargs):
+        asked.append(kwargs)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(collector_tombstones, "span_counts", counted)
+    monkeypatch.setattr(
+        analysis_retention,
+        "_session_aliases",
+        lambda ids: {**{one: one for one in ids}, merged: under, under: under},
+    )
+    ids = [deleted, kept, merged, aged]
+
+    def gone(**kwargs):
+        return transcript.deleted_units(observe_project.id, "sessions", ids, **kwargs)
+
+    assert gone() == {deleted}
+    assert len(asked) == 1
+    # Those whose text was just read are not asked about, nor is nobody.
+    assert gone(live=[deleted, kept, merged, aged]) == set()
+    assert transcript.deleted_units(observe_project.id, "sessions", []) == set()
+    assert len(asked) == 1
+    assert transcript.deleted_units(observe_project.id, "traces", traces) == set(traces)
+
+
 def test_a_traces_sessions_are_found_before_and_after_its_delete(observe_project):
     session_id = str(uuid.uuid4())
     # A trace of no session, written either way, names none.

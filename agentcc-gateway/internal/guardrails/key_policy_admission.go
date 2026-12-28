@@ -153,15 +153,6 @@ func (g unsupportedRouteCheck) Check(context.Context, *CheckInput) *CheckResult 
 	return &CheckResult{Err: errors.New(g.code + ": " + g.reason)}
 }
 
-func keyPolicyRouteCheck(rc *models.RequestContext, c orgCheck) orgCheck {
-	stage := selectedCheckStage(rc, c.g)
-	_, code, reason := inspectionCapability(rc, stage, true)
-	if reason != "" {
-		c.g = unsupportedRouteCheck{name: c.name, code: code, reason: reason, stage: stage}
-	}
-	return c
-}
-
 func (p *GuardrailPlugin) refuseKeyPolicyRoute(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, unsupported unsupportedRouteCheck) pipeline.PluginResult {
 	message := unsupported.code + ": " + unsupported.reason
 	result := &PipelineResult{Blocked: true}

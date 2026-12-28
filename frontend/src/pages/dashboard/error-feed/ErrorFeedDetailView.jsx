@@ -45,6 +45,7 @@ import AnalyzeTab from "./components/AnalyzeTab";
 import { useSharedIssue } from "./sharedIssueContext";
 import { useErrorFeedApiParams, useErrorFeedStore } from "./store";
 import { useAnalyzeRunner } from "./useAnalyzeRunner";
+import { errorTypeLabel } from "./errorTypeLabel";
 import { downloadFile, tracesToCsv } from "./exportTracesCsv";
 import { analysisToMarkdown, SAMPLE_TRACE_LIMIT } from "./issueAnalysis";
 import {
@@ -492,6 +493,7 @@ export default function ErrorFeedDetailView() {
   // must never silently swap which panel renders. `safeTabIndex` is only used
   // to drive the MUI <Tabs> indicator.
   const activeTabKey = TABS[safeTabIndex].key;
+  const typeLabel = errorTypeLabel(currentError.error?.type);
 
   const handleCopyClusterId = async () => {
     // Same inline feedback as the product's other copy buttons: the icon
@@ -619,22 +621,15 @@ export default function ErrorFeedDetailView() {
                 flexWrap="wrap"
                 sx={{ pl: shared ? 0 : 4 }}
               >
-                {(() => {
-                  const errorTypeLabel = (currentError.error?.type || "")
-                    .replace(/Error$/, "")
-                    .replace(/([A-Z])/g, " $1")
-                    .trim();
-                  if (!errorTypeLabel) return null;
-                  return (
-                    <Tooltip arrow title="Error type">
-                      <Chip
-                        size="small"
-                        label={errorTypeLabel}
-                        sx={{ flexShrink: 0 }}
-                      />
-                    </Tooltip>
-                  );
-                })()}
+                {typeLabel && (
+                  <Tooltip arrow title="Error type">
+                    <Chip
+                      size="small"
+                      label={typeLabel}
+                      sx={{ flexShrink: 0 }}
+                    />
+                  </Tooltip>
+                )}
                 {currentError.project && (
                   <Box
                     component={

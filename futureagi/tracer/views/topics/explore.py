@@ -32,19 +32,23 @@ from tracer.serializers.topics_explore import (
     TopicExploreQuerySerializer,
     TopicExploreResponseSerializer,
 )
+from tracer.services.filter_principal_context import (
+    FilterPrincipalContextError,
+    bind_request_my_annotations_principal,
+)
 from tracer.services.topics import explore, faults
 from tracer.services.topics.gate import topics_gated
 from tracer.services.topics_bridge.gate import topics_explore_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
-    TopicFilterError,
     lens_ids,
     scoped_project,
     topics_off,
 )
 
 FILTERS_UNAVAILABLE = "filters_unavailable"
+FILTERS_UNREADABLE = "filters_unreadable"
 TOO_SLOW = "explore_too_slow"
 LENS_REFUSED = "Choose a grouping of this project."
 
@@ -87,24 +91,25 @@ class _FiltersUnavailable(Exception):
     """The filters' reader is not installed, so nothing can narrow Explore."""
 
 
-def _matching_units(request, project, unit: str, filters: list[dict], window):
-    """(the hub filters bound to the requester, the units matching them), from
-    the filters' single reader. A "My annotations" filter names no user, and
-    keeps nothing until it is bound to one."""
+class _FiltersRefused(Exception):
+    """The server can't read these filters; the message says why."""
+
+
+def _matching_unit_ids(project, unit: str, filters: list[dict], window):
+    """The units matching the hub filters, from the filters' single reader."""
     try:
         from tracer.services.topics.scope import (
             ScopeUnavailable,
-            bound_filters,
             matching_unit_ids,
         )
     except ImportError as exc:
         raise _FiltersUnavailable from exc
     try:
-        bound = list(bound_filters(request, filters))
-        found = matching_unit_ids(str(project.id), unit, bound, window)
+        found = matching_unit_ids(str(project.id), unit, filters, window)
     except ScopeUnavailable as exc:
-        raise TopicFilterError(str(exc)) from exc
-    return bound, None if found is None else set(found)
+        raise _FiltersRefused(str(exc)) from exc
+    # A set as it came, which says when it was read (``scope.UnitIds``).
+    return found if found is None or isinstance(found, set) else set(found)
 
 
 class TopicExploreView(TopicsLicenseRequired, APIView):
@@ -123,9 +128,9 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
         },
     )
     def get(self, request, view):
-        """One Explore view of a lens's topics over the window, in the common
-        envelope: title, scope tag, a numbers-first answer, the state, a note,
-        the per-view items and extras."""
+        """One Explore view of a lens's topics over the window, in the envelope
+        every view has (title, scope tag, a numbers-first answer, the state,
+        a note, the per-view items and extras)."""
         data = request.validated_query_data
         if view not in explore.VIEWS:
             return self._gm.not_found("Unknown Explore view")
@@ -142,6 +147,16 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
         unit = getattr(config, "unit", None) or "sessions"
         window = (data["start"], data["end"])
         eval_id = data.get("eval_id")
+        # A "My annotations" filter is the caller's own: bound before the
+        # answer's key is built, so a kept answer is never another person's.
+        try:
+            filters = bind_request_my_annotations_principal(
+                request, list(data.get("filters") or [])
+            )
+        except FilterPrincipalContextError as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, str(exc), code=FILTERS_UNREADABLE
+            )
         params = {
             "run_id": None,
             "run": None,
@@ -150,7 +165,7 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
             "attributes": data.get("attributes") or None,
             "split": data.get("split") or None,
             "grid": bool(data.get("grid")),
-            "filters": list(data.get("filters") or []),
+            "filters": filters,
             "rows_lens": explore.rows_lens(lens),
             "unit": unit,
         }
@@ -195,7 +210,7 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
                 topic_id=topic_id,
                 params=params,
             )
-            found = explore.kept(keep_as)
+            found = explore.kept(keep_as, project)
             # The E2E fault switch fails the calculation itself: an armed
             # view is read, never served from a kept answer.
             if found is not None and not faults.armed("explore", project.id, view=view):
@@ -204,16 +219,16 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
         unit_ids = None
         if params["filters"]:
             try:
-                params["filters"], unit_ids = _matching_units(
-                    request, project, unit, params["filters"], window
-                )
-            except TopicFilterError as exc:
-                return exc.response(self._gm)
+                unit_ids = _matching_unit_ids(project, unit, params["filters"], window)
             except _FiltersUnavailable:
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
                     "Filters can't narrow Explore right now.",
                     code=FILTERS_UNAVAILABLE,
+                )
+            except _FiltersRefused as exc:
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST, str(exc), code=FILTERS_UNREADABLE
                 )
             except TimeoutError:
                 return self._gm.custom_error_response(

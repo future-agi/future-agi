@@ -14,7 +14,8 @@ Two more steps ride on the refit:
   written ``assigned_by="refit"`` under the merge's own taxonomy version, so
   reopening the merge (E24 ``reopen``) can send exactly them back.
 - ``mark_handoffs`` marks a topic as an expected hand-over when most of its
-  units end escalated and its name says so.
+  units end escalated and its name says so. In the nightly run that is done
+  at its end (``tracer.services.topics.night``).
 
 Reads are bounded: at most 5,000 members per topic and a 20,000-unit Other
 pool. No model is called except the embedding model.
@@ -33,7 +34,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from ee.agenthub.topics import embed
-from tracer.services.topics import store
+from tracer.services.topics import analytics, night, store
 
 logger = structlog.get_logger(__name__)
 
@@ -104,10 +105,10 @@ def _member_text(fact, lens: str) -> str:
 
 
 def _members(project, lens: str, topic_id: str, window):
+    """The topic's units, also those that wait to go to one of a nightly run
+    under way (``night.spot``)."""
     return (
-        store.assignments(
-            project, lens, window=window, topic_ids=[topic_id], include_other=False
-        )
+        store.assignments(project, lens, window=window, topic_ids=[topic_id])
         .select_related("fact")
         .order_by("-started_at")
     )
@@ -197,9 +198,7 @@ def refit(project_id, lens: str) -> dict:
     open_centroids = [
         row
         for row in centroids
-        if row.topic is not None
-        and not row.topic.deleted
-        and row.topic.status in OPEN_STATUSES
+        if row.topic is not None and night.is_sorted_into(row.topic)
     ]
     rebuilt = any((row.embed_model or "") != model for row in open_centroids)
 
@@ -257,8 +256,10 @@ def refit(project_id, lens: str) -> dict:
                     for topic, vector, count in kept
                 ]
             )
-    absorbed = absorb_merged(project, lens, now, model)
-    handoffs = mark_handoffs(project, lens, now)
+    absorbed = absorb_merged(project, lens, now, model, tonight=True)
+    # A mark changes every page of the lens: the nightly run makes them at its
+    # end, however long it takes (``handoffs_of``).
+    marked = 0 if night.mark_of(project) else mark_handoffs(project, lens, now)
     if (
         config is not None
         and not changed
@@ -275,7 +276,7 @@ def refit(project_id, lens: str) -> dict:
         rebuilt=rebuilt,
         drift=round(drift, 4),
         absorbed=absorbed,
-        handoffs=handoffs,
+        handoffs=marked,
     )
     done = {"version": version, "drifted": drifted, "topics": len(planned)}
     return {**done, "skipped": CHANGED} if changed else done
@@ -298,13 +299,21 @@ def _merge_edit(project, lens: str, item_id):
 
 
 def absorb_merged(
-    project, lens: str, now, model: str, *, days: int = MERGED_DAYS
+    project,
+    lens: str,
+    now,
+    model: str,
+    *,
+    days: int = MERGED_DAYS,
+    tonight: bool = False,
 ) -> int:
     """Moves the units of suggestions merged lately into their merge
     targets: first every unit the nightly run grouped into the suggestion
     (``store.mark_suggestion``), with or without a vector, then the unsorted
     units near its centroid. Units in a catch-all "Other" topic count as
-    unsorted. Returns how many moved. A person's rows are never touched."""
+    unsorted. Returns how many moved. A person's rows are never touched.
+    ``tonight`` is the nightly run's own call, whose moves are seen at its end
+    (``night.place``); those that follow a person's merge are seen at once."""
     from django.db.models import Q
 
     from tracer.models.topics import Topic, TopicReviewItem, TopicReviewState
@@ -317,6 +326,14 @@ def absorb_merged(
     )
     window = _window(now)
     moved = 0
+
+    def spot(topic_id: str) -> tuple[str | None, str | None]:
+        """What the rows of a target's units name, as topic and subtopic: asked
+        for while the project is held."""
+        if tonight:
+            return night.place(project, lens, topic_id)
+        return night.spot(topic_id)
+
     targets = []  # (centroid, target id, merge version)
     for item in items:
         merge = _merge_edit(project, lens, item.id)
@@ -339,8 +356,10 @@ def absorb_merged(
         if found:
             with transaction.atomic():
                 store.lock_project(project)
+                goal_id, goal_sub = spot(str(target.id))
                 moved += members.filter(pk__in=found).update(
-                    topic_id=target.id,
+                    topic_id=goal_id,
+                    sub_topic_id=goal_sub,
                     distance=None,
                     assigned_by=REFIT_ASSIGNED,
                     taxonomy_version=version,
@@ -350,11 +369,11 @@ def absorb_merged(
         if centre is not None and (item.embed_model or "") == model:
             targets.append((centre, str(target.id), version))
     if not targets:
-        return moved
+        return _noted(project, moved, tonight)
     floor = _min_sim(model)
     matrix = np.stack([centre for centre, _, _ in targets])
     catch_all = store.catch_all_ids(project, lens)
-    unsorted = Q(topic__isnull=True) | Q(topic_id__in=catch_all)
+    unsorted = night.unsorted(project, lens) | Q(topic_id__in=catch_all)
     pool = (
         store.assignments(project, lens, window=window)
         .filter(unsorted, fact__embed_model=model)
@@ -376,27 +395,53 @@ def absorb_merged(
             # The project before the unit and its topic, as a person's change
             # takes them: neither waits for what the other holds.
             store.lock_project(project)
+            goal_id, goal_sub = spot(target_id)
             placed = store.assign(
                 project,
                 lens,
                 row.fact,
-                target_id,
+                goal_id,
+                sub_topic_id=goal_sub,
                 distance=1.0 - similarity,
                 assigned_by=REFIT_ASSIGNED,
                 taxonomy_version=merge_version,
             )
         if placed is not None:
             moved += 1
+    return _noted(project, moved, tonight)
+
+
+def _noted(project, moved: int, tonight: bool) -> int:
+    """``moved``, said to the reads that keep copies: these moves touch no
+    topic and make no edit, which is what a copy is otherwise dropped on. The
+    nightly run says it at its end (``night``)."""
+    if moved:
+        (night if tonight else analytics).note_moved(project)
     return moved
 
 
 def mark_handoffs(project, lens: str, now) -> int:
-    """Marks topics whose name says hand-over and whose units mostly end
-    escalated as expected hand-overs; returns how many were marked. A mark
-    is never taken back here."""
+    """Marks the lens's ``handoffs`` as expected hand-overs; returns how many
+    were marked. A mark is never taken back here."""
     from tracer.models.topics import Topic
 
-    marked = 0
+    found = Topic.no_workspace_objects.filter(id__in=handoffs(project, lens, now))
+    marked: int = found.update(expected_handoff=True)
+    return marked
+
+
+def handoffs_of(project_id, lenses) -> list[str]:
+    """``handoffs`` of several lenses, for the end of a nightly run."""
+    project, now = _project(project_id), timezone.now()
+    return [topic_id for lens in lenses for topic_id in handoffs(project, lens, now)]
+
+
+def handoffs(project, lens: str, now) -> list[str]:
+    """The ids of the lens's topics that hand over, by their name and by most
+    of their units ending escalated, and are not marked so yet."""
+    from tracer.models.topics import Topic
+
+    found = []
     window = _window(now)
     topics = Topic.no_workspace_objects.filter(
         project=project, lens=lens, status="active", expected_handoff=False
@@ -412,6 +457,5 @@ def mark_handoffs(project, lens: str, now) -> int:
             continue
         escalated = rows.filter(fact__outcome=ESCALATED).count()
         if escalated / total >= HANDOFF_SHARE:
-            Topic.no_workspace_objects.filter(id=topic.id).update(expected_handoff=True)
-            marked += 1
-    return marked
+            found.append(str(topic.id))
+    return found

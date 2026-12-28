@@ -633,6 +633,11 @@ const TraceDetailDrawerV2 = ({
   // Offer Delete trace in the header. Only a host that lists the project's
   // traces turns it on, so it can refresh that list after a delete.
   allowDelete = false,
+  // Opened over a screen that had the focus: the drawer takes it, and closing
+  // gives it back to what it was opened from (SideDrawer), or where that is
+  // gone to what `focusBack` answers.
+  takesFocus = false,
+  focusBack,
   // Why this trace is open, above its tabs.
   notice = null,
   // What the opener wants read first, in a tab before Trace that is shown on
@@ -645,6 +650,17 @@ const TraceDetailDrawerV2 = ({
   // Open with the annotation form at hand.
   initialAnnotate = false,
 }) => {
+  // The panel, once it is there: it comes a moment after the drawer.
+  const [panel, setPanel] = useState(null);
+  useEffect(() => {
+    if (!open || !takesFocus || !panel) return undefined;
+    const take = () => panel.focus({ preventScroll: true });
+    take();
+    if (panel.contains(document.activeElement)) return undefined;
+    // Opened again it is hidden for a moment still, and takes no focus.
+    const timer = setTimeout(take);
+    return () => clearTimeout(timer);
+  }, [open, takesFocus, panel]);
   const navigate = useNavigate();
   const canDeleteTraces = useCanDeleteTraces();
   const { canEdit } = useObserveProjectPermissions();
@@ -1528,10 +1544,19 @@ const TraceDetailDrawerV2 = ({
         size="lg"
         open={open}
         onClose={onClose}
+        focusBack={focusBack}
         variant="persistent"
         PaperProps={{
+          ...(takesFocus && {
+            ref: setPanel,
+            role: "dialog",
+            "aria-label": "Trace",
+            tabIndex: -1,
+          }),
+          // The opener's own name for it goes before that.
           ...(ariaLabel && { role: "dialog", "aria-label": ariaLabel }),
           sx: {
+            "&:focus-visible": { outline: "none" },
             width:
               isFullscreen || isPhone
                 ? `calc(100vw - ${falconOffsetPx}px)`
@@ -2558,6 +2583,8 @@ const TraceDetailDrawerV2 = ({
 
 TraceDetailDrawerV2.propTypes = {
   allowDelete: PropTypes.bool,
+  takesFocus: PropTypes.bool,
+  focusBack: PropTypes.func,
   traceId: PropTypes.string,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,

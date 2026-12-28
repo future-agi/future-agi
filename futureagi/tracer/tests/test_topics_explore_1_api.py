@@ -428,40 +428,57 @@ def test_filters_that_take_too_long_are_refused(
 def test_filters_the_server_cannot_read_say_why(
     auth_client, observe_project, monkeypatch, refusal
 ):
+    """As on the other Topics pages: 400 with the reader's own reason."""
     live(observe_project)
     trends = fake_view(monkeypatch, "trends")
-    fake_scope(monkeypatch, raises=refusal("Remove the tag filter."))
+    reason = "These filters keep too many sessions."
+    fake_scope(monkeypatch, raises=refusal(reason))
 
     response = read(auth_client, observe_project, filters=json.dumps([ERRORED]))
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.json()["code"] == "filters_unreadable"
-    assert "Remove the tag filter." in response.content.decode()
+    assert reason in json.dumps(response.json())
     assert trends.calls == []
 
 
-def test_my_annotations_are_read_as_the_callers(
-    auth_client, user, observe_project, monkeypatch
+def test_my_annotations_are_the_callers_own(
+    auth_client, observe_project, organization, workspace, user, monkeypatch
 ):
+    """The filter is bound to whoever asks, and the answer kept for one
+    person is never served to another."""
     live(observe_project)
     trends = fake_view(monkeypatch, "trends")
     scope = fake_scope(monkeypatch, found=["u1"])
-    mine = {
-        "column_id": "my_annotations",
-        "filter_config": {
-            "filter_type": "boolean",
-            "filter_op": "equals",
-            "filter_value": True,
-            "col_type": "ANNOTATION",
-        },
+    other = viewer(organization, workspace)
+    query = {
+        "filters": json.dumps(
+            [
+                {
+                    "column_id": "my_annotations",
+                    "filter_config": {
+                        "col_type": "ANNOTATION",
+                        "filter_type": "boolean",
+                        "filter_op": "equals",
+                        "filter_value": True,
+                    },
+                }
+            ]
+        ),
+        "start": "2026-12-13T05:00:00Z",
+        "end": "2026-12-20T05:00:00Z",
     }
 
-    response = read(auth_client, observe_project, filters=json.dumps([mine]))
+    for client in (auth_client, other, auth_client):
+        response = read(client, observe_project, **query)
+        assert response.status_code == status.HTTP_200_OK, response.content
 
-    assert response.status_code == status.HTTP_200_OK, response.content
-    ((_, _, asked, _),) = scope.calls
-    assert asked[0]["filter_config"]["user_id"] == str(user.id)
-    assert trends.calls[0]["params"]["filters"] == asked
+    # One read each; the first person's second visit is their kept answer.
+    assert len(scope.calls) == len(trends.calls) == 2
+    asked_as = [call[2][0]["filter_config"]["user_id"] for call in scope.calls]
+    assert asked_as[0] == str(user.id)
+    assert asked_as[1] not in ("", None, str(user.id))
+    assert trends.calls[0]["params"]["filters"] == scope.calls[0][2]
 
 
 # ─── The E2E fault switch ────────────────────────────────────────────────────

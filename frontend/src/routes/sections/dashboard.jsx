@@ -354,6 +354,9 @@ const ObserverWrapper = lazyWithRetry(
 const TraceFullPage = lazyWithRetry(
   () => import("src/pages/dashboard/observe/TraceFullPage"),
 );
+const SessionFullPage = lazyWithRetry(
+  () => import("src/pages/dashboard/observe/SessionFullPage"),
+);
 const VoiceFullPage = lazyWithRetry(
   () => import("src/pages/dashboard/observe/VoiceFullPage"),
 );
@@ -1602,6 +1605,10 @@ export const dashboardRoutes = (
     {
       path: "observe/:observeId/trace/:traceId",
       element: <TraceFullPage />,
+    },
+    {
+      path: "observe/:observeId/session/:sessionId",
+      element: <SessionFullPage />,
     },
     {
       path: "observe/:observeId/voice/:callId",

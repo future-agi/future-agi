@@ -47,6 +47,21 @@ Proof: `TestReachedSpendLimitStopsToolsOnOwnMCPServers`,
 `TestASlowPauseIsHeardForEveryOrganization`, `TestAPauseEndsWithItsOwnMonth`,
 `TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections`.
 
+### A stream under a key policy takes less processor time
+
+- When a guardrail policy for chosen keys checks the request and can block it, the gateway
+  compares the request with what was checked until the first part of the answer goes out.
+  A later change of the request does not reach that answer.
+- The checks on the answer do not change.
+
+**Who notices:** people who run a gateway whose keys have such a policy. **What to do:**
+nothing.
+
+Proof: `TestInspectionWriter_ComparesTheRequestUntilTheAnswerIsOnItsWay`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEarlyAnswer`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEmptyWrite`,
+`TestInspectionWriter_ComparesTheRequestAFixedNumberOfTimes`.
+
 ### A model that only a refused provider serves gets the rule's answer
 
 - When an organization's rules refuse the one provider that lists a model, and another
@@ -349,6 +364,37 @@ Proof: `TestEventsThatArriveTogetherLeaveTogether`,
 `TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`,
 `TestStreamsThatNeverWaitLetOtherWorkRun`.
 
+### Calls of a key without a guardrail policy take less processor time
+
+- A guardrail policy for chosen keys needs a record that the whole request and the whole
+  answer were checked. The gateway makes fewer of these records for a key that no policy
+  names. The organization's own checks are the same as before.
+- A key that gets a policy while one of its calls runs is under it from its next call on, as
+  before.
+
+**Who notices:** people who run a gateway. **What to do:** nothing.
+
+Proof: `TestKeyHasNoPolicyOnlyWhenTheHeldSnapshotSaysSo`, `TestKeyHasNoPolicyForTheWholeCall`,
+`TestTheCopyForTheChecksGetsAReceiptOnlyForAKeyWithAPolicy`,
+`TestAnAnswerWithoutAReceiptIsHeldWhenItsCheckBecomesRequired`,
+`TestTheReceiptOfAnEarlierAnswerDoesNotReleaseALaterOne`,
+`TestAKeyGetsAPolicyWhileItsCallRuns`, `TestAStoredResponseIsReadUnderTheKeysPolicy`,
+`TestACachedAnswerIsNotServedPastANewPolicy`.
+
+### A guardrail policy with several checks takes less processor time
+
+- Before the checks of a policy for chosen keys run, the gateway looks once whether it has
+  the whole request, or the whole answer. The checks of the policy that need this share it.
+  The next policy looks again.
+- What the checks read, and what they block, stays the same.
+
+**Who notices:** people who run a gateway whose keys have a policy with several checks.
+**What to do:** nothing.
+
+Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
+`TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
+`TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
@@ -445,7 +491,7 @@ to date: the tool runners of older ones run each `tool_use` block, whatever the 
     a call that stands last in an answer that ended at its limit is left out, also when it was
     whole. When a text or another call follows it, it is whole and stays;
   - from any provider, when nothing of the parameters had come.
-  `finishReason` is `MAX_TOKENS`, as before.
+    `finishReason` is `MAX_TOKENS`, as before.
 - A stream for a request with `candidateCount` above 1 has the first candidate alone, as the
   answer that is not streamed. The texts and the calls of all of them were mixed into one.
 - Two calls that a server streams under the same number are two calls. They were mixed too.
@@ -603,6 +649,19 @@ Proof: `TestManyRequestsAtOnceWaitForTheQuotaCheck`,
 Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 `TestAPartOfAnAcceptedTextKeepsItsResult`,
 `TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
+
+### A connection to a server nearby has a receive buffer of a fixed size
+
+- A connection over HTTP/1.1 to a model or to an MCP tool nearby now has a receive buffer
+  of a fixed size. Nearby means a round trip of less than 5 ms. Connections over HTTP/2 and
+  connections to servers further away stay as they were.
+- An answer of usual size is not slower. A very large answer from a server nearby can take
+  a fraction of a second longer.
+
+This is for a gateway on Linux. **What to do:** nothing.
+
+Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBounded`,
+`TestAConnectionIsBoundedAtItsFirstUse`.
 
 ### The check for personal data takes less processor time on long texts
 
@@ -2244,8 +2303,15 @@ An organization with a slow or failing provider could hold every place under
 A `max_in_flight` that you set, in the file or with `AGENTCC_MAX_IN_FLIGHT`, is
 never exceeded. Without a positive `server.max_in_flight_per_org`
 (`AGENTCC_MAX_IN_FLIGHT_PER_ORG`, new) nothing changes there: there is no share
-and no `org_overloaded`, and one organization can still hold every place. The
-Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
+and no `org_overloaded`, and one organization can still hold every place.
+
+The Helm chart sets both when you set neither: `max_in_flight: 1536` and
+`max_in_flight_per_org: 1024`. Before, it set `max_in_flight: 1024` and no share.
+So one organization can hold as many places as before, and 512 stay free for the
+others. This protects against one busy organization; with several of them, set a
+lower share. The chart's OpenAI provider gets `max_concurrent: 1536` to match.
+Limits that you set stay as they are (see "The gateway keeps places for the other
+organizations" in the chart's `UPGRADING.md`).
 
 `server.max_in_flight_per_org` works with both:
 
@@ -2274,8 +2340,8 @@ On the native Google API the error has only the status `UNAVAILABLE` and the
 message, no code, so a client there cannot match `org_overloaded`.
 **What to do:** wait for `Retry-After` and retry, as before. An operator who did
 not set `max_in_flight` must allow memory for 50% more calls, or set it. An
-operator who sets `max_in_flight` by hand, or uses the Helm chart, and serves
-several organizations should set `max_in_flight_per_org` too, for example to 512
+operator who sets `max_in_flight` by hand and serves several organizations
+should set `max_in_flight_per_org` too, for example to 512
 of 1,024. Until then, one organization can hold every place. We measured this on
 one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
 1,100 slow calls at once: about 85% of the calls of the other organizations were
@@ -2657,8 +2723,8 @@ again.
   organization; the next ones get the 503 at once. So do calls with a license
   token and delegated chat calls, which do not wait.
 - The default follows the memory of the gateway: 16 MiB in a 512 MiB container,
-  54 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
-  150 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
+  46 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
+  130 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
   the memory response cache is on. `0` turns the limit off, also the one per
   organization unless you set that yourself.
 - One organization holds at most three eighths of the limit, at least 64 MiB.
@@ -2917,6 +2983,35 @@ gateway more memory.
 Proof: `TestAToolAnswerMayWaitForMemoryLongerThanItsLimit`, `TestASlowToolKeepsItsLimit`,
 `TestAToolAnswerLostInTheWaitForMemoryIsNoFailureOfTheTool`,
 `TestAWaitingToolCallEndsWithItsCaller`, `TestProxySearchesALargeAnswerInItsTurn`.
+
+### Small answers do not wait behind large ones
+
+- Within one organization, most small answers no longer wait for the larger ones that came
+  before them. This is for answers of models, of MCP tools and of A2A agents. A small answer
+  waits as before when the memory for small answers is full, and it can wait when it comes
+  from a distant server over HTTP/1.1.
+- The default of `server.max_in_flight_body_bytes` is lower on a gateway with less than
+  4 GiB, or less than 5 GiB with a response cache in memory. A value that you set stays as
+  it is.
+
+| Gateway             | Default | Default with the memory cache |
+| ------------------- | ------- | ----------------------------- |
+| 512 MiB container   | 16 MiB  | 16 MiB                        |
+| `GOMEMLIMIT=768MiB` | 46 MiB  | 22 MiB                        |
+| 2 GiB container     | 130 MiB | 92 MiB                        |
+| 4 GiB container     | 256 MiB | 206 MiB                       |
+| 5 GiB and more      | 256 MiB | 256 MiB                       |
+
+Proof: `TestSmallAnswersDoNotWaitForLargeOnes`, `TestSmallAnswersHaveMemoryOfTheirOwn`,
+`TestOneCallerLeavesRoomForTheSmallAnswersOfOthers`,
+`TestALargeTextLeavesTheRoomForSmallAnswers`,
+`TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`,
+`TestMaxInFlightBodyBytesDefaultLeavesRoomForTheCaches`,
+`TestTheDefaultPartsFitTheMemory`.
+
+**Who notices:** organizations that get small and large answers at the same moment.
+**What to do:** nothing in most cases. If large request bodies get more
+`503 server_overloaded` than before, give the gateway more memory.
 
 ### Long lists count for the memory they use
 

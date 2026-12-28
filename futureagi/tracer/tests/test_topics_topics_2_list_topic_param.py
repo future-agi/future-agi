@@ -11,14 +11,17 @@ handler, as the list deadline wrappers expect."""
 from __future__ import annotations
 
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.core.cache import cache
+from django.db import connection
 from django.http import QueryDict
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.response import Response
 
@@ -30,6 +33,7 @@ from tracer.serializers.topics_assignments import (
 )
 from tracer.serializers.trace import TraceObserveListQuerySerializer
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _CLICKHOUSE_MAX_QUERY_SIZE_BYTES,
 )
@@ -238,6 +242,412 @@ def test_the_session_list_filters_to_the_topic_and_says_so(observe_project, post
     assert id_filter["filter_config"]["filter_value"] == ["s0", "s1"]
     meta = response.data["result"]["metadata"]["topic_filter"]
     assert meta["name"] == "Refunds" and meta["matched"] == 2
+
+
+# ─── The chart over the session list ─────────────────────────────────────────
+@pytest.fixture
+def session_chart(auth_client, observe_project):
+    """Posts the chart's request; returns the filters it was read with."""
+
+    def post(topics_on=True, **body):
+        graph = {
+            "metric_name": "session_count",
+            "data": [],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+        with (
+            mock.patch(
+                "tracer.views.trace_session.fetch_session_graph_ch", return_value=graph
+            ) as read,
+            mock.patch(
+                "tracer.services.topics.gate.topics_enabled", return_value=topics_on
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/trace-session/get_session_graph_data/",
+                {
+                    "project_id": str(observe_project.id),
+                    "interval": "day",
+                    "req_data_config": {"id": "session_count", "type": "SYSTEM_METRIC"},
+                    "filters": [],
+                    **body,
+                },
+                format="json",
+            )
+        assert response.status_code == 200, response.data
+        return read.call_args.kwargs["filters"]
+
+    return post
+
+
+@pytest.mark.django_db
+def test_the_session_chart_is_narrowed_to_the_topic_of_its_list(
+    observe_project, session_chart
+):
+    refunds = _sorted(observe_project, 70)
+    param = f"want:{refunds.id};outcome=unresolved"
+
+    window, narrowed = session_chart(topic=param)
+
+    # The topic itself, whatever its size: the reader puts its units there.
+    assert window["column_id"] == "created_at"
+    assert narrowed["filter_config"]["filter_value"] == param
+    units = observe_filter.with_topic_units(
+        str(observe_project.id), session_chart(topic=f"want:{refunds.id}")
+    )
+    assert units[-1]["column_id"] == "session_id"
+    assert units[-1]["filter_config"]["filter_value"] == [f"s{n}" for n in range(70)]
+
+
+@pytest.mark.django_db
+def test_a_session_chart_filter_never_names_a_topic(auth_client, observe_project):
+    """Only ``topic`` does, which asks whether the caller has Topics."""
+    refunds = _sorted(observe_project, 1)
+    response = auth_client.post(
+        "/tracer/trace-session/get_session_graph_data/",
+        {
+            "project_id": str(observe_project.id),
+            "interval": "day",
+            "req_data_config": {"id": "session_count", "type": "SYSTEM_METRIC"},
+            "filters": [
+                {
+                    "column_id": "insights_topic",
+                    "filter_config": {
+                        "filter_type": "text",
+                        "filter_op": "equals",
+                        "filter_value": f"want:{refunds.id}",
+                    },
+                }
+            ],
+        },
+        format="json",
+    )
+    assert response.status_code == 400, response.data
+
+
+@pytest.mark.django_db
+def test_the_session_chart_shows_every_session_where_its_list_does(
+    observe_project, session_chart
+):
+    refunds = _sorted(observe_project, 1)
+    assert len(session_chart()) == 1
+    assert len(session_chart(topic="")) == 1
+    assert len(session_chart(topic=f"want:{TOPIC}")) == 1
+    assert len(session_chart(topics_on=False, topic=f"want:{refunds.id}")) == 1
+
+
+# ─── The charts over the trace and voice call lists ─────────────────────────
+@pytest.fixture
+def trace_chart(auth_client, observe_project):
+    """Posts the request of what stands over the Trace tab's list; returns the
+    response and the topics it was read for. ``stand_in=False`` leaves the
+    chart's own reader in, and says nothing of the topics."""
+
+    def post(over, topics_on=True, stand_in=True, **body):
+        empty = {
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+        body = {"project_id": str(observe_project.id), "filters": [], **body}
+        if over == "agent graph":
+            path, read = "trace/agent_graph", "trace.fetch_agent_graph_ch"
+            graph = {"nodes": [], "edges": [], "path_edges": [], **empty}
+        else:
+            path, read = "trace/get_graph_methods", "trace.fetch_system_metric_graph_ch"
+            graph = {"metric_name": "latency", "data": [], **empty}
+            body = {
+                "interval": "day",
+                "observe_type": over,
+                "req_data_config": {"id": "latency", "type": "SYSTEM_METRIC"},
+                **body,
+            }
+            if over == "sessions":
+                path = "trace-session/get_session_graph_data"
+                read = "trace_session.fetch_session_graph_ch"
+                del body["observe_type"]
+        reader = (
+            mock.patch(f"tracer.views.{read}", return_value=graph)
+            if stand_in
+            else nullcontext(mock.Mock(called=False))
+        )
+        with (
+            reader as read,
+            mock.patch(
+                "tracer.services.topics.gate.topics_enabled", return_value=topics_on
+            ),
+        ):
+            response = auth_client.post(f"/tracer/{path}/", body, format="json")
+        if not read.called:
+            return response, None
+        return response, [
+            item["filter_config"]["filter_value"]
+            for item in read.call_args.kwargs["filters"]
+            if item["column_id"] == "insights_topic"
+        ]
+
+    return post
+
+
+OVER_THE_TRACE_LIST = pytest.mark.parametrize("over", ["trace", "voice", "agent graph"])
+
+
+@pytest.mark.django_db
+@OVER_THE_TRACE_LIST
+def test_the_trace_charts_are_narrowed_to_the_topic_of_their_list(
+    observe_project, trace_chart, over
+):
+    refunds = _sorted(observe_project, 1)
+    param = f"want:{refunds.id};outcome=unresolved"
+
+    response, topics = trace_chart(over, topic=param)
+
+    assert response.status_code == 200, response.data
+    assert topics == [param]
+
+
+@pytest.mark.django_db
+@OVER_THE_TRACE_LIST
+def test_a_trace_chart_filter_never_names_a_topic(observe_project, trace_chart, over):
+    refunds = _sorted(observe_project, 1)
+    named = {
+        "column_id": "insights_topic",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": f"want:{refunds.id}",
+        },
+    }
+
+    response, topics = trace_chart(over, filters=[named])
+
+    assert response.status_code == 400, response.data
+    assert topics is None
+
+
+@pytest.mark.django_db
+@OVER_THE_TRACE_LIST
+def test_the_trace_charts_show_every_trace_where_their_list_does(
+    observe_project, trace_chart, over
+):
+    refunds = _sorted(observe_project, 1)
+    for asked in (
+        {},
+        {"topic": ""},
+        {"topic": f"want:{TOPIC}"},
+        {"topics_on": False, "topic": f"want:{refunds.id}"},
+    ):
+        response, topics = trace_chart(over, **asked)
+        assert response.status_code == 200, response.data
+        assert topics == [], asked
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("over", ["sessions", "trace", "voice", "agent graph"])
+def test_a_topic_with_more_than_a_chart_shows_is_refused_in_so_many_words(
+    observe_project, trace_chart, monkeypatch, over
+):
+    """At once, and for good: said to be on its way, or to be asked for again,
+    it was, and each time a job was started that could only fail."""
+    refunds, facts, now = _bulk_sorted(observe_project, 3)
+    monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 2)
+    started = mock.Mock()
+    monkeypatch.setattr(exact_aggregation_cache, "begin_exact_refresh", started)
+    # Its latency is read here and now where that is cheap to say.
+    metric = "session_count" if over == "sessions" else "latency"
+    shown = (
+        {}
+        if over == "agent graph"
+        else {"req_data_config": {"id": metric, "type": "SYSTEM_METRIC"}}
+    )
+
+    refused, _ = trace_chart(over, stand_in=False, topic=f"want:{refunds.id}", **shown)
+
+    assert refused.status_code == 400, refused.data
+    assert refused.data["code"] == "topic_too_large"
+    assert refused.data["message"] == (
+        "This topic has more than 2 sessions in this time range, more than a"
+        " chart can show. Choose a shorter one."
+    )
+    started.assert_not_called()
+    # A time range, or a slice of the topic, that holds as many as fit does.
+    since = [facts[1].started_at.isoformat(), (now + timedelta(days=1)).isoformat()]
+    fits = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": since,
+        },
+    }
+    for asked in (
+        {"topic": f"want:{refunds.id}", "filters": [fits]},
+        {"topic": f"want:{refunds.id};outcome=resolved"},
+    ):
+        drawn, topics = trace_chart(over, **asked)
+        assert drawn.status_code == 200, drawn.data
+        assert topics == [asked["topic"]]
+        observe_filter.refuse_too_large(
+            str(observe_project.id),
+            [*asked.get("filters", []), _topic_filter(asked["topic"])],
+        )
+
+
+def _topic_filter(param):
+    return {
+        "column_id": "insights_topic",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": param,
+        },
+    }
+
+
+def _of_the_week(param):
+    end = timezone.now() + timedelta(hours=1)
+    asked = [(end - timedelta(days=7)).isoformat(), end.isoformat()]
+    return [
+        {
+            "column_id": "created_at",
+            "filter_config": {
+                "filter_type": "datetime",
+                "filter_op": "between",
+                "filter_value": asked,
+            },
+        },
+        _topic_filter(param),
+    ]
+
+
+@contextmanager
+def _topic_reads():
+    """The statements that read the topics' sessions."""
+    seen: list[str] = []
+    with CaptureQueriesContext(connection) as ran:
+        yield seen
+    seen += [q["sql"] for q in ran if "tracer_topic_assignment" in q["sql"]]
+
+
+@pytest.mark.django_db
+def test_a_chart_that_is_kept_or_on_its_way_is_answered_without_its_topic(
+    observe_project, monkeypatch
+):
+    """The count of a slice reads the facts of its whole topic. It ran for
+    every ask of the chart, by every person, the one that was ready too."""
+    refunds, _, _ = _bulk_sorted(observe_project, 3)
+    monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 2)
+    chart = {
+        "project_id": str(observe_project.id),
+        "filters": _of_the_week(f"want:{refunds.id};outcome=resolved"),
+        "interval": "day",
+        "metric_id": "session_count",
+    }
+
+    def ask():
+        return exact_aggregation_cache.read_or_schedule_exact_snapshot(
+            "observe-session-system-graph",
+            chart,
+            refresh=False,
+            pending_payload={"query_status": "pending"},
+            schedule_on_miss=False,
+        )
+
+    with _topic_reads() as before:
+        assert ask()["query_status"] == "pending"
+    # The topic, which has more than fit, and then the slice of it.
+    assert len(before) == 2
+
+    kept = exact_aggregation_cache.normalize_exact_observe_identity(chart)
+    space = "observe-session-system-graph"
+    cache.clear()
+    token = exact_aggregation_cache.begin_exact_refresh(space, kept)
+    with _topic_reads() as on_its_way:
+        assert ask()["query_refreshing"] is True
+    assert on_its_way == []
+
+    exact_aggregation_cache.finish_exact_refresh(space, kept, token, succeeded=True)
+    exact_aggregation_cache.publish_exact_snapshot(
+        space,
+        kept,
+        {
+            "data": [],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        },
+    )
+    with _topic_reads() as ready:
+        assert ask()["query_status"] == "complete"
+    assert ready == []
+
+
+@pytest.mark.django_db
+def test_whether_a_slice_fits_is_counted_once_until_its_topics_change(
+    observe_project, monkeypatch
+):
+    refunds, facts, now = _bulk_sorted(observe_project, 3)
+    monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 2)
+    pid, asked = str(observe_project.id), _of_the_week(f"want:{refunds.id};errors=yes")
+
+    with _topic_reads() as first:
+        observe_filter.refuse_too_large(pid, asked)
+    # Sessions are read all the time: that is no reason to count again.
+    store.upsert_fact(observe_project, "sessions", "new", started_at=now)
+    with _topic_reads() as again:
+        observe_filter.refuse_too_large(pid, asked)
+    assert (len(first), len(again)) == (2, 0)
+
+    refunds.name = "Money back"
+    refunds.save(update_fields=["name"])
+    with _topic_reads() as moved:
+        observe_filter.refuse_too_large(pid, asked)
+    assert len(moved) == 2
+
+
+@pytest.mark.django_db
+def test_a_slice_of_a_topic_that_fits_reads_no_fact(observe_project):
+    refunds, _, _ = _bulk_sorted(observe_project, 3)
+
+    with _topic_reads() as ran:
+        observe_filter.refuse_too_large(
+            str(observe_project.id), _of_the_week(f"want:{refunds.id};errors=yes")
+        )
+
+    assert len(ran) == 1
+    assert "tracer_topic_session_fact" not in ran[0]
+
+
+@pytest.mark.django_db
+def test_a_slice_that_takes_long_to_count_is_refused_once_its_units_were_read(
+    observe_project, monkeypatch
+):
+    refunds, facts, _ = _bulk_sorted(observe_project, 3)
+    monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 2)
+    pid, asked = str(observe_project.id), _of_the_week(f"want:{refunds.id};errors=yes")
+    for fact in facts:
+        fact.metrics = {"error_count": 1}
+        fact.save(update_fields=["metrics"])
+    narrowed = observe_filter._narrowed
+    monkeypatch.setattr(observe_filter, "FITS_WITHIN_MS", 50)
+    monkeypatch.setattr(
+        observe_filter,
+        "_narrowed",
+        lambda rows, narrowing: narrowed(rows, narrowing).extra(
+            where=["pg_sleep(0.2) IS NOT NULL"]
+        ),
+    )
+
+    # Not known in time: the chart may be made.
+    observe_filter.refuse_too_large(pid, asked)
+    monkeypatch.setattr(observe_filter, "_narrowed", narrowed)
+    with pytest.raises(observe_filter.TopicTooLarge):
+        observe_filter.with_topic_units(pid, asked)
+
+    with pytest.raises(observe_filter.TopicTooLarge, match="more than 2 sessions"):
+        observe_filter.refuse_too_large(pid, asked)
 
 
 @pytest.mark.django_db

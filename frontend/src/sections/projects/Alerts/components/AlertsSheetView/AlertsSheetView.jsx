@@ -46,8 +46,8 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 import { useAlertSheetView } from "../../store/useAlertSheetView";
 import { AlertTableSkeleton } from "../AlertSkeletons";
-import { isAlertMuted, isTopicAlert } from "../../common";
-import { topicAlertIsEditable, topicAlertLink } from "../../alertTraceLink";
+import { isAlertMuted } from "../../common";
+import { topicAlert } from "../../topicAlert";
 import {
   keepPreviousGraphDataForMonitor,
   MONITOR_GRAPH_ERROR_MESSAGE,
@@ -99,15 +99,13 @@ export default function AlertsSheetView() {
   );
   const matchingAlertDetails = hasLoadedAlertDetails ? alertRuleDetails : null;
   const alertIsMuted = isAlertMuted(matchingAlertDetails);
+  // An alert on an Insights topic is drawn and changed on the topic's page.
+  const navigate = useNavigate();
+  const onTopic = topicAlert(matchingAlertDetails);
   // The trace link is built from the details response (project, filters,
   // window), so the button waits for it rather than silently doing nothing.
   const canViewTrace =
     hasLoadedAlertDetails && Boolean(alertRuleDetails?.project);
-  const navigate = useNavigate();
-  // Its chart and its rule are on the topic page; the server refuses both
-  // here. Gate on hasLoadedAlertDetails so a late answer for another alert
-  // never drives topic state or fires a chart query.
-  const isTopic = hasLoadedAlertDetails && isTopicAlert(alertRuleDetails);
 
   // The edit/duplicate drawer names its preview chart (legend and y-axis unit)
   // from the store's alertType, so start it on this alert's own metric.
@@ -138,9 +136,9 @@ export default function AlertsSheetView() {
       ),
     refetchInterval: (query) =>
       query.state.status === "error" ? false : 10 * 1000,
-    // The chart is drawn from the details too (metric, thresholds), and they
-    // say whether the alert has one.
-    enabled: hasLoadedAlertDetails && !isTopic,
+    // The details say which kind of alert this is, and the chart's series,
+    // unit and levels come from them.
+    enabled: hasLoadedAlertDetails && !onTopic,
     select: (data) => data?.data,
     placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
@@ -318,15 +316,6 @@ export default function AlertsSheetView() {
     if (!hasLoadedAlertDetails) {
       return;
     }
-    if (isTopic) {
-      // Opens the topic page with its alert editor; leaving this page closes
-      // the sheet.
-      trackEvent(Events.alertEditClicked, {
-        [PropertyName.id]: alertRuleDetails.id,
-      });
-      navigate(topicAlertLink(alertRuleDetails, { action: "watch" }));
-      return;
-    }
     if (mainPage && alertRuleDetails?.project) {
       handleProjectChange(alertRuleDetails.project);
     }
@@ -472,8 +461,7 @@ export default function AlertsSheetView() {
                   },
                 }}
               >
-                {/* The range is the chart's, which a topic alert has not here. */}
-                {!isTopic && (
+                {!onTopic && (
                   <AlertDateRangeStrip wrapOnPhone>
                     <TracingControls
                       dateFilter={dateFilter}
@@ -497,49 +485,74 @@ export default function AlertsSheetView() {
                         <span>{node}</span>
                       </Tooltip>
                     );
+                  const muteButton = wrapViewerAction(
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      data-alert-sheet-action={alertIsMuted ? "unmute" : "mute"}
+                      startIcon={
+                        alertIsMuted ? (
+                          <SvgColor src="/assets/icons/ic_mute.svg" />
+                        ) : (
+                          <SvgColor src="/assets/icons/ic_unmute.svg" />
+                        )
+                      }
+                      disabled={
+                        isMutingAlerts ||
+                        !canManageAlerts ||
+                        !hasLoadedAlertDetails
+                      }
+                      onClick={handleToggleMute}
+                    >
+                      {alertIsMuted ? "Unmute" : "Mute"}
+                    </Button>,
+                  );
+                  if (onTopic)
+                    return (
+                      <>
+                        {muteButton}
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          data-alert-sheet-action="open-topic"
+                          onClick={() => navigate(onTopic.page)}
+                        >
+                          {onTopic.label}
+                        </Button>
+                        {onTopic.edit &&
+                          wrapViewerAction(
+                            <Button
+                              variant="outlined"
+                              size="small"
+                              data-alert-sheet-action="edit"
+                              startIcon={
+                                <SvgColor src="/assets/icons/ic_edit.svg" />
+                              }
+                              disabled={!canManageAlerts}
+                              onClick={() => navigate(onTopic.edit)}
+                            >
+                              Edit Rule
+                            </Button>,
+                          )}
+                      </>
+                    );
                   return (
                     <>
+                      {muteButton}
                       {wrapViewerAction(
                         <Button
                           variant="outlined"
                           size="small"
-                          data-alert-sheet-action={
-                            alertIsMuted ? "unmute" : "mute"
-                          }
+                          data-alert-sheet-action="duplicate"
                           startIcon={
-                            alertIsMuted ? (
-                              <SvgColor src="/assets/icons/ic_mute.svg" />
-                            ) : (
-                              <SvgColor src="/assets/icons/ic_unmute.svg" />
-                            )
+                            <SvgColor src="/assets/icons/ic_duplicate.svg" />
                           }
-                          disabled={
-                            isMutingAlerts ||
-                            !canManageAlerts ||
-                            !hasLoadedAlertDetails
-                          }
-                          onClick={handleToggleMute}
+                          disabled={!canManageAlerts}
+                          onClick={() => setDuplicateModal(true)}
                         >
-                          {alertIsMuted ? "Unmute" : "Mute"}
+                          Duplicate
                         </Button>,
                       )}
-                      {/* A topic has one alert for a condition: a copy would
-                          only send every message twice. */}
-                      {!isTopic &&
-                        wrapViewerAction(
-                          <Button
-                            variant="outlined"
-                            size="small"
-                            data-alert-sheet-action="duplicate"
-                            startIcon={
-                              <SvgColor src="/assets/icons/ic_duplicate.svg" />
-                            }
-                            disabled={!canManageAlerts}
-                            onClick={() => setDuplicateModal(true)}
-                          >
-                            Duplicate
-                          </Button>,
-                        )}
                       <Button
                         variant="outlined"
                         size="small"
@@ -552,49 +565,37 @@ export default function AlertsSheetView() {
                       >
                         View Trace
                       </Button>
-                      {(!isTopic || topicAlertIsEditable(alertRuleDetails)) &&
-                        wrapViewerAction(
-                          <Button
-                            variant="outlined"
-                            size="small"
-                            data-alert-sheet-action="edit"
-                            startIcon={
-                              <SvgColor src="/assets/icons/ic_edit.svg" />
-                            }
-                            disabled={
-                              !hasLoadedAlertDetails || !canManageAlerts
-                            }
-                            onClick={handleEditClick}
-                          >
-                            Edit Rule
-                          </Button>,
-                        )}
+                      {wrapViewerAction(
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          data-alert-sheet-action="edit"
+                          startIcon={
+                            <SvgColor src="/assets/icons/ic_edit.svg" />
+                          }
+                          disabled={!hasLoadedAlertDetails || !canManageAlerts}
+                          onClick={handleEditClick}
+                        >
+                          Edit Rule
+                        </Button>,
+                      )}
                     </>
                   );
                 })()}
               </Stack>
             </Stack>
           </Stack>
-          {isTopic && (
-            <Alert
-              severity="info"
+          {onTopic && (
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              data-alert-on-topic=""
               sx={{ mb: 2 }}
-              action={
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => navigate(topicAlertLink(alertRuleDetails))}
-                >
-                  {alertRuleDetails.metric ? "Open topic" : "Open Topics"}
-                </Button>
-              }
             >
-              {alertRuleDetails.metric
-                ? "This alert watches a topic. Its chart is on the topic's page."
-                : "This alert watches the project's topics. Its numbers are in Topics."}
-            </Alert>
+              {`It tells you when: ${onTopic.condition}. It is judged from what Insights read, so its topic's page draws it.`}
+            </Typography>
           )}
-          {!isTopic && graphState.showError && (
+          {!onTopic && graphState.showError && (
             <Alert
               severity="error"
               sx={{ mb: 2 }}
@@ -612,7 +613,7 @@ export default function AlertsSheetView() {
               {MONITOR_GRAPH_ERROR_MESSAGE}
             </Alert>
           )}
-          {!isTopic && graphState.showGraph && renderChart()}
+          {!onTopic && graphState.showGraph && renderChart()}
           <Grid
             container
             sx={{

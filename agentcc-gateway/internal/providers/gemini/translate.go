@@ -16,6 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // --- Gemini native types ---
@@ -186,6 +187,23 @@ const dummyThoughtSignature = "skip_thought_signature_validator"
 // history the native adapter can restore from history it cannot.
 func IsSignedToolCallID(id string) bool {
 	return toolCallIDSignature(id) != ""
+}
+
+// ExtraContentThoughtSignature extracts a non-empty thought_signature from a
+// tool call's OpenAI-compatible extra_content.google.thought_signature payload.
+func ExtraContentThoughtSignature(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var extra struct {
+		Google struct {
+			ThoughtSignature string `json:"thought_signature"`
+		} `json:"google"`
+	}
+	if json.Unmarshal(raw, &extra) != nil {
+		return ""
+	}
+	return strings.TrimSpace(extra.Google.ThoughtSignature)
 }
 
 type geminiFileData struct {
@@ -673,7 +691,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// `thinking_budget` (int tokens) or `reasoning_effort` (low|medium|high).
 	// includeThoughts is REQUIRED for summaries to be returned. Callers that
 	// pass neither are unaffected — no thinkingConfig, no added latency/cost.
-	if tc := buildThinkingConfig(req.Extra); tc != nil {
+	// Omit thought summaries on Messages calls to Gemini 3 text models so a
+	// thinking part does not commit the SSE stream early and disable retries.
+	includeThoughts := !(req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model))
+	if tc := buildThinkingConfig(req.Extra, includeThoughts); tc != nil {
 		gc.ThinkingConfig = tc
 	}
 
@@ -738,11 +759,11 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 // extras. Returns nil when the caller did not request thinking, leaving other
 // Gemini traffic untouched. `thinking_budget` (int) maps to thinkingBudget;
 // `reasoning_effort` (low|medium|high|minimal) maps to thinkingLevel.
-func buildThinkingConfig(extra map[string]json.RawMessage) *geminiThinkingConfig {
+func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool) *geminiThinkingConfig {
 	if extra == nil {
 		return nil
 	}
-	tc := &geminiThinkingConfig{IncludeThoughts: true}
+	tc := &geminiThinkingConfig{IncludeThoughts: includeThoughts}
 	set := false
 	if raw, ok := extra["thinking_budget"]; ok {
 		var n int
@@ -958,7 +979,7 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 			// signature they carried (or none, matching Gemini's wire format).
 			sig := toolCallIDSignature(tc.ID)
 			if strings.TrimSpace(sig) == "" {
-				sig = ""
+				sig = ExtraContentThoughtSignature(tc.ExtraContent)
 			}
 			if i == 0 && sig == "" {
 				sig = dummyThoughtSignature

@@ -165,16 +165,18 @@ Object.keys(swagger.paths || {})
       methods[method] = {
         operationId: operation.operationId || null,
         ...(operation["x-read-query-post"] && { readQueryPost: true }),
-        runtimeRequestValidation: Boolean(
-          operation["x-runtime-request-validation"],
-        ),
-        runtimeResponseValidation: Boolean(
-          operation["x-runtime-response-validation"],
-        ),
-        requestBody: bodyParameter?.schema
-          ? stripDocMetadata(bodyParameter.schema)
-          : null,
-        queryParameters,
+        // What an operation doesn't have is left out: with thousands of them,
+        // writing it out took the file to its size budget.
+        ...(operation["x-runtime-request-validation"] && {
+          runtimeRequestValidation: true,
+        }),
+        ...(operation["x-runtime-response-validation"] && {
+          runtimeResponseValidation: true,
+        }),
+        ...(bodyParameter?.schema && {
+          requestBody: stripDocMetadata(bodyParameter.schema),
+        }),
+        ...(Object.keys(queryParameters).length && { queryParameters }),
         responses,
       };
     });

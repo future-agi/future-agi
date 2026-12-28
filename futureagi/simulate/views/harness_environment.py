@@ -2651,8 +2651,30 @@ class HarnessEnvironmentViewSet(
             source_ids=source_ids,
             user=request.user,
             settings=settings,
-            selection=selection,
+            selection=self._selection_with_topic(project, selection, body.get("topic")),
         )
+
+    @staticmethod
+    def _selection_with_topic(project, selection: dict | None, source) -> dict | None:
+        """The selection an Observe import keeps, with the topic of the project
+        its sources were picked from, if the request names one: the topic's page
+        finds the import by it (tracer.services.topics.loop). A topic that is
+        gone meanwhile is left out; the sources are imported all the same."""
+        from tracer.services.topics.loop import (
+            TOPIC_KEY,
+            TOPIC_SOURCES,
+            open_topic,
+            topic_reference,
+        )
+
+        topic = open_topic(project, source["topic_id"]) if source else None
+        if topic is None:
+            return selection
+        reference = topic_reference(topic, filters=source["filters"])
+        if "source_ids" in source:
+            # Others were picked beside the topic's: its page counts its own.
+            reference[TOPIC_SOURCES] = [str(one) for one in source["source_ids"]]
+        return {**(selection or {}), TOPIC_KEY: reference}
 
     @validated_request(
         responses={200: EvidenceImportListItemSerializer(many=True)},

@@ -27,6 +27,7 @@ export const scenariosFromApi = (data = {}) => ({
           description:
             row.most_common_failure.what || row.most_common_failure.rule,
           checkSentence: row.most_common_failure.sentence ?? null,
+          missed: row.most_common_failure.missed ?? null,
         }
       : null,
   })),

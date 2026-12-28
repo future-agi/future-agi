@@ -9010,8 +9010,8 @@ class HostedHarnessProvider:
     def _extend_in_chat(
         self, request, job, count, guidance, client_request_id
     ) -> Response:
-        """Extend where drafts apply: a builder request whose scenarios land in the
-        unsaved changes."""
+        """Extend through the builder: where drafts apply its scenarios land in the
+        unsaved changes; a composition's builder saves them as its chat does."""
         from uuid import uuid4
 
         from simulate.services.harness_environment import scenario_count
@@ -9145,6 +9145,22 @@ class HostedHarnessProvider:
                     )
                 metadata = (job.payload or {}).get("metadata") or {}
                 if not metadata.get("authoring_object_key"):
+                    from simulate.services.public_benchmarks import (
+                        is_public_benchmark_environment,
+                    )
+
+                    # A composition has no snapshot to replay: its workspace is assembled
+                    # from its releases, so its builder adds them, as its chat does. A
+                    # benchmark is locked, so its builder could never save them.
+                    if (
+                        job.environment_id is None
+                        and metadata.get("release_composition")
+                        and not is_public_benchmark_environment(job)
+                    ):
+                        require_harness_authoring(str(organization.id))
+                        return self._extend_in_chat(
+                            request, job, count, guidance, client_request_id
+                        )
                     raise HostedHarnessError(
                         "extend_authoring_snapshot_missing",
                         "This run predates deterministic scenario reuse. Start one new "

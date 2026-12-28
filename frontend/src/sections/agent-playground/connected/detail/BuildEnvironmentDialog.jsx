@@ -57,6 +57,7 @@ import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/fo
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
+import { takeReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import { AGENT_PROMPT_MAX_CHARS } from "src/sections/agents/constants";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
@@ -389,9 +390,17 @@ export function defaultEnvironmentName(agentName) {
 /**
  * Build an environment from this agent: name it, describe what it should test,
  * pick a checked version and starting scenario count, attach files or a
- * Knowledge Base, review preflight, and build.
+ * Knowledge Base, review preflight, and build. A page that opens it for a
+ * purpose fills in what to test (`initialTestFocus`) and is told the
+ * environment's id once its build starts (`onBuilding`).
  */
-export default function BuildEnvironmentDialog({ agent, open, onClose }) {
+export default function BuildEnvironmentDialog({
+  agent,
+  open,
+  onClose,
+  initialTestFocus = "",
+  onBuilding,
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const reduceMotion = usePrefersReducedMotion();
@@ -446,6 +455,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const list = useAgentDefinitionVersions({
     selectedAgentId: agent.id,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    // A version another page read as being checked may have passed since: the
+    // event that said so reached nobody here, and no other one comes.
+    refetchOnMount: (queryState) =>
+      pollWhileChecking(queryState) ? "always" : true,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     refetchInterval: (queryState) => {
@@ -484,7 +497,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   );
   const scenarioCount = scenarioCountOf(scenarioText);
   const sources = useBuildSources();
-  const [testFocus, setTestFocus] = useState("");
+  const [testFocus, setTestFocus] = useState(initialTestFocus);
   const [building, setBuilding] = useState(false);
   const inFlight = useRef(false);
   const buildKey = useRef(null);
@@ -816,6 +829,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       queryClient.invalidateQueries({
         queryKey: agentDetailQueryKey(agent.id),
       });
+      onBuilding?.(dto.job.job_id);
+      takeReturnToTopic(dto.job.job_id);
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
@@ -1166,4 +1181,6 @@ BuildEnvironmentDialog.propTypes = {
   agent: PropTypes.object.isRequired,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  initialTestFocus: PropTypes.string,
+  onBuilding: PropTypes.func,
 };

@@ -51,7 +51,7 @@ from tracer.serializers.topics_setup import (
     TopicConfigUpdateV2Serializer,
     TopicConfigV2ResponseSerializer,
 )
-from tracer.services.topics import setup_preview
+from tracer.services.topics import night, setup_preview
 from tracer.services.topics.enable_state import STALLED_REASON, start_stalled
 from tracer.services.topics.gate import topics_gated
 from tracer.utils.workspace_scope import (
@@ -402,6 +402,8 @@ def _backfill(config: TopicConfig) -> dict | None:
     return {
         "done": int(progress.get("done") or 0),
         "total": int(total) if total is not None else None,
+        # The scope holds more than the first sort reads.
+        "capped": int(total or 0) >= setup_preview.BACKFILL_MAX_UNITS,
         "started_at": progress.get("started_at"),
     }
 
@@ -416,9 +418,10 @@ def _config_item(
     project = project or config.project
     lenses = config.lenses or list(BUILTIN_LENSES)
     progress = (config.backfill_progress or {}).get("lenses") or {}
-    review_count = TopicReviewItem.objects.filter(
+    opened = TopicReviewItem.objects.filter(
         project_id=config.project_id, state=TopicReviewState.OPEN
-    ).count()
+    )
+    review_count = night.from_before(config.project_id, opened).count()
     unit = _unit(config, project, saved)
     items = [
         _lens_item(
@@ -447,6 +450,7 @@ def _config_item(
         "reading_model": getattr(config, "reading_model", "") or "fast",
         "reading_mode": getattr(config, "reading_mode", "") or "model",
         "basic_only": bool(config.basic_only),
+        "agent_description": config.agent_description,
         "coverage": _coverage(project),
         "backfill": _backfill(config),
         "taxonomy_versions": _taxonomy_versions(config.project_id),
@@ -607,6 +611,9 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     resumed = _resumed_sorts(config, stored)
                 if resumed:
                     fields.add("backfill_progress")
+            if "agent_description" in data:
+                config.agent_description = data["agent_description"]
+                fields.add("backfill_progress")
             for key in SETTINGS:
                 if key in data and (key in SETTINGS[:5] or _has_field(key)):
                     setattr(config, key, data[key])

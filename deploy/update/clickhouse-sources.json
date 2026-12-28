@@ -581,6 +581,11 @@
       "pattern": "scripts/omega-hub/dev-down.sh",
       "reason": "Inspected local Omega Hub dev-stack teardown script: DROP DATABASE IF EXISTS ... WITH (FORCE) runs only via psycopg against the disposable local PostgreSQL test stack on localhost:${PG_PORT:-15432} (dbname test_tfc), never ClickHouse or production.",
       "sha256": "851bf679aa37f0da7748e88beb08b6e8c201275f667d07846eb3bf0de979de78"
+    },
+    {
+      "pattern": "futureagi/tracer/management/commands/backfill_topic_hour_counts.py",
+      "reason": "Inspected added blob: PostgreSQL only. The one matched text, ALTER TABLE ... ENABLE TRIGGER, is a line the command prints for the operator to run in PostgreSQL; the command does not run it. Everything it runs goes through django.db.connection on the default alias (tracer.services.topics.hour_counts), whose ENGINE tfc.settings.settings._pg_config fixes to django.db.backends.postgresql. No ClickHouse client is imported or called.",
+      "sha256": "17b7ca02f3b62ef17f4e9448fdec493ca7a8d2c87bb6ab79d4029a827ac6b00c"
     }
   ]
 }

@@ -1105,7 +1105,9 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await expect.poll(() => page.locator('.ag-row [col-id="session_id"]:visible').evaluateAll(cells =>
         cells.map(c => c.closest('.ag-row')!.getAttribute('row-id')).sort()), { timeout: UI_READY }).toEqual(sessionIds);
       const chosen = userFacts[0].sessionId;
-      const response = await responseAfter(r => new URL(r.url()).pathname === `/tracer/trace-session/${chosen}/query/`,
+      // The words of the session; which ones stand before and after it is asked for once they are drawn.
+      const response = await responseAfter(r => new URL(r.url()).pathname === `/tracer/trace-session/${chosen}/query/`
+        && requestBody(r).navigation !== 'only',
         () => page.locator(`.ag-row[row-id=${JSON.stringify(chosen)}] [col-id="session_id"]`).click());
       expect(response.status).toBe(200);
       const body = JSON.parse(response.bodyJSON);

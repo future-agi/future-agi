@@ -79,6 +79,13 @@ func (r *requestSnapshots) put(snap *orgSnapshot) *orgSnapshot {
 	return snap
 }
 
+// HasNoKeyPolicy answers for models.RequestContext.KeyHasNoPolicy: whether the request
+// holds a complete snapshot of orgID in which no policy names keyID.
+func (r *requestSnapshots) HasNoKeyPolicy(orgID, keyID string) bool {
+	snap := r.get(orgID)
+	return snap != nil && !snap.incomplete && len(snap.guardrailConfig().KeyPoliciesFor(keyID)) == 0
+}
+
 // pinRequiredSnapshot keeps a pending inspection on the revision that
 // declared it. Otherwise the handler takes its own snapshot after reading
 // the body, including any configuration published during that read.

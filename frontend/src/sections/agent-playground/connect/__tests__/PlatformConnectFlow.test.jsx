@@ -139,6 +139,29 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
+  it("has every project read its agent again, once one is connected", async () => {
+    mockPost.mockResolvedValue({ data: { agent: { id: "agent-7" } } });
+    const client = new QueryClient();
+    const kept = [
+      ["project-detail", "project-1"],
+      ["harness-environments-for-project", "project-1"],
+      ["agents", "connected", {}],
+    ];
+    kept.forEach((key) => client.setQueryData(key, { linked_agent: null }));
+    render(
+      <QueryClientProvider client={client}>
+        <PlatformConnectFlow platform="vapi" />
+      </QueryClientProvider>,
+    );
+    fillVapi();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    kept.forEach((key) =>
+      expect(client.getQueryState(key).isInvalidated).toBe(true),
+    );
+  });
+
   it("saves a Retell chat agent with no call details and hands it back", async () => {
     mockPost.mockResolvedValue({
       data: { agent: { id: "agent-9", agent_name: "Returns line" } },

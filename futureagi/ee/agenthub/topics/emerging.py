@@ -35,7 +35,7 @@ from django.utils import timezone
 
 from ee.agenthub.topics import assign, embed
 from ee.agenthub.topics.naming import is_leftover
-from tracer.services.topics import store
+from tracer.services.topics import night, store
 
 logger = structlog.get_logger(__name__)
 
@@ -55,7 +55,6 @@ QUOTES_KEPT = 2
 QUOTE_CHARS = 200
 KEYWORDS = 3
 LANGUAGE_CHARS = 40
-OPEN_STATUSES = ("active", "candidate")
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]*", re.I)
 _STOP = frozenset(
     "a an and are as at be but by can did do does for from had has have he her "
@@ -101,7 +100,7 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
     from django.db.models.functions import MD5
 
     rows = store.assignments(project, lens, window=window).filter(
-        topic__isnull=True,
+        night.unsorted(project, lens),
         fact__embed_model=model,
         fact__embeddings__has_key=lens,
     )
@@ -297,7 +296,7 @@ def _nearest_topic(project, lens: str, centre: np.ndarray, model: str):
     best = None
     for row in centroids:
         topic = row.topic
-        if topic is None or topic.deleted or topic.status not in OPEN_STATUSES:
+        if topic is None or not night.is_sorted_into(topic):
             continue
         if (row.embed_model or "") != model:
             continue
@@ -410,8 +409,9 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     week = (now - WEEK, now)
     prior = (now - 2 * WEEK, now - WEEK)
     rows = store.assignments(project, lens, window=week)
-    unsorted = assign.taking_part(rows.filter(topic__isnull=True), lens)
-    week_total = rows.filter(topic__isnull=False).count() + unsorted.count()
+    in_none = night.unsorted(project, lens)
+    unsorted = assign.taking_part(rows.filter(in_none), lens)
+    week_total = rows.exclude(in_none).count() + unsorted.count()
     threshold = max(MIN_GROUP, math.ceil(MIN_SHARE * week_total))
     basic = bool(getattr(config, "basic_only", False))
     model_allowed = model_allowed and not basic

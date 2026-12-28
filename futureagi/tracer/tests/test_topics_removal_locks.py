@@ -42,6 +42,7 @@ from tracer.models.topics import (
     TopicEdit,
     TopicMapLayout,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicReviewItem,
     TopicSessionFact,
     TopicTaxonomyVersion,
@@ -50,7 +51,7 @@ from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.services import analysis_retention, trace_delete
 from tracer.services.clickhouse.v2 import collector_tombstones
-from tracer.services.topics import erasure, map_read, setup_preview, store
+from tracer.services.topics import erasure, map_read, setup_preview, store, verdicts
 from tracer.tests._topics import live, project_is_free, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -161,6 +162,63 @@ def test_a_unit_being_removed_is_waited_for_and_not_placed(observe_project, remo
         assert placed.result(timeout=5) is None
 
     assert _placed(observe_project) == []
+
+
+def _say(project, fact, person):
+    return verdicts.say(
+        project,
+        "sessions",
+        fact.unit_id,
+        LENS,
+        person,
+        read_at=fact.read_at,
+        verdict="wrong",
+    )
+
+
+def test_a_removal_waits_for_what_is_being_said_of_it_and_takes_that_too(
+    observe_project, user
+):
+    fact = _fact(observe_project, "s1")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _say(observe_project, fact, user)):
+            removed, pid = second(
+                pool,
+                lambda: store.tombstone_units(str(observe_project.id), ["s1"]),
+            )
+            assert _table(TopicSessionFact) in blocked_query(pid)
+        assert removed.result(timeout=5) == 1
+
+    assert not TopicReadingVerdict.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "remove", [store.tombstone_units, store.erase_units], ids=["tombstoned", "erased"]
+)
+def test_nothing_is_said_of_a_unit_that_is_being_removed(observe_project, user, remove):
+    fact = _fact(observe_project, "s1")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: remove(str(observe_project.id), ["s1"])):
+            said, pid = second(pool, lambda: _say(observe_project, fact, user))
+            assert _table(TopicSessionFact) in blocked_query(pid)
+        with pytest.raises(verdicts.NoReading):
+            said.result(timeout=5)
+
+    assert not TopicReadingVerdict.objects.exists()
+
+
+def test_a_word_is_kept_while_the_project_is_held(observe_project, user):
+    """A long removal of other sessions, or a drain, holds the project: what a
+    person says of a session does not wait for it."""
+    fact = _fact(observe_project, "s1")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            future = pool.submit(
+                worker, lambda: _say(observe_project, fact, user), Event(), []
+            )
+            assert future.result(timeout=5).pk == fact.pk
+
+    assert TopicReadingVerdict.objects.get().actor_id == user.pk
 
 
 def test_an_erasure_waits_for_a_batch_being_stored_and_erases_it(observe_project):

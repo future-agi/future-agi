@@ -73,6 +73,10 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.eval_block_alerts",
     # ClickHouse span tombstones of Postgres trace, session and version deletes
     "tracer.tasks.span_tombstones",
+    # The Topics hours recounted after a write changed them
+    "tracer.tasks.topic_hour_counts",
+    # What stored Topics units cost over all their spans
+    "tracer.tasks.topic_usage",
     # Retry of what a trace or session delete could not finish at once
     "tracer.tasks.trace_delete_cascade",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
@@ -465,6 +469,7 @@ def _ensure_workflows_registered() -> None:
             refit.topics_refit_plan,
             refit.topics_refit_lens,
             refit.topics_emerging_lens,
+            refit.topics_refit_end,
             refit.topics_refit_finish,
         ],
     )

@@ -228,6 +228,36 @@ Review each of these release changes before upgrading an existing release:
    With it they stay in clear, also after you remove it, until the organization's
    next such change or `agentcc_encrypt_org_config_secrets --apply` (see below).
 
+### The gateway keeps places for the other organizations
+
+The chart used to set `agentccGateway.config.server.max_in_flight: 1024` and no share,
+so one organization could hold every place of a gateway. An install that sets neither
+limit now gets:
+
+| Setting                           | Before | Now   |
+| --------------------------------- | ------ | ----- |
+| `server.max_in_flight`            | 1,024  | 1,536 |
+| `server.max_in_flight_per_org`    | none   | 1,024 |
+| `providers.openai.max_concurrent` | 1,024  | 1,536 |
+
+One organization can hold as many places as before, and 512 stay free for the others.
+This protects against one busy organization. With several of them, set a lower
+`max_in_flight_per_org`.
+
+- **Your own limits stay.** If you set one of the two limits, in
+  `agentccGateway.config.server` or in `agentccGateway.extraEnv`, nothing changes: the
+  chart adds no share, and `max_in_flight` is 1,024 where you do not set it.
+- **A copied `max_in_flight: 1024` counts as your own limit.** The example files for
+  medium and large installs had this line. Remove it to get the new numbers.
+- **`agentccGateway.extraEnvFrom` counts as your own limit,** because the chart cannot
+  see the variables in it. To get the new numbers, set all three in
+  `agentccGateway.config`.
+- **A `max_concurrent` that you set stays,** also for OpenAI, and a provider that you
+  added has 1,024 by default if it is a remote one. Raise it if several organizations
+  share that provider.
+- **Memory:** a full gateway runs up to 1,536 requests at once. To keep the old limit,
+  set `max_in_flight: 1024`.
+
 ### Service provider error rate alerts
 
 The **Service provider error rates** alert metric is now the share of providers
@@ -419,6 +449,12 @@ GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <databas
 Keeping the same user and password through the upgrade avoids this. When the
 native schema step cannot read or change what it needs, the job fails, and the
 upgrade stops before any Deployment is rolled.
+
+### Removed chart values (`backend.trajectoryStore` and `fiCollector.trajectory`)
+
+Values files that still set `backend.trajectoryStore` or
+`fiCollector.trajectory` are refused by the chart schema; remove those keys
+before upgrading.
 
 ### The Omega Hub search index
 

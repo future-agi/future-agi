@@ -956,11 +956,16 @@ def drain_units(
         totals["waits_from"] = (
             None if None in wait_times else min(wait_times).isoformat()
         )
-    if totals["read"] > totals.pop("_given_up", 0) and not restricted:
+    given_up = totals.pop("_given_up", 0)
+    if totals["read"] > given_up and not restricted:
         # A unit the model could not answer on, alone in its pass or not, does
-        # not make the project's readings basic: the page would drop its
-        # outcomes.
-        mode = read.MODEL if totals["summarised"] else read.BASIC
+        # not make the project's readings basic; a model that failed for a
+        # moment leaves a few units to basic mode and the project reads so once
+        # its readings mostly are.
+        by_model = totals["basic"] <= given_up or (
+            not gate_denied and store.mostly_read_by_model(project)
+        )
+        mode = read.MODEL if by_model else read.BASIC
         TopicConfig._base_manager.filter(pk=config.pk).update(reading_mode=mode)
     logger.info(
         "topics_drained",

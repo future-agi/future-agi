@@ -274,6 +274,7 @@ _RECEIPT_FAILURE_COPY: Mapping[str, str] = {
     "worker_limits_not_enforced": "Inconclusive: this scenario's worker limits couldn't be enforced.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
     "agent_stalled": "The agent stopped responding during the trial.",
+    "evidence_missing": "This trial couldn't be scored because required tool evidence wasn't captured.",
     "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",
     "vapi_target_id_unavailable": (
         "This voice environment has no Vapi assistant to call. Build a new environment"

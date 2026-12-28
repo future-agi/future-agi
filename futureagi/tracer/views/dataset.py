@@ -36,6 +36,7 @@ from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
+from tracer.models.topics import Topic
 from tracer.serializers.dataset import (
     AddToExistingDatasetObserveSerializer,
     AddToNewDatasetObserveSerializer,
@@ -55,6 +56,13 @@ from tracer.services.dataset_sources import (
     DatasetSourceResponseSerializer,
     preview_sources,
     validate_import_mapping,
+)
+from tracer.services.topics.loop import (
+    TOPIC_KEY,
+    open_topic,
+    topic_datasets,
+    topic_ids,
+    topic_reference,
 )
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
@@ -266,6 +274,11 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             ).exists():
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+            source = serializer.validated_data.get("topic")
+            topic = open_topic(project, source["topic_id"]) if source else None
+            if source and topic is None:
+                raise ValueError("This topic is gone. Reload its page.")
+
             span_id_list = _resolve_selected_span_ids(
                 request,
                 project,
@@ -284,11 +297,36 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
 
             with transaction.atomic():
+                metadata = None
+                if topic is not None:
+                    made = _locked_topic_dataset(topic, workspace)
+                    if made is not None:
+                        return self._gm.success_response(
+                            {
+                                "dataset_id": str(made.id),
+                                "dataset_name": made.name,
+                                "status": "existing",
+                                "message": "This topic already has a dataset.",
+                            }
+                        )
+                    # Two topics may share a name, and so what their datasets
+                    # are called.
+                    new_dataset_name = _free_dataset_name(
+                        new_dataset_name, org, workspace
+                    )
+                    metadata = {
+                        TOPIC_KEY: topic_reference(
+                            topic,
+                            filters=source["filters"],
+                            rows=len(span_id_list),
+                        )
+                    }
                 dataset = create_new_dataset(
                     new_dataset_name,
                     org,
                     workspace,
                     str(request.user.id),
+                    metadata=metadata,
                 )
                 column_span_mapping = create_new_columns(dataset, mapping_config)
 
@@ -1156,7 +1194,35 @@ def _assert_dataset_creation_allowed(organization):
             raise DatasetLimitReached(check.limit)
 
 
-def create_new_dataset(new_dataset_name, organization, workspace, user_id):
+def _locked_topic_dataset(topic, workspace):
+    """The dataset the topic already has, or None. Called inside the create
+    transaction, with the topic's row locked first, so two requests at once
+    take turns and the second finds what the first made."""
+    Topic._base_manager.select_for_update(no_key=True, of=("self",)).filter(
+        id=topic.id
+    ).first()
+    ids = topic_ids(topic.project, topic.id)
+    return topic_datasets(topic.project, ids, workspace=workspace).first()
+
+
+def _free_dataset_name(name, organization, workspace):
+    """``name``, or the first of "name (2)", "name (3)"… no dataset here has."""
+    taken = set(
+        Dataset.no_workspace_objects.filter(
+            workspace_scope_q("workspace", workspace, organization),
+            organization=organization,
+            name__startswith=name,
+        ).values_list("name", flat=True)
+    )
+    free, n = name, 2
+    while free in taken:
+        free, n = f"{name} ({n})", n + 1
+    return free
+
+
+def create_new_dataset(
+    new_dataset_name, organization, workspace, user_id, *, metadata=None
+):
     if Dataset.no_workspace_objects.filter(
         workspace_scope_q("workspace", workspace, organization),
         name=new_dataset_name,
@@ -1175,6 +1241,7 @@ def create_new_dataset(new_dataset_name, organization, workspace, user_id):
         model_type=ModelTypes.GENERATIVE_LLM.value,
         source=DatasetSourceChoices.OBSERVE.value,
         user_id=user_id,
+        metadata=metadata or {},
     )
 
 

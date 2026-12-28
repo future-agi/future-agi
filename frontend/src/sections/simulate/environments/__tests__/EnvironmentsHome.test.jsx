@@ -69,6 +69,9 @@ const { listHarnessEnvironments } = await import(
 );
 const { Events, PropertyName, trackEvent } = await import("src/utils/Mixpanel");
 const { default: EnvironmentsHome } = await import("../EnvironmentsHome");
+const { NEW_ENVIRONMENT, clearReturnToTopic, saveReturnToTopic } = await import(
+  "../workspace/returnToTopic"
+);
 
 // The My Environments tab reads from the harness-environments list; one row
 // whose name is a table-only value proves the list rendered.
@@ -183,6 +186,22 @@ describe("EnvironmentsHome", () => {
       expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
     },
   );
+
+  it("names the topic an environment is built for, and leads back", () => {
+    saveReturnToTopic({
+      href: "/dashboard/insights/p1",
+      name: "Track an order",
+      environmentId: NEW_ENVIRONMENT,
+      waits: true,
+      filtered: false,
+      units: "sessions",
+    });
+    renderHome("/dashboard/simulate/environments?build=1");
+    expect(screen.getByTestId("return-to-topic-banner")).toHaveTextContent(
+      "Build an environment for “Track an order” here.",
+    );
+    clearReturnToTopic();
+  });
 
   it("has no Build environment tab", () => {
     renderHome("/dashboard/simulate/environments");

@@ -1,13 +1,44 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Stack, TextField, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 
 // Small pieces the Customize drawers share: an ⓘ that holds a line of help,
-// a row of daily bars, and labelled count bars.
+// a row of daily bars, labelled count bars, and the field for what the
+// project's agent does.
+
+// As much as the server keeps.
+const DESCRIPTION_MAX = 500;
+
+/** What the agent does, in the project's own words: the model is told it
+    with everything it reads (Basic reads with no model, so has no use for
+    it). */
+export function AgentDescription({ value, onChange, one }) {
+  return (
+    <TextField
+      size="small"
+      multiline
+      minRows={2}
+      maxRows={6}
+      fullWidth
+      label="What your agent does (optional)"
+      placeholder="Helps shoppers track an order, return an item or change an address."
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      InputLabelProps={{ shrink: true }}
+      inputProps={{ maxLength: DESCRIPTION_MAX }}
+      helperText={`The model reads this with each ${one}, so it can tell what the agent should have done.`}
+    />
+  );
+}
+AgentDescription.propTypes = {
+  value: PropTypes.string.isRequired,
+  onChange: PropTypes.func.isRequired,
+  one: PropTypes.string.isRequired,
+};
 
 /** An ⓘ whose tooltip holds the help for the label beside it. */
 export function InfoTip({ title, label = "More about this" }) {

@@ -10,6 +10,8 @@ import {
 } from "src/utils/test-utils";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import * as epoch from "src/hooks/useEpochSocket";
+import { topicWaits } from "src/sections/simulate/environments/workspace/__tests__/topicWaits";
+import { readReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 
 const mockNavigate = vi.fn();
@@ -34,6 +36,7 @@ const versionsPage = {
   fetchNextPage: vi.fn(),
   refetch: vi.fn(),
   options: null,
+  asked: null,
 };
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -49,6 +52,7 @@ vi.mock("notistack", async (importOriginal) => ({
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
   useAgentDefinitionVersions: (options) => {
     versionsPage.options = options;
+    versionsPage.asked = options;
     return {
       data: {
         pages: [
@@ -178,6 +182,8 @@ beforeEach(() => {
   versionsPage.isFetching = false;
   versionsPage.fetchNextPage = vi.fn();
   versionsPage.refetch = vi.fn();
+  versionsPage.options = null;
+  versionsPage.asked = null;
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
   auth.role = "Owner";
@@ -571,9 +577,12 @@ describe("BuildEnvironmentDialog", () => {
       { target: { value: "Check refund eligibility." } },
     );
     expect(screen.getByText("Select Knowledge Base")).toBeInTheDocument();
+    topicWaits();
     fireEvent.click(buildButton());
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    // The page it opens leads back to the topic that waits for it.
+    expect(readReturnToTopic()?.environmentId).toBe("job-9");
     const [payload, key] = mockCreateJob.mock.calls[0];
     expect(payload.test_focus).toBe("Check refund eligibility.");
     expect(payload.runtime).toBeUndefined();
@@ -1692,6 +1701,17 @@ describe("BuildEnvironmentDialog", () => {
       rerender();
       expect(refetch).not.toHaveBeenCalled();
     });
+  });
+
+  it("reads the versions anew where another page read one as being checked", () => {
+    // It may have passed on the way here, and the event that said so is gone.
+    renderDialog();
+    const cached = (status) => ({
+      state: { data: { pages: [{ results: [{ preflight_status: status }] }] } },
+    });
+    const { refetchOnMount } = versionsPage.asked;
+    expect(refetchOnMount(cached("pending"))).toBe("always");
+    expect(refetchOnMount(cached("passed"))).toBe(true);
   });
 
   it("disables Build environment with a reading explanation when the agent is still being read", async () => {

@@ -35,6 +35,7 @@ from tracer.services.clickhouse.exact_graph_reads import (
     AnnotationLabelNotAvailableError,
     ExactGraphReadError,
     _annotation_label_ids_for_filters,
+    _with_topic_units,
     read_exact_all_system_metrics,
     read_exact_annotation_graph,
     read_exact_eval_graph,
@@ -1230,6 +1231,16 @@ def _snapshot_publishes_path_order(namespace: str, payload: Any) -> bool:
     )
 
 
+def _refuse_large_topic(project_id: str, filters: list[dict[str, Any]]) -> None:
+    """Before a chart that is read here and now: of a topic with more units
+    than a chart reads it raises ``observe_filter.TopicTooLarge``, as
+    ``read_or_schedule_exact_snapshot`` does for the charts that are kept."""
+
+    from tracer.services.topics.observe_filter import refuse_too_large
+
+    refuse_too_large(project_id, filters)
+
+
 def _read_or_refresh_exact_graph(
     *,
     namespace: str,
@@ -1938,6 +1949,10 @@ def _fetch_direct_raw_system_metric_graph(
     """
 
     started = monotonic()
+    if observe_type == "trace":
+        # Both lanes and the snapshot's identity name the topic a Trace list is
+        # opened on; the statement is of its traces.
+        filters = _with_topic_units(project_id, filters, started, timeout_ms)
     filters = _trace_traffic_filters(
         filters,
         metric_id=metric_id,
@@ -3325,6 +3340,7 @@ def fetch_eval_graph_ch(
             namespace="observe-eval-graph",
             fits_wall=raw_log_membership_fits_wall,
         )
+    _refuse_large_topic(project_id, filters)
     try:
         response = read_exact_eval_graph(
             analytics=bounded_analytics,
@@ -3668,6 +3684,7 @@ def fetch_annotation_graph_ch(
             namespace="observe-annotation-graph",
             fits_wall=raw_log_membership_fits_wall,
         )
+    _refuse_large_topic(project_id, filters)
     try:
         response = read_exact_annotation_graph(
             analytics=bounded_analytics,

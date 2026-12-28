@@ -1060,9 +1060,12 @@ agentccGateway:
       shutdown_timeout: 30s
       max_request_body_size: 10485760
       default_request_timeout: 60s
-      max_in_flight: 1024
-      # Set this when several organizations use the gateway: without it one of
-      # them can hold every place, with it none holds more than this at any time.
+      # Requests at once, and the most of one organization. With neither set,
+      # here or in the environment, the chart sets 1536 and 1024. That protects
+      # the others against one busy organization; with several of them, set a
+      # lower share. With one of the two set, or with extraEnvFrom in use, the
+      # chart sets max_in_flight 1024 where you do not, and no share.
+      # max_in_flight: 1536
       # max_in_flight_per_org: 512
     provider_defaults:
       queue_timeout: 5s
@@ -1073,10 +1076,11 @@ agentccGateway:
         api_format: openai
         default_timeout: 60s
         # Remote entries default to 1024 for max_concurrent and conn_pool_size
-        # (local entries to 10). Keep max_concurrent explicit for Helm chart
-        # hardening checks and leave conn_pool_size unset so remote defaults
-        # apply; explicit operator overrides still win.
-        max_concurrent: 1024
+        # (local entries to 10). For this entry the chart sets max_concurrent
+        # to 1536 when it sets the limits above itself, else to 1024. An entry
+        # of your own keeps 1024. conn_pool_size counts idle connections, so
+        # calls past it open their own and do not wait.
+        # max_concurrent: 1536
         models:
           - gpt-4o
           - gpt-4o-mini

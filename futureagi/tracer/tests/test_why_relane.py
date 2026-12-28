@@ -153,7 +153,7 @@ def test_a_snapshot_built_before_its_spans_takes_the_lanes_they_connect(
     monkeypatch.setattr(events, "recorded", lambda *args: {"sources": [], "events": []})
     asked = []
 
-    def compare(project, metric, start, end, candidate, balance_on, run=None):
+    def compare(project, metric, start, end, candidate, balance_on, after=None):
         asked.append(candidate)
         # The model holds none of the rise.
         return _compared(0.2, 0.8)

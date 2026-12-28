@@ -28,7 +28,9 @@ const THUMBS = {
 };
 const STAR = ["solar:star-linear", "solar:star-bold"];
 
-export const isTyping = (event) =>
+// Fields, and the labels of the session screen's own form ([data-field]): in
+// that a digit answers the label one is on.
+const isTyping = (event) =>
   event.defaultPrevented ||
   event.altKey ||
   event.ctrlKey ||
@@ -36,7 +38,7 @@ export const isTyping = (event) =>
   event.shiftKey ||
   Boolean(
     event.target.closest?.(
-      "input, textarea, select, [contenteditable=true], [role=listbox], [role=menu]",
+      "input, textarea, select, [contenteditable=true], [role=listbox], [role=menu], [data-field]",
     ),
   );
 

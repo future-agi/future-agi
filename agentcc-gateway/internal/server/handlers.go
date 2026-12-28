@@ -71,6 +71,8 @@ type Handlers struct {
 	// see the text. Set when a sink is configured to record bodies.
 	captureStreamContent bool
 
+	held heldMemory // held_buffer.go
+
 	// Streaming guardrail support.
 	guardrailEngine    *guardrails.Engine
 	policyStore        *policy.Store
