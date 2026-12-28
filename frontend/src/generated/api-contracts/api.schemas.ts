@@ -63837,6 +63837,17 @@ export interface RlUiWorkspaceEnvironmentApi {
   suite_release_id: string | null;
   /** @minLength 1 */
   name: string;
+  /** All its named runs, whatever the filters. */
+  run_count: number;
+}
+
+/**
+ * Every named run of the workspace by state, whatever the filters.
+ */
+export interface RlUiWorkspaceRunStatusCountsApi {
+  running: number;
+  finished: number;
+  cancelled: number;
 }
 
 export interface RlUiWorkspaceRunRowApi {
@@ -63846,6 +63857,8 @@ export interface RlUiWorkspaceRunRowApi {
   environment_name: string;
   active_lock: RlUiLockRefApi | null;
   run: RlUiRunRowApi | null;
+  /** Named runs of this environment that match the filters, on every page. */
+  environment_run_count: number;
 }
 
 export interface RlUiWorkspaceRunListApi {
@@ -63854,7 +63867,69 @@ export interface RlUiWorkspaceRunListApi {
   page_size: number;
   /** Every environment of the unfiltered list, whatever the page or filters. */
   environments: RlUiWorkspaceEnvironmentApi[];
+  status_counts: RlUiWorkspaceRunStatusCountsApi;
+  /** Named runs that match the filters, on every page. */
+  named_count: number;
+  /** Runs that match the filters and can be deleted, on every page. */
+  deletable_count: number;
   results: RlUiWorkspaceRunRowApi[];
+}
+
+/**
+ * The run's state.
+ */
+export type RlUiWorkspaceRunsDeleteRequestApiStatus =
+  (typeof RlUiWorkspaceRunsDeleteRequestApiStatus)[keyof typeof RlUiWorkspaceRunsDeleteRequestApiStatus];
+
+export const RlUiWorkspaceRunsDeleteRequestApiStatus = {
+  running: "running",
+  finished: "finished",
+  cancelled: "cancelled",
+} as const;
+
+export type RlUiWorkspaceRunsDeleteRequestApiTrains =
+  (typeof RlUiWorkspaceRunsDeleteRequestApiTrains)[keyof typeof RlUiWorkspaceRunsDeleteRequestApiTrains];
+
+export const RlUiWorkspaceRunsDeleteRequestApiTrains = {
+  model: "model",
+  agent: "agent",
+} as const;
+
+export interface RlUiWorkspaceRunsDeleteRequestApi {
+  /**
+   * Part of the run's name or the environment's name, any case.
+   * @maxLength 255
+   */
+  search?: string;
+  /** One built environment. */
+  environment_id?: string;
+  /** One ready-made environment; not together with environment_id. */
+  suite_release_id?: string;
+  /** The run's state. */
+  status?: RlUiWorkspaceRunsDeleteRequestApiStatus;
+  trains?: RlUiWorkspaceRunsDeleteRequestApiTrains;
+  /** Runs started at or after this time. */
+  started_after?: string;
+  /** Runs started before this time. */
+  started_before?: string;
+  /**
+   * The runs to delete; with select_all, the runs to keep.
+   * @maxItems 1000
+   */
+  run_refs?: string[];
+  /** Delete every run that matches the filters, except run_refs. */
+  select_all?: boolean;
+  /**
+   * Required with select_all: how many runs the caller agreed to delete. Any other number now matching is refused with runs_changed, deleting none.
+   * @minimum 0
+   */
+  expected_count?: number;
+}
+
+export interface RlUiWorkspaceRunsDeleteResponseApi {
+  deleted: number;
+  /** Asked for and kept: running, hosted, untagged or no longer listed. */
+  skipped: number;
 }
 
 export interface RlUiLockListItemApi {
@@ -106267,15 +106342,6 @@ export type SimulateApiRlUiReadyScenariosListParams = {
 
 export type SimulateApiRlUiWorkspaceRunsListParams = {
   /**
-   * @minimum 1
-   */
-  page?: number;
-  /**
-   * @minimum 1
-   * @maximum 200
-   */
-  page_size?: number;
-  /**
    * Part of the run's name or the environment's name, any case.
    * @maxLength 255
    */
@@ -106301,6 +106367,19 @@ export type SimulateApiRlUiWorkspaceRunsListParams = {
    * Runs started before this time.
    */
   started_before?: string;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+  /**
+   * Runs with no value come last either way, then environments with no run. held_out is the score the row shows. Without it, newest first.
+   */
+  ordering?: SimulateApiRlUiWorkspaceRunsListOrdering;
 };
 
 export type SimulateApiRlUiWorkspaceRunsListStatus =
@@ -106318,6 +106397,24 @@ export type SimulateApiRlUiWorkspaceRunsListTrains =
 export const SimulateApiRlUiWorkspaceRunsListTrains = {
   model: "model",
   agent: "agent",
+} as const;
+
+export type SimulateApiRlUiWorkspaceRunsListOrdering =
+  (typeof SimulateApiRlUiWorkspaceRunsListOrdering)[keyof typeof SimulateApiRlUiWorkspaceRunsListOrdering];
+
+export const SimulateApiRlUiWorkspaceRunsListOrdering = {
+  name: "name",
+  "-name": "-name",
+  started_at: "started_at",
+  "-started_at": "-started_at",
+  attempts: "attempts",
+  "-attempts": "-attempts",
+  training_pass_rate: "training_pass_rate",
+  "-training_pass_rate": "-training_pass_rate",
+  held_out: "held_out",
+  "-held_out": "-held_out",
+  status: "status",
+  "-status": "-status",
 } as const;
 
 export type SimulateApiRlUiAttemptsListParams = {

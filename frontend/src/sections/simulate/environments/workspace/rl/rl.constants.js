@@ -258,7 +258,10 @@ export const pts = (change) =>
     ? "0 pts"
     : `${change > 0 ? "+" : "−"}${Math.abs(change).toLocaleString()} pts`;
 
-const API_TRAINS = { ownTrainerLoop: "model", agentHostedWithUs: "agent" };
+export const API_TRAINS = {
+  ownTrainerLoop: "model",
+  agentHostedWithUs: "agent",
+};
 
 // Runs › Training runs.
 export const RL_RUNS_COPY = {
@@ -517,7 +520,7 @@ export const labelledPoints = (labels, spacing) => {
 // The run view, opened in place from a Training runs row with ?rlRun=<id>.
 export const RL_RUN_PARAM = "rlRun";
 
-const plural = (count, one) =>
+export const plural = (count, one) =>
   `${count.toLocaleString()} ${one}${count === 1 ? "" : "s"}`;
 
 export const RL_RUN_VIEW_COPY = {
@@ -667,6 +670,7 @@ export const RL_ATTEMPT_COPY = {
 
 // Compare training runs, opened in place with ?rlCompare=<id>,<id>.
 export const RL_COMPARE_PARAM = "rlCompare";
+export const RL_COMPARE_LOCK_PARAM = "rlLock";
 // compare/ refuses more runs than this (compare_invalid).
 export const RL_COMPARE_MAX = 5;
 
@@ -714,6 +718,11 @@ export const RL_COMPARE_COPY = {
   loadError: "Couldn't load this comparison",
   tooMany: `You can compare 2 to ${RL_COMPARE_MAX} runs`,
 };
+
+export const oldestFirst = (runs) =>
+  [...runs].sort((a, b) =>
+    (a.startedAt ?? "").localeCompare(b.startedAt ?? ""),
+  );
 
 // "?rlCompare=a,b" as ids; fewer than two is no comparison.
 export const compareIds = (value) => {

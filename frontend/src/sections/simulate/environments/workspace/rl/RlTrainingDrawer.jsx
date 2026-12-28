@@ -23,6 +23,39 @@ import RlTrainingGuide, { TextLink } from "./RlTrainingGuide";
 // Until the Training runs tab lands this falls back to Overview.
 const TRAINING_RUNS_TAB = "rl-training";
 
+export function RlDrawerHeader({ onClose }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      sx={{
+        px: 2.5,
+        py: 2,
+        borderBottom: 1,
+        borderColor: "divider",
+        flexShrink: 0,
+      }}
+    >
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography
+          component="h2"
+          sx={{ typography: "m1", fontWeight: "fontWeightSemiBold" }}
+        >
+          {RL_COPY.title}
+        </Typography>
+        <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
+          {RL_COPY.subtitle}
+        </Typography>
+      </Box>
+      <IconButton size="small" onClick={onClose} aria-label="Close">
+        <Iconify icon="solar:close-linear" width={14} />
+      </IconButton>
+    </Stack>
+  );
+}
+RlDrawerHeader.propTypes = { onClose: PropTypes.func.isRequired };
+
 /*
   The RL training drawer, open while the URL has ?rlSetup=1 (the header button, the
   release card's row and the empty Training runs list all set it). The lock card's
@@ -77,33 +110,7 @@ export default function RlTrainingDrawer({ env, detailRead }) {
         aria-label={RL_COPY.title}
         sx={{ height: "100%", minHeight: 0 }}
       >
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          sx={{
-            px: 2.5,
-            py: 2,
-            borderBottom: 1,
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography
-              component="h2"
-              sx={{ typography: "m1", fontWeight: "fontWeightSemiBold" }}
-            >
-              {RL_COPY.title}
-            </Typography>
-            <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
-              {RL_COPY.subtitle}
-            </Typography>
-          </Box>
-          <IconButton size="small" onClick={close} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={14} />
-          </IconButton>
-        </Stack>
+        <RlDrawerHeader onClose={close} />
 
         <Box
           data-testid="rl-training-body"

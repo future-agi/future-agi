@@ -18,6 +18,8 @@ const {
   useTrainingRuns,
   useWorkspaceRuns,
   workspaceRunsFromApi,
+  deleteRunsBody,
+  workspaceRunsParams,
 } = await import("../trainingRuns");
 
 const queryWrapper = () => {
@@ -198,6 +200,54 @@ describe("training runs adapters", () => {
     await waitFor(() => expect(result.current.data?.count).toBe(1));
   });
 
+  it("sends each filter as the API names it, with dates from the start of the user's day", () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 28, 15, 30) });
+    const sent = (filters) =>
+      workspaceRunsParams({ page: 1, pageSize: 10, filters });
+    const paging = { page: 1, page_size: 10 };
+    expect(sent({ search: "", status: "" })).toEqual(paging);
+    expect(
+      sent({ search: "ppo", environment: "env-1", trains: "model" }),
+    ).toEqual({
+      ...paging,
+      search: "ppo",
+      environment_id: "env-1",
+      trains: "model",
+    });
+    expect(
+      workspaceRunsParams({ page: 1, pageSize: 10, sort: "-attempts" }),
+    ).toEqual({ ...paging, ordering: "-attempts" });
+    expect(deleteRunsBody({ runIds: ["tr_1"] })).toEqual({
+      run_refs: ["tr_1"],
+    });
+    expect(
+      deleteRunsBody({
+        exceptRunIds: ["tr_1"],
+        expectedCount: 4,
+        filters: { status: "finished", environment: "env-1" },
+      }),
+    ).toEqual({
+      select_all: true,
+      run_refs: ["tr_1"],
+      expected_count: 4,
+      status: "finished",
+      environment_id: "env-1",
+    });
+    expect(sent({ environment: "ready:suite-1" })).toEqual({
+      ...paging,
+      suite_release_id: "suite-1",
+    });
+    expect(sent({ started: "last7" })).toEqual({
+      ...paging,
+      started_after: new Date(2026, 11, 22).toISOString(),
+    });
+    expect(sent({ started: "older" })).toEqual({
+      ...paging,
+      started_before: new Date(2026, 10, 29).toISOString(),
+    });
+    vi.useRealTimers();
+  });
+
   it("groups ready rows and routes ready hooks to rl-ui/ready/", async () => {
     const sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     const rid = `ready:${sid}`;
@@ -255,6 +305,18 @@ describe("training runs adapters", () => {
         params: { runs: "tr_r1,tr_r2" },
         signal: expect.any(AbortSignal),
       }),
+    );
+    renderHook(() => useCompare("env-1", ["a", "b"], { lockId: "lock-1" }), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        "/simulate/api/rl-ui/env-1/compare/",
+        {
+          params: { runs: "a,b", lock: "lock-1" },
+          signal: expect.any(AbortSignal),
+        },
+      ),
     );
   });
 });
