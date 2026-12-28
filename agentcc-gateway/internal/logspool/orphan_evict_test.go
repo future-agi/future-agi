@@ -44,7 +44,7 @@ func TestOrphanEvictionFoldsSpendAndClearsLeftovers(t *testing.T) {
 
 	// Trigger Put so total bytes (4000 + len(b)) exceeds maxBytes (4096) and putScript evicts oldest (orphanID).
 	b := batch(t, entry("org-other", "req-new-1", 0.5, now))
-	if _, _, err := store.Put(ctx, b); err != nil {
+	if _, err := store.Put(ctx, b); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 

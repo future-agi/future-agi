@@ -1,0 +1,17 @@
+case_key: phone_connect_no_prompt
+name: Phone connect-only preflight rejects missing target_system_prompt
+tiers:
+- full
+source:
+  kind: provider
+agent:
+  connector: phone
+  mode: connect_only
+  credentials: []
+  config:
+    phone_number: '+14155551234'
+verify: preflight
+authorization: futureagi
+expect:
+  outcome: refused
+  code: case_payload_invalid

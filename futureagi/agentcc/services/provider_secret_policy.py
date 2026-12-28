@@ -29,6 +29,7 @@ _PUBLIC_SETTING_TYPES = {
     "enabled": (bool,),
     "max_concurrent": (int,),
     "conn_pool_size": (int,),
+    "pass_unknown_options": (bool,),
     "zdr_attested": (bool,),
     "data_region": (str,),
 }

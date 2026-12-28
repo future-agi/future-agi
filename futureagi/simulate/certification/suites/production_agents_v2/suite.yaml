@@ -1,0 +1,65 @@
+version: 2
+suite_key: production_agents_v2
+lanes:
+  - archive_agents
+  - voice_providers
+  - oss_repos
+  - oss_frameworks
+  - oss_mixed
+  - product_flows
+
+defaults:
+  max_concurrent:
+    quick: 4
+    full: 6
+  max_duration_seconds: 5400
+  expected_duration_seconds:
+    quick: 2700
+    full: 21600
+  scenario_count: 3
+  seed: 20261221
+  verify: build
+  artifacts:
+    level: full
+  compatibility_case_count: 3
+  alerts:
+    digest_interval_seconds: 600
+    storm_min_failures: 5
+    storm_failure_ratio: 0.5
+
+env_presets:
+  agentcc-openai:
+    OPENAI_BASE_URL: https://gateway.futureagi.com/v1
+    OPENAI_MODEL: vertex_ai/gemini-3.7-flash
+    LLM_BASE_URL: https://gateway.futureagi.com/v1
+    LLM_MODEL: openai/vertex_ai/gemini-3.7-flash
+    MODEL: vertex_ai/gemini-3.7-flash
+  agentcc-anthropic:
+    ANTHROPIC_BASE_URL: https://gateway.futureagi.com
+    ANTHROPIC_MODEL: anthropic/claude-haiku-4-5-20251001
+  agentcc-gemini:
+    GOOGLE_GEMINI_BASE_URL: https://gateway.futureagi.com
+    GOOGLE_GENAI_USE_VERTEXAI: "false"
+    GOOGLE_GENAI_MODEL: gemini-2.5-flash
+
+authorization:
+  futureagi:
+    owner: simulations
+    automated_production_calls: approved
+    approved_by: futureagi-simulations
+    approved_at: "2026-12-22T00:00:00Z"
+    target_ownership: futureagi
+  provider_test:
+    owner: simulations
+    automated_production_calls: approved
+    approved_by: futureagi-simulations
+    approved_at: "2026-12-22T00:00:00Z"
+    target_ownership: provider_test
+    target_endpoint_reviewed: true
+  external:
+    owner: simulations
+    automated_production_calls: approved
+    approved_by: futureagi-simulations
+    approved_at: "2026-12-22T00:00:00Z"
+    target_ownership: external
+    expires_at: "2027-12-22T00:00:00Z"

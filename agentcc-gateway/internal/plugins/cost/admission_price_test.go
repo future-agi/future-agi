@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -52,6 +53,8 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 		{name: "a Bedrock inference profile with a dot", provider: "bedrock", model: "us.anthropic.claude-opus-4.5-20251101-v1:0"},
 		{name: "another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6"},
 		{name: "fallback to another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6", failed: "gpt-4o"},
+		{name: "a model that the list has for its own vendor alone", provider: "azure", model: "grok-4.7"},
+		{name: "a dotted Claude name on another vendor", provider: "azure", model: "claude-sonnet-4.5"},
 		{name: "no price", provider: "acme", model: "in-house", unpriced: true},
 		{name: "routed to a model with no price", provider: "acme", model: "deployment-7", asked: "gpt-4o-mini"},
 		{name: "routed to a listed model, custom price on the one asked for", provider: "openai", model: "gpt-4o-mini", asked: "fast", org: custom("fast", 100)},
@@ -143,6 +146,11 @@ func TestAdmissionPriceOfUnitPricedCalls(t *testing.T) {
 		{endpoint: "speech", provider: "openai", model: "tts-1", want: WholeCall,
 			set:    func(rc *models.RequestContext) { rc.SpeechRequest = &models.SpeechRequest{Input: "héllo there"} },
 			answer: func(rc *models.RequestContext) { rc.Metadata["input_characters"] = "11" }},
+		{endpoint: "speech", provider: "openai", model: "tts-1", want: WholeCall,
+			set: func(rc *models.RequestContext) {
+				rc.SpeechRequest = &models.SpeechRequest{Input: "héllo there", Options: models.MediaOptions{"instructions": json.RawMessage(`"slöwly"`)}}
+			},
+			answer: func(rc *models.RequestContext) { rc.Metadata["input_characters"] = "17" }},
 		{endpoint: "speech_relay", provider: "openai", model: "tts-1", want: AfterTheCall},
 		{endpoint: "transcription", provider: "openai", model: "whisper-1", want: AfterTheCall},
 		{endpoint: "image", provider: "acme", model: "in-house", want: NoPrice},
@@ -385,7 +393,7 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 			recorded, _ := strconv.ParseFloat(rc.Metadata["cost"], 64) // none for a free call
 			priced, booked := price.Basis != NoPrice, rc.Metadata["cost_source"] != string(models.CostSourceUnpriced)
 			if priced && !booked {
-				heldOnly[key] = true
+				heldOnly[key[strings.LastIndexByte(key, '/')+1:]] = true
 				continue
 			}
 			if priced == booked && math.Abs(held-recorded) <= 1e-6 { // both are rounded to a micro-dollar
@@ -398,11 +406,9 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 	}
 	// Listed with a price per output image. The answers here hold only usage,
 	// so the gateway cannot know that they have no image and records them as
-	// unpriced; the calls are held at their token price.
-	known := []string{
-		"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
-		"vertex_ai/deep-research-pro-preview-12-2025", "vertex_ai/gemini-3.1-pro-preview", "vertex_ai/gemini-3.1-pro-preview-customtools",
-	}
+	// unpriced; the calls are held at their token price. The same goes for a
+	// reseller's name for one that is priced from this entry.
+	known := []string{"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools"}
 	if got := slices.Sorted(maps.Keys(heldOnly)); !slices.Equal(got, known) {
 		t.Errorf("held at a price and recorded with none: %v, want %v", got, known)
 	}
@@ -440,5 +446,94 @@ func TestAnImageModelOverChatHasNoEstimate(t *testing.T) {
 	price := p.AdmissionPrice(rc, models.AttemptPrimary, "vertex_ai", model)
 	if price.Basis != PerToken || price.Card.Image <= 0 || price.Card.Billable() {
 		t.Errorf("admission price = %+v, want a card with its image price", price)
+	}
+}
+
+// A listed chat model with a price per image and price steps, which the price
+// table does not have: a call for text is held and recorded without the price
+// per image, also at the step. The steps of the listed card stay as they are.
+func TestAnUnusedImagePriceIsLeftOutOfTheSteps(t *testing.T) {
+	listed := models.PriceCard{Prompt: 2e-6, Completion: 10e-6, Image: 0.01, Source: models.PriceSourceCatalog,
+		Steps: &models.PriceSteps{List: []models.PriceStep{{MinPromptTokens: 200001, Card: models.PriceCard{Prompt: 4e-6, Completion: 20e-6, Image: 0.01}}}}}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{"vercel/acme/m": {Provider: "vercel", Mode: modeldb.ModeChat}, "acme/m": {Provider: "vercel", Mode: modeldb.ModeChat}}, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	p := New(true, getDB, nil, nil)
+	p.SetPricer(NewPricer(getDB, func() models.PriceLookup {
+		return func(string, string, string) (models.PriceCard, bool) { return listed, true }
+	}))
+	call := func() *models.RequestContext {
+		rc := newRC("acme/m", 300000, 1000)
+		rc.Provider, rc.EndpointType, rc.Metadata["billing_mode"] = "vercel", "chat", models.BillingModeBYOK
+		rc.Request = &models.ChatCompletionRequest{Model: "acme/m"}
+		return rc
+	}
+	price := p.AdmissionPrice(call(), models.AttemptPrimary, "vercel", "acme/m")
+	if price.Basis != PerToken || !price.Card.Billable() || price.Card.At(300000, time.Now()).Prompt != 4e-6 {
+		t.Errorf("held at %+v, want the text prices with the step", price)
+	}
+	rc := call()
+	rc.Response.Choices = []models.Choice{{Message: models.Message{Role: "assistant", Content: []byte(`"hi"`)}}}
+	rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "vercel", Model: "acme/m", CredentialType: models.CredentialBYOK, Outcome: models.OutcomeSuccess})
+	p.ProcessResponse(context.Background(), rc)
+	if rc.Metadata["cost"] != "1.220000" {
+		t.Errorf("recorded %q from %s, want 1.220000", rc.Metadata["cost"], rc.Metadata["cost_source"])
+	}
+	if listed.Steps.List[0].Card.Image != 0.01 {
+		t.Error("the shared steps were changed")
+	}
+}
+
+// An organization's custom price on an access-group model alias applies to both
+// the admission hold and the recorded cost when the real model has no custom
+// price of its own, while a price on the real model still takes precedence and
+// model-fallback hops do not inherit the primary alias's price.
+func TestAccessGroupAliasCustomPriceAppliesToHoldAndRecord(t *testing.T) {
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+		Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{
+			"support-fast": {InputPerMTok: 10, OutputPerMTok: 20},
+		},
+	}})
+
+	p := fallbackPlugin(store, nil)
+	rc := answeredRC(t, "acme", "unlisted-house-model", `{"prompt_tokens":1000,"completion_tokens":100}`)
+	rc.Metadata["model_alias"] = "support-fast"
+
+	price := p.AdmissionPrice(rc, models.AttemptPrimary, "acme", "unlisted-house-model")
+	if price.Basis != PerToken {
+		t.Fatalf("admission basis = %v, want PerToken", price.Basis)
+	}
+	p.ProcessResponse(context.Background(), rc)
+
+	held := fmt.Sprintf("%.6f", 1000*price.Card.Prompt+100*price.Card.Completion)
+	if rc.Metadata["cost"] != "0.012000" || held != rc.Metadata["cost"] {
+		t.Errorf("alias price: held $%s, recorded $%s, want $0.012000 for both", held, rc.Metadata["cost"])
+	}
+	if rc.Metadata["cost_source"] != string(models.CostSourceOrgCustom) {
+		t.Errorf("cost_source = %q, want %q", rc.Metadata["cost_source"], models.CostSourceOrgCustom)
+	}
+
+	// A fallback hop down a model chain must not take the primary alias's price.
+	fbPrice := p.AdmissionPrice(rc, models.AttemptModelFallback, "acme", "unlisted-fallback-model")
+	if fbPrice.Basis != NoPrice {
+		t.Errorf("model fallback hop basis = %v, want NoPrice", fbPrice.Basis)
+	}
+
+	// When both real model and alias have custom prices, the real model wins.
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+		Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{
+			"support-fast":         {InputPerMTok: 10, OutputPerMTok: 20},
+			"unlisted-house-model": {InputPerMTok: 1, OutputPerMTok: 2},
+		},
+	}})
+	rc2 := answeredRC(t, "acme", "unlisted-house-model", `{"prompt_tokens":1000,"completion_tokens":100}`)
+	rc2.Metadata["model_alias"] = "support-fast"
+	realPrice := p.AdmissionPrice(rc2, models.AttemptPrimary, "acme", "unlisted-house-model")
+	p.ProcessResponse(context.Background(), rc2)
+	realHeld := fmt.Sprintf("%.6f", 1000*realPrice.Card.Prompt+100*realPrice.Card.Completion)
+	if rc2.Metadata["cost"] != "0.001200" || realHeld != rc2.Metadata["cost"] {
+		t.Errorf("real model precedence: held $%s, recorded $%s, want $0.001200 for both", realHeld, rc2.Metadata["cost"])
 	}
 }

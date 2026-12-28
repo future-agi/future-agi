@@ -73,6 +73,11 @@ func (s *SSEWriter) Event(id, name string, data []byte) error {
 	if strings.ContainsAny(id, "\r\n\x00") || strings.ContainsAny(name, "\r\n") {
 		return fmt.Errorf("mcp: sse event id and name must be single lines")
 	}
+	return s.write(eventText(id, name, data))
+}
+
+// eventText is one event as the client gets it.
+func eventText(id, name string, data []byte) string {
 	var b strings.Builder
 	if id != "" {
 		b.WriteString("id: " + id + "\n")
@@ -85,7 +90,7 @@ func (s *SSEWriter) Event(id, name string, data []byte) error {
 		b.WriteString("data: " + line + "\n")
 	}
 	b.WriteString("\n")
-	return s.write(b.String())
+	return b.String()
 }
 
 // Close ends the stream from the handler's side and waits for the keep-alive

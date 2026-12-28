@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   CircularProgress,
+  Collapse,
   Stack,
   Tooltip,
   Typography,
@@ -20,12 +21,14 @@ import {
 } from "src/api/simulate-environments/versions";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import SectionCard from "../../components/SectionCard";
+import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ViewerLock from "../../components/ViewerLock";
 import { LOCK_COPY, lockPair, versionLine } from "./overview.constants";
 import UnlockConfirm from "./UnlockConfirm";
 import LockConfirm, { type LockTarget, type VersionPair } from "./LockConfirm";
 import RlTrainingRow from "../rl/RlTrainingRow";
+import { TextLink } from "../rl/RlTrainingGuide";
 
 export type { VersionPair };
 
@@ -135,10 +138,13 @@ const StatusBadge = StatusBadgeJs as unknown as ComponentType<{
   status: string;
   label: string;
   role: string;
+  sx?: { flexShrink: number };
 }>;
 
 // Refusals the author fixes by adding scenarios.
 const ADD_SCENARIOS_FOR = ["lock_too_few_test", "lock_too_few_train"];
+
+const EARLIER_LOCKS_SHOWN = 3;
 
 const shortDate = (at: string) =>
   new Date(at).toLocaleDateString(undefined, {
@@ -169,6 +175,8 @@ export default function LockedVersionCard({
   const unlockVersion = useUnlockVersion(envId);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [retryingInitialLoad, setRetryingInitialLoad] = useState(false);
+  const [showAllEarlier, setShowAllEarlier] = useState(false);
+  const reduceMotion = usePrefersReducedMotion();
   const actionPending = lockVersion.isPending || unlockVersion.isPending;
   const isRefetching = Boolean(versionsFetching || lockFetching);
   const handleRetry = () => {
@@ -320,6 +328,34 @@ export default function LockedVersionCard({
       lock.refusal?.code === "reference_failed");
   const confirmLock = confirm && "lock" in confirm ? confirm : null;
   const confirmUnlock = confirm && "unlock" in confirm ? confirm.unlock : null;
+  const latestEarlier = earlier.slice(0, EARLIER_LOCKS_SHOWN);
+  const olderEarlier = earlier.slice(EARLIER_LOCKS_SHOWN);
+  const earlierStillLocked = earlier.filter(
+    (lockedVersion) => !lockedVersion.unlockedAt,
+  ).length;
+  const earlierRow = (lockedVersion: LockedVersion) => (
+    <Stack
+      key={lockedVersion.id}
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      sx={{ minHeight: 28 }}
+    >
+      <Typography sx={{ typography: "s3", color: "text.secondary", flex: 1 }}>
+        {LOCK_COPY.earlierLine(
+          lockedVersion,
+          shortDate(lockedVersion.lockedAt),
+        )}
+      </Typography>
+      {!lockedVersion.unlockedAt && canUnlockVersion && (
+        <UnlockButton
+          disabled={actionPending}
+          loading={unlockVersion.isPending}
+          onClick={() => setConfirm({ unlock: lockedVersion })}
+        />
+      )}
+    </Stack>
+  );
 
   const cell = { typography: "s1", py: 1, px: 1.5 };
   const head = {
@@ -404,13 +440,15 @@ export default function LockedVersionCard({
             status={comparison.badge}
             label={comparison.badge}
             role={comparison.role}
+            sx={{ flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
             {comparison.line}
-            {compared.readyRelease?.test != null &&
+            {compared.readyRelease?.train != null &&
+              compared.readyRelease.test != null &&
               compared.train != null &&
               compared.test != null &&
-              ` ${compared.train}/${compared.readyRelease.train} Train · ${compared.test}/${compared.readyRelease.test} Test scenarios runnable.`}
+              ` ${LOCK_COPY.comparedCounts(compared, compared.readyRelease)}`}
           </Typography>
         </Stack>
       )}
@@ -569,31 +607,28 @@ export default function LockedVersionCard({
           >
             {LOCK_COPY.earlier}
           </Typography>
-          {earlier.map((lockedVersion) => (
-            <Stack
-              key={lockedVersion.id}
-              direction="row"
-              alignItems="center"
-              spacing={1.5}
-              sx={{ minHeight: 28 }}
-            >
-              <Typography
-                sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
+          {latestEarlier.map(earlierRow)}
+          {olderEarlier.length > 0 && (
+            <>
+              <Collapse
+                in={showAllEarlier}
+                timeout={reduceMotion ? 0 : "auto"}
+                unmountOnExit
               >
-                {LOCK_COPY.earlierLine(
-                  lockedVersion,
-                  shortDate(lockedVersion.lockedAt),
-                )}
-              </Typography>
-              {!lockedVersion.unlockedAt && canUnlockVersion && (
-                <UnlockButton
-                  disabled={actionPending}
-                  loading={unlockVersion.isPending}
-                  onClick={() => setConfirm({ unlock: lockedVersion })}
-                />
-              )}
-            </Stack>
-          ))}
+                {olderEarlier.map(earlierRow)}
+              </Collapse>
+              <Box sx={{ mt: 0.5 }}>
+                <TextLink
+                  expanded={showAllEarlier}
+                  onClick={() => setShowAllEarlier((shown) => !shown)}
+                >
+                  {showAllEarlier
+                    ? LOCK_COPY.showFewer
+                    : LOCK_COPY.showMore(earlierStillLocked)}
+                </TextLink>
+              </Box>
+            </>
+          )}
         </Box>
       )}
 

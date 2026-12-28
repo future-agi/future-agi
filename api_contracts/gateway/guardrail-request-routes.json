@@ -26,7 +26,7 @@
       "route": "POST /v1beta/models/{model}:generateContent",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "The system instruction, every content's text, function responses and code execution results, function calls and tools"
     },
@@ -34,7 +34,7 @@
       "route": "POST /v1beta/models/{model}:streamGenerateContent",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "As generateContent"
     },
@@ -42,7 +42,7 @@
       "route": "POST /v1beta/models/{model}:countTokens",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "The request whose tokens are counted, as generateContent"
     },
@@ -50,7 +50,7 @@
       "route": "POST /v1beta/models/{model}:embedContent",
       "patterns": [
         "POST /v1beta/models/{model_action}",
-        "POST /v1beta/models/{provider}/{model_action}"
+        "POST /v1beta/models/{provider}/{model_action...}"
       ],
       "reads": "The content's text parts and the title"
     },
@@ -272,6 +272,10 @@
     {
       "pattern": "GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries",
       "why": "Admin-authenticated listing of connector trigger delivery receipts"
+    },
+    {
+      "pattern": "POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive",
+      "why": "Admin-authenticated request to deliver a kept connector event to the configured agent receiver again; no model request is sent by this handler"
     },
     {
       "pattern": "POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test",

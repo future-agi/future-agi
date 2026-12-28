@@ -14418,6 +14418,7 @@ function expectedAnalyticsFromDb(dbAudit) {
   );
   const statusBreakdown = {
     pending: 0,
+    in_progress: 0,
     in_review: 0,
     needs_changes: 0,
     resubmitted: 0,
@@ -14433,8 +14434,6 @@ function expectedAnalyticsFromDb(dbAudit) {
       }
     } else if (item.review_status === "rejected") {
       statusBreakdown.needs_changes += 1;
-    } else if (item.status === "in_progress") {
-      statusBreakdown.in_review += 1;
     } else if (
       Object.prototype.hasOwnProperty.call(statusBreakdown, item.status)
     ) {
@@ -14863,13 +14862,6 @@ function assertAnalyticsMatches(actual, expected) {
       `Analytics status ${key} expected ${value}, saw ${actual.status_breakdown?.[key]}.`,
     );
   }
-  assert(
-    !Object.prototype.hasOwnProperty.call(
-      actual.status_breakdown || {},
-      "in_progress",
-    ),
-    "Analytics status_breakdown leaked in_progress bucket.",
-  );
   assert(
     Number(actual.throughput?.total_completed) ===
       Number(expected.throughput.total_completed),

@@ -141,13 +141,13 @@ function Probe() {
   return null;
 }
 
-function renderPage() {
+function renderPage(search = "?tab=registry") {
   return renderMcp(
     <>
       <McpTabs />
       <Probe />
     </>,
-    { route: "/dashboard/gateway/mcp?tab=registry" },
+    { route: `/dashboard/gateway/mcp${search}` },
   );
 }
 
@@ -202,7 +202,18 @@ describe("Registry Use this server, Owner or Admin", () => {
       gatewayId: "gw-1",
       serverId: "weather",
       config: { transport: "http", url: "https://mcp.acme.com/weather" },
+      addOnly: true,
     });
+  });
+
+  it("leaves the hub page's Registry address, which would win over the Servers tab", async () => {
+    renderPage("?hub=mcp&sub=registry");
+    const menu = await openRowMenu("io.github.acme/weather");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Use this server" }),
+    );
+    await screen.findByRole("dialog", { name: "Add MCP server" });
+    await waitFor(() => expect(seen.search).toBe("?tab=servers"));
   });
 
   it("carries an SSE entry as an SSE server", async () => {
@@ -223,6 +234,7 @@ describe("Registry Use this server, Owner or Admin", () => {
       gatewayId: "gw-1",
       serverId: "live_scores",
       config: { transport: "sse", url: "https://mcp.acme.com/scores/sse" },
+      addOnly: true,
     });
   });
 

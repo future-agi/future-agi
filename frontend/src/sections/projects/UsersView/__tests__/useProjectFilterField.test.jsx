@@ -5,11 +5,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  fetchAllObserveProjects: vi.fn(),
+  get: vi.fn(),
 }));
 
-vi.mock("src/api/project/observe-project-list", () => ({
-  fetchAllObserveProjects: mocks.fetchAllObserveProjects,
+vi.mock("src/utils/axios", () => ({
+  default: { get: mocks.get },
+  endpoints: {
+    project: {
+      listProjects: () => "/tracer/project/list_project_ids/",
+    },
+  },
 }));
 
 import useProjectFilterField from "../useProjectFilterField";
@@ -30,11 +35,18 @@ describe("useProjectFilterField", () => {
     vi.clearAllMocks();
   });
 
-  it("builds the complete Project picker from the bounded shared loader", async () => {
-    mocks.fetchAllObserveProjects.mockResolvedValue([
-      { id: "project-1", name: "Project One" },
-      { id: "project-2", name: "Project Two" },
-    ]);
+  it("builds the complete Project picker from one list_project_ids read", async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          projects: [
+            { id: "project-1", name: "Project One" },
+            { id: "project-2", name: "Project Two" },
+          ],
+        },
+      },
+    });
 
     const { result } = renderHook(() => useProjectFilterField(), {
       wrapper: createWrapper(),
@@ -51,10 +63,14 @@ describe("useProjectFilterField", () => {
         { value: "project-2", label: "Project Two" },
       ],
     });
-    expect(mocks.fetchAllObserveProjects).toHaveBeenCalledOnce();
-    expect(
-      mocks.fetchAllObserveProjects.mock.calls[0][0]?.signal,
-    ).toBeInstanceOf(AbortSignal);
+    expect(mocks.get).toHaveBeenCalledOnce();
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/tracer/project/list_project_ids/",
+      expect.objectContaining({
+        params: { project_type: "observe" },
+        signal: expect.any(AbortSignal),
+      }),
+    );
   });
 
   it("does not load or publish the Project field when disabled", () => {
@@ -64,6 +80,6 @@ describe("useProjectFilterField", () => {
     );
 
     expect(result.current).toBeNull();
-    expect(mocks.fetchAllObserveProjects).not.toHaveBeenCalled();
+    expect(mocks.get).not.toHaveBeenCalled();
   });
 });

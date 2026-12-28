@@ -97,12 +97,12 @@ func TestSlotFreedDuringWait(t *testing.T) {
 	}
 	go func() {
 		time.Sleep(30 * time.Millisecond)
-		l.Release()
+		l.Release(context.Background())
 	}()
 	if err := l.Acquire(context.Background()); err != nil {
 		t.Fatalf("err %v; want the freed slot", err)
 	}
-	l.Release()
+	l.Release(context.Background())
 	if l.InFlight() != 0 {
 		t.Fatalf("in flight %d", l.InFlight())
 	}
@@ -144,7 +144,7 @@ func TestNeverMoreThanCapInFlight(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 			cur.Add(-1)
-			l.Release()
+			l.Release(context.Background())
 		}()
 	}
 	wg.Wait()
@@ -168,12 +168,12 @@ func TestSnapshotSumsInstancesOfAnEntry(t *testing.T) {
 	if st.MaxConcurrent != 8 || st.InFlight != 2 || st.Saturated {
 		t.Fatalf("two instances: %+v", st)
 	}
-	a.Release()
+	a.Release(context.Background())
 	a.Close()
 	if st = stateOf(t, entry); st.MaxConcurrent != 5 || st.InFlight != 1 || !st.Live {
 		t.Fatalf("after one closed: %+v", st)
 	}
-	b.Release()
+	b.Release(context.Background())
 	b.Close()
 	if st = stateOf(t, entry); st.Live || st.Saturated || st.Wait.Count != 2 {
 		t.Fatalf("after both closed: %+v", st)
@@ -192,7 +192,7 @@ func TestSaturatedWhileFull(t *testing.T) {
 	if !stateOf(t, entry).Saturated || SaturatedEntries() < 1 {
 		t.Fatal("a full entry is not saturated")
 	}
-	l.Release()
+	l.Release(context.Background())
 	if stateOf(t, entry).Saturated {
 		t.Fatal("an idle entry with no refusal reads saturated")
 	}

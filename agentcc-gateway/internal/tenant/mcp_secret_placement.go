@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 )
 
@@ -110,12 +111,61 @@ type MCPPlacementError struct {
 
 func (e *MCPPlacementError) Error() string { return e.Field + ": " + e.Reason }
 
+// appChanged says why the server's app is not one that cat can serve, or "" when
+// it is: the app has left the list since the server was added, or is in it at
+// another major version than the one that a pushed secret was made for. A server
+// added by URL, and every one with no catalog loaded (cat nil), has none.
+func (s *MCPServerOrgConfig) appChanged(cat credtemplate.Catalog) string {
+	if s.CatalogRef == "" || cat == nil {
+		return ""
+	}
+	ref, err := credtemplate.ParseRef(s.CatalogRef)
+	if err != nil {
+		return "" // an unreadable ref is refused where the credential is placed
+	}
+	if _, _, ok := cat.CredentialParts(ref.App, ref.Provider); !ok && !config.AllowTestConnectors() {
+		return fmt.Sprintf("the app %s/%s is not in the connector list of this gateway any more: remove the server, or add the app again", ref.App, ref.Provider)
+	}
+	if s.Credential == nil || s.Credential.Secret == nil {
+		return ""
+	}
+	var ce *credtemplate.Error
+	if _, err := credtemplate.ForCatalogServer(s.URL, TemplateSecret(s.Credential.Secret, s.Credential.Header), cat, s.CatalogRef, s.PartValues); errors.As(err, &ce) && ce.AppChanged {
+		return fmt.Sprintf("the app %s/%s has changed since it was added (%s): remove the server and add the app again", ref.App, ref.Provider, ce.Reason)
+	}
+	return ""
+}
+
+// MCPServersOfChangedApps are the org's enabled servers that are not served
+// because of their app (appChanged), with the reason. That is no fault of the
+// config: its other servers are served, and a push of it is taken.
+func (c *OrgConfig) MCPServersOfChangedApps(cat credtemplate.Catalog) map[string]string {
+	out := make(map[string]string)
+	if c == nil || c.MCP == nil || !c.MCP.Enabled {
+		return out
+	}
+	for id, s := range c.MCP.Servers {
+		if s == nil {
+			continue
+		}
+		if settings, _ := c.MCPServer(id); !settings.Enabled {
+			continue
+		}
+		if why := s.appChanged(cat); why != "" {
+			out[id] = why
+		}
+	}
+	return out
+}
+
 // UnappliedMCPCredentialPlacement returns the first pushed MCP credential
 // secret of the config whose placement the gateway cannot apply, servers in
 // id order and then managed tool credentials in id order, or nil. cat is the
 // connector catalog the gateway loaded (nil: none, and a catalog_ref server
 // with a shared secret is refused). Disabled servers and a disabled mcp
-// section are checked too: enabling them later would send the secret. The
+// section are checked too: enabling them later would send the secret. A server
+// of an app that has left the catalog or changed (appChanged) is not: nothing is
+// built for it. The
 // admin PUT and bulk load refuse such a config (400
 // CodeMCPCredentialPlacementUnsupported); the MCP pool refuses such a server
 // however its config arrived (tenancy.orgSpec), by the same rules.
@@ -125,7 +175,7 @@ func (c *OrgConfig) UnappliedMCPCredentialPlacement(cat credtemplate.Catalog) *M
 	}
 	for _, id := range slices.Sorted(maps.Keys(c.MCP.Servers)) {
 		s := c.MCP.Servers[id]
-		if s == nil || s.Credential == nil {
+		if s == nil || s.Credential == nil || s.appChanged(cat) != "" {
 			continue
 		}
 		if field, reason := unappliedServerSecret(s, cat); field != "" {

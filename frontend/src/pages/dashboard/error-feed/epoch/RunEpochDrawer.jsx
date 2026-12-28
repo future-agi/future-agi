@@ -38,6 +38,9 @@ import {
 import { fixErrorOf } from "src/api/simulate-environments/fixRuns";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 import {
   buildEnvironmentReturnHref,
   saveReturnToIssue,
@@ -214,6 +217,7 @@ function NoEnvironment({
   issueTitle,
   projectLinked,
   onLinkAgent,
+  canRun,
 }) {
   const router = useRouter();
   const handleBuild = () => {
@@ -227,17 +231,20 @@ function NoEnvironment({
       action={
         <Stack direction="row" spacing={1} justifyContent="center">
           {projectLinked === false && onLinkAgent ? (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={
-                <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
-              }
-              onClick={onLinkAgent}
-              data-testid="epoch-no-env-link-agent"
-            >
-              Link agent
-            </Button>
+            <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!canRun}
+                startIcon={
+                  <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
+                }
+                onClick={onLinkAgent}
+                data-testid="epoch-no-env-link-agent"
+              >
+                Link agent
+              </Button>
+            </ViewerLock>
           ) : null}
           <Button
             size="small"
@@ -262,6 +269,7 @@ NoEnvironment.propTypes = {
   issueTitle: PropTypes.string,
   projectLinked: PropTypes.bool,
   onLinkAgent: PropTypes.func,
+  canRun: PropTypes.bool.isRequired,
 };
 
 function hostedAgentExplanation(linkedAgent) {
@@ -618,6 +626,7 @@ function PlanForm({
   traceCount,
   onChangeEnvironment,
   onLinkAgent,
+  canRun,
 }) {
   const create = useCreateIssueEpoch();
   const { environment, blocked, sample } = plan;
@@ -703,20 +712,26 @@ function PlanForm({
                     No agent linked to this project
                   </Typography>
                   {onLinkAgent ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={
-                        <Iconify
-                          icon="solar:link-minimalistic-2-linear"
-                          width={13}
-                        />
-                      }
-                      onClick={onLinkAgent}
-                      data-testid="epoch-plan-link-agent"
+                    <ViewerLock
+                      locked={!canRun}
+                      title={WORKSPACE_COPY.viewer.run}
                     >
-                      Link agent
-                    </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={!canRun}
+                        startIcon={
+                          <Iconify
+                            icon="solar:link-minimalistic-2-linear"
+                            width={13}
+                          />
+                        }
+                        onClick={onLinkAgent}
+                        data-testid="epoch-plan-link-agent"
+                      >
+                        Link agent
+                      </Button>
+                    </ViewerLock>
                   ) : null}
                 </Stack>
               )}
@@ -905,28 +920,32 @@ function PlanForm({
             {editingDiagnosis ? "Hide diagnosis" : "Edit plan"}
           </Button>
         ) : null}
-        <LoadingButton
-          size="small"
-          variant="contained"
-          color="primary"
-          // Once created, the issue's new job takes the drawer over.
-          disabled={!editable || !!blocked || !picks.length || create.isSuccess}
-          loading={create.isPending}
-          onClick={() =>
-            create.mutate({
-              cluster_id: clusterId,
-              project_id: projectId,
-              environment_id: environment.id,
-              member_ids: picks.map((p) => p.member_id),
-              ...(editingDiagnosis && trimmedOverride
-                ? { diagnosis_override: trimmedOverride }
-                : {}),
-            })
-          }
-          data-testid="epoch-draft-scenarios"
-        >
-          Draft scenarios
-        </LoadingButton>
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="primary"
+            // Once created, the issue's new job takes the drawer over.
+            disabled={
+              !canRun || !editable || !!blocked || !picks.length || create.isSuccess
+            }
+            loading={create.isPending}
+            onClick={() =>
+              create.mutate({
+                cluster_id: clusterId,
+                project_id: projectId,
+                environment_id: environment.id,
+                member_ids: picks.map((p) => p.member_id),
+                ...(editingDiagnosis && trimmedOverride
+                  ? { diagnosis_override: trimmedOverride }
+                  : {}),
+              })
+            }
+            data-testid="epoch-draft-scenarios"
+          >
+            Draft scenarios
+          </LoadingButton>
+        </ViewerLock>
       </Footer>
     </>
   );
@@ -938,9 +957,10 @@ PlanForm.propTypes = {
   traceCount: PropTypes.number,
   onChangeEnvironment: PropTypes.func.isRequired,
   onLinkAgent: PropTypes.func,
+  canRun: PropTypes.bool.isRequired,
 };
 
-function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
+function NewPlan({ clusterId, projectId, issueTitle, traceCount, canRun }) {
   const queryClient = useQueryClient();
   const [environmentId, setEnvironmentId] = useState(null);
   const [choosing, setChoosing] = useState(false);
@@ -955,13 +975,14 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
     setChoosing(false);
     queryClient.invalidateQueries({ queryKey: [ISSUE_EPOCH_PLAN] });
   };
-  const linkModal = linking ? (
-    <LinkProjectModal
-      projectId={projectId}
-      onClose={() => setLinking(false)}
-      onLinked={handleLinked}
-    />
-  ) : null;
+  const linkModal =
+    linking && canRun ? (
+      <LinkProjectModal
+        projectId={projectId}
+        onClose={() => setLinking(false)}
+        onLinked={handleLinked}
+      />
+    ) : null;
   const unpicked = !!plan.data && !plan.data.environment;
   const hostedOnly =
     unpicked && plan.data.agent_editable === false && !!plan.data.linked_agent;
@@ -1000,6 +1021,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
           issueTitle={issueTitle}
           projectLinked={plan.data?.project_linked}
           onLinkAgent={() => setLinking(true)}
+          canRun={canRun}
         />
         {linkModal}
       </>
@@ -1033,6 +1055,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
             issueTitle={issueTitle}
             projectLinked={plan.data?.project_linked}
             onLinkAgent={() => setLinking(true)}
+            canRun={canRun}
           />
           {linkModal}
         </>
@@ -1045,14 +1068,18 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
             severity="info"
             sx={{ mx: 2, mt: 2 }}
             action={
-              <Button variant="outlined"
-                color="inherit"
-                size="small"
-                onClick={() => setLinking(true)}
-                data-testid="epoch-picker-link-agent"
-              >
-                Link agent
-              </Button>
+              <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={!canRun}
+                  onClick={() => setLinking(true)}
+                  data-testid="epoch-picker-link-agent"
+                >
+                  Link agent
+                </Button>
+              </ViewerLock>
             }
             data-testid="epoch-link-agent-banner"
           >
@@ -1111,6 +1138,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
         traceCount={traceCount}
         onChangeEnvironment={() => setChoosing(true)}
         onLinkAgent={() => setLinking(true)}
+        canRun={canRun}
       />
       {linkModal}
     </>
@@ -1121,6 +1149,7 @@ NewPlan.propTypes = {
   projectId: PropTypes.string.isRequired,
   issueTitle: PropTypes.string,
   traceCount: PropTypes.number,
+  canRun: PropTypes.bool.isRequired,
 };
 
 function CaseList({ evidence, cases, dropped, onToggle }) {
@@ -1213,7 +1242,7 @@ function runFailure(error, environmentId) {
 
 // The one review stop: keep or drop each drafted scenario, set what the epoch is held
 // to, then Run Epoch saves the kept ones and starts it.
-function ReviewStep({ status }) {
+function ReviewStep({ status, canRun }) {
   const evidence = status.evidenceImport;
   const keepable = evidence.cases.filter(isKeepable);
   const initialOverride = status.diagnosisOverride || "";
@@ -1288,42 +1317,50 @@ function ReviewStep({ status }) {
         </Box>
       </Box>
       <Footer note={launch.error || "Nothing runs until you start it."}>
-        <Button variant="outlined"
-          size="small"
-          onClick={() => stop.mutate()}
-          disabled={stop.isPending}
-          sx={{ color: "text.secondary" }}
-        >
-          Discard
-        </Button>
-        <LoadingButton
-          size="small"
-          variant="contained"
-          color="primary"
-          disabled={!kept.length || !!launch.error}
-          loading={run.isPending}
-          onClick={() => {
-            const overridePayload =
-              editingDiagnosis && trimmedOverride
-                ? { diagnosis_override: trimmedOverride }
-                : initialOverride
-                  ? { diagnosis_override: "" }
-                  : {};
-            run.mutate({
-              case_ids: kept.map((one) => one.id),
-              ...launch.body,
-              ...overridePayload,
-            });
-          }}
-          data-testid="epoch-run"
-        >
-          {`Use ${kept.length} and run Epoch`}
-        </LoadingButton>
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.stop}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => stop.mutate()}
+            disabled={!canRun || stop.isPending}
+            sx={{ color: "text.secondary" }}
+          >
+            Discard
+          </Button>
+        </ViewerLock>
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!canRun || !kept.length || !!launch.error}
+            loading={run.isPending}
+            onClick={() => {
+              const overridePayload =
+                editingDiagnosis && trimmedOverride
+                  ? { diagnosis_override: trimmedOverride }
+                  : initialOverride
+                    ? { diagnosis_override: "" }
+                    : {};
+              run.mutate({
+                case_ids: kept.map((one) => one.id),
+                ...launch.body,
+                ...overridePayload,
+              });
+            }}
+            data-testid="epoch-run"
+          >
+            {`Use ${kept.length} and run Epoch`}
+          </LoadingButton>
+        </ViewerLock>
       </Footer>
     </>
   );
 }
-ReviewStep.propTypes = { status: PropTypes.object.isRequired };
+ReviewStep.propTypes = {
+  status: PropTypes.object.isRequired,
+  canRun: PropTypes.bool.isRequired,
+};
 
 const PROGRESS_NOTE = {
   drafting: "Drafting goes on if you close this.",
@@ -1333,7 +1370,7 @@ const PROGRESS_NOTE = {
 
 // Drafting, a blocked draft and the run on the current version: what is happening,
 // and the one way out of each.
-function JobProgress({ status, onPlan }) {
+function JobProgress({ status, onPlan, canRun }) {
   const key = epochKey(status);
   const evidence = status.evidenceImport;
   const stop = useStopIssueEpoch(status.jobId);
@@ -1368,14 +1405,17 @@ function JobProgress({ status, onPlan }) {
             Plan again
           </Button>
         ) : (
-          <Button variant="outlined"
-            size="small"
-            onClick={() => stop.mutate()}
-            disabled={stop.isPending}
-            sx={{ color: "text.secondary" }}
-          >
-            {key === "measuring" ? "Stop" : "Discard"}
-          </Button>
+          <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.stop}>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => stop.mutate()}
+              disabled={!canRun || stop.isPending}
+              sx={{ color: "text.secondary" }}
+            >
+              {key === "measuring" ? "Stop" : "Discard"}
+            </Button>
+          </ViewerLock>
         )}
       </Footer>
     </>
@@ -1384,6 +1424,7 @@ function JobProgress({ status, onPlan }) {
 JobProgress.propTypes = {
   status: PropTypes.object.isRequired,
   onPlan: PropTypes.func.isRequired,
+  canRun: PropTypes.bool.isRequired,
 };
 
 // The job ended before any epoch, with the drawer open: say how, and plan again
@@ -1438,6 +1479,7 @@ function DrawerBody({
   traceCount,
   onClose,
 }) {
+  const { canRun } = useSimulationAccess();
   const [planFor, setPlanFor] = useState(() => planningFor(status));
   const jobId = status?.jobId ?? NO_JOB;
   const key = epochKey(status);
@@ -1486,6 +1528,7 @@ function DrawerBody({
         projectId={projectId}
         issueTitle={issueTitle}
         traceCount={traceCount}
+        canRun={canRun}
       />
     );
   } else if (PRE_LAUNCH[key]) {
@@ -1497,9 +1540,16 @@ function DrawerBody({
         </Box>
       );
     } else if (key === "review") {
-      body = <ReviewStep key={status.jobId} status={status} />;
+      body = <ReviewStep key={status.jobId} status={status} canRun={canRun} />;
     } else {
-      body = <JobProgress key={status.jobId} status={status} onPlan={plan} />;
+      body = (
+        <JobProgress
+          key={status.jobId}
+          status={status}
+          onPlan={plan}
+          canRun={canRun}
+        />
+      );
     }
   } else {
     body = <Ended status={status} onPlan={plan} />;

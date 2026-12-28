@@ -239,6 +239,9 @@ class _TraceStore:
     def distinct_end_users_by_trace_ids(self, trace_ids, project_ids=None):
         return {}
 
+    def cost_by_trace_ids(self, trace_ids, project_ids=None):
+        return {}
+
     def first_span_by_type(self, trace_id, observation_type, *, project_id=None):
         return None
 

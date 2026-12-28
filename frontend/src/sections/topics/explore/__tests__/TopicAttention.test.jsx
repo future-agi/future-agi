@@ -776,10 +776,53 @@ describe("Worth your attention on live Topics", () => {
       marker: null,
       measure: { value: 0.05, previous: 0.038, delta: 0.012 },
     };
-    renderCards({ measure: cost, ranked: [pricier, cancel, address] });
-    fireEvent.mouseOver(screen.getByText("↑ $0.012"));
+    const { container } = renderCards({
+      measure: cost,
+      ranked: [pricier, cancel, address],
+    });
+    const chip = screen.getByText("↑ $0.012");
+    // Grey, as is the line: nothing tests a cost.
+    expect(chip).toHaveStyle({ color: theme.palette.text.secondary });
+    const strokes = [...container.querySelectorAll("svg path")].map((path) =>
+      path.getAttribute("stroke"),
+    );
+    expect(strokes).not.toContain(theme.palette.error.main);
+    fireEvent.mouseOver(chip);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /^Up \$0\.012 from /,
+      /^Up \$0\.012 from .*\. Not tested, so it may be chance$/,
+    );
+  });
+
+  it("draws a card's rise of a cost in grey", () => {
+    const pricier = {
+      ...refund,
+      id: "code",
+      name: "Code writing",
+      hero: false,
+      chip: "worth_a_look",
+      action: { id: "open_topic", label: "Open topic" },
+      measure: { value: 0.15, previous: 0.1, delta: 0.05, q: null },
+      cardValue: { now: 0.15, before: 0.1, unit: "usd", delta: 0.05 },
+      daily: days([0.1, 0.1, 0.11, 0.1, 0.12, 0.15, 0.16]),
+      goal: null,
+      marker: null,
+    };
+    renderCards({
+      measure: {
+        id: "cost_per_session",
+        label: "Cost per session",
+        unit: "usd",
+        higher_is_better: false,
+      },
+      ranked: [refund, pricier],
+    });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Code writing",
+    });
+    const line = within(card).getByTestId("card-drop-line");
+    expect(line.querySelector("path")).toHaveAttribute(
+      "stroke",
+      theme.palette.text.secondary,
     );
   });
 
@@ -948,6 +991,19 @@ describe("Worth your attention on live Topics", () => {
     );
   });
 
+  it("counts a new topic over the page's period where that is a long one", () => {
+    const month = { ...cancel, sessions: 7400, periodDays: 30 };
+    renderCards({ ranked: [refund, month, address] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    expect(within(card).getByText("7,400")).toBeInTheDocument();
+    expect(
+      within(card).getByText("sessions in this period"),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/sessions on |so far today/)).toBeNull();
+  });
+
   it("leads a new topic's card with its last whole day, not today", () => {
     const today = Date.parse(new Date().toISOString().slice(0, 10));
     const from = new Date(today - 3 * DAY).toISOString().slice(0, 10);
@@ -1013,9 +1069,9 @@ describe("a side card's action and the row it marks", () => {
     const { onFix } = renderCards({ onFixPlan });
     const button = screen.getByRole("button", { name: "Simulate fix" });
     fireEvent.mouseOver(button);
-    // One run count, as the topic's Simulate fix step has.
+    // What the topic's Build tests step does with an environment.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Replays up to 50 sessions in Simulate",
+      "Adds up to 50 sessions as tests in your environment, to run your agent against",
     );
     fireEvent.click(button);
     expect(onFix).toHaveBeenCalledWith(refund);
@@ -1175,7 +1231,7 @@ describe("a card whose fix Simulate has tried", () => {
     };
     renderCards({ topics: [counting, cancel], ranked: [counting, cancel] });
     expect(screen.getByTestId("hero-simulation")).toHaveTextContent(
-      "88% of its cases pass with the fix",
+      "88% of the 40 cases tried pass with the fix",
     );
     // Its chart draws the result in its own unit: the 12% of 1,257 a day
     // the fix leaves.
@@ -1202,6 +1258,15 @@ describe("a card whose fix Simulate has tried", () => {
       Number(zone.getAttribute("x")) + Number(zone.getAttribute("width")),
     ).toBeCloseTo(600);
     expect(fixLine.getAttribute("d").startsWith(`M${lastX}`)).toBe(true);
+  });
+
+  it("draws nothing ahead of a few cases, for they say nothing of all", () => {
+    const few = { ...tried, topic_id: "refund", cases: 20 };
+    const lead = { ...refund, simulation: few };
+    renderCards({ topics: [lead, cancel], ranked: [lead, cancel] });
+    expect(screen.getByTestId("hero-simulation")).toHaveTextContent("fix 88%");
+    expect(screen.queryByTestId("hero-test-zone")).toBeNull();
+    expect(screen.queryByTestId("hero-fix-line")).toBeNull();
   });
 
   it("says the lead's result beside its goal and leads to its fix plan", () => {

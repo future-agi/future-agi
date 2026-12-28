@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -266,15 +265,15 @@ func TestAccountPoolTestDoesNotCallAnUnreadableAnswerARefusal(t *testing.T) {
 	}
 }
 
-// The rest is for the whole account: a long Retry-After that the provider
-// gives for one model must not keep the account's other models waiting.
+// A long Retry-After that the provider gives does not become the rest: a test
+// run starts the short one.
 func TestAccountPoolTestDoesNotRestTheAccountForTheProvidersTime(t *testing.T) {
 	p := newPoolProbe(t, providerError(http.StatusTooManyRequests, "rate_limit_error", "10800"))
 	p.run(t, "claude-haiku-5-5")
 
-	until := p.srv.accountPoolMgr.Quota().Snapshot(&accountpool.Account{ID: p.accountID}).CooldownUntil
-	if until == nil || time.Until(*until) > 15*time.Second {
-		t.Fatalf("account rests until %v, want at most 15 seconds", until)
+	until := p.srv.accountPoolMgr.Quota().RestUntil(p.accountID, "claude-haiku-5-5")
+	if wait := time.Until(until); wait <= 0 || wait > 15*time.Second {
+		t.Fatalf("the model rests until %v, want at most 15 seconds", until)
 	}
 }
 
