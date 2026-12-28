@@ -580,8 +580,15 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         )
         if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
             validated_data["threshold_metric_value"] = None
-        check_threshold_order = self.instance is None or bool(
-            _THRESHOLD_ORDER_FIELDS.intersection(data)
+        # A stored non-finite Warning cannot be compared or shown as a number,
+        # so an update that leaves it out keeps it instead of failing.
+        keeps_non_finite_warning = (
+            self.instance is not None
+            and "warning_threshold_value" not in data
+            and threshold_words(self.instance.warning_threshold_value) is not None
+        )
+        check_threshold_order = not keeps_non_finite_warning and (
+            self.instance is None or bool(_THRESHOLD_ORDER_FIELDS.intersection(data))
         )
         self._validate_threshold_type(full_data, check_order=check_threshold_order)
         if "filters" in validated_data and filters:

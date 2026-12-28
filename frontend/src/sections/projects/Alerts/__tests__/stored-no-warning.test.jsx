@@ -212,7 +212,7 @@ describe("editing an alert stored without a Warning level", () => {
     expect(body).not.toHaveProperty("warning_threshold_value");
   });
 
-  it("clears a stored infinite Warning level once Critical changes", async () => {
+  it("keeps a stored infinite Warning level out when Critical changes", async () => {
     await openForEditing({ ...noWarning, warning_threshold_label: "Infinity" });
 
     await act(async () => {
@@ -224,7 +224,7 @@ describe("editing an alert stored without a Warning level", () => {
     const body = await submitUpdate(patch);
 
     expect(Number(body.critical_threshold_value)).toBe(2000000);
-    expect(body).toHaveProperty("warning_threshold_value", null);
+    expect(body).not.toHaveProperty("warning_threshold_value");
   });
 
   it("previews a Below alert with Warning empty", async () => {
