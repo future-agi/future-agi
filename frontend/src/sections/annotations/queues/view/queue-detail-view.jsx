@@ -227,17 +227,30 @@ export default function QueueDetailView() {
     navigate(paths.dashboard.annotations.queues);
   }, [currentTab, navigate]);
 
-  const handleFilterChange = useCallback((field, value) => {
-    setFilters((prev) => ({ ...prev, [field]: value, page: 0 }));
+  const clearSelectedItems = useCallback(() => {
+    gridRef.current?.api?.deselectAll();
+    setSelectedIds(new Set());
   }, []);
 
-  const handleMultiFilterChange = useCallback((field, value) => {
-    setFilters((prev) => ({
-      ...prev,
-      [field]: Array.isArray(value) ? value : [],
-      page: 0,
-    }));
-  }, []);
+  const handleFilterChange = useCallback(
+    (field, value) => {
+      clearSelectedItems();
+      setFilters((prev) => ({ ...prev, [field]: value, page: 0 }));
+    },
+    [clearSelectedItems],
+  );
+
+  const handleMultiFilterChange = useCallback(
+    (field, value) => {
+      clearSelectedItems();
+      setFilters((prev) => ({
+        ...prev,
+        [field]: Array.isArray(value) ? value : [],
+        page: 0,
+      }));
+    },
+    [clearSelectedItems],
+  );
 
   const handleSelectToggle = useCallback((id) => {
     setSelectedIds((prev) => {
@@ -261,11 +274,6 @@ export default function QueueDetailView() {
     },
     [queueId, removeItem],
   );
-
-  const clearSelectedItems = useCallback(() => {
-    gridRef.current?.api?.deselectAll();
-    setSelectedIds(new Set());
-  }, []);
 
   const handleBulkRemove = useCallback(() => {
     if (selectedIds.size === 0 || isBulkRemoving) return;
@@ -330,9 +338,13 @@ export default function QueueDetailView() {
     );
   }, [allAssigneesSelected, queueAnnotators]);
 
-  const handleAddedSortChange = useCallback((direction) => {
-    setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
-  }, []);
+  const handleAddedSortChange = useCallback(
+    (direction) => {
+      clearSelectedItems();
+      setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
+    },
+    [clearSelectedItems],
+  );
 
   const handleDownloadExport = useCallback(() => {
     setExportMenuAnchor(null);

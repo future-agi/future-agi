@@ -28,7 +28,8 @@ const SUMMARY = {
     unit_id: `sess-00${n}`,
     category_id: "a",
     title: `Example title ${n}`,
-    summary: `Summary ${n}`,
+    // The built-in engine sums a highlight up by its title.
+    summary: n === 4 ? `Example title ${n}` : `Summary ${n}`,
     reason: `Picked because of reason ${n}`,
     quote: `Quote number ${n}`,
   })),
@@ -85,6 +86,13 @@ describe("a citation chip in the hub", () => {
     expect(
       within(card).getByText("Click to open this conversation"),
     ).toBeInTheDocument();
+  });
+
+  it("says the title once when the example is summed up by it", () => {
+    renderCited();
+    fireEvent.focus(screen.getByRole("button", { name: "Open example 4" }));
+    const [card] = screen.getAllByRole("tooltip");
+    expect(within(card).getAllByText("Example title 4")).toHaveLength(1);
   });
 
   it("keeps the Observe card as it was", () => {

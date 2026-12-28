@@ -541,11 +541,17 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
       const drawer = page.locator('.MuiDrawer-paper:visible').filter({
         has: page.getByRole('tablist', { name: 'session drawer tabs' }),
       });
-      // The session header uses the same cost formatter as the trace drawer;
-      // 11 + 10 + 9 microdollars must not expose Float64 accumulation noise.
-      await expect(drawer.getByText('Total Cost: $0.00003', { exact: true })).toBeVisible({ timeout: UI_READY });
+      // The line of facts rounds; Details has every digit. 11 + 10 + 9
+      // microdollars must not expose Float64 accumulation noise.
+      await drawer.getByRole('button', { name: /^Details of this session/ }).click();
+      const details = page.getByRole('dialog', { name: 'Details of this session', exact: true });
+      await expect(details.getByText('$0.00003', { exact: true })).toBeVisible({ timeout: UI_READY });
+      await page.keyboard.press('Escape');
+      await expect(details).toBeHidden({ timeout: UI_READY });
       // SessionConversation: one User and one Agent turn per trace, in session
       // order, each keyed `${traceId}:${role}` and holding exactly its message.
+      // The list beside the words names each turn by what the user wrote.
+      const words = drawer.getByTestId('session-conversation-stream');
       const turns = drawer.getByTestId('session-turn');
       await expect.poll(() => turns.evaluateAll(els => els.map(el => el.getAttribute('data-turn-key'))), { timeout: UI_READY })
         .toEqual(shared.flatMap(c => [`${c.seeded.traceId}:user`, `${c.seeded.traceId}:agent`]));
@@ -555,7 +561,7 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
           const bubble = turn.getByText(message, { exact: true });
           await bubble.scrollIntoViewIfNeeded();
           await expect(bubble).toBeVisible({ timeout: UI_READY });
-          await expect(drawer.getByText(message, { exact: true })).toHaveCount(1, { timeout: UI_READY });
+          await expect(words.getByText(message, { exact: true })).toHaveCount(1, { timeout: UI_READY });
         }
       }
       await testInfo.attach('session-history-desktop', { body: await page.screenshot(), contentType: 'image/png' });

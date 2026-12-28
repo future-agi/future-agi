@@ -160,7 +160,7 @@ func TestInsertTableWithAttemptBudget(t *testing.T) {
 }
 
 func TestInsertTableWithAttemptTimeout(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.RequestTimeout = 30 * time.Second
 	w, err := New(cfg)
 	if err != nil {

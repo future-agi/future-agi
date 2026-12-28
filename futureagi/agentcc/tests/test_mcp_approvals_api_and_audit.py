@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from django.db import DatabaseError
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization, User
@@ -244,6 +245,7 @@ def test_a_member_reads_arguments_and_results_only_of_their_own_calls(level):
         return (
             call and [field["value"] for field in call["fields"]],
             used and used["summary"],
+            row.get("args_hash"),
         )
 
     def listed(user):
@@ -258,11 +260,29 @@ def test_a_member_reads_arguments_and_results_only_of_their_own_calls(level):
             for approval_id in records
         }
 
-    own = (['"appr-own@example.test"'], "sent for appr-own")
-    other = (['"appr-other@example.test"'], "sent for appr-other")
+    hashes = {name: record["args_hash"] for name, record in records.items()}
+    own = (['"appr-own@example.test"'], "sent for appr-own", hashes["appr-own"])
+    other = (
+        ['"appr-other@example.test"'],
+        "sent for appr-other",
+        hashes["appr-other"],
+    )
+    hidden = (None, None, None)
     for answers in (listed, opened):
         assert answers(admin) == {"appr-own": own, "appr-other": other}
-        assert answers(member) == {"appr-own": own, "appr-other": (None, None)}
+        assert answers(member) == {"appr-own": own, "appr-other": hidden}
+
+    # Also when the summaries cannot be read: the approvals still come, and
+    # another person's still comes without the hash of its arguments.
+    with patch("agentcc.views.mcp_approvals.summarize", side_effect=DatabaseError):
+        for answers in (listed, opened):
+            assert answers(admin) == {
+                name: (None, None, value) for name, value in hashes.items()
+            }
+            assert answers(member) == {
+                "appr-own": (None, None, hashes["appr-own"]),
+                "appr-other": hidden,
+            }
 
 
 def test_decision_requires_admin_and_projects_denial():

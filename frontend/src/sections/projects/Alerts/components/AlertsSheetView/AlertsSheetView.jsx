@@ -20,13 +20,14 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import BackButton from "src/sections/develop-detail/Common/BackButton";
 import SvgColor from "src/components/svg-color";
 import TracingControls from "src/sections/projects/LLMTracing/TracingControls";
 import AlertDateRangeStrip from "../AlertDateRangeStrip";
 import {
   alertChartSeriesName,
+  computeStaticChartBounds,
   getAlertChartXAxisRange,
   getCompareChartConfig,
   getDefaultDateRange,
@@ -46,8 +47,9 @@ import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 import { useAlertSheetView } from "../../store/useAlertSheetView";
 import { AlertTableSkeleton } from "../AlertSkeletons";
 import { isAlertMuted } from "../../common";
+import { topicAlert } from "../../topicAlert";
 import {
-  keepPreviousMonitorGraphData,
+  keepPreviousGraphDataForMonitor,
   MONITOR_GRAPH_ERROR_MESSAGE,
   monitorGraphDisplayState,
   monitorGraphRequestConfig,
@@ -90,8 +92,16 @@ export default function AlertsSheetView() {
         refreshMainGrid();
       },
     });
-  const alertIsMuted = isAlertMuted(alertRuleDetails);
-  const hasLoadedAlertDetails = Boolean(alertRuleDetails?.id);
+  const hasLoadedAlertDetails = Boolean(
+    openSheetView &&
+      alertRuleDetails?.id != null &&
+      String(alertRuleDetails.id) === String(openSheetView),
+  );
+  const matchingAlertDetails = hasLoadedAlertDetails ? alertRuleDetails : null;
+  const alertIsMuted = isAlertMuted(matchingAlertDetails);
+  // An alert on an Insights topic is drawn and changed on the topic's page.
+  const navigate = useNavigate();
+  const onTopic = topicAlert(matchingAlertDetails);
   // The trace link is built from the details response (project, filters,
   // window), so the button waits for it rather than silently doing nothing.
   const canViewTrace =
@@ -100,7 +110,7 @@ export default function AlertsSheetView() {
   // The edit/duplicate drawer names its preview chart (legend and y-axis unit)
   // from the store's alertType, so start it on this alert's own metric.
   const syncAlertTypeWithRule = () => {
-    if (alertRuleDetails?.metricType) {
+    if (hasLoadedAlertDetails && alertRuleDetails?.metricType) {
       handleChangeAlertType(alertRuleDetails.metricType);
     }
   };
@@ -126,21 +136,28 @@ export default function AlertsSheetView() {
       ),
     refetchInterval: (query) =>
       query.state.status === "error" ? false : 10 * 1000,
-    enabled: !!openSheetView,
+    // The details say which kind of alert this is, and the chart's series,
+    // unit and levels come from them.
+    enabled: hasLoadedAlertDetails && !onTopic,
     select: (data) => data?.data,
-    placeholderData: keepPreviousMonitorGraphData,
+    placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
   });
 
   useEffect(() => {
     if (latestGraphData !== undefined) {
-      retainedGraphDataRef.current = latestGraphData;
+      retainedGraphDataRef.current = {
+        alertId: openSheetView,
+        data: latestGraphData,
+      };
     }
-  }, [latestGraphData]);
+  }, [latestGraphData, openSheetView]);
 
+  const retained = retainedGraphDataRef.current;
   const graphState = monitorGraphDisplayState({
     latestData: latestGraphData,
-    retainedData: retainedGraphDataRef.current,
+    retainedData:
+      retained?.alertId === openSheetView ? retained.data : undefined,
     isError: isGraphError,
   });
   const data = graphState.data;
@@ -184,11 +201,10 @@ export default function AlertsSheetView() {
 
       if (selectedThresHoldType === "static") {
         const values = data?.result?.map((res) => res?.value) || [];
-        let max = values.length ? Math.max(...values, 100) : 100;
-        let min = values.length ? Math.min(...values) : 0;
-
-        min = Math.max(0, Math.floor(min * 0.9));
-        max = Math.ceil(max * 1.1);
+        const { min, max } = computeStaticChartBounds(values, [
+          alertRuleDetails?.criticalThresholdValue,
+          alertRuleDetails?.warningThresholdValue,
+        ]);
 
         // A level saved as infinity or not-a-number comes with its words and
         // no number, and draws no line.
@@ -290,14 +306,14 @@ export default function AlertsSheetView() {
   useEffect(() => () => closeSheetOnLeaveRef.current?.(), []);
 
   useEffect(() => {
-    if (!alertRuleDetails?.id) return;
+    if (!hasLoadedAlertDetails) return;
     trackEvent(Events.alertConfigLoaded, {
       [PropertyName.id]: alertRuleDetails.id,
     });
-  }, [alertRuleDetails?.id]);
+  }, [hasLoadedAlertDetails, alertRuleDetails?.id]);
 
   const handleEditClick = () => {
-    if (!alertRuleDetails?.id) {
+    if (!hasLoadedAlertDetails) {
       return;
     }
     if (mainPage && alertRuleDetails?.project) {
@@ -322,7 +338,7 @@ export default function AlertsSheetView() {
   };
 
   const handleToggleMute = () => {
-    if (openSheetView) {
+    if (openSheetView && hasLoadedAlertDetails) {
       trackEvent(Events.alertMuteClicked, {
         [PropertyName.list]: [openSheetView],
         [PropertyName.toggle]: alertIsMuted ? "Unmute" : "Mute",
@@ -400,10 +416,10 @@ export default function AlertsSheetView() {
                   variant="m3"
                   color={"text.primary"}
                   fontWeight={"fontWeightSemiBold"}
-                  title={alertRuleDetails?.name || undefined}
+                  title={matchingAlertDetails?.name || undefined}
                   sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                 >
-                  {alertRuleDetails?.name}
+                  {matchingAlertDetails?.name}
                 </Typography>
               </Stack>
               <IconButton
@@ -445,12 +461,14 @@ export default function AlertsSheetView() {
                   },
                 }}
               >
-                <AlertDateRangeStrip wrapOnPhone>
-                  <TracingControls
-                    dateFilter={dateFilter}
-                    setDateFilter={setDateFilter}
-                  />
-                </AlertDateRangeStrip>
+                {!onTopic && (
+                  <AlertDateRangeStrip wrapOnPhone>
+                    <TracingControls
+                      dateFilter={dateFilter}
+                      setDateFilter={setDateFilter}
+                    />
+                  </AlertDateRangeStrip>
+                )}
               </Box>
               <Stack
                 direction={"row"}
@@ -467,28 +485,60 @@ export default function AlertsSheetView() {
                         <span>{node}</span>
                       </Tooltip>
                     );
-                  return (
-                    <>
-                      {wrapViewerAction(
+                  const muteButton = wrapViewerAction(
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      data-alert-sheet-action={alertIsMuted ? "unmute" : "mute"}
+                      startIcon={
+                        alertIsMuted ? (
+                          <SvgColor src="/assets/icons/ic_mute.svg" />
+                        ) : (
+                          <SvgColor src="/assets/icons/ic_unmute.svg" />
+                        )
+                      }
+                      disabled={
+                        isMutingAlerts ||
+                        !canManageAlerts ||
+                        !hasLoadedAlertDetails
+                      }
+                      onClick={handleToggleMute}
+                    >
+                      {alertIsMuted ? "Unmute" : "Mute"}
+                    </Button>,
+                  );
+                  if (onTopic)
+                    return (
+                      <>
+                        {muteButton}
                         <Button
                           variant="outlined"
                           size="small"
-                          data-alert-sheet-action={
-                            alertIsMuted ? "unmute" : "mute"
-                          }
-                          startIcon={
-                            alertIsMuted ? (
-                              <SvgColor src="/assets/icons/ic_mute.svg" />
-                            ) : (
-                              <SvgColor src="/assets/icons/ic_unmute.svg" />
-                            )
-                          }
-                          disabled={isMutingAlerts || !canManageAlerts}
-                          onClick={handleToggleMute}
+                          data-alert-sheet-action="open-topic"
+                          onClick={() => navigate(onTopic.page)}
                         >
-                          {alertIsMuted ? "Unmute" : "Mute"}
-                        </Button>,
-                      )}
+                          {onTopic.label}
+                        </Button>
+                        {onTopic.edit &&
+                          wrapViewerAction(
+                            <Button
+                              variant="outlined"
+                              size="small"
+                              data-alert-sheet-action="edit"
+                              startIcon={
+                                <SvgColor src="/assets/icons/ic_edit.svg" />
+                              }
+                              disabled={!canManageAlerts}
+                              onClick={() => navigate(onTopic.edit)}
+                            >
+                              Edit Rule
+                            </Button>,
+                          )}
+                      </>
+                    );
+                  return (
+                    <>
+                      {muteButton}
                       {wrapViewerAction(
                         <Button
                           variant="outlined"
@@ -535,7 +585,17 @@ export default function AlertsSheetView() {
               </Stack>
             </Stack>
           </Stack>
-          {graphState.showError && (
+          {onTopic && (
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              data-alert-on-topic=""
+              sx={{ mb: 2 }}
+            >
+              {`It tells you when: ${onTopic.condition}. It is judged from what Insights read, so its topic's page draws it.`}
+            </Typography>
+          )}
+          {!onTopic && graphState.showError && (
             <Alert
               severity="error"
               sx={{ mb: 2 }}
@@ -553,7 +613,7 @@ export default function AlertsSheetView() {
               {MONITOR_GRAPH_ERROR_MESSAGE}
             </Alert>
           )}
-          {graphState.showGraph && renderChart()}
+          {!onTopic && graphState.showGraph && renderChart()}
           <Grid
             container
             sx={{

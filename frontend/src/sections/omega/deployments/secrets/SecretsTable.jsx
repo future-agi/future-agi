@@ -96,7 +96,7 @@ function SecretCard({ secret, canManage, onReplace, onDelete }) {
         {secret.name}
       </Box>
       <Typography typography="s2" color="text.secondary">
-        {kindLabel(secret.kind)} · {usageLabel(secret.bindingCount)}
+        {kindLabel(secret.kind)} · {usageLabel(secret)}
       </Typography>
       <Typography typography="s2" color="text.secondary">
         {valueLine(secret)}
@@ -198,7 +198,7 @@ export default function SecretsTable({
                 {valueLine(secret)}
               </TableCell>
               <TableCell sx={{ typography: "s1", color: "text.secondary" }}>
-                {usageLabel(secret.bindingCount)}
+                {usageLabel(secret)}
               </TableCell>
               {canManage && (
                 <TableCell>

@@ -34,7 +34,9 @@ import {
 import { LOCAL_PROBLEM, LocalRegistryError } from "./api/localRegistry";
 import { SourceChip } from "./components/AgentChips";
 import {
+  NOT_CONNECTED_TEXT,
   NOT_READY_TEXT,
+  NOT_SHARED_TEXT,
   UNAVAILABLE_TEXT,
   originRefusedSentence,
 } from "./list/SourceStatus";
@@ -63,7 +65,6 @@ import { DataTable, HeaderItem, Section, Tile } from "./record/parts";
 const NONE = "—";
 
 const NEEDS_STUDIO = "Local agents need the server connected in Studio";
-const NOT_CONNECTED = "Connect an Omega server to see local agents";
 
 const cell = {
   typography: "s1",
@@ -403,7 +404,9 @@ function Failure({ error, onRetry }) {
   if (isNotFound(error)) return <NotFound />;
   if (error instanceof LocalRegistryError) {
     if (error.kind === LOCAL_PROBLEM.notConnected)
-      return <StudioPanel title={NOT_CONNECTED} />;
+      return <StudioPanel title={NOT_CONNECTED_TEXT} />;
+    if (error.kind === LOCAL_PROBLEM.notShared)
+      return <StudioPanel title={NOT_SHARED_TEXT} />;
     if (error.kind === LOCAL_PROBLEM.needsStudio)
       return <StudioPanel title={NEEDS_STUDIO} />;
     if (error.kind === LOCAL_PROBLEM.originRefused)

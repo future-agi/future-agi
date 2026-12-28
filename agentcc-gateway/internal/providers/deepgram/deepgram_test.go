@@ -717,7 +717,7 @@ func TestNewDefaultsEmptyBaseURLToDeepgram(t *testing.T) {
 	if provider.BaseURL() != "https://api.deepgram.com" {
 		t.Fatalf("BaseURL() = %q, want https://api.deepgram.com", provider.BaseURL())
 	}
-	provider.httpClient.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	provider.httpClient.Transport.(interface{ Unwrap() http.RoundTripper }).Unwrap().(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 
 	transcription, err := provider.CreateTranscription(context.Background(), &models.TranscriptionRequest{
 		Model:    "deepgram/nova-3",

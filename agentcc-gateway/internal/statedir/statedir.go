@@ -5,6 +5,7 @@ package statedir
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,16 +23,17 @@ import (
 
 const (
 	recordSuffix = ".rec"
+	batchSuffix  = ".batch" // the files of the batches, which are no records of a Dir
 	tempPrefix   = ".tmp-"
 	// unreadableDir is where a Dir puts the records it cannot read.
 	unreadableDir = "unreadable"
 	// BlockBytes is the smallest space a file takes on the usual file systems.
 	BlockBytes = 4 << 10
 	// maxHeaderBytes bounds the header line that Load reads into memory.
-	maxHeaderBytes = 1 << 20
-	// refuseRemovedFor is how long RefuseOwner lasts: longer than the gateway
+	maxHeaderBytes = 16 << 20
+	// RefuseFor is how long a refusal lasts: longer than the gateway
 	// goes on accepting a key that was deleted.
-	refuseRemovedFor = time.Hour
+	RefuseFor = time.Hour
 	// loadReaders is how many records Load reads at a time. Most of that time is
 	// waiting for the disk.
 	loadReaders = 8
@@ -53,12 +55,12 @@ var (
 	// limits say.
 	ErrDiskFull = errors.New("the disk of the state folder is full")
 
+	// ErrDamaged is returned for a record that lost its end or its first line.
+	ErrDamaged = errors.New("the record is cut off or damaged")
+
 	// ErrOwnerRemoved is returned for a record of an owner that RefuseOwner
 	// names.
 	ErrOwnerRemoved = errors.New("the owner was removed from the state folder")
-
-	// errDamaged is why Load sets a record aside.
-	errDamaged = errors.New("the record is cut off or damaged")
 )
 
 // Root is the folder one running gateway keeps its state in.
@@ -110,15 +112,59 @@ func (r *Root) Close() error {
 	return r.lock.Close()
 }
 
+// Share is a subfolder for state that is not kept as records.
+type Share struct {
+	Path string
+	// MaxBytes is the most the subfolder may take. Its user sees to it.
+	MaxBytes int64
+
+	root *Root // the folder stays locked while a Share is in use, see Dir
+}
+
+// Share is the subfolder name, which may take percent of the folder's limit.
+func (r *Root) Share(name string, percent int64) Share {
+	return Share{Path: filepath.Join(r.path, name), MaxBytes: r.maxBytes * percent / 100, root: r}
+}
+
+// Secret is a random key that stays the same for as long as the folder does.
+// The first call makes it.
+func (r *Root) Secret(name string) ([]byte, error) {
+	d := &Dir{path: r.path}
+	path := filepath.Join(r.path, name)
+	key, err := os.ReadFile(path)
+	if err == nil && len(key) == sha256.Size {
+		return key, nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	key = make([]byte, sha256.Size)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	temp, err := d.writeTemp(key)
+	if err == nil {
+		err = os.Rename(temp, path)
+	}
+	if err != nil {
+		if temp != "" {
+			_ = os.Remove(temp)
+		}
+		return nil, err
+	}
+	return key, d.Sync()
+}
+
 // Dir opens the subfolder name, which may take percent of the folder's limit.
 func (r *Root) Dir(name string, percent int64) (*Dir, error) {
+	share := r.Share(name, percent)
 	d := &Dir{
 		root:     r,
-		path:     filepath.Join(r.path, name),
-		maxBytes: r.maxBytes * percent / 100,
+		path:     share.Path,
+		maxBytes: share.MaxBytes,
 		records:  make(map[string]record),
 		owners:   make(map[string]usage),
-		removed:  make(map[string]time.Time),
+		removed:  make(Refused),
 	}
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return nil, fmt.Errorf("create the state folder %s: %w", name, err)
@@ -164,7 +210,7 @@ type Dir struct {
 	owners          map[string]usage
 	maxOwnerBytes   int64
 	maxOwnerRecords int
-	removed         map[string]time.Time // owners that RefuseOwner names, and since when
+	removed         Refused // owners that RefuseOwner names
 }
 
 // record is what a Dir knows of one of its files.
@@ -191,9 +237,20 @@ func Name(ids ...string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// RecordSize is the space that a record takes.
+func RecordSize(header, body []byte) int64 {
+	length := strconv.Itoa(len(body))
+	return SizeOnDisk(int64(len(length) + len(" ") + len(header) + len("\n") + len(body)))
+}
+
 // SizeOnDisk is the space that a file with size bytes takes.
 func SizeOnDisk(size int64) int64 {
 	return (size + BlockBytes - 1) / BlockBytes * BlockBytes
+}
+
+// Path is where the folder is.
+func (d *Dir) Path() string {
+	return d.path
 }
 
 // MaxBytes is the most the records may take together.
@@ -233,14 +290,14 @@ func (d *Dir) PutFor(owner, name string, header, body []byte) error {
 	line = append(line, header...)
 	line = append(line, '\n')
 
-	added := record{size: SizeOnDisk(int64(len(line) + len(body))), owned: true, owner: owner}
+	added := record{size: RecordSize(header, body), owned: true, owner: owner}
 	if err := d.reserve(name, added); err != nil {
 		return err
 	}
 	temp, err := d.writeTemp(line, body)
 
 	d.mu.Lock()
-	if err == nil && d.isRemoved(owner) {
+	if err == nil && d.removed.Has(owner) {
 		err = ErrOwnerRemoved
 	}
 	if err == nil {
@@ -277,7 +334,7 @@ func (d *Dir) reserve(name string, added record) error {
 		owner.records--
 	}
 	switch {
-	case d.isRemoved(added.owner):
+	case d.removed.Has(added.owner):
 		return ErrOwnerRemoved
 	case d.maxOwnerRecords > 0 && owner.records >= d.maxOwnerRecords:
 		return ErrOwnerRecords
@@ -306,7 +363,7 @@ func (d *Dir) count(r record, sign int) {
 	d.owners[r.owner] = u
 }
 
-func (d *Dir) writeTemp(line, body []byte) (path string, err error) {
+func (d *Dir) writeTemp(parts ...[]byte) (path string, err error) {
 	f, err := os.CreateTemp(d.path, tempPrefix+"*")
 	if err != nil {
 		return "", err
@@ -316,7 +373,7 @@ func (d *Dir) writeTemp(line, body []byte) (path string, err error) {
 			err = closeErr
 		}
 	}()
-	for _, part := range [][]byte{line, body} {
+	for _, part := range parts {
 		if _, err := f.Write(part); err != nil {
 			return f.Name(), err
 		}
@@ -361,7 +418,7 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	}()
 	line, err := bufio.NewReader(io.LimitReader(f, maxHeaderBytes)).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -369,19 +426,24 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	length, header, _ := bytes.Cut(line[:len(line)-1], []byte{' '})
 	size, err := strconv.ParseInt(string(length), 10, 64)
 	if err != nil || size < 0 {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, nil, err
 	}
 	if info.Size() != int64(len(line))+size {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	if _, err := f.Seek(int64(len(line)), io.SeekStart); err != nil {
 		return nil, nil, err
 	}
 	return header, &Body{Reader: io.LimitReader(f, size), Size: size, file: f}, nil
+}
+
+// damaged names the record's file, so that an operator can find it.
+func damaged(name string) error {
+	return fmt.Errorf("%w: %s", ErrDamaged, name+recordSuffix)
 }
 
 // Get reads a whole record into memory; see Open.
@@ -433,11 +495,7 @@ func (d *Dir) forget(name string) {
 func (d *Dir) RefuseOwner(owner string, refuse bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if refuse {
-		d.removed[owner] = time.Now()
-	} else {
-		delete(d.removed, owner)
-	}
+	d.removed.Set(owner, refuse)
 }
 
 // RemoveOwner removes every record of owner, also those that Load set aside.
@@ -482,11 +540,24 @@ func (d *Dir) RemoveOwner(owner string) (removed, others int, err error) {
 	return removed + aside, others + asideOthers, errors.Join(err, asideErr, d.Sync())
 }
 
-// isRemoved reports whether RefuseOwner names owner. The caller holds mu.
-func (d *Dir) isRemoved(owner string) bool {
-	at, ok := d.removed[owner]
-	if ok && time.Since(at) > refuseRemovedFor {
-		delete(d.removed, owner)
+// Refused names owners that a store takes no new records of, each for
+// RefuseFor. The store's lock guards it.
+type Refused map[string]time.Time
+
+// Set starts or ends the refusal of owner.
+func (r Refused) Set(owner string, refuse bool) {
+	if refuse {
+		r[owner] = time.Now()
+	} else {
+		delete(r, owner)
+	}
+}
+
+// Has reports whether owner is refused now.
+func (r Refused) Has(owner string) bool {
+	at, ok := r[owner]
+	if ok && time.Since(at) > RefuseFor {
+		delete(r, owner)
 		return false
 	}
 	return ok
@@ -550,7 +621,7 @@ func RecordsOf(path, owner string, kinds ...string) (records, others int, err er
 			}
 			var names []string
 			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), recordSuffix) || strings.HasPrefix(e.Name(), tempPrefix) {
+				if strings.HasSuffix(e.Name(), recordSuffix) || strings.HasSuffix(e.Name(), batchSuffix) || strings.HasPrefix(e.Name(), tempPrefix) {
 					names = append(names, e.Name())
 				}
 			}
@@ -581,6 +652,16 @@ func ownerIn(line []byte, owner string) (is, known bool) {
 	// The headers are JSON too, so the owner is written there as it is here.
 	want, err := json.Marshal(owner)
 	return known && err == nil && bytes.Equal(value, want[1:len(want)-1]), known
+}
+
+// IsOf reads whose the file at path is (ownerIn).
+func IsOf(path, owner string) (is, known bool, err error) {
+	line, err := firstLine(path)
+	if err != nil {
+		return false, false, unknownOwner(err)
+	}
+	is, known = ownerIn(line, owner)
+	return is, known, nil
 }
 
 // firstLine returns the start of a file up to its first line break.
@@ -621,7 +702,7 @@ func (d *Dir) Load(read func(name string, header []byte) (owner string, err erro
 		owner, err := "", r.err
 		if err == nil {
 			owner, err = read(r.name, r.header)
-		} else if !errors.Is(err, errDamaged) {
+		} else if !errors.Is(err, ErrDamaged) {
 			failed, failedErr = failed+1, err
 			continue
 		}
@@ -703,6 +784,40 @@ func (d *Dir) setAside(name string) error {
 	}
 	d.forget(name)
 	return nil
+}
+
+// RemoveSetAside removes the records that Load has set aside and that were
+// written before t. It leaves whatever else is in that subfolder, and one that
+// cannot be removed holds back no other.
+func (d *Dir) RemoveSetAside(t time.Time) error {
+	folder := filepath.Join(d.path, unreadableDir)
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	removed := 0
+	var failed error
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), recordSuffix) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(t) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(folder, e.Name())); err == nil {
+			removed++
+		} else if !errors.Is(err, os.ErrNotExist) {
+			failed = err
+		}
+	}
+	if removed > 0 {
+		slog.Info("damaged records were removed from the state folder", "records", removed, "folder", folder)
+	}
+	return failed
 }
 
 func (d *Dir) file(name string) string {

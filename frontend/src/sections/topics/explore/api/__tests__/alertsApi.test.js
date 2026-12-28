@@ -87,6 +87,18 @@ describe("useTopicAlerts", () => {
     expect(query.queryKey).toEqual(topicsKeys.alerts("p1", null));
   });
 
+  it("reads them again whenever somebody comes back to the page", async () => {
+    // The alert is changed or removed in Alerts, where its step leads.
+    const open = () =>
+      renderHook(() => useTopicAlerts("p1", "t1"), { wrapper });
+    const before = open();
+    await waitFor(() => expect(before.result.current.isSuccess).toBe(true));
+    before.unmount();
+    http.get.mockResolvedValueOnce({ data: { result: { alerts: [] } } });
+    const after = open();
+    await waitFor(() => expect(after.result.current.data.alerts).toEqual([]));
+  });
+
   it("reads nothing without a project", () => {
     renderHook(() => useTopicAlerts(null, "t1"), { wrapper });
     expect(http.get).not.toHaveBeenCalled();

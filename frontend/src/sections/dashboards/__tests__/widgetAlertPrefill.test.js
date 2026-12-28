@@ -83,6 +83,7 @@ describe("widgetAlertPrefill", () => {
         name: "Tone Check",
         display_name: "Tone Check",
         type: "eval_metric",
+        source: "all",
       }),
     ).toEqual({
       metricType: "evaluation_metrics",
@@ -95,11 +96,12 @@ describe("widgetAlertPrefill", () => {
         id: "lbl-1",
         name: "Helpfulness",
         type: "annotation_metric",
+        source: "both",
       }),
     ).toMatchObject({
-      metricType: "annotation_score",
+      metricType: "",
       metric: "",
-      notices: [expect.stringMatching(/Feedback label \(Helpfulness\)/)],
+      notices: [expect.stringMatching(/not supported/i)],
     });
   });
 

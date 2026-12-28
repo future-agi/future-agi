@@ -303,12 +303,13 @@ class ExportScheduleWriteSerializer(ExportOptionsSerializer):
         except ValueError as exc:
             raise serializers.ValidationError({"filters": str(exc)}) from None
         validated = validate_export_query(row_type, options, project_id)
-        validate_export_fields(
-            attrs.get("fields", instance.fields if instance else []),
-            row_type,
-            project_id,
-            validated,
-        )
+        if instance is None or {"fields", "filters", "row_type"} & attrs.keys():
+            validate_export_fields(
+                attrs.get("fields", instance.fields if instance else []),
+                row_type,
+                project_id,
+                validated,
+            )
         # Reserve one canonical filter for the immutable job time window.
         if len(validated["filters"]) >= FILTER_LIST_MAX_ITEMS:
             raise serializers.ValidationError(

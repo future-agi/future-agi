@@ -4,7 +4,8 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
 import { deriveDeploymentStatus, lastFailureOf } from "../lib/deploymentStatus";
-import { isBusy } from "../lib/format";
+import { UNDELETED, isBusy } from "../lib/format";
+import { mayBeGone } from "../lib/holdState";
 
 function frameworkNames(frameworks) {
   if (!Array.isArray(frameworks)) return [];
@@ -34,13 +35,23 @@ export default function DeployInstrumentStrip({
 
   const statuses = list.map((deployment) => deriveDeploymentStatus(deployment));
   const liveCount = statuses.filter((status) => status.isLive).length;
-  const buildingCount = list.filter((d) => isBusy(d.status)).length;
+  // One whose revision serves while a change runs counts as live, not twice.
+  const buildingCount = list.filter(
+    (d, i) => isBusy(d.status) && !statuses[i].isLive && !statuses[i].isStopped,
+  ).length;
   const stoppedCount = statuses.filter((status) => status.isStopped).length;
   const failedCount = list.filter(
     (d) => lastFailureOf(d)?.outcome === "failed",
   ).length;
   const pausedCount = list.filter(
-    (d) => d.suspended && !d.stopped && !isBusy(d.status),
+    (d, i) => statuses[i].hold === "paused" && !isBusy(d.status),
+  ).length;
+  const waitingCount = statuses.filter((status) => status.isWaiting).length;
+  // One that a new deploy brings back counts as rolling.
+  const undeletedCount = list.filter(
+    (d, i) =>
+      statuses[i].hold === UNDELETED ||
+      (!statuses[i].hold && mayBeGone(d) && !isBusy(d.status)),
   ).length;
 
   const readyReplicas = statuses.reduce(
@@ -62,6 +73,7 @@ export default function DeployInstrumentStrip({
       data-testid="deploy-instrument-strip"
       sx={{
         mb: 2,
+        flexShrink: 0,
         border: "1px solid",
         borderColor: "divider",
         borderRadius: 1,
@@ -93,6 +105,8 @@ export default function DeployInstrumentStrip({
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
           {pausedCount > 0 ? ` · ${pausedCount} paused` : ""}
+          {waitingCount > 0 ? ` · ${waitingCount} waiting to start` : ""}
+          {undeletedCount > 0 ? ` · ${undeletedCount} not fully deleted` : ""}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           {replicaSummary}

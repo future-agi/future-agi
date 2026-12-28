@@ -124,7 +124,7 @@ func TestAccountPoolAllOAuth_GoogleOAuthRoutingAndHeaders(t *testing.T) {
 			},
 		}
 		caller := accountpool.Caller{WorkspaceID: "org-google-oauth", UserID: "alice", IsAdmin: true}
-		p, upstreamModel, ok, err := srv.handlers.selectAccountPoolProvider(context.Background(), rc, caller, "google/gemini-2.5-flash", nil)
+		p, upstreamModel, ok, err := srv.handlers.selectAccountPoolProvider(context.Background(), rc, caller, "google/gemini-2.5-flash", nil, nil)
 		if err != nil || !ok || p == nil || upstreamModel != "gemini-2.5-flash" {
 			t.Fatalf("selectAccountPoolProvider ok=%v model=%q err=%v", ok, upstreamModel, err)
 		}

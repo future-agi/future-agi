@@ -2,7 +2,7 @@
 
 ## Running a Hub operator command
 
-Every `omega_hub_*` command below writes (or may write), so the platform's mutation-free startup
+Every `omega_hub_*` command in this list writes (or may write), so the platform's mutation-free startup
 guard (`model_hub/apps.py`) admits it only as an operator job or in the explicit local mode, like
 the other backfills. Run it in a backend process with the operator prefix:
 
@@ -22,7 +22,20 @@ NO_STARTUP_DB_MUTATIONS=false python manage.py omega_hub_storage status
 
 Without the prefix the guard refuses the command and nothing runs. The commands are
 `omega_hub_storage`, `omega_hub_outbox`, `omega_hub_retention`, `omega_hub_rules_notify`,
-`omega_hub_maintainer`, `omega_hub_ensure_official_publisher` and `omega_hub_import_official`.
+`omega_hub_maintainer`, `omega_hub_ensure_official_publisher`, `omega_hub_import_official` and
+`omega_hub_start_lines`.
+
+`omega_hub_reserved_handles` only reads and needs no prefix. It lists the publishers whose handle or
+display name is reserved today, for example because a word was added to the list. Rename a handle on
+the Hub if need be. A display name stays until its owner changes it.
+
+`python manage.py omega_hub_other_scripts` only reads too and needs no prefix. It lists the versions on
+the Hub with a script that is not on the short list of today, with a settings file of a package
+manager, or with an Omega package that its `package.json` does not ask for by the published name, such as
+`@omega/core ^1`. Look at each of them, and yank it if need be. Then run
+`python manage.py omega_hub_start_lines --again` with the prefix: a page whose version has another
+script shows no install line any more. A version that was taken off the Hub is not listed. Run both
+again after one is put back.
 
 ### Bootstrap the Official publisher
 
@@ -102,9 +115,10 @@ activity emails the Hub maintainers (through the outbox, at most once an hour pe
 - `omega_hub_bundle_lock_renewal_overdue` (warning): a live entry's bundle lock lapses within 14
   days, or an approval more than two days old was never renewed (`omega_hub_bundle_locks_overdue`):
   the nightly retention run has stopped;
-- `omega_hub_email_dead` (warning): in the last hour an email ran out of attempts
-  (`omega_hub_email_outbox_dead_1h`; `omega_hub_email_outbox_dead` counts every one that waits for a
-  replay). See "Email delivery failure". A page that could not be sent itself does not count.
+- `omega_hub_email_dead` (warning): an email ran out of attempts and no page that arrived has named
+  it yet (`omega_hub_email_outbox_dead_untold`; `omega_hub_email_outbox_dead` counts every one that
+  waits for a replay). See "Email delivery failure". While mail is away the pages are lost too, so
+  this one comes within about an hour after mail works again. A lost page does not count itself.
 
 Pages go to the active maintainers and to `OMEGA_HUB_OPS_ALERT_EMAILS`
 (`omega_hub_ops_alert_recipients`). An expired RUNNING lease is reaped by the same activity even
@@ -168,7 +182,7 @@ the process stops trying for 30 seconds (later wake-ups return at once) and the 
 one bounded wake-up. Delivery
 retries with backoff (8 attempts, up to an hour apart) and never changes a committed decision.
 A row that runs out of attempts becomes a dead letter, is logged as the error `omega_hub_email_dead`
-and pages the maintainers once an hour while new ones appear:
+and pages the maintainers, at most once an hour, until a page about it has arrived:
 
 ```sh
 python manage.py omega_hub_outbox --list         # id, template, attempts, last error; no bodies

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -541,5 +542,113 @@ func TestAdminViewsOrgScoped(t *testing.T) {
 	defer s2.Close()
 	if _, err := s2.AdminStatus("org-a"); !errors.Is(err, ErrTenancyUnavailable) {
 		t.Fatalf("no tenancy: %v", err)
+	}
+}
+
+func TestTestResultReportsUpstreamAttributionAndDispatched(t *testing.T) {
+	s := newTestServer(t)
+	defer s.Close()
+
+	newCC := func() *CallContext {
+		return s.newCallContext(httptest.NewRequest("POST", "/-/mcp/test", nil), &Message{JSONRPC: "2.0", Method: MethodToolsCall}, nil)
+	}
+
+	cases := []struct {
+		name            string
+		denial          func(cc *CallContext) *Denial
+		dispatched      bool
+		wantCode        string
+		wantAttribution string
+		wantDispatched  bool
+		wantRule        string
+	}{
+		{
+			name:            "timeout after dispatch",
+			denial:          func(cc *CallContext) *Denial { return upstreamFailure(cc, "tool call failed", context.DeadlineExceeded) },
+			dispatched:      true,
+			wantCode:        "upstream_error",
+			wantAttribution: "timeout",
+			wantDispatched:  true,
+		},
+		{
+			name:            "connection lost after dispatch",
+			denial:          func(cc *CallContext) *Denial { return upstreamFailure(cc, "tool call failed", io.EOF) },
+			dispatched:      true,
+			wantCode:        "upstream_error",
+			wantAttribution: "network",
+			wantDispatched:  true,
+		},
+		{
+			name:            "server down before dispatch",
+			denial:          func(*CallContext) *Denial { return upstreamUnavailable("github") },
+			dispatched:      false,
+			wantCode:        "upstream_error",
+			wantAttribution: "network",
+			wantDispatched:  false,
+		},
+		{
+			name:            "upstream json-rpc error",
+			denial:          func(cc *CallContext) *Denial { return upstreamFailure(cc, "tool call failed", &UpstreamError{Code: -32000, Message: "boom"}) },
+			dispatched:      true,
+			wantCode:        "upstream_error",
+			wantAttribution: "upstream",
+			wantDispatched:  true,
+		},
+		{
+			name: "policy refusal omits attribution and dispatched",
+			denial: func(*CallContext) *Denial {
+				return &Denial{Code: "tool_denied", Message: "denied", Metadata: map[string]any{"rule": "access.default"}}
+			},
+			dispatched:      false,
+			wantCode:        "tool_denied",
+			wantAttribution: "",
+			wantDispatched:  false,
+			wantRule:        "access.default",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := newCC()
+			cc.Dispatched = tc.dispatched
+			cc.Decision = tc.denial(cc)
+
+			got := s.testResult(cc, "github")
+			if got.Code != tc.wantCode {
+				t.Fatalf("code = %q, want %q", got.Code, tc.wantCode)
+			}
+			if got.Attribution != tc.wantAttribution {
+				t.Fatalf("attribution = %q, want %q", got.Attribution, tc.wantAttribution)
+			}
+			if got.Dispatched != tc.wantDispatched {
+				t.Fatalf("dispatched = %v, want %v", got.Dispatched, tc.wantDispatched)
+			}
+			if got.Rule != tc.wantRule {
+				t.Fatalf("rule = %q, want %q", got.Rule, tc.wantRule)
+			}
+
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("marshal TestToolResult: %v", err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				t.Fatalf("unmarshal TestToolResult: %v", err)
+			}
+			if tc.wantAttribution == "" {
+				if _, ok := wire["attribution"]; ok {
+					t.Fatalf("expected attribution to be omitted, got %s", raw)
+				}
+			} else if wire["attribution"] != tc.wantAttribution {
+				t.Fatalf("wire attribution = %v, want %q", wire["attribution"], tc.wantAttribution)
+			}
+			if !tc.wantDispatched {
+				if _, ok := wire["dispatched"]; ok {
+					t.Fatalf("expected dispatched to be omitted when false, got %s", raw)
+				}
+			} else if wire["dispatched"] != true {
+				t.Fatalf("wire dispatched = %v, want true", wire["dispatched"])
+			}
+		})
 	}
 }

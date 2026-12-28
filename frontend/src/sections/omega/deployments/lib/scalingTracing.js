@@ -111,14 +111,25 @@ export const DEFAULT_SCALING = Object.freeze({
 });
 
 /**
+ * True when the `limits` in a deployment's detail say what the server takes for
+ * it: whose limit the number is, or that scaling is not set up. A number alone
+ * can be another one than the server takes, for a deployment that kept more
+ * than the plan has, for example.
+ */
+export const saysReplicaLimit = (limits) =>
+  ["server", "plan"].includes(limits?.limitedBy) ||
+  limits?.maxReplicas === null;
+
+/**
  * How many replicas a deployment may have here. `limit` is the server's own
  * word (lib/useDeploymentLimits.js): a number, null when scaling is not set up
- * there, undefined when it says nothing. `plan` is null when there is no plan
- * to read (lib/useDeploymentPlan.js).
+ * there, undefined when it says nothing. With `limitedBy` "plan" it is what the
+ * server allows this one deployment, not its limit for all. `plan` is null when
+ * there is no plan to read (lib/useDeploymentPlan.js).
  * -> { off, cap, from }. A null `cap` is no limit of the page's own: the server
  * decides, and gives its reason when it refuses.
  */
-export function replicaCapOf({ limit, plan } = {}) {
+export function replicaCapOf({ limit, limitedBy, plan } = {}) {
   if (limit === null) return { off: true, cap: null, from: "server" };
   const server = positiveIntegerOrNull(limit);
   const planned = plan === null ? null : planMaxReplicasFor(plan);
@@ -126,7 +137,11 @@ export function replicaCapOf({ limit, plan } = {}) {
     server !== null &&
     (planned === null || isUnlimitedReplicaCap(planned) || server <= planned)
   )
-    return { off: false, cap: server, from: "server" };
+    return {
+      off: false,
+      cap: server,
+      from: limitedBy === "plan" ? "deployment" : "server",
+    };
   return {
     off: false,
     cap: planned,
@@ -358,15 +373,23 @@ export function scalingProblems(
   }
   if (!Number.isInteger(maxR) || maxR < 1) {
     problems.maxReplicas = "Max replicas must be at least 1.";
-  } else if (Number.isInteger(minR) && maxR < minR) {
-    problems.maxReplicas = "Max replicas must be at least min replicas.";
-  } else if (capFrom === "server" && numericCap !== null) {
-    // Its limit has no exception: only limits that stay as they are pass.
+  } else if (
+    (capFrom === "server" || capFrom === "deployment") &&
+    numericCap !== null
+  ) {
+    // The server's word has no exception: only limits that stay as they are pass.
     const stays =
       maxR === Number(existingMaxReplicas) &&
       minR === Number(existingMinReplicas ?? minR);
-    if (maxR > numericCap && !stays)
-      problems.maxReplicas = `This server allows at most ${numericCap} ${numericCap === 1 ? "replica" : "replicas"}.`;
+    const who =
+      capFrom === "server" ? "This server allows" : "This deployment may have";
+    const atMost = `${who} at most ${numericCap} ${numericCap === 1 ? "replica" : "replicas"}.`;
+    if (minR > numericCap && !stays) problems.minReplicas = atMost;
+    if (maxR > numericCap && !stays) problems.maxReplicas = atMost;
+    else if (maxR < minR && !problems.minReplicas)
+      problems.maxReplicas = "Max replicas must be at least min replicas.";
+  } else if (Number.isInteger(minR) && maxR < minR) {
+    problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (maxAllowed !== null && maxR > maxAllowed) {
     problems.maxReplicas = grandfathered
       ? `Exceeds plan cap of ${numericCap} replicas (existing deployment is grandfathered at ${maxAllowed}).`

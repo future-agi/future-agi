@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -24,7 +30,9 @@ import { sandboxKeys, useSandboxSettings } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import CreateRefusalBanner from "../components/CreateRefusalBanner";
 import SandboxErrorState from "../components/SandboxErrorState";
+import SeePlans from "../components/SeePlans";
 import SandboxesUnavailable, {
+  sandboxesUnavailable,
   useSandboxesUnavailable,
 } from "../components/SandboxesUnavailable";
 import Section from "../components/Section";
@@ -33,16 +41,22 @@ import { sizeSummary, ttlOptions } from "../lib/createForm";
 import { formatDuration } from "../lib/format";
 import { SANDBOX_SETTINGS_PATH } from "../lib/links";
 import { joinNames, sizeReason, templateReason } from "../lib/offerCopy";
+import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
 import { formatSeconds } from "../lib/runOptions";
+import { PLAN_ALLOWS_NONE, PLAN_COUNTS } from "../lib/runningLimit";
 import { useMayEditSandboxSettings } from "../lib/settingsRole";
 import {
   buildSettingsPayload,
-  commandLimitSeconds,
+  clashText,
+  commandLimit,
   defaultTemplateChoices,
   effectiveMaxActiveCeiling,
+  formOver,
+  hiddenText,
   keptLocked,
   orderSizes,
   reconcileDefaults,
+  refusedHidden,
   refusedItems,
   runnableSizes,
   settingsCanOffer,
@@ -496,6 +510,39 @@ function explainSizes(choices, locked, maxLimits) {
   return { items, sharedReasons };
 }
 
+/** What the limit of running sandboxes counts, how high it goes and why. */
+function MaxActiveHelp({ view }) {
+  const {
+    maxActiveCeiling: max,
+    by,
+    clampedByDeployment,
+  } = effectiveMaxActiveCeiling(view);
+  const counts = "Hibernated sandboxes do not count.";
+  if (max === null && by === "plan")
+    return (
+      <>
+        {PLAN_ALLOWS_NONE}
+        <SeePlans testId="settings-see-plans" />
+      </>
+    );
+  if (max === null)
+    return view.settings?.maxActive === undefined
+      ? `${counts} Empty: this workspace sets no limit of its own.`
+      : counts;
+  if (by === "plan")
+    return (
+      <>
+        {counts} Up to {max}, which is what your plan allows {PLAN_COUNTS}.
+        <SeePlans testId="settings-see-plans" />
+      </>
+    );
+  return clampedByDeployment
+    ? `${counts} Up to ${max} on this deployment (set by deployment ceiling).`
+    : `${counts} Up to ${max} on this deployment.`;
+}
+
+MaxActiveHelp.propTypes = { view: PropTypes.object.isRequired };
+
 function SettingsForm({ view, onCheckAgain }) {
   const api = useSandboxesApi();
   const queryClient = useQueryClient();
@@ -506,27 +553,29 @@ function SettingsForm({ view, onCheckAgain }) {
   const initial = useMemo(() => settingsFormFrom(view), [view]);
   const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);
+  const locked = !canEdit || saving;
   const [error, setError] = useState(null);
   // The cards the admin has changed. A card's own error (what blocks Save)
   // shows once they change that card or anything else; on arrival the
   // banner and the kept note already say what is wrong.
   const [touched, setTouched] = useState({});
+  // Settings that were read again go below what was changed here and not saved.
+  const readBefore = useRef(initial);
   useEffect(() => {
-    setForm(initial);
-    setTouched({});
-  }, [initial]);
+    const before = readBefore.current;
+    if (before === initial) return;
+    readBefore.current = initial;
+    setForm((current) => formOver(view, before, current));
+  }, [initial, view]);
   // Arriving from a refusal elsewhere (`#sizes`, `#templates`): land on that card.
   useEffect(() => {
     focusSection(hash.replace(/^#/, ""));
   }, [hash]);
 
   const errors = validateSettings(form, view);
-  const commandLimit = commandLimitSeconds(view);
-  const { maxActiveCeiling, clampedByDeployment } =
-    effectiveMaxActiveCeiling(view);
-  const maxActiveHelper = clampedByDeployment
-    ? `Hibernated sandboxes do not count. Up to ${maxActiveCeiling} on this deployment (set by deployment ceiling).`
-    : `Hibernated sandboxes do not count. Up to ${maxActiveCeiling} on this deployment.`;
+  const invalid = Object.keys(errors).length > 0;
+  const limit = commandLimit(view);
+  const { maxActiveCeiling } = effectiveMaxActiveCeiling(view);
   const payload = buildSettingsPayload(form, view);
   const dirty =
     JSON.stringify(payload) !==
@@ -598,17 +647,38 @@ function SettingsForm({ view, onCheckAgain }) {
   if (templatesLocked) templateHelp = DEFAULT_HELP.noTemplate;
   else if (offersTemplate) templateHelp = DEFAULT_HELP.noFit;
 
-  const save = async () => {
+  const save = async (without = []) => {
     setSaving(true);
     setError(null);
+    const place = requestPlace();
+    let sent = {};
     try {
-      await api.saveSettings(payload);
+      // The page may have been open for long, and a save replaces everything.
+      const now = await api.settings();
+      if (requestPlace() !== place) throw new Error(PLACE_CHANGED);
+      const off = sandboxesUnavailable({ data: now });
+      if (off)
+        throw new Error(
+          `${off.reason || "Sandboxes are off on this deployment now."} Nothing was saved.`,
+        );
+      const next = formOver(now, initial, form);
+      const clash = clashText(next, now, initial, form);
+      if (clash)
+        throw new Error(
+          `These settings have changed since you opened the page, and ${clash}. Nothing was saved. Load the page again to see them.`,
+        );
+      sent = buildSettingsPayload(next, now, { without });
+      await api.saveSettings(sent);
       await queryClient.invalidateQueries({
         queryKey: sandboxKeys.all(currentWorkspaceId ?? "none"),
       });
+      setTouched({});
       enqueueSnackbar("Sandbox settings saved", { variant: "success" });
     } catch (failure) {
-      setError(failure.message || "The settings could not be saved.");
+      setError({
+        message: failure.message || "The settings could not be saved.",
+        hidden: [...without, ...refusedHidden(failure, sent)],
+      });
     } finally {
       setSaving(false);
     }
@@ -655,7 +725,7 @@ function SettingsForm({ view, onCheckAgain }) {
         <CheckList
           items={sizeItems}
           selected={form.sizes}
-          disabled={!canEdit}
+          disabled={locked}
           onToggle={(id) => {
             setTouched((current) => ({ ...current, sizes: true }));
             choose({ sizes: orderSizes(toggle(form.sizes, id)) });
@@ -682,7 +752,7 @@ function SettingsForm({ view, onCheckAgain }) {
           choices={defaultSizes}
           emptyHelp={sizesLocked ? DEFAULT_HELP.noSize : DEFAULT_HELP.sizeFirst}
           error={errors.defaultSize}
-          readOnly={!canEdit}
+          readOnly={locked}
           onChange={(defaultSize) => set({ defaultSize })}
         />
       </Section>
@@ -697,7 +767,7 @@ function SettingsForm({ view, onCheckAgain }) {
           <CheckList
             items={templateItems}
             selected={form.templates}
-            disabled={!canEdit}
+            disabled={locked}
             onToggle={(id) => {
               setTouched((current) => ({ ...current, templates: true }));
               choose({
@@ -733,7 +803,7 @@ function SettingsForm({ view, onCheckAgain }) {
             }))}
             emptyHelp={templateHelp}
             error={errors.defaultTemplate}
-            readOnly={!canEdit}
+            readOnly={locked}
             onChange={(defaultTemplate) => set({ defaultTemplate })}
           />
         </Section>
@@ -751,7 +821,7 @@ function SettingsForm({ view, onCheckAgain }) {
               label: image,
             }))}
             selected={form.images}
-            disabled={!canEdit}
+            disabled={locked}
             onToggle={(id) => set({ images: toggle(form.images, id) })}
             testId="settings-image"
           />
@@ -773,13 +843,13 @@ function SettingsForm({ view, onCheckAgain }) {
             </Typography>
             <Typography typography="s2" color="text.secondary">
               {operator.allowNetwork
-                ? "Network is off by default. This setting lets people request a sandbox with networking; it does not by itself allow outbound traffic."
+                ? "Network is off by default. With this on, people can start a sandbox that reaches all public addresses, or only the ones they list, as far as this deployment allows it."
                 : "This deployment offers sandboxes without a network only."}
             </Typography>
           </Box>
           <Switch
             checked={form.allowNetwork}
-            disabled={!canEdit || !operator.allowNetwork}
+            disabled={locked || !operator.allowNetwork}
             onChange={(event) => set({ allowNetwork: event.target.checked })}
             inputProps={{
               "aria-label": "Allow sandboxes with outbound network",
@@ -803,13 +873,13 @@ function SettingsForm({ view, onCheckAgain }) {
             label="Running sandboxes limit"
             value={form.maxActive}
             onChange={(event) => set({ maxActive: event.target.value })}
-            disabled={!canEdit}
+            disabled={locked}
             error={Boolean(errors.maxActive)}
             {...warningErrorProps}
-            helperText={errors.maxActive || maxActiveHelper}
+            helperText={errors.maxActive || <MaxActiveHelp view={view} />}
             inputProps={{
               min: 1,
-              max: maxActiveCeiling,
+              max: maxActiveCeiling ?? undefined,
               "data-testid": "settings-max-active",
             }}
           />
@@ -821,7 +891,7 @@ function SettingsForm({ view, onCheckAgain }) {
             onChange={(event) =>
               set({ idleTtlSeconds: Number(event.target.value) })
             }
-            disabled={!canEdit}
+            disabled={locked}
             helperText="People can still pick another when they create one."
             inputProps={{ "data-testid": "settings-idle" }}
           >
@@ -834,22 +904,41 @@ function SettingsForm({ view, onCheckAgain }) {
               ))}
           </TextField>
         </Box>
-        {commandLimit !== null && (
+        {limit && (
           <Typography
             typography="s2"
             color="text.secondary"
             data-testid="settings-command-limit"
             sx={{ pt: 1.5 }}
           >
-            Commands may run up to {formatSeconds(commandLimit)}. This was set
-            through the API; saving this page keeps it.
+            Commands may run up to {formatSeconds(limit.seconds)}.{" "}
+            {limit.stored > limit.seconds
+              ? `The ${formatSeconds(limit.stored)} set through the API is more than this deployment allows now${canEdit ? "; saving this page lowers it" : ""}.`
+              : `This was set through the API${canEdit ? "; saving this page keeps it" : ""}.`}
           </Typography>
         )}
       </Section>
 
       {error && (
-        <Alert severity="error" data-testid="sandbox-settings-error">
-          {error}
+        <Alert
+          severity="error"
+          data-testid="sandbox-settings-error"
+          action={
+            error.hidden?.length > 0 && (
+              <Button
+                size="small"
+                color="inherit"
+                disabled={saving || invalid}
+                onClick={() => save(error.hidden)}
+                data-testid="sandbox-settings-save-without"
+              >
+                Save without {error.hidden.length === 1 ? "it" : "them"}
+              </Button>
+            )
+          }
+        >
+          {error.message}
+          {error.hidden?.length > 0 && ` ${hiddenText(error.hidden)}`}
         </Alert>
       )}
       {canEdit && (
@@ -860,6 +949,7 @@ function SettingsForm({ view, onCheckAgain }) {
             onClick={() => {
               setForm(initial);
               setTouched({});
+              setError(null);
             }}
           >
             Reset
@@ -868,8 +958,8 @@ function SettingsForm({ view, onCheckAgain }) {
             variant="contained"
             color="primary"
             loading={saving}
-            disabled={!dirty || Object.keys(errors).length > 0}
-            onClick={save}
+            disabled={!dirty || invalid}
+            onClick={() => save()}
             data-testid="sandbox-settings-save"
           >
             Save
@@ -919,7 +1009,7 @@ function SettingsBody({ onRead }) {
         // never told to ask their workspace admin.
         canEdit={
           unavailable.fromError
-            ? (unavailable.canEdit ?? byRole)
+            ? unavailable.canEdit ?? byRole
             : Boolean(unavailable.canEdit || byRole)
         }
         fromError={unavailable.fromError}

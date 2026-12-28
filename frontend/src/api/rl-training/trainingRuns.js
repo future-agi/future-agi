@@ -106,6 +106,12 @@ export const runDetailFromApi = (data = {}) => ({
   heldOut: (data.held_out ?? []).map(heldOutSummaryFromApi),
 });
 
+const trainingScoredOf = (data, runRef) =>
+  (data.scenarios ?? [])
+    .flatMap((row) => row.by_run ?? [])
+    .filter((cell) => cell.run_ref === runRef)
+    .reduce((total, cell) => total + (cell.scored ?? 0), 0);
+
 // Baseline is the first run sent, the target the last; headline and counts compare those two.
 export const compareFromApi = (data = {}) => {
   const runs = (data.runs ?? []).map((run) => ({
@@ -128,6 +134,10 @@ export const compareFromApi = (data = {}) => {
         delta: data.headline?.training?.delta ?? null,
         // improved | worse | "not enough to tell"
         verdict: data.headline?.training?.verdict ?? null,
+        fewestScored: Math.min(
+          trainingScoredOf(data, runs[0]?.id),
+          trainingScoredOf(data, runs.at(-1)?.id),
+        ),
       },
     },
     counts: {
@@ -243,7 +253,12 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
     meta: { errorHandled: true },
   });
 
-export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
+export const useWorkspaceRuns = ({
+  page = 1,
+  pageSize,
+  enabled = true,
+  refetchInterval,
+} = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.workspaceRuns(page, pageSize),
     queryFn: async () =>
@@ -254,6 +269,7 @@ export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
       ).data,
     select: workspaceRunsFromApi,
     enabled,
+    refetchInterval,
     // The page being left stays up while the next one loads.
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },

@@ -13,7 +13,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import HubReviewPage from "../HubReviewPage";
-import FileViewer, { LINES_AT_ONCE } from "../components/FileViewer";
+import FileViewer, { LINES_AT_ONCE, partsOf } from "../components/FileViewer";
 import { changedFiles } from "../lib/diff";
 import review from "../__fixtures__/review-submission.json";
 import rules from "../__fixtures__/rules.json";
@@ -176,6 +176,19 @@ describe("File viewer: a long file", () => {
     expect(screen.queryByTestId("hub-file-left-out")).not.toBeInTheDocument();
     expect(screen.queryByTestId("hub-file-more-lines")).not.toBeInTheDocument();
   }, 30000);
+
+  it("never takes lines away when more are shown", () => {
+    // A mark just before the end of the first part, and one just before the
+    // end of the part after a press.
+    const marks = [{ line: 4998 }, { line: 9990 }];
+    const before = partsOf(20000, 5000, marks);
+    expect(before).toEqual([
+      [1, 5018],
+      [9970, 10010],
+    ]);
+    const after = partsOf(20000, 10000, marks);
+    expect(after).toEqual([[1, 10010]]);
+  });
 
   it("draws the end of a file that ends soon after its first part", () => {
     show({

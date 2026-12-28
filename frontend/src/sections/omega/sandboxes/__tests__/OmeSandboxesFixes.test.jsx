@@ -325,11 +325,13 @@ describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () 
     expect(screen.queryByTestId("resize-gpu-select")).toBeNull();
     expect(screen.getByTestId("resize-gpu-unavailable")).toBeInTheDocument();
     expect(panel.textContent).not.toMatch(/100% intact|exact transition second|zero double-billing/i);
-    expect(panel.textContent).toContain("omega sandbox resize sbx_non_gpu");
 
     // Response with no server limits -> receipt does NOT fabricate requested limits or client billed rate
     fireEvent.mouseDown(screen.getByLabelText("Memory"));
     fireEvent.click(screen.getByRole("option", { name: "2 GiB" }));
+    expect(panel.textContent).toContain(
+      "omega sandbox resize sbx_non_gpu --memory 2048",
+    );
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     const ackReceipt = await screen.findByTestId("resize-receipt");
     expect(ackReceipt).toHaveTextContent(/acknowledged/i);
@@ -579,11 +581,9 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
       }),
     }));
 
-    render(
-      <SandboxesApiProvider api={{ runCode, exec }}>
-        <CodeInterpreterPanel sandbox={sandbox} />
-      </SandboxesApiProvider>,
-    );
+    renderSandboxes(<CodeInterpreterPanel sandbox={sandbox} />, {
+      api: { runCode, exec },
+    });
 
     // 1. Direct Python runCode success + rich result
     fireEvent.click(screen.getByTestId("code-interpreter-run"));
@@ -643,11 +643,9 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
       }),
     }));
 
-    render(
-      <SandboxesApiProvider api={{ runCode, exec }}>
-        <CodeInterpreterPanel sandbox={sandbox} />
-      </SandboxesApiProvider>,
-    );
+    renderSandboxes(<CodeInterpreterPanel sandbox={sandbox} />, {
+      api: { runCode, exec },
+    });
 
     fireEvent.click(screen.getByTestId("code-interpreter-run"));
     expect(await screen.findByText(/^partial/)).toBeInTheDocument();

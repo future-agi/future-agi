@@ -1081,3 +1081,158 @@ class TestEvalTagIngestMappingValues:
         assert version is not None
         version.refresh_from_db()
         assert version.metadata == {"score": None, "ok": 1}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCustomEvalConfigLinkedTaskGuard:
+    """Tests that PATCH/PUT refuse modifying configs linked to a live EvalTask."""
+
+    def test_patch_and_put_refused_when_linked_to_paused_task(
+        self, auth_client, project, eval_template, custom_eval_config
+    ):
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+        original_mapping = dict(custom_eval_config.mapping or {})
+        task = EvalTask.objects.create(
+            project=project,
+            name="Paused linked task",
+            run_type="continuous",
+            sampling_rate=100,
+            status=EvalTaskStatus.PAUSED,
+        )
+        task.evals.add(custom_eval_config)
+
+        patch_resp = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"mapping": {"input": "output.value"}},
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Change it from the task and save the task." in str(
+            get_result(patch_resp)
+        )
+
+        put_resp = auth_client.put(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {
+                "project": str(project.id),
+                "eval_template": str(eval_template.id),
+                "name": custom_eval_config.name,
+                "mapping": {"input": "output.value"},
+                "config": {},
+            },
+            format="json",
+        )
+        assert put_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Change it from the task and save the task." in str(get_result(put_resp))
+
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.mapping == original_mapping
+
+    def test_patch_refused_when_linked_to_running_or_shared_tasks(
+        self, auth_client, project, custom_eval_config
+    ):
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+        original_mapping = dict(custom_eval_config.mapping or {})
+        task_a = EvalTask.objects.create(
+            project=project,
+            name="Running task A",
+            run_type="continuous",
+            sampling_rate=100,
+            status=EvalTaskStatus.RUNNING,
+        )
+        task_b = EvalTask.objects.create(
+            project=project,
+            name="Duplicate task B",
+            run_type="continuous",
+            sampling_rate=100,
+            status=EvalTaskStatus.PAUSED,
+        )
+        task_a.evals.add(custom_eval_config)
+        task_b.evals.add(custom_eval_config)
+
+        resp = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"mapping": {"input": "output.value"}},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.mapping == original_mapping
+
+    def test_patch_and_put_succeed_when_unlinked_or_only_deleted_task(
+        self, auth_client, project, eval_template, custom_eval_config
+    ):
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+        deleted_task = EvalTask.objects.create(
+            project=project,
+            name="Deleted task",
+            run_type="continuous",
+            sampling_rate=100,
+            status=EvalTaskStatus.DELETED,
+            deleted=True,
+        )
+        deleted_task.evals.add(custom_eval_config)
+
+        patch_resp = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"name": "Unlinked Patched"},
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_200_OK
+
+        put_resp = auth_client.put(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {
+                "project": str(project.id),
+                "eval_template": str(eval_template.id),
+                "name": "Unlinked Put",
+                "mapping": custom_eval_config.mapping or {},
+                "config": custom_eval_config.config or {},
+            },
+            format="json",
+        )
+        assert put_resp.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.name == "Unlinked Put"
+
+    def test_patch_refused_when_linked_to_task_in_other_workspace(
+        self, auth_client, project, user, custom_eval_config
+    ):
+        from accounts.models.workspace import Workspace
+        from model_hub.models.ai_model import AIModel
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus
+        from tracer.models.project import Project
+
+        other_ws = Workspace.objects.create(
+            name="Other Config WS",
+            organization=project.organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_project = Project.objects.create(
+            name="Other Config Project",
+            organization=project.organization,
+            workspace=other_ws,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        task = EvalTask.objects.create(
+            project=other_project,
+            name="Other WS task",
+            run_type="continuous",
+            sampling_rate=100,
+            status=EvalTaskStatus.PAUSED,
+        )
+        task.evals.add(custom_eval_config)
+
+        resp = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"name": "Should fail"},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST

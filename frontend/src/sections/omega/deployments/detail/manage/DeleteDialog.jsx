@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
@@ -10,25 +10,32 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import { OMEGA_STATE } from "src/sections/omega/shared";
 
 import { newIdempotencyKey, useDeploymentMutation } from "../../api/queries";
 import { forgetAccessToken } from "../../lib/accessTokens";
+import { isDeploymentGone } from "../../lib/queryState";
 import { DELETE_CONSEQUENCE } from "./manageActions";
+
+/** Somebody else's delete is running: what was asked for is on its way. */
+const isBeingDeleted = (error) =>
+  error?.code === "deployment_busy" && error.detail?.lifecycle === "deleting";
 
 /** Asks once, says what is lost, and wants the name typed before it acts. */
 export default function DeleteDialog({ deployment, onClose, onDeleted }) {
   const { enqueueSnackbar } = useSnackbar();
   const [typed, setTyped] = useState("");
   const key = useRef(null);
+  const sending = useRef(false);
   const { id, name } = deployment;
+  const bodyId = useId();
   const remove = useDeploymentMutation(
     async (api) => {
       try {
         return await api.remove(id, { idempotencyKey: key.current });
       } catch (error) {
         // Somebody else deleted it a moment ago: what was asked for is done.
-        if (error?.state === OMEGA_STATE.NOT_FOUND) return { finished: true };
+        if (isDeploymentGone(error)) return { finished: true };
+        if (isBeingDeleted(error)) return { finished: false };
         throw error;
       }
     },
@@ -43,11 +50,16 @@ export default function DeleteDialog({ deployment, onClose, onDeleted }) {
         onClose();
         onDeleted?.();
       },
+      onSettled: () => {
+        sending.current = false;
+      },
     },
   );
   const submit = (event) => {
     event.preventDefault();
-    if (typed !== name || remove.isPending) return;
+    // A double click is one press.
+    if (typed !== name || sending.current) return;
+    sending.current = true;
     // A failed delete answers the same key with the same failure, so every
     // press is a new request.
     key.current = newIdempotencyKey("delete");
@@ -59,6 +71,7 @@ export default function DeleteDialog({ deployment, onClose, onDeleted }) {
       onClose={remove.isPending ? undefined : onClose}
       maxWidth="xs"
       fullWidth
+      aria-describedby={bodyId}
       PaperProps={{ component: "form", onSubmit: submit }}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
@@ -67,7 +80,7 @@ export default function DeleteDialog({ deployment, onClose, onDeleted }) {
       <DialogContent
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
-        <Typography typography="s1" color="text.secondary">
+        <Typography id={bodyId} typography="s1" color="text.secondary">
           {DELETE_CONSEQUENCE}
         </Typography>
         <TextField

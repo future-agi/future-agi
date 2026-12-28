@@ -2,9 +2,11 @@ package responses
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -117,13 +119,36 @@ func TestDirStore_ARestartKeepsAFinishedBackgroundAnswer(t *testing.T) {
 	mustRead(t, s, "background", "org-1", `{"status":"completed"}`)
 }
 
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newTestClock(start time.Time) *testClock {
+	return &testClock{now: start}
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
 func TestDirStore_ExpiredResponsesLeaveWithoutACaller(t *testing.T) {
 	path := t.TempDir()
-	const ttl = 50 * time.Millisecond
+	const ttl = time.Hour
+	clock := newTestClock(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
 	s, stop := openDirStore(t, path, ttl)
+	s.now = clock.Now
 	s.PutBound("a", "org-1", "", []byte("a"))
 	s.PutBound("b", "org-1", "", []byte("b"))
-	time.Sleep(ttl + 10*time.Millisecond)
+	clock.Advance(ttl + time.Second)
 	s.PutBound("b", "org-1", "", []byte("again"))
 	if n := recordsOnDisk(t, path); n != 2 {
 		t.Fatalf("%d responses on the disk: a caller waited for the clean-up", n)
@@ -137,8 +162,9 @@ func TestDirStore_ExpiredResponsesLeaveWithoutACaller(t *testing.T) {
 	stop()
 
 	// The start does not wait for the clean-up, and hides what has expired.
-	time.Sleep(ttl + 10*time.Millisecond)
+	clock.Advance(ttl + time.Second)
 	s, _ = openDirStore(t, path, time.Hour)
+	s.now = clock.Now
 	mustRead(t, s, "b", "org-1", "")
 	if n := recordsOnDisk(t, path); n != 1 {
 		t.Fatalf("%d responses on the disk after the start, want 1", n)
@@ -219,8 +245,105 @@ func TestDirStore_ACutOffAnswerIsAnError(t *testing.T) {
 	if err := os.Truncate(record, info.Size()-1); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := s.GetErr("a", "org-1"); err == nil || r != nil {
+	if r, err := s.GetErr("a", "org-1"); !errors.Is(err, statedir.ErrDamaged) || r != nil {
 		t.Fatalf("read %+v, %v", r, err)
+	}
+}
+
+// What an answer said does not outlive its day because its record is damaged.
+func TestDirStore_ADamagedAnswerLeavesTheDiskAfterItsTime(t *testing.T) {
+	path := t.TempDir()
+	const ttl = time.Hour
+	s, stop := openDirStore(t, path, ttl)
+	for _, id := range []string{"old", "new"} {
+		s.PutBound(id, "org-1", "", []byte("the answer"))
+		record := filepath.Join(path, "responses", storeKey{orgID: "org-1", id: id}.recordName()+".rec")
+		if err := os.Truncate(record, 100); err != nil {
+			t.Fatal(err)
+		}
+		written := time.Now()
+		if id == "old" {
+			written = written.Add(-ttl - time.Minute)
+		}
+		if err := os.Chtimes(record, written, written); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop()
+
+	s, _ = openDirStore(t, path, ttl)
+	aside := func() []string {
+		names, err := filepath.Glob(filepath.Join(path, "responses", "unreadable", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	if names := aside(); len(names) != 2 {
+		t.Fatalf("set aside: %v, want both", names)
+	}
+	s.CleanExpired()
+	if names := aside(); len(names) != 1 || !strings.Contains(names[0], storeKey{orgID: "org-1", id: "new"}.recordName()) {
+		t.Fatalf("after the clean-up: %v, want the new one", names)
+	}
+}
+
+// Each event of a stream names the response again. Only the first one and the
+// checked answer are written.
+func TestDirStore_AStreamedAnswerIsWrittenTwice(t *testing.T) {
+	path := t.TempDir()
+	s, stop := openDirStore(t, path, time.Hour)
+	record := filepath.Join(path, "responses", storeKey{orgID: "org-1", id: "a"}.recordName()+".rec")
+	written := func() os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	s.PutBound("a", "org-1", "upstream", nil) // response.created
+	created := written()
+	s.PutBound("a", "org-1", "upstream", nil) // response.in_progress
+	if !os.SameFile(created, written()) {
+		t.Error("the same id and binding were written again")
+	}
+	s.PutBound("a", "org-1", "other", nil)
+	if os.SameFile(created, written()) {
+		t.Error("another binding was not written")
+	}
+	s.PutBound("a", "org-1", "other", []byte("the answer"))
+	s.PutBound("a", "org-1", "other", nil) // the id starts anew: the answer goes
+	stop()
+
+	s, stop = openDirStore(t, path, time.Hour)
+	mustRead(t, s, "a", "org-1", "")
+	if !s.CanContinue("a", "org-1", "other") {
+		t.Error("the binding is lost")
+	}
+	s.PutBound("a", "org-1", "other", nil)
+	s.PutBound("a", "org-1", "other", []byte("the answer"))
+	stop()
+	s, _ = openDirStore(t, path, time.Hour)
+	mustRead(t, s, "a", "org-1", "the answer")
+}
+
+// The record on the disk has the time of the first writing.
+func TestDirStore_AnExpiredIDIsWrittenAgain(t *testing.T) {
+	path := t.TempDir()
+	const ttl = time.Hour
+	clock := newTestClock(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+	s, stop := openDirStore(t, path, ttl)
+	s.now = clock.Now
+	s.PutBound("a", "org-1", "upstream", nil)
+	clock.Advance(ttl + time.Second)
+	s.PutBound("a", "org-1", "upstream", nil)
+	stop()
+
+	s, _ = openDirStore(t, path, ttl)
+	s.now = clock.Now
+	if !s.CanContinue("a", "org-1", "upstream") {
+		t.Error("the response cannot be continued after the restart")
 	}
 }
 
@@ -241,7 +364,7 @@ func TestDirStore_WithoutTheDiskAResponseIsStillKeptInMemory(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(path, "responses")); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.PutWithRefreshErr("a", "org-1", "upstream", []byte("a"), nil); !ok || err != nil {
+	if ok, err := s.PutWithRefreshErr("a", "org-1", "upstream", "", []byte("a"), nil); !ok || err != nil {
 		t.Fatalf("put: %v, %v", ok, err)
 	}
 	mustRead(t, s, "a", "org-1", "a")

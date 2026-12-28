@@ -12,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // The Files API is served from the gateway's own file store; no provider is
@@ -202,7 +203,7 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 				Status:  http.StatusInsufficientStorage,
 				Type:    models.ErrTypeServer,
 				Code:    "file_storage_full",
-				Message: "This gateway has no room for another file; delete files, or ask its operator to raise the limit",
+				Message: "This gateway has no room for another file; delete files, or ask its operator for more room",
 			}
 		case err != nil:
 			return nil, storeUnavailableAPIError("file", err)
@@ -256,6 +257,9 @@ func (h *Handlers) GetFileContent(w http.ResponseWriter, r *http.Request) {
 	h.serveFiles(w, r, "files.content", func(orgID string) (any, error) {
 		// Another org's file answers 404, the same as a missing one.
 		file, err := h.fileStore.OpenErr(fileID, orgID)
+		if errors.Is(err, statedir.ErrDamaged) {
+			return nil, damagedAPIError("file_damaged", "The content of this file is damaged on the gateway's disk; delete the file and upload it again", err)
+		}
 		if err != nil {
 			return nil, storeUnavailableAPIError("file", err)
 		}

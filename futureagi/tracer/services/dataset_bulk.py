@@ -77,11 +77,14 @@ def import_spans_bulk_added_ids(
     span_ids,
     column_span_mapping,
     source_context=None,
+    rejected: set[str] | None = None,
 ):
     """``import_spans_bulk``, returning the span ids this call added.
 
     The others already had a receipt for this dataset and project, read under
-    the dataset lock, so they were left as they were.
+    the dataset lock, so they were left as they were. When ``rejected`` is
+    given, spans whose content cannot be read are added to ``rejected``
+    without receipts while the remaining spans are written.
     """
     ids = [str(value) for value in span_ids]
     if not ids or len(ids) > BULK_IMPORT_MAX_ITEMS:
@@ -147,16 +150,27 @@ def import_spans_bulk_added_ids(
             ).values_list("span_id", flat=True)
         )
         pending = [sid for sid in unique_ids if sid not in imported]
-        if pending:
-            write_fn = cast(Any, _dataset_tasks).write_spans_to_dataset
-            result = write_fn(
-                pending,
-                str(dataset.id),
-                column_span_mapping,
-                project_id=str(project_id),
-                org_id=str(organization.id),
-                source_context=source_context,
-            )
+        if not pending:
+            return []
+        write_fn = cast(Any, _dataset_tasks).write_spans_to_dataset
+        write_kwargs: dict[str, Any] = {
+            "project_id": str(project_id),
+            "org_id": str(organization.id),
+            "source_context": source_context,
+        }
+        chunk_rejected: set[str] = set()
+        if rejected is not None:
+            write_kwargs["rejected"] = chunk_rejected
+        result = write_fn(
+            pending,
+            str(dataset.id),
+            column_span_mapping,
+            **write_kwargs,
+        )
+        if rejected is not None:
+            rejected.update(chunk_rejected)
+        written = [sid for sid in pending if sid not in chunk_rejected]
+        if written:
             DatasetImportReceipt.objects.bulk_create(
                 [
                     DatasetImportReceipt(
@@ -165,7 +179,7 @@ def import_spans_bulk_added_ids(
                         span_id=sid,
                         row_id=row_id,
                     )
-                    for sid, row_id in zip(pending, result["row_ids"], strict=True)
+                    for sid, row_id in zip(written, result["row_ids"], strict=True)
                 ]
             )
-        return pending
+        return written

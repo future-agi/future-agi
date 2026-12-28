@@ -1,7 +1,7 @@
 import json
 import os
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from urllib.parse import quote
 
@@ -90,9 +90,20 @@ TEST_ANSWER_TIMEOUT = httpx.Timeout(connect=10.0, read=310.0, write=10.0, pool=1
 
 class GatewayClientError(Exception):
     def __init__(
-        self, message, status_code=None, error_code=None, plain_error_code=None
+        self,
+        message,
+        status_code=None,
+        error_code=None,
+        plain_error_code=None,
+        gateway_message=None,
+        may_have_acted=False,
     ):
+        """``gateway_message`` is the gateway's own sentence: for an operator, not
+        for the users of the API, who get ``public_message``. ``may_have_acted``:
+        the request was sent and got no answer, so what it asks for may be done."""
         super().__init__(message)
+        self.may_have_acted = may_have_acted
+        self.gateway_message = gateway_message
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
         self.plain_error_code = plain_error_code
@@ -119,6 +130,22 @@ class GatewayClient:
         self.base_url = base_url.rstrip("/")
         self.admin_base_url = (admin_base_url or base_url).rstrip("/")
         self.admin_token = admin_token
+        self._shared = None
+
+    @contextmanager
+    def shared_connections(self):
+        """The requests in this block share their connections, also those that several
+        threads send. A connection of its own costs each request some milliseconds."""
+        with httpx.Client(timeout=DEFAULT_TIMEOUT) as self._shared:
+            try:
+                yield self
+            finally:
+                self._shared = None
+
+    def _connection(self, timeout):
+        if self._shared is not None:
+            return nullcontext(self._shared)
+        return httpx.Client(timeout=timeout)
 
     def _headers(self):
         headers = {"Content-Type": "application/json"}
@@ -146,7 +173,7 @@ class GatewayClient:
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=timeout) as client:
+            with self._connection(timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -160,6 +187,7 @@ class GatewayClient:
             ):
                 error_code = None
                 plain_error_code = None
+                gateway_message = None
                 try:
                     payload = resp.json()
                     if isinstance(payload, dict):
@@ -170,6 +198,10 @@ class GatewayClient:
                             error_code = err_obj["code"]
                         elif isinstance(err_obj, str):
                             plain_error_code = err_obj
+                        if isinstance(err_obj, dict) and isinstance(
+                            err_obj.get("message"), str
+                        ):
+                            gateway_message = err_obj["message"]
                         if error_code is None and isinstance(payload.get("code"), str):
                             error_code = payload["code"]
                 except (ValueError, TypeError):
@@ -179,24 +211,30 @@ class GatewayClient:
                     status_code=resp.status_code,
                     error_code=error_code,
                     plain_error_code=plain_error_code,
+                    gateway_message=gateway_message,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:
-            raise GatewayClientError(f"Gateway request timed out: {e}") from e
+            raise GatewayClientError(
+                f"Gateway request timed out: {e}",
+                may_have_acted=not isinstance(e, httpx.ConnectTimeout),
+            ) from e
         except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
             if not repeatable:
                 raise
-            raise GatewayClientError(f"Gateway connection failed: {e}") from e
+            raise GatewayClientError(
+                f"Gateway connection failed: {e}", may_have_acted=True
+            ) from e
 
     # --- Health ---
 
     def health_check(self):
         return self._request("GET", "/healthz")
 
-    def ready_check(self):
-        return self._request("GET", "/readyz")
+    def ready_check(self, timeout=DEFAULT_TIMEOUT):
+        return self._request("GET", "/readyz", timeout=timeout)
 
     def provider_health(self):
         return self._request("GET", "/-/health/providers")
@@ -277,7 +315,8 @@ class GatewayClient:
         """Send the update-contract fields given in ``kwargs``.
         ``sync_version`` is the key's version as updated (see
         _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT when
-        not given."""
+        not given. ``expires_at`` in ``kwargs`` is the key's expiry, None for
+        none; it travels as a query parameter, as ``sync_version`` does."""
         body = {}
         for field in (
             "name",
@@ -295,12 +334,13 @@ class GatewayClient:
                     else kwargs[field]
                 )
         body = UpdateKeyRequest.model_validate(body).model_dump(exclude_none=True)
-        return self._request(
-            "PUT",
-            f"/-/keys/{key_id}",
-            json_body=body,
-            **_key_notice_options(sync_version, timeout),
-        )
+        options = _key_notice_options(sync_version, timeout)
+        if "expires_at" in kwargs:
+            expires_at = kwargs["expires_at"]
+            options.setdefault("params", {})["expires_at"] = (
+                expires_at.isoformat() if expires_at else ""
+            )
+        return self._request("PUT", f"/-/keys/{key_id}", json_body=body, **options)
 
     # --- Config Management ---
 
@@ -541,8 +581,13 @@ class GatewayClient:
         arguments: Mapping[str, object] | None = None,
         vs: str | None = None,
         timeout: float = 30.0,
+        test_run: bool = False,
     ) -> dict[str, object]:
-        """Execute an org-scoped MCP tool call through the gateway."""
+        """Execute an org-scoped MCP tool call through the gateway.
+
+        ``test_run`` is only for a person who tries a tool: the virtual server's
+        tool call limits do not count such a call. Every other caller leaves it off.
+        """
         normalized_org_id = str(org_id or "").strip()
         normalized_name = str(name or "").strip()
         if not normalized_org_id:
@@ -556,6 +601,8 @@ class GatewayClient:
         }
         if vs:
             body["vs"] = vs
+        if test_run:
+            body["test_run"] = True
         result = self._request(
             "POST",
             "/-/mcp/test",
@@ -565,33 +612,29 @@ class GatewayClient:
         )
         return result if isinstance(result, dict) else {}
 
-    def mcp_resources(self):
-        """Get all registered MCP resources."""
-        return self._request("GET", "/-/mcp/resources")
+    def mcp_resources(self, org_id):
+        """The resources that an organization's own MCP servers list."""
+        return self._request("GET", "/-/mcp/resources", params={"org_id": str(org_id)})
 
-    def mcp_prompts(self):
-        """Get all registered MCP prompts."""
-        return self._request("GET", "/-/mcp/prompts")
+    def mcp_prompts(self, org_id):
+        """The prompts that an organization's own MCP servers list."""
+        return self._request("GET", "/-/mcp/prompts", params={"org_id": str(org_id)})
 
-    def mcp_read_resource(self, org_id, uri):
-        """Read an MCP resource via the org-scoped admin endpoint."""
-        return self._request(
-            "POST",
-            "/-/mcp/resources/read",
-            json_body={"org_id": str(org_id), "uri": uri},
-        )
+    def mcp_read_resource(self, org_id, uri, vs=None):
+        """Read an MCP resource via the org-scoped admin endpoint, through the
+        virtual server ``vs`` when it is given."""
+        body = {"org_id": str(org_id), "uri": uri}
+        if vs:
+            body["vs"] = vs
+        return self._request("POST", "/-/mcp/resources/read", json_body=body)
 
-    def mcp_get_prompt(self, org_id, name, arguments=None):
-        """Render an MCP prompt via the org-scoped admin endpoint."""
-        return self._request(
-            "POST",
-            "/-/mcp/prompts/get",
-            json_body={
-                "org_id": str(org_id),
-                "name": name,
-                "arguments": arguments or {},
-            },
-        )
+    def mcp_get_prompt(self, org_id, name, arguments=None, vs=None):
+        """Render an MCP prompt via the org-scoped admin endpoint, through the
+        virtual server ``vs`` when it is given."""
+        body = {"org_id": str(org_id), "name": name, "arguments": arguments or {}}
+        if vs:
+            body["vs"] = vs
+        return self._request("POST", "/-/mcp/prompts/get", json_body=body)
 
     def get_run_guard(self, org_id: str, run_id: str):
         """Read run-guard state for ``run_id`` under ``org_id``."""
@@ -728,6 +771,13 @@ class GatewayClient:
     def get_org_credits(self, org_id):
         encoded_org = quote(str(org_id), safe="")
         return self._request("GET", f"/-/orgs/{encoded_org}/credits")
+
+    def get_tag_budgets(self, org_id, *, timeout=DEFAULT_TIMEOUT):
+        """GET /-/orgs/{org_id}/budgets/tags -- what each tag budget counted."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request(
+            "GET", f"/-/orgs/{encoded_org}/budgets/tags", timeout=timeout
+        )
 
     def get_cap_daily(self, org_id, day):
         """GET /-/orgs/{org_id}/caps/daily?day=YYYY-MM-DD -- read-only daily cap counters."""

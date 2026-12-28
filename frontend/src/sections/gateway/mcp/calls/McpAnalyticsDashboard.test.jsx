@@ -81,7 +81,7 @@ const LIVE_PAYLOAD = {
       label: "Dec 09",
       total_calls: 6,
       success_calls: 5,
-      errors: 0,
+      errors: 1,
       guardrail_blocks: 1,
     },
     {
@@ -198,14 +198,48 @@ describe("mcpAnalyticsData helpers", () => {
   });
 });
 
+const role = vi.hoisted(() => ({ canEdit: true }));
+vi.mock("../../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: role.canEdit }),
+}));
+
+// The status read tells the page if the deployment has the Call log on.
+const answerWith = (callLog) => (url) =>
+  Promise.resolve({
+    data: {
+      result: url.includes("mcp-status")
+        ? { enabled: true, features: { tool_call_explorer: callLog } }
+        : LIVE_PAYLOAD,
+    },
+  });
+
 describe("McpAnalyticsDashboard", () => {
   beforeEach(() => {
     api.get.mockReset();
   });
 
+  it("shows no way to the Call log when the deployment has it off", async () => {
+    api.get.mockImplementation(answerWith(false));
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+    await screen.findByTestId("mcp-analytics-app-row-slack");
+    const noCallLog = () => {
+      expect(screen.queryByText("Open call log")).toBeNull();
+      expect(screen.queryByText("View call logs")).toBeNull();
+      expect(
+        screen.queryByRole("columnheader", { name: "Call logs" }),
+      ).toBeNull();
+    };
+    noCallLog();
+    for (const breakdown of ["user", "api_key", "recent"]) {
+      fireEvent.click(screen.getByTestId(`mcp-analytics-subtab-${breakdown}`));
+      expect(await screen.findByRole("table")).toBeInTheDocument();
+      noCallLog();
+    }
+  });
+
   it("renders live analytics KPIs, attribution sub-tabs, and View Call Logs drilldowns", async () => {
     const onViewCallLogs = vi.fn();
-    api.get.mockResolvedValue({ data: { result: LIVE_PAYLOAD } });
+    api.get.mockImplementation(answerWith(true));
 
     renderMcp(
       <McpAnalyticsDashboard
@@ -226,7 +260,13 @@ describe("McpAnalyticsDashboard", () => {
     expect(screen.getByTestId("mcp-kpi-actors")).toHaveTextContent(
       "3 users · 2 keys",
     );
-    expect(screen.getByTestId("mcp-analytics-trend-chart")).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("chart").textContent)).toEqual([
+      { name: "Successful calls", data: [4, 6, 5, 7, 7, 5, 6] },
+      { name: "Errors & blocks", data: [0, 0, 0, 1, 0, 1, 0] },
+    ]);
+    expect(
+      await screen.findByTestId("mcp-analytics-open-call-log-btn"),
+    ).toBeInTheDocument();
     expect(
       screen.getByTestId("mcp-analytics-app-row-slack"),
     ).toBeInTheDocument();
@@ -288,6 +328,21 @@ describe("McpAnalyticsDashboard", () => {
         params: { range: "30d", scope: "workspace" },
       }),
     );
+  });
+
+  it("tells a Member with no calls that the page counts only their own", async () => {
+    role.canEdit = false;
+    try {
+      api.get.mockResolvedValue({ data: buildEmptyMcpAnalytics("7d", "all") });
+      renderMcp(<McpAnalyticsDashboard />);
+      expect(
+        await screen.findByText(
+          "No tool call is recorded for you in the selected range. Only an organization Owner or Admin sees other people's calls.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      role.canEdit = true;
+    }
   });
 
   it("shows a call that waits for an approval as held, not as an error", async () => {
