@@ -2138,6 +2138,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "rescore_sample_query": _EVAL_ROWS_OF_A_CONFIG,
         "_scored_rows": _EVAL_ROWS_OF_A_CONFIG,
         "rescore_targets_query": _EVAL_ROWS_OF_A_CONFIG,
+        "SHARED_MODELS": filed(
+            PROJECT_SET,
+            why=(
+                "the models two providers serve, a part of the change comparisons "
+                "and of a report's split: reads the LLM spans of the statement's own "
+                "project, the one the view took from project_queryset_for_request or "
+                "request_project_queryset, which use Project.no_workspace_objects"
+            ),
+        ),
         "model_ramp_query": filed(
             PROJECT_SET,
             why=(
