@@ -20,6 +20,7 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+from datetime import datetime
 from itertools import islice
 
 import structlog
@@ -48,7 +49,7 @@ from tracer.models.insights import (
     InsightUnitType,
 )
 from tracer.serializers.filters import SessionFilterListField
-from tracer.services import insights_split
+from tracer.services import insights_compare, insights_split
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
 from tracer.services.insight_lost_runs import settle_lost_runs
@@ -1267,6 +1268,17 @@ def _scope_filters(scope: dict) -> list[dict]:
     return SessionFilterListField().run_validation(filters)
 
 
+def _scope_days(scope: dict, unit: str) -> tuple[datetime, datetime] | None:
+    """The [start, end] a run over ``scope`` reads, or None when unknown."""
+    try:
+        _, start, end = rows_service._frozen_filters(
+            _scope_filters(scope), rows_service.ROW_TYPE[unit]
+        )
+    except (serializers.ValidationError, rows_service.PopulationUnavailable):
+        return None
+    return start, end
+
+
 def _scope_population(request, project, unit: str, scope: dict, *, finish=False):
     """The units a scope holds, resolved on the server like Instant eval
     resolves a view: the same lists' queries, so the counts agree."""
@@ -1448,6 +1460,9 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
                 )
                 if refused:
                     return self._gm.bad_request(refused)
+            scope = insights_compare.keep_compare(
+                scope, config.scope, _scope_days(scope, config.unit)
+            )
             config.scope = scope
             fields.add("scope")
         if reset and (config.taxonomy or {}).get("subs"):
@@ -1780,6 +1795,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 )
             unit = config.unit
             size = data.get("sample_size") or config.sample_size
+            scope = insights_compare.keep_compare(
+                scope, config.scope, _scope_days(scope, unit)
+            )
         else:
             spec = data["config"]
             unit = spec["unit"]
