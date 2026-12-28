@@ -1778,6 +1778,8 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 code=setup["code"],
             )
         scope = normalize_scope(data.get("scope"))
+        # Groups the request names itself, not ones carried from the report.
+        sent_compare = "compare" in scope
         config = None
         if data.get("config_id"):
             config = (
@@ -1821,10 +1823,14 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                     "A report split by version or model reads traces or sessions."
                 )
             found = insights_split.candidate(project, split)
-            if found is None:
+            if found is None and sent_compare:
                 return self._gm.bad_request(
                     "This prompt version isn't one this project can see."
                 )
+            if found is None:
+                # A carried split whose version is gone: run without it.
+                scope.pop("compare")
+                split = None
         # How many rows were handed over, for a split that keeps a sample.
         handed = None
         if population and found is not None:

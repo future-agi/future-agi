@@ -333,6 +333,46 @@ def test_run_again_of_a_split_report_on_days_with_no_units_in_one_group_is_refus
 
 
 @pytest.mark.django_db
+def test_run_again_after_the_splits_version_is_gone_runs_without_the_split(
+    auth_client, observe_project, scope_view, split, monkeypatch
+):
+    first = _saved_split(auth_client, observe_project)
+    # The prompt version was deleted after the report was saved.
+    monkeypatch.setattr(insights_split, "candidate", lambda project, s: None)
+    response = _run_again(
+        auth_client,
+        observe_project,
+        first,
+        {"filters": [], "window": WINDOW, "preset": "Custom"},
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    run = InsightRun.objects.get(id=response.json()["result"]["run_id"])
+    assert str(run.id) != str(first["run_id"])
+    assert "compare" not in run.scope
+    assert "compare" not in InsightConfig.objects.get(id=first["config_id"]).scope
+    # No unit was put in a group.
+    assert len(split) == 1
+    assert not InsightUnit.objects.filter(run=run, metrics__has_key="group").exists()
+
+
+@pytest.mark.django_db
+def test_a_sent_split_whose_version_is_gone_is_still_refused(
+    auth_client, observe_project, scope_view, split, monkeypatch
+):
+    first = _saved_split(auth_client, observe_project)
+    monkeypatch.setattr(insights_split, "candidate", lambda project, s: None)
+    response = _run_again(
+        auth_client,
+        observe_project,
+        first,
+        {"filters": [], "window": WINDOW, "preset": "Custom", "compare": COMPARE},
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "can see" in response.json()["message"]
+    assert InsightRun.objects.filter(config_id=first["config_id"]).count() == 1
+
+
+@pytest.mark.django_db
 def test_a_topics_rows_handed_over_are_split_over_the_splits_days(
     auth_client, observe_project, scope_view, split
 ):
