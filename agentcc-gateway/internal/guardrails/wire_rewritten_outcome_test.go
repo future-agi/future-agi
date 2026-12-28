@@ -35,9 +35,9 @@ func TestKeyPolicyRemediationReportsRedactedOnlyWhenWireRewritten(t *testing.T) 
 		{
 			name: "projection_selected_guardrail_request_with_live_request",
 			configure: func(rc *models.RequestContext) {
-				rc.SelectedGuardrailRequest = &models.ChatCompletionRequest{
+				rc.SetSelectedGuardrailRequest(&models.ChatCompletionRequest{
 					Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"secret"`)}},
-				}
+				})
 			},
 			enforceOutcome: "logged",
 			monitorOutcome: "logged",
@@ -126,8 +126,8 @@ func TestKeyPolicyRemediationReportsRedactedOnlyWhenWireRewritten(t *testing.T) 
 						t.Fatalf("projection body mutated: %s", body)
 					}
 				}
-				if rc.SelectedGuardrailRequest != nil {
-					if body := string(rc.SelectedGuardrailRequest.Messages[0].Content); body != `"secret"` {
+				if rc.SelectedGuardrailRequest() != nil {
+					if body := string(rc.SelectedGuardrailRequest().Messages[0].Content); body != `"secret"` {
 						t.Fatalf("selected projection body mutated: %s", body)
 					}
 				}

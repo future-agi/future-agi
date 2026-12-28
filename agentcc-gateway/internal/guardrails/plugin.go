@@ -127,11 +127,11 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
 	selectsKeyPolicies := p.SelectsKeyPolicies(rc)
-	if selectsKeyPolicies && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest == nil && rc.PassThrough != nil {
+	if selectsKeyPolicies && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest() == nil && rc.PassThrough != nil {
 		if req, reason := rc.PassThrough.ChatRequest(ctx); reason != "" {
 			rc.GuardrailInputUnsupported = reason
 		} else if req != nil {
-			rc.SelectedGuardrailRequest = req
+			rc.SetSelectedGuardrailRequest(req)
 			if rc.Inspection != nil && rc.Inspection.Contract().Input == models.InspectionSupported {
 				rc.Inspection.Complete(models.InspectionInput, req)
 			}
@@ -201,7 +201,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		noteRulesRead(ctx, rc)
 		input := &CheckInput{
 			Request:            requestForChecks(ctx, rc),
-			InspectionRequest:  rc.SelectedGuardrailRequest,
+			InspectionRequest:  rc.SelectedGuardrailRequest(),
 			SentFields:         sentFields(rc),
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
@@ -1036,7 +1036,7 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 		postDiagnostics:    diagnostics,
 	}
 	if stage == StagePre {
-		input.InspectionRequest = rc.SelectedGuardrailRequest
+		input.InspectionRequest = rc.SelectedGuardrailRequest()
 		input.SentFields = sentFields(rc)
 		input.Route = routeOf(ctx, rc, input.Request)
 	}
