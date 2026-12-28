@@ -294,6 +294,7 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             bind_request_my_annotations_principal,
         )
         from tracer.services.instant_eval_rows import PopulationUnavailable
+        from tracer.services.topics.sweep import read_scope
 
         data = request.validated_data
         organization = request_organization(request)
@@ -326,7 +327,7 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             from ee.agenthub.topics import lens_preview
         except ImportError:
             return self._unavailable()
-        scope = list(config.scope_filters or []) if config else []
+        scope = read_scope(config)
         spend = Spend()
         try:
             rows = lens_preview.preview(

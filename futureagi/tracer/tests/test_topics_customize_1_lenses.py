@@ -338,3 +338,99 @@ def test_a_grouping_preview_that_cant_start_is_failed(
     )
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+PRODUCTION = {
+    "column_id": "deployment.environment",
+    "filter_config": {
+        "filter_type": "text",
+        "filter_op": "equals",
+        "filter_value": "production",
+        "col_type": "SPAN_ATTRIBUTE",
+    },
+}
+
+
+def test_a_grouping_preview_reads_only_the_saved_environment(
+    auth_client, observe_project, monkeypatch
+):
+    live(observe_project, environment="production")
+    counted = []
+    monkeypatch.setattr(enable_views, "_start_lens_groups_preview", lambda i: None)
+
+    def count_population(project_id, unit, filters, **kw):
+        counted.append(filters)
+        return rows.Population(1234, False, None, None, filters)
+
+    monkeypatch.setattr(rows, "count_population", count_population)
+
+    response = auth_client.post(
+        GROUPS,
+        {"project_id": str(observe_project.id), "name": "Plan", "question": QUESTION},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (filters,) = counted
+    assert PRODUCTION in filters
+    entry = setup_preview.get(response.json()["result"]["preview_id"])
+    assert entry["scope_filters"] == [PRODUCTION]
+
+
+def test_a_grouping_preview_samples_the_scope_its_view_kept(
+    observe_project, monkeypatch
+):
+    """Not the config's scope read again: the view's, with the environment
+    and the asking user's binding."""
+    from types import SimpleNamespace
+
+    from tfc.temporal.topics import activities
+    from tfc.temporal.topics import enable as enable_workflow
+
+    live(observe_project, environment="production")
+    kept = [{**PRODUCTION, "column_id": "kept"}, PRODUCTION]
+    preview_id = setup_preview.start(
+        organization_id=observe_project.organization_id,
+        project_id=observe_project.id,
+        scope_filters=kept,
+        kind=setup_preview.LENS,
+        question=QUESTION,
+    )
+    asked = []
+
+    def discover(project_id, **kwargs):
+        asked.append(kwargs["scope_filters"])
+        return {"population": 3, "sampled": 0, "topics": []}
+
+    library = SimpleNamespace(EmbeddingsUnavailable=RuntimeError, discover=discover)
+    monkeypatch.setattr(enable_workflow, "_discover", lambda: library)
+    monkeypatch.setattr(activities, "require_license", lambda organization_id: None)
+
+    enable_workflow.run_lens_groups_preview(
+        enable_workflow.TopicLensGroupsPreviewInput(
+            preview_id=preview_id,
+            organization_id=str(observe_project.organization_id),
+            project_id=str(observe_project.id),
+            name="Plan",
+            question=QUESTION,
+        )
+    )
+
+    assert asked == [kept]
+
+
+def test_a_lens_preview_reads_only_the_saved_environment(
+    auth_client, observe_project, monkeypatch
+):
+    scopes = []
+
+    def preview(project_id, *, scope_filters=None, **kwargs):
+        scopes.append(scope_filters)
+        return []
+
+    monkeypatch.setattr(lens_preview, "preview", preview)
+    live(observe_project, environment="production")
+    body = {"project_id": str(observe_project.id), "question": QUESTION}
+
+    assert auth_client.post(PREVIEW, body, format="json").status_code == 200
+    assert scopes == [[PRODUCTION]]
