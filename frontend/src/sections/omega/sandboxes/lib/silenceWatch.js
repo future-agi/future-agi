@@ -14,6 +14,9 @@ export const STOP_WAIT_MS = 30_000;
 const LOOK_MS = 10_000;
 const QUIET_LOOKS = 5;
 
+/** Where another connection costs the command nothing, it is tried sooner. */
+const QUIET_LOOKS_KEPT = 3;
+
 /** Before the first word a sandbox may wake and Python may start: 2 min more. */
 const START_LOOKS = 12;
 
@@ -21,12 +24,14 @@ const START_LOOKS = 12;
  * Calls `onSilent` when a connection has gone silent. Something on the way may
  * hold the signs of life back, and then a quiet command must not be taken for a
  * lost one: giving it up ends it. So until such signs come through, only `limit`
- * counts, the seconds after which the sandbox stops the command.
+ * counts, the seconds after which the sandbox stops the command. A command that
+ * goes on without its connection (`kept`) is never lost with it.
  */
 export function silenceWatch(onSilent, limit = null) {
   let timer = null;
   let quiet = 0;
   let signs = 0;
+  let isKept = false;
   let enough = limit
     ? Math.ceil((limit * 1000) / LOOK_MS) + QUIET_LOOKS
     : Infinity;
@@ -46,8 +51,13 @@ export function silenceWatch(onSilent, limit = null) {
     alive(isSign) {
       if (isSign) signs += 1;
       // One alone may be the last bit of a piece that was held back.
-      if (signs === 2) enough = QUIET_LOOKS;
+      if (signs === 2 && !isKept) enough = QUIET_LOOKS;
       listen();
+    },
+    /** The command goes on without this connection. */
+    kept() {
+      isKept = true;
+      enough = QUIET_LOOKS_KEPT;
     },
     end: () => clearInterval(timer),
   };

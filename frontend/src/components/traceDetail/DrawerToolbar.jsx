@@ -218,6 +218,7 @@ const DrawerToolbar = ({
   onDisplayOpen,
   hasActiveFilter,
   readOnly = false,
+  canManageViews = true,
   readOnlyTabTooltip,
   hideFilter = false,
   hideDisplay = false,
@@ -246,9 +247,13 @@ const DrawerToolbar = ({
   const customTabs = effectiveTabs.filter((t) => !t.isDefault);
   const sortableIds = customTabs.map((t) => t.id);
 
+  const viewsLocked = readOnly || !canManageViews;
+
   // No close button on a tab this person may not close.
   const closeHandler = (tab) =>
-    readOnly || tab.canClose === false ? null : () => onCloseTab?.(tab.id);
+    readOnly || tab.canClose === false || tab.canDelete === false
+      ? null
+      : () => onCloseTab?.(tab.id);
 
   const handleDragEnd = (event) => {
     const { active, over } = event;
@@ -390,7 +395,7 @@ const DrawerToolbar = ({
         {/* "+" create view button — works only when the drawer can create a
             view it shows as a tab; otherwise shown disabled with a reason and
             no click path; hidden in read-only mode */}
-        {!readOnly && !onCreateTab && (
+        {!viewsLocked && !onCreateTab && (
           <CustomTooltip
             show
             describeChild
@@ -421,7 +426,7 @@ const DrawerToolbar = ({
             </ButtonBase>
           </CustomTooltip>
         )}
-        {!readOnly && onCreateTab && (
+        {!viewsLocked && onCreateTab && (
           <CustomTooltip
             show
             title="Create new view"
@@ -568,6 +573,7 @@ DrawerToolbar.propTypes = {
       icon: PropTypes.string,
       isDefault: PropTypes.bool,
       canClose: PropTypes.bool,
+      canDelete: PropTypes.bool,
     }),
   ),
   activeTabId: PropTypes.string,
@@ -581,6 +587,7 @@ DrawerToolbar.propTypes = {
   onDisplayOpen: PropTypes.func,
   hasActiveFilter: PropTypes.bool,
   readOnly: PropTypes.bool,
+  canManageViews: PropTypes.bool,
   readOnlyTabTooltip: PropTypes.string,
   hideFilter: PropTypes.bool,
   hideDisplay: PropTypes.bool,

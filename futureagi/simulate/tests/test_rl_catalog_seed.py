@@ -1761,6 +1761,136 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
         ]
 
 
+def test_an_archive_with_a_release_that_is_not_whole_is_downloaded_once(
+    tmp_path: Path,
+) -> None:
+    """The first archive of fleurs_asr holds a stub of its environment release. Each
+    start of an install downloaded and stored its 95 MB again and said that the
+    catalog was skipped."""
+    canonical_hashes = json.loads(LICENSE_FIXTURE_PATH.read_text(encoding="utf-8"))
+    env_digest, suite_digest = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+
+    def archive_with(environment: dict[str, object]) -> bytes:
+        return _build_tar_gz(
+            {
+                "environment/release.json": json.dumps(environment).encode(),
+                "suite/suite.json": json.dumps(
+                    {"source": "corpus", "digest": suite_digest}
+                ).encode(),
+                "suite/corpus.json": json.dumps(
+                    {
+                        "schema_version": rl_corpora.CORPUS_DOCUMENT_SCHEMA,
+                        "sources": [],
+                        "shards": [],
+                    }
+                ).encode(),
+                "shards/test_0.sqlite.gz": b"shard",
+            }
+        )
+
+    stub = archive_with({"digest": env_digest, "name": "fleurs_asr"})
+    whole = archive_with({"digest": env_digest, "name": "fleurs_asr", "files": []})
+    storage = _FakeStorageClient()
+    fetched: list[str] = []
+    suites: dict[str, SimpleNamespace] = {}
+
+    def seed(archive: bytes) -> rl_catalog_seed.Seeded:
+        manifest_file = tmp_path / "catalog.json"
+        manifest_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": "futureagi.catalog-manifest.v1",
+                    "download_url": "https://github.com/future-agi/agent-learning-kit/releases/download/rl-catalog-v1/",
+                    "bundles": [
+                        {
+                            "name": "fleurs_asr",
+                            "spdx": "CC-BY-4.0",
+                            "commercial_use": True,
+                            "license_text_sha256": canonical_hashes["CC-BY-4.0"],
+                            "backed_task_count": 100,
+                            "upstream_total_tasks": 100,
+                            "split_counts": {"test": 100},
+                            "environment_digest": env_digest,
+                            "suite_digest": suite_digest,
+                            "sealed_at": "2026-12-17T14:21:17Z",
+                            "archive": "rl-catalog-fleurs_asr.tar.gz",
+                            "archive_sha256": hashlib.sha256(archive).hexdigest(),
+                            "archive_size": len(archive),
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def fetch(url: str, *, sha256: str, size: int) -> bytes:
+            fetched.append(url.rsplit("/", 1)[-1])
+            return archive
+
+        return rl_catalog_seed.seed_rl_catalog(
+            manifest_path=manifest_file,
+            download_bundles=True,
+            fetch=fetch,
+            storage_client=storage,
+            bucket="test-bucket",
+        )
+
+    def register(env_dir: Path, suite_dir: Path, *, organization=None):
+        document = json.loads((env_dir / "release.json").read_text(encoding="utf-8"))
+        if "files" not in document:
+            raise HostedHarnessError(
+                "release_invalid",
+                "release.json: the digest does not match its contents",
+                status_code=400,
+            )
+        suites[suite_digest] = SimpleNamespace(pk="pk", digest=suite_digest)
+        return SimpleNamespace(digest=env_digest), suites[suite_digest]
+
+    with (
+        patch.object(rl_catalog_seed, "ensure_bucket"),
+        patch.object(rl_catalog_seed, "_resolve_system_suite", side_effect=suites.get),
+        patch.object(rl_catalog_seed, "registered", return_value=False),
+        patch.object(
+            rl_catalog_seed, "_upsert_entry", side_effect=lambda _: bool(suites)
+        ),
+        patch.object(rl_catalog_seed.transaction, "atomic"),
+        patch.object(rl_catalog_seed.logger, "warning") as warning,
+        patch(
+            "simulate.services.harness_releases.register_release", side_effect=register
+        ),
+        patch("simulate.services.harness_release_locks.lock_release") as lock,
+    ):
+        first = seed(stub)
+        assert (first.failed, first.registered, first.locked) == (
+            {},
+            ["fleurs_asr"],
+            [],
+        )
+        assert [call.args[0] for call in warning.call_args_list] == [
+            "rl_catalog_corpus_release_invalid"
+        ]
+        assert "does not match" in warning.call_args.kwargs["error"]
+        assert len(fetched) == 1
+
+        # Every later start: nothing to download, to store or to say.
+        puts = len(storage.put_calls)
+        warning.reset_mock()
+        assert seed(stub).failed == {}
+        assert (len(fetched), len(storage.put_calls)) == (1, puts)
+        warning.assert_not_called()
+        lock.assert_not_called()
+
+        # A release of the product that names another archive is tried.
+        repaired = seed(whole)
+        assert (repaired.failed, repaired.locked) == ({}, ["fleurs_asr"])
+        assert len(fetched) == 2
+        # Only the marker: the shards are those of the same suite.
+        assert len(storage.put_calls) == puts + 1
+        lock.assert_called_once()
+        assert seed(whole).failed == {}
+        assert len(fetched) == 2
+
+
 def test_storage_oserror_does_not_short_circuit_subsequent_downloads(
     tmp_path: Path,
 ) -> None:

@@ -3,6 +3,8 @@ package tenancy
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 )
 
 func (t *timeoutClient) ListTools(ctx context.Context) ([]json.RawMessage, error) {
@@ -68,6 +70,17 @@ func (t *timeoutClient) ListPrompts(ctx context.Context) ([]json.RawMessage, err
 	}
 	return raw, nil
 }
+
+// Fault passes on why the client does not serve as it should.
+func (t *timeoutClient) Fault() error { return clientFault(t.UpstreamClient) }
+
+func clientFault(c mcp.UpstreamClient) error {
+	if f, ok := c.(interface{ Fault() error }); ok {
+		return f.Fault()
+	}
+	return nil
+}
+
 func (t *timeoutClient) Healthy() bool {
 	return (t.life == nil || t.life.Err() == nil) && (t.grant == nil || t.grant.Lifetime == nil || t.grant.Lifetime.Err() == nil) && t.UpstreamClient.Healthy()
 }

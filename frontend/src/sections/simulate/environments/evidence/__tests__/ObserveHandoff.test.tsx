@@ -107,6 +107,23 @@ describe("ObserveHandoff", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("takes along the name of a report's topic and its days", async () => {
+    const days = {
+      start: "2026-12-07T00:00:00Z",
+      end: "2026-12-14T00:00:00Z",
+    };
+    handOff([{ id: "env-a", name: "Refunds" }], {
+      topic: { name: "Track an order" },
+      window: days,
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(navigate.mock.calls[0][1].state).toMatchObject({
+      ids: ["s1", "s2"],
+      topic: { name: "Track an order" },
+      window: days,
+    });
+  });
+
   it("asks once which environment when several are linked, and sends a select-all as its filter", async () => {
     const selection = observeSelection(
       "trace",
@@ -315,12 +332,14 @@ describe("ObserveHandoff", () => {
       [`GET ${LIST}`]: { results: [] },
     });
     const onClose = vi.fn();
+    const onLeave = vi.fn();
     const { client } = renderWithQuery(
       <ObserveHandoff
         anchorEl={document.body}
         projectId={PROJECT}
         kind="trace"
         ids={["t1", "t2"]}
+        onLeave={onLeave}
         onClose={onClose}
       />,
     );
@@ -348,6 +367,8 @@ describe("ObserveHandoff", () => {
     fireEvent.click(buildButton);
 
     expect(onClose).toHaveBeenCalled();
+    // The page that waits for it keeps a way back, before it is left.
+    expect(onLeave).toHaveBeenCalledWith("new-environment", true);
     expect(navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments?build=agent:agent-a",
     );

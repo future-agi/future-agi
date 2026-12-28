@@ -98,6 +98,7 @@ export default function TopicTrackDrawer({
   higherIsBetter = true,
   now,
   goal,
+  behind,
   units = "sessions",
   series = [],
   marker = null,
@@ -123,6 +124,7 @@ export default function TopicTrackDrawer({
     : trackForm({
         now,
         goal,
+        behind,
         higherIsBetter,
         existing,
         email: user?.email || "",
@@ -320,6 +322,8 @@ export default function TopicTrackDrawer({
             value={shown.grow}
             onValue={(grow) => set({ grow })}
             unit="% in a day"
+            // A day busier for every topic sends nothing (alerts.day_growth).
+            note={`also against other ${unitsWord.toLowerCase()}`}
           />
           <TextField
             label="Email recipient"
@@ -327,7 +331,7 @@ export default function TopicTrackDrawer({
             size="small"
             value={shown.email}
             onChange={(event) => set({ email: event.target.value })}
-            helperText="Checked every hour. One message per condition per day."
+            helperText="Checked every hour. A rate is past its line once it is further from it than chance moves it. At most one message a day for each condition."
           />
           <TextField
             label="Slack webhook URL"
@@ -364,6 +368,8 @@ TopicTrackDrawer.propTypes = {
   // The rate now and the goal, as fractions.
   now: PropTypes.number,
   goal: PropTypes.number,
+  // Whether the topic is behind, as the server says; undefined when unknown.
+  behind: PropTypes.bool,
   units: PropTypes.string,
   // The page's 14 days of the rate ({day, sessions, resolution}) and its
   // release marker, for the chart.

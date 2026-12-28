@@ -120,6 +120,14 @@ class ProjectDetailResponseSerializer(serializers.Serializer):
     result = ProjectDetailResultSerializer()
 
 
+class ProjectIdListQuerySerializer(serializers.Serializer):
+    name = serializers.CharField(required=False, allow_blank=True)
+    project_type = serializers.CharField(required=False, allow_blank=True)
+    sort_by = serializers.CharField(required=False, allow_blank=True)
+    sort_direction = serializers.CharField(required=False, allow_blank=True)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
+
+
 class ProjectIdListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -128,6 +136,7 @@ class ProjectIdListItemSerializer(serializers.Serializer):
 
 class ProjectIdListResultSerializer(serializers.Serializer):
     projects = ProjectIdListItemSerializer(many=True)
+    has_more = serializers.BooleanField(required=False)
 
 
 class ProjectIdListResponseSerializer(serializers.Serializer):

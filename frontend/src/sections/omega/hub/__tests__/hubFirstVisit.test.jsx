@@ -157,7 +157,7 @@ describe("Hub home: a new Hub reads as new, not broken", () => {
 });
 
 describe("Hub home: the controls", () => {
-  it("the search field, trust, 'Runs without a key' and the sort share one row, with the kinds on their own line under it; a kind with nothing listed shows no count", async () => {
+  it("the search field, trust, 'Never needs a key' and the sort share one row, with the kinds on their own line under it; a kind with nothing listed shows no count", async () => {
     serveBrowse(CLI);
     openBrowse();
     await screen.findByTestId("hub-entry-card");

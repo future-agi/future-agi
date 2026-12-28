@@ -385,6 +385,27 @@ describe("checksText", () => {
     ).toBe("0 findings retained · 0 dropped · 2 could not be investigated");
   });
 
+  it("tells what could not be checked apart from what was dropped", () => {
+    const left = (findings, highlights) => ({
+      ...legacy,
+      checks: { status: "incomplete", unchecked: { findings, highlights } },
+    });
+    expect(checksText(left(4, 2))).toBe(
+      "5 findings checked · 0 dropped · 4 findings and 2 highlights could not be checked in full",
+    );
+    expect(checksText(left(1, 0))).toMatch(
+      /· 0 dropped · 1 finding could not be checked in full$/,
+    );
+    expect(checksText(left(0, 1))).toMatch(
+      /· 1 highlight could not be checked in full$/,
+    );
+    expect(checksText(left(0, 0))).toBe("5 findings checked · 0 dropped");
+    expect(verificationNote(left(4, 2), 5)).toMatchObject({
+      checked: true,
+      text: "5 findings checked against the report's statistics · 4 findings and 2 highlights could not be checked in full",
+    });
+  });
+
   it("is empty when there are no findings and nothing was dropped", () => {
     expect(checksText({ error: "unavailable" })).toBeNull();
     expect(checksText(undefined)).toBeNull();

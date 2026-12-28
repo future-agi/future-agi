@@ -99,6 +99,8 @@ def test_no_guide_names_a_command_that_is_always_refused():
         ["check_temporal_health"],
         ["check_temporal_health", "--heartbeat-url", "https://example.com/ping"],
         [EVIDENCE, "--help"],
+        ["retention_report"],
+        ["retention_report", "--json"],
         [MCP],
         [MCP, "--help"],
         [MCP, "--check"],

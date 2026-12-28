@@ -2319,6 +2319,7 @@ class TestRlAccessContract:
             "trainer_key": None,
             "rl_available": True,
             "reason": None,
+            "unavailable_reason": None,
             "sessions": [
                 {
                     "kind": "train_my_model",
@@ -2354,6 +2355,7 @@ class TestRlAccessContract:
             "trainer_key": None,
             "rl_available": True,
             "reason": None,
+            "unavailable_reason": None,
             "sessions": [
                 {
                     "kind": "whole_agent",

@@ -3,12 +3,12 @@
   "about": "Draft disclosures for the Official entries, written by hand from each entry's code at writtenFrom. omega_hub_import_official --fill-missing puts one in a manifest that has no disclosure; the approving maintainer still confirms or rewrites it in review (SPEC 5.4, decision 20). codeSha256 is omega_hub/official_seed.py's fingerprint of the files the text describes: when they change, the import refuses the entry until the text is checked again.",
   "writtenFrom": {
     "repository": "future-agi/omega",
-    "commit": "fb99a6c25d47e8aca90c417ec8800aca11e8f8ae",
+    "commit": "900bc262303c2361d4b0f0b55de804de913989bc",
     "folder": "hub/<id>, plus the source folder of an R11 entry"
   },
   "entries": {
     "bank-voice-line": {
-      "codeSha256": "07cd88595e22512b2e6b2e99e303f5287b44ce016dec06dfa47cac97a7a9d6ed",
+      "codeSha256": "8538b896e290cc5740b0008fe8d39a51d1a1801f25505885a0a8d8614fbfd941",
       "disclosure": {
         "summary": "A phone-line agent that reads a balance and blocks a card only after a spoken yes, with stand-in speech and a scripted model by default.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the transcript, the bank instructions, and the balance and card results. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. The stand-in audio stays on this machine. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, each takeCall may make up to 8 logical model calls. OMEGA_HUB_MAX_CALLS overrides that limit. The demo takes 3 calls, and the third stops before it reaches the model. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -19,7 +19,7 @@
       }
     },
     "cafe-chat-page": {
-      "codeSha256": "e5748f3ea689bf2025ab48edb036a56e31c2b5e59d8d8e6fde74c1b5dbf75742",
+      "codeSha256": "7fdd5b5cc582899dd9e00af77c83a29566e40bdd9c78d72e511dc4529f6f2b1b",
       "disclosure": {
         "summary": "A cafe chat page on node:http: visitors ask about opening hours and the menu, and an agent answers from two built-in tools.",
         "network": "The server listens on 127.0.0.1. Live runs send the questions and tool results to OpenAI, Anthropic or Vertex. With FI_API_KEY and FI_SECRET_KEY set, it sends traces with content to api.futureagi.com or FI_BASE_URL. For Vertex, a signed assertion is exchanged for an access token at the token_uri. That token_uri defaults to oauth2.googleapis.com/token. The demo uses a free port. With --serve the port is 8787, and PORT overrides it. By default, the server may make up to 4 logical model calls with OMEGA_LIVE_MODEL. With OMEGA_LIVE_VERTEX alone, the limit is per question. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment turn on a collector. Keyless Hub runs remove the FI keys and block traffic that leaves the host. Direct and live runs inherit your environment.",
@@ -30,7 +30,7 @@
       }
     },
     "chatbot-with-memory": {
-      "codeSha256": "5342ba89dde20024e4b59a759e629f3bad87f7f97bd0f52326f0ed33928b804c",
+      "codeSha256": "751dfc24450698d649b630ce2c03f48eda4bd620c5f2765516fc069cacbaeb13",
       "disclosure": {
         "summary": "A travel chatbot that remembers each user's preferences across chats, masks detected secrets before saving them, and erases a user on request.",
         "network": "Live runs send the chat, memories and tool results to OpenAI, Anthropic or Vertex. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. Masking covers what it stores, not the prompts. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default it makes up to 8 model calls per chat and 24 per demo, plus retries. OMEGA_HUB_MAX_CALLS sets the limit per chat. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -41,7 +41,7 @@
       }
     },
     "ci-release-gate": {
-      "codeSha256": "2c08a7e04d926e16c59af0cd359ee4e3a55530590782eea2c75828b27ac7c078",
+      "codeSha256": "781a74463c2969eb99786ce9397743d1e4de0140b73113249d93b4b570deacfb",
       "disclosure": {
         "summary": "A CI-style release gate that runs the omega CLI on a copy of a sample agent: contract, eval, bundle, health probe, release, promote and rollback.",
         "network": "It starts a health endpoint on 127.0.0.1 and probes it. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. Gate mode probes your --health-url. The CLI uses the echo model. A custom --gate project with semantic recall can contact its selected embedding provider independently. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -52,7 +52,7 @@
       }
     },
     "coding-agent": {
-      "codeSha256": "76a80ddb5084844f055e932c2f64d02665464bb4b8023c7851b419140c938fd0",
+      "codeSha256": "41d5402702cf9e5b39afdaecf22666377adb55e5a2732ef775d52b1f2b76e2cd",
       "disclosure": {
         "summary": "A coding agent fixes a failing test in a throwaway copy of a small project. A policy approves each tool write, and an independent test run decides.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the task, the source and test text, the test output and errors, and the write results. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, each repair may make up to 10 logical model calls, shared across its tool turns. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. With FI_API_KEY and FI_SECRET_KEY set, it sends traces with content to api.futureagi.com or FI_BASE_URL. OTLP endpoint variables in the environment turn on a collector. Keyless Hub runs remove the FI keys and block traffic that leaves the host. Direct and live runs inherit your environment.",
@@ -63,7 +63,7 @@
       }
     },
     "data-analyst": {
-      "codeSha256": "11efae1b3d7c311a3ea2aadbe2e732924d70380de0e73817587871c630908310",
+      "codeSha256": "db00f0dec563a287474486a9bf808c42e2efbd4ea7e071d9bb3c0314057f47c0",
       "disclosure": {
         "summary": "An agent totals a sales CSV and draws a text chart, and the chart tool refuses any figure that does not match the data.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the question, the CSV schema and samples, the totals, the chart and tool errors. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, each CSV analysis may make up to 8 logical model calls. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -74,7 +74,7 @@
       }
     },
     "document-qa": {
-      "codeSha256": "51b4618119260ffb247d131611281fc5a8d50dd349974278c80f9dd3ae835984",
+      "codeSha256": "fb00e24ad65077f51be9e2c1396c50750a7a08f6cb0595177ed1e24126aec9a9",
       "disclosure": {
         "summary": "An agent answers questions from four handbook pages in its docs folder, cites the page it used and says so when nothing matches.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the question and the retrieved page ids, scores and full text. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, each question may make up to 8 logical model calls. OMEGA_HUB_MAX_CALLS overrides that limit. With 4 questions, the demo allows 32 logical model calls. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -85,7 +85,7 @@
       }
     },
     "engineering-team": {
-      "codeSha256": "9fc83ae2f0a6ff3bcbf09790f8ee28e0f140b548aa059649eba6a4ca68a96ea2",
+      "codeSha256": "ccb60bf8b8ee27c3651f4fc827932e6e1849ab742fcc4d4db0ff471e144d5aab",
       "disclosure": {
         "summary": "Three engineer agents write three helpers, a real node run of each check decides, and a run killed halfway resumes from the verified work on disk.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the helper goals and contracts, the generated helper outputs and the failed-check feedback. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The child can select Vertex independently. By default, each runTeam may make up to 30 logical model calls. The child and the resumed parent each count them independently. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. With FI_API_KEY and FI_SECRET_KEY set, it sends traces with content to api.futureagi.com or FI_BASE_URL. OTLP endpoint variables in the environment turn on a collector. Keyless Hub runs remove the FI keys and block traffic that leaves the host. Direct and live runs inherit your environment.",
@@ -96,7 +96,7 @@
       }
     },
     "first-agent": {
-      "codeSha256": "f95830c353c91b21ab8f0a2d63722d4eca65973c7803f6ebdd6f3a338ed94cbb",
+      "codeSha256": "83f727c3cbfcbac4b83a428b024b80bfbb65fbfa7c84ffe1f3d7e97123d20a4c",
       "disclosure": {
         "summary": "A one-file weather agent: one tool, one model and one runAgent call that answers from the tool's result.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the weather question, the instructions, and the built-in city and forecast. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The limit is 2 logical model calls per runFirstAgent and per createModel, and it is hardcoded. OMEGA_HUB_MAX_CALLS has no effect. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -107,10 +107,10 @@
       }
     },
     "incident-team": {
-      "codeSha256": "db024211d57fb73974289dc7bfbb139b6d288dd355722d5168fb4c7174f3a7cd",
+      "codeSha256": "fdaefb312d6b444f5bc48a9e4e8c03592896baa44b606350f0b65c3b1aa9dc2c",
       "disclosure": {
         "summary": "The keyless incident team uses fixed roles, blames the database, then grows a helper team after your quote check rejects its answer. The helper finds the bad deploy.",
-        "network": "Live runs send the built-in logs and the team context to Gemini, OpenAI, Anthropic or Vertex. With FI_API_KEY and FI_SECRET_KEY set, it sends traces with content to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The planner and the members each have a default limit of 30 model calls, plus retries. OMEGA_HUB_MAX_CALLS changes both limits. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment turn on a collector. Keyless Hub runs remove the FI keys and block traffic that leaves the host. Direct and live runs inherit your environment.",
+        "network": "Live runs send the built-in logs and the team context to Gemini, OpenAI, Anthropic or Vertex. With FI_API_KEY and FI_SECRET_KEY set, it sends traces with content to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The planner and the members share one limit of 30 model calls, plus retries. OMEGA_HUB_MAX_CALLS changes it. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment turn on a collector. Keyless Hub runs remove the FI keys and block traffic that leaves the host. Direct and live runs inherit your environment.",
         "files": "The logs are built in. Vertex reads its credential file. If OMEGA_LIVE_SPEND_LOG is set, it appends a JSON line to that file for each live call. If OMEGA_TRACE_FILE is set, it reads and writes persistent events in that file. Each line of the spend log holds the time, label, model, count and token usage of one call, or its error if the call failed. It creates the spend log and its parent folders. It does not clean up the log. The trace file also uses temporary and lock files.",
         "shell": "None.",
         "background": "It exits after the tree run. It exits non-zero when verification fails, and reports any missing CAUSE, QUOTE or FIX line. Optional in-process tracing uses queues, flush timers, exit flushes and retries, with no detached trace service.",
@@ -118,18 +118,18 @@
       }
     },
     "local-web-gui": {
-      "codeSha256": "04920b949a5f92aa05fcfff1c1a95fcf377282581b7818349164dcbfa4ee890c",
+      "codeSha256": "d8d3ad893629b6b1a37f378f6a5f29f81a5ba5de9fbc5233c8e5e21d73e3918e",
       "disclosure": {
         "summary": "Starts the real omega web chat on a local model endpoint, drives its JSON and streaming API, and shows cross-site and DNS-rebinding requests refused.",
         "network": "The servers run on 127.0.0.1. Live runs send the chat history and tool results to your model. It makes 2 model calls, plus retries. Web fetch, search and the optional browser may reach sites. Search sends queries to the DuckDuckGo API and HTML endpoints. The fetch tools send the selected URLs. The name evil.example appears only as a header in a refused request. Before calling Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic.",
-        "files": "It uses temporary HOME and workspace folders, which are deleted at exit. It also uses the existing Playwright browser cache. The agent is offered file read, write, edit, move and delete tools in the workspace. The optional OMEGA_LIVE_SPEND_LOG records model usage and errors.",
+        "files": "It uses temporary folders for HOME, for the workspace and for the sign-in token of omega web. They are deleted at exit. It also uses the existing Playwright browser cache. The agent is offered file read, write, edit, move and delete tools in the workspace. The optional OMEGA_LIVE_SPEND_LOG records model usage and errors.",
         "shell": "It starts omega web with node, and OMEGA_BIN can change the CLI path. The agent is offered shell, terminal and optional Playwright browser tools. It stops the CLI with SIGINT, or with SIGKILL after a 60-second startup timeout. Its test also starts node main.mjs.",
         "background": "omega web runs only while the demo talks to it, and is stopped before the demo exits.",
         "credentials": "Live runs use a vendor key, or a Google service-account file named by OMEGA_VERTEX_CREDS, OMEGA_VERTEX_SA or GOOGLE_APPLICATION_CREDENTIALS. With that file, it signs tokens locally. It stores no key. The CLI gets PATH, a temporary HOME, PLAYWRIGHT_BROWSERS_PATH, offline flags and the local endpoint. It gets no provider keys. Secrets in the environment are read locally for masking. Other routes use their own keys. A compatible endpoint takes an optional bearer token. AWS uses environment variables or shared profiles. SAP uses a service key. IBM uses an IAM exchange."
       }
     },
     "mcp-notes-agent": {
-      "codeSha256": "3b0e721699fab134249f267978b0ba3279e77112acecb2e2538028bf15081d4e",
+      "codeSha256": "88babf2c7413c6e7a7bd70246cf19e73e1f53a283aee989327fa7138fe47c2cd",
       "disclosure": {
         "summary": "An agent uses a local MCP notes server's tools, and every call asks an approver first because the server is untrusted.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the request, the MCP schemas, and the notes and results. With FI_API_KEY and FI_SECRET_KEY set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. MCP runs over stdio only. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The limit of 3 logical model calls per runNotesAgent is hardcoded. OMEGA_HUB_MAX_CALLS has no effect. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. The live CLI demo limits the runtime to 1 turn. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. The local sink skips the OTLP and file defaults. Keyless Hub runs remove the FI keys.",
@@ -140,7 +140,7 @@
       }
     },
     "notes-plugin": {
-      "codeSha256": "da6164e92a0f4b1c473b122e52959a70ba399811b919b78150ccae1bbaf42cb1",
+      "codeSha256": "63c96813fe4fedfdebf8060e51e762f2413457e58cdf7c03fe01dda9afc5c792",
       "disclosure": {
         "summary": "An Omega plugin that adds a small MCP notes server with two tools, add_note and list_notes.",
         "network": "None. The MCP server talks to its client over stdio only.",
@@ -151,7 +151,7 @@
       }
     },
     "omega-coding-skills": {
-      "codeSha256": "deb00e1b04ecc4187db8d75fc21bb3e5e1442dd37dbf822b135ddce06ed504eb",
+      "codeSha256": "ad450764bd5d7b165c1776217f68013ae5ef4be223fe258e1331101f2991b8c9",
       "disclosure": {
         "summary": "Eight skills and reference files that teach coding agents to build, test, integrate and migrate to Omega agents.",
         "network": "The listing makes no network calls. Following the skills can fetch docs, install packages or call model vendors with prompts and tool results. Those actions belong to your coding agent, not the listing.",
@@ -162,7 +162,7 @@
       }
     },
     "payment-saga": {
-      "codeSha256": "c4ad7cee3e37f704b2e26bf1c01a712c1eb8a7232948fe7b05d21237ea105a84",
+      "codeSha256": "dcd800c924f27620fb5dd2c2ec5fef785aeafd367ed7d8b9ed8f998e12b16bfc",
       "disclosure": {
         "summary": "A mock checkout survives a SIGKILL mid-shipment, replays its card charge and refunds newest-first after a failure. A reviewer writes the recovery brief.",
         "network": "The bank, warehouse and carrier are local stand-ins. The live reviewer sends the stuck step, the idempotency key and the journal results to OpenAI, Anthropic or Vertex. With FI_API_KEY and FI_SECRET_KEY set, it sends traces with content to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The reviewer makes at most 1 model call, plus retries. OTLP endpoint variables in the environment turn on a collector. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. Keyless Hub runs remove the FI keys and block traffic that leaves the host. Direct and live runs inherit your environment.",
@@ -173,7 +173,7 @@
       }
     },
     "research-society": {
-      "codeSha256": "d46f8b855f3993bd410891f24034f4cd1f66afdc0ba6e3746bc1985ef3385e70",
+      "codeSha256": "302d5e59eb539ffb6a0ecf79cc7e480ec12be42447042e62a02f81696f3e6f7e",
       "disclosure": {
         "summary": "Researchers work on one question in parallel, and a claim counts only when its quote appears word for word in the page it cites.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the question, the facets, the built-in pages, and the quotes and check feedback. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. There is no web fetch. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, each investigate may make up to 80 logical model calls, shared by the planner, the researchers and reopened facets. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -184,7 +184,7 @@
       }
     },
     "self-improving-agent": {
-      "codeSha256": "165ac56fd9b278351224c7e5207c30123305d350de15832f7d0c39d7671d91cb",
+      "codeSha256": "cf0df3dab75bc752367e54593655e2cb0785629eba71b524be3b8fc6cb16128d",
       "disclosure": {
         "summary": "Fixed rules turn latency-tool errors into candidate instructions. A gate promotes a candidate only when more held-out answers contain the expected p95 number and no match is lost.",
         "network": "The latency samples are built in. Live runs send the questions, the candidate instructions and the tool results to OpenAI, Anthropic or Vertex. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. It uses one model, with a default limit of 108 calls per run, plus retries. OMEGA_HUB_MAX_CALLS overrides that limit. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -195,7 +195,7 @@
       }
     },
     "serve-tools-over-mcp": {
-      "codeSha256": "e4789c6990b02c38cd9990420cc981eef6e20ad76b8518aa290f1f917848389c",
+      "codeSha256": "f587db7e18aa48f54d35cfd1cbfdb6996f84a42ff110af500af2855904215998",
       "disclosure": {
         "summary": "Two order tools served over MCP on a local port, with a refund tool that only a policy handler can approve.",
         "network": "It serves MCP over HTTP on 127.0.0.1 and calls it from a local MCP client. Nothing else is contacted. The stdio server talks over standard input and output only.",
@@ -206,7 +206,7 @@
       }
     },
     "shop-browser-assistant": {
-      "codeSha256": "13ec394796a387b09194a91bce3793fd495e2ea6061716376d617a308f3883c1",
+      "codeSha256": "531fdbe09ac1002c93a90188762df675fbf1b2feab72a086a1c2a0c0eb3decb7",
       "disclosure": {
         "summary": "A browser agent finds the cheapest lamp in stock on a local practice shop, and is refused when it tries to open another site.",
         "network": "Live runs use OpenAI, Anthropic or Vertex at aiplatform.googleapis.com. They send the shopping task, both local URLs, the page text and title, and the browser results. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. It runs two loopback sites and two loopback policy proxies. The browser blocks the other site before any contact. Screenshots are off. The token_uri in the Vertex key file defaults to oauth2.googleapis.com/token. An upstream proxy is optional. By default, each shopping run may make up to 8 logical model calls, including completion repair. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -217,7 +217,7 @@
       }
     },
     "slack-and-whatsapp": {
-      "codeSha256": "bd75071ff4ed6016a72cd484d7996e120f5c0938406fefbf5351198cab4608e6",
+      "codeSha256": "5ab96672065ff3ffe02625772160aa13f682b0dc991981965c34938cd9194e94",
       "disclosure": {
         "summary": "One HTTP server checks Slack and WhatsApp signatures, runs an agent for each message and replies through each platform's send API.",
         "network": "Webhooks arrive on 127.0.0.1. Live runs call api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the decoded message text and the platform on-call instructions. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. The fake delivery never reaches slack.com or graph.facebook.com. The fake adapters receive the replies. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. A hardcoded limit of 2 logical model calls is shared across the 2 authorized platform messages. OMEGA_HUB_MAX_CALLS has no effect. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -228,7 +228,7 @@
       }
     },
     "society-tree": {
-      "codeSha256": "83771a19c008d2a1f6ea60b49f231f7b0e1b2594df73ae917a7822bb616be8ca",
+      "codeSha256": "8a8ed1af099a0f1d83648f67e74603fa97c7447107228ae61103b476aaf2a351",
       "disclosure": {
         "summary": "A fixed-role vendor tree grows a helper after a rejected recommendation. A second crew writes release-note sections and retries missing ones.",
         "network": "The vendor tree stays scripted. In live runs, the release-note writers send the built-in package changes to OpenAI, Anthropic or Vertex. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The writers make at most 6 model calls, plus retries. A configured Node or global HTTP proxy may carry model traffic. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -239,7 +239,7 @@
       }
     },
     "sql-analyst": {
-      "codeSha256": "0d726787827a035cd38cb634c79229e9bad9fa98b7e119b937ad6dbbb9c95426",
+      "codeSha256": "6bd22c83cbe3533d026bf6667e3d561a28a615cea903f943be93ae1680d65f39",
       "disclosure": {
         "summary": "An agent queries a sample SQLite shop database with guarded, capped reads. The demo auto-approves one built-in UPDATE, rejects other writes and never prompts a person.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the question, the SQL schema, counts, rows and errors, and the approved write results. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, each query-write session may make up to 8 logical model calls. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -250,7 +250,7 @@
       }
     },
     "summarize-feedback": {
-      "codeSha256": "1dbb80cad05528ed75114d890f1eeddfd43ffa3dc1f918b96d8c4cd765012388",
+      "codeSha256": "ae01757e3f4c7a91bf466bab10a8e38de084299f76868677490da579676e7fa9",
       "disclosure": {
         "summary": "A workflow that summarizes ten built-in feedback notes, writes a digest and checks that every note is cited.",
         "network": "Live runs send the ten feedback notes and the summaries to OpenAI, Anthropic or Vertex. With FI_API_KEY and FI_SECRET_KEY set, it sends traces with content to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The default limit is 30 model calls, plus retries. OMEGA_HUB_MAX_CALLS overrides that limit. A configured Node or global HTTP proxy may carry model traffic. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. OTLP endpoint variables in the environment turn on a collector. Keyless Hub runs remove the FI keys and block traffic that leaves the host. Direct and live runs inherit your environment.",
@@ -261,7 +261,7 @@
       }
     },
     "support-org": {
-      "codeSha256": "6cdb6d4b2ecebe40ca96014a392f6ec4497ed64d6acd69619927c29dccd45e5a",
+      "codeSha256": "eb3f0ccfccaa122173b4b74f5cc4ef3e86ed41d1fa2f006a2269896772b4083f",
       "disclosure": {
         "summary": "Triage routes messages to billing or security. Small refunds append to in-memory state. Large ones are rejected with handoff text, not queued to a person.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the customer message and history, the invoice, and the routing and refund results. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, each desk from createDesk may make up to 30 logical model calls, shared by triage and billing. OMEGA_HUB_MAX_CALLS overrides that limit. A restart gets a new wrapper. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -283,7 +283,7 @@
       }
     },
     "verified-task-tree": {
-      "codeSha256": "b8dcf1ff566e87c0b1a48677217b6917ec290f4a7b6cb191de9ba539f694e43a",
+      "codeSha256": "3f0db3850ccfd6fac760f32006b5f1b79a71475979e8cf6b1f497ac9fe1e7975",
       "disclosure": {
         "summary": "A wrong purchase-order estimate is rejected by an executed check, so the tree splits the order into lines and verifies each one.",
         "network": "Live runs call a listed model at api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the order quantities, the estimation prompt and the rejected-answer feedback. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. The limit of 6 logical model calls per priceOrder is hardcoded. The root makes up to 2 solves, and the leaves stay local. OMEGA_HUB_MAX_CALLS has no effect. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",
@@ -294,7 +294,7 @@
       }
     },
     "web-chat-app": {
-      "codeSha256": "8bcf5faa8d4255c6bfb946200d13d5bd59cffbbcddef291f61bda1da695f7dfe",
+      "codeSha256": "e034b371f69433666f718fd1e4c39c0557f4f33df7cc19ef1b35b68a16eeadec",
       "disclosure": {
         "summary": "A shop chat page that streams replies, keeps each thread, and shows an approval card before the agent cancels an order.",
         "network": "Live runs call api.openai.com, api.anthropic.com or Vertex at aiplatform.googleapis.com. They send the chat history, the order details, and the cancellation and approval results. With the FI key pair set, tracing sends content by default to api.futureagi.com or FI_BASE_URL. The page and API run on 127.0.0.1. Replies stream to the browser. The demo uses a free port. With --serve the port is 8788, and PORT overrides it. For Vertex, it sends a signed assertion to the token_uri in the key file for an access token. That token_uri defaults to oauth2.googleapis.com/token. By default, the server may make up to 8 logical model calls with OMEGA_LIVE_MODEL. With OMEGA_LIVE_VERTEX alone, the limit is per request. OMEGA_HUB_MAX_CALLS overrides that limit. Authentication requests and up to 3 replay-safe retries come on top of the call limit. OMEGA_MODEL_RETRY=off turns retries off. Unlisted models can use compatible, Ollama, other vendor or native endpoints and their authentication. A configured Node or global HTTP proxy may carry model traffic. OTLP endpoint variables in the environment also select collectors. Keyless Hub runs remove the FI keys and block traffic that leaves the host.",

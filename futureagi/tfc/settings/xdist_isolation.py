@@ -10,6 +10,10 @@ import re
 from collections.abc import Mapping, MutableMapping
 from urllib.parse import urlsplit, urlunsplit
 
+# Prevent LiteLLM from fetching its remote model cost map over the network
+# during local or offline test runs.
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 # One Redis db per worker, skipping the serial dbs 0 (REDIS_URL) and 2 (locks).
 # gw0..gw13 fit Redis's default 16 dbs; gw14 and up need the test Redis's
 # --databases (docker-compose.test.yml).

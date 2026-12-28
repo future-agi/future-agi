@@ -25,9 +25,12 @@ import (
 type fault int
 
 const (
-	loseAnswer      fault = iota // Redis runs the command, the client never hears of it
-	breakConnection              // Redis runs the command, then the connection ends: go-redis sends it again
-	refuseWrite                  // Redis does not run the command and answers that it is full
+	loseAnswer       fault = iota // Redis runs the command, the client never hears of it
+	breakConnection               // Redis runs the command, then the connection ends: go-redis sends it again
+	refuseWrite                   // Redis does not run the command and answers that it is full
+	breakThenLoading              // breakConnection, and then Redis answers that it is loading
+	loading                       // Redis does not run the command and answers that it is loading
+	away                          // Redis does not run the command, and the connection ends
 )
 
 // lossyRedis is a TCP proxy in front of a real Redis.
@@ -37,6 +40,8 @@ type lossyRedis struct {
 	fault fault
 	left  int // how many more commands to pick
 	hits  int
+
+	client *redisstate.Client // the gateway's
 }
 
 func (l *lossyRedis) set(pick func(string) bool, f fault, times int) {
@@ -54,7 +59,11 @@ func (l *lossyRedis) picked() int {
 func (l *lossyRedis) picks(cmd string) (fault, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.fault, l.left > 0 && l.pick(cmd)
+	f := l.fault
+	if f == breakThenLoading && l.hits == 0 {
+		f = breakConnection
+	}
+	return f, l.left > 0 && l.pick(cmd)
 }
 
 func (l *lossyRedis) hit() {
@@ -81,9 +90,17 @@ func (l *lossyRedis) serve(client net.Conn, addr string) {
 				return
 			}
 			if f, ok := l.picks(string(buf[:n])); ok {
-				if f == refuseWrite {
+				if f == away {
 					l.hit()
-					client.Write([]byte("-OOM command not allowed when used memory > 'maxmemory'.\r\n"))
+					return
+				}
+				if f == refuseWrite || f == breakThenLoading || f == loading {
+					l.hit()
+					reply := "-OOM command not allowed when used memory > 'maxmemory'.\r\n"
+					if f != refuseWrite {
+						reply = "-LOADING Redis is loading the dataset in memory\r\n"
+					}
+					client.Write([]byte(reply))
 					continue
 				}
 				picked <- f
@@ -117,6 +134,40 @@ func (l *lossyRedis) serve(client net.Conn, addr string) {
 	}
 }
 
+// newLossyRedis is a lossyRedis in front of the test Redis, whose address and
+// database it also returns.
+func newLossyRedis(t *testing.T) (proxy *lossyRedis, addr string, db int) {
+	t.Helper()
+	addr = os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	db = 3
+	if v := os.Getenv("TEST_REDIS_DB"); v != "" {
+		db, _ = strconv.Atoi(v)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy = &lossyRedis{}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go proxy.serve(conn, addr)
+		}
+	}()
+	proxy.client, _, err = redisstate.NewResilientClient(redisstate.Config{Address: ln.Addr().String(), DB: db, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { proxy.client.Close(); ln.Close() })
+	return proxy, addr, db
+}
+
 // A charge names the settled hash or is a plain DECRBY; a hold script has four
 // arguments after its three keys.
 func isCharge(cmd string) bool {
@@ -140,32 +191,7 @@ type lossyKey struct {
 
 func newLossyKey(t *testing.T, balance int64) *lossyKey {
 	t.Helper()
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("TEST_REDIS_ADDR not set")
-	}
-	db := 3
-	if v := os.Getenv("TEST_REDIS_DB"); v != "" {
-		db, _ = strconv.Atoi(v)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := &lossyRedis{}
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go proxy.serve(conn, addr)
-		}
-	}()
-	client, _, err := redisstate.NewResilientClient(redisstate.Config{Address: ln.Addr().String(), DB: db, Timeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
+	proxy, addr, db := newLossyRedis(t)
 	prefix := fmt.Sprintf("test:lost-answer:%s:%d:", t.Name(), time.Now().UnixNano())
 	ks := newKeyStore()
 	k := &lossyKey{t: t, proxy: proxy, plugin: New(true, ks), id: findKey(ks, "managed").ID, balance: balance,
@@ -174,10 +200,8 @@ func newLossyKey(t *testing.T, balance int64) *lossyKey {
 	t.Cleanup(func() {
 		k.rdb.Del(context.Background(), k.key, k.key+":holds", k.key+":holdexp", k.key+":settled")
 		k.rdb.Close()
-		client.Close()
-		ln.Close()
 	})
-	store := redisstate.NewCreditStore(client, prefix)
+	store := redisstate.NewCreditStore(proxy.client, prefix)
 	if !store.SetBalance(k.id, balance) {
 		t.Fatal("no balance set")
 	}
@@ -488,7 +512,7 @@ type cancelOnSettle struct {
 	cancel context.CancelFunc
 }
 
-func (c cancelOnSettle) SettleKeyHold(keyID, holdID string, micros int64) (int64, bool) {
+func (c cancelOnSettle) SettleKeyHold(keyID, holdID string, micros int64) (int64, bool, bool) {
 	c.cancel()
 	return c.drainTestTTLRedis.SettleKeyHold(keyID, holdID, micros)
 }

@@ -4,7 +4,8 @@ package mcp
 const hookCheckRateLimit = "checkRateLimit"
 
 // checkRateLimit admits through the shared limiter before credentials or
-// upstream dispatch. Its finalizer also releases an optional concurrency slot.
+// upstream dispatch. Its finalizer gives the count back when the call reached no
+// tool.
 func checkRateLimit(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookCheckRateLimit)
 	release, d := s.Deps().RateLimiter.Admit(cc)

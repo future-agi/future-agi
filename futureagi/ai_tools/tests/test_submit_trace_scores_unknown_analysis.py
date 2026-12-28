@@ -254,7 +254,7 @@ def test_valid_or_omitted_analysis_id_still_scores_expected_analysis(
     assert result.data is not None
     assert result.data["status"] == "accepted"
     clear, ingest, cluster = followups
-    clear.assert_called_once_with(trace_id)
+    clear.assert_called_once_with(trace_id, project_id=str(project.id))
     ingest.assert_called_once_with(trace_id, project_id=str(project.id))
     cluster.assert_called_once_with(str(project.id))
 

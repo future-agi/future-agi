@@ -58,6 +58,7 @@ const deadLetter = {
 function routeGets({
   available = true,
   destinations = [destination()],
+  deliveries = [deadLetter],
   status,
 } = {}) {
   api.get.mockImplementation(async (url) => {
@@ -77,8 +78,7 @@ function routeGets({
         },
       };
     }
-    if (url === DELIVERIES)
-      return { data: { result: { deliveries: [deadLetter] } } };
+    if (url === DELIVERIES) return { data: { result: { deliveries } } };
     throw new Error(`unexpected GET ${url}`);
   });
 }
@@ -90,6 +90,49 @@ beforeEach(() => {
 });
 
 describe("SiemExportDrawer", () => {
+  it("says that export is off, and asks the server nothing", () => {
+    routeGets({ status: 404 });
+    renderMcp(<SiemExportDrawer open switchedOff onClose={() => {}} />);
+    expect(
+      screen.getByText(/SIEM export is off on this deployment/),
+    ).toHaveTextContent("Gateway settings > General");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("names neither a switch nor a command on a hosted gateway", async () => {
+    routeGets({ deliveries: [{ ...deadLetter, status: "pending" }] });
+    const { unmount } = renderMcp(
+      <SiemExportDrawer open hosted onClose={() => {}} />,
+    );
+    expect(await screen.findByText(/^pending · 3 calls/)).toBeVisible();
+    expect(screen.queryByText(/agentcc_siem_deliver/)).not.toBeInTheDocument();
+    unmount();
+
+    renderMcp(<SiemExportDrawer open hosted switchedOff onClose={() => {}} />);
+    expect(
+      screen.getByText(/SIEM export is off on this deployment/),
+    ).not.toHaveTextContent("Gateway settings");
+  });
+
+  it("names the command only while a delivery waits for it", async () => {
+    const waiting = { ...deadLetter, status: "pending", attempts: 0 };
+    routeGets({ deliveries: [waiting] });
+    const { unmount } = renderMcp(<SiemExportDrawer open onClose={() => {}} />);
+    expect(
+      await screen.findByText(/leave when the operator runs the command/),
+    ).toHaveTextContent("agentcc_siem_deliver");
+    unmount();
+
+    routeGets();
+    renderMcp(<SiemExportDrawer open onClose={() => {}} />);
+    expect(await screen.findByText(/Failed \(dead letter\)/)).toBeVisible();
+    expect(screen.queryByText(/agentcc_siem_deliver/)).not.toBeInTheDocument();
+  });
+
   it("does not expose destination controls after a not-found response", async () => {
     routeGets({ status: 404 });
     renderMcp(<SiemExportDrawer open onClose={() => {}} />);

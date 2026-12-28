@@ -5,6 +5,7 @@ import Typography from "@mui/material/Typography";
 
 import { deriveDeploymentStatus, lastFailureOf } from "../lib/deploymentStatus";
 import { UNDELETED, isBusy } from "../lib/format";
+import { mayBeGone } from "../lib/holdState";
 
 function frameworkNames(frameworks) {
   if (!Array.isArray(frameworks)) return [];
@@ -46,7 +47,12 @@ export default function DeployInstrumentStrip({
     (d, i) => statuses[i].hold === "paused" && !isBusy(d.status),
   ).length;
   const waitingCount = statuses.filter((status) => status.isWaiting).length;
-  const undeletedCount = statuses.filter((s) => s.hold === UNDELETED).length;
+  // One that a new deploy brings back counts as rolling.
+  const undeletedCount = list.filter(
+    (d, i) =>
+      statuses[i].hold === UNDELETED ||
+      (!statuses[i].hold && mayBeGone(d) && !isBusy(d.status)),
+  ).length;
 
   const readyReplicas = statuses.reduce(
     (sum, { isLive, replicas }) => sum + (isLive ? replicas.ready || 0 : 0),

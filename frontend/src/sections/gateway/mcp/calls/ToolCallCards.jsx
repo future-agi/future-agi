@@ -6,7 +6,7 @@ import { GatewayStatusChip } from "../../components/frame";
 import { formatMs } from "../../logs/logStatus";
 import StackedRowCards from "../../components/StackedRowCards";
 import { CardSort, CardTime } from "../components/CardParts";
-import { deniedByLabel } from "../../logs/enforcement";
+import { refuserLabel } from "../../logs/enforcement";
 import {
   callOutcomeOf,
   HELD_CALL_LABEL,
@@ -58,8 +58,9 @@ export default function ToolCallCards({ rows, formatTime, onOpen }) {
             text={formatTime(row.started_at)}
           />,
           `Duration ${formatMs(row.latency_ms)}`,
-          row.outcome === "denied" && deniedByLabel(row.denied_by)
-            ? `Refused by ${deniedByLabel(row.denied_by)}`
+          row.outcome === "denied" &&
+          refuserLabel(row.error_code, row.denied_by)
+            ? `Refused by ${refuserLabel(row.error_code, row.denied_by)}`
             : null,
         ]}
         renderStatus={(row) => {
