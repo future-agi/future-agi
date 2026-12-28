@@ -930,9 +930,10 @@ func (db *ModelDB) ConnectionPriced(info *ModelInfo, providerID, model string) *
 
 // geminiRow is the row with model's price on a connection known to reach
 // Google's Gemini API: by the price table it states (or that of the view,
-// OnTable), or by its id where neither does. Vertex AI and resellers use the name "google/<model>" too, so
-// the entry under it keeps its price for every other connection. A price that
-// the operator set under a name the connection is looked up by stands.
+// OnTable), or by its id where neither does. Vertex AI and resellers use the
+// name "google/<model>" too, so the entry under it keeps its price for every
+// other connection. A price that the operator set under a name the connection
+// is looked up by stands.
 func (db *ModelDB) geminiRow(model, providerID, table string) (string, bool) {
 	where := db.tableVendor
 	if where == "" {

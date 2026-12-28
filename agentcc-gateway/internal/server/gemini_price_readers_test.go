@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -65,19 +68,27 @@ func TestGemini25ProEveryReaderGivesTheSettledPrice(t *testing.T) {
 				if !configured {
 					held = c.byID
 				}
-				listed := false
+				listed := map[string]bool{}
 				for _, got := range geminiReaderPrices(t, h, db, c.id, "gemini-2.5-pro", configured) {
 					want := c.settled
 					if got.byIDOnly {
 						want = held
 					}
-					listed = listed || got.reader == "model list"
+					listed[got.reader] = true
 					if math.Abs(got.usd-want) > 1e-9 || math.IsNaN(got.usd) {
 						t.Errorf("%s: $%.6f, want $%.6f", got.reader, got.usd, want)
 					}
 				}
-				if c.settled == gemini25 && !listed {
-					t.Error("the model list has no price for it")
+				// A list shows the price of each connection, but for Vertex AI's
+				// "google/" entry, which has none to show on a Vertex table.
+				lists := []string{"model list"}
+				if configured && c.format == "gemini" {
+					lists = append(lists, "unscoped list", "single model")
+				}
+				for _, list := range lists {
+					if want := !(c.id == "google" && table == "vertex_ai"); listed[list] != want {
+						t.Errorf("%s has a price: %v, want %v", list, listed[list], want)
+					}
 				}
 			})
 		}
@@ -173,9 +184,26 @@ func geminiReaderPrices(t *testing.T, h *Handlers, db *modeldb.ModelDB, id, mode
 	}
 	admitted := p.AdmissionPrice(request(false), models.AttemptPrimary, id, model)
 	card("admission", false, admitted.Card, admitted.Basis == cost.PerToken)
-	for _, m := range h.orgModelObjectsForID("org", nil, h.tenantStore.Get("org")) {
+	listed := func(reader string, m models.EnrichedModelObject) {
 		if strings.HasSuffix(m.ID, model) && m.OwnedBy == id && m.Pricing != nil {
-			prices = append(prices, geminiReaderPrice{"model list", false, m.Pricing.InputPerMTokens*in/1e6 + m.Pricing.OutputPerMTokens*out/1e6})
+			prices = append(prices, geminiReaderPrice{reader, false, m.Pricing.InputPerMTokens*in/1e6 + m.Pricing.OutputPerMTokens*out/1e6})
+		}
+	}
+	for _, m := range h.orgModelObjectsForID("org", nil, h.tenantStore.Get("org")) {
+		listed("model list", m)
+	}
+	// The list and the single model of a key that is not scoped to an org show
+	// the gateway's own providers.
+	if configured {
+		for _, m := range h.unscopedModelObjects(httptest.NewRequest(http.MethodGet, "/v1/models", nil)) {
+			listed("unscoped list", m)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/v1/models?model="+model, nil)
+		w := httptest.NewRecorder()
+		h.GetModel(w, r)
+		var m models.EnrichedModelObject
+		if w.Code == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &m) == nil {
+			listed("single model", m)
 		}
 	}
 	return prices
