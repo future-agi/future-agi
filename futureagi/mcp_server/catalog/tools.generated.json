@@ -6366,6 +6366,11 @@
               }
             ]
           },
+          "eval_template_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Only evaluation monitors on a config of this eval template."
+          },
           "sort_by": {
             "type": "string",
             "minLength": 1
@@ -6398,6 +6403,7 @@
             "project_id",
             "status",
             "metric_type",
+            "eval_template_id",
             "sort_by",
             "sort_direction"
           ],
