@@ -79,7 +79,7 @@ def estimated_observation_cost(
     if not (model_name and (prompt_tokens or completion_tokens)):
         return None
     try:
-        return calculate_cost_from_tokens(
+        cost: float | None = calculate_cost_from_tokens(
             prompt_tokens,
             completion_tokens,
             model_name,
@@ -88,6 +88,7 @@ def estimated_observation_cost(
         )
     except (TypeError, ValueError, LookupError, AttributeError):
         return None
+    return cost
 
 
 def _extract_observation_cost(
