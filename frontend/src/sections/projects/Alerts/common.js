@@ -630,58 +630,9 @@ const PERCENTAGE_CHANGE_DIRECTION = {
   less_than: "lower",
 };
 
-// A percentage alert saved before the update keeps its earlier rule until a
-// threshold changes: it fires past its average plus or minus stddev x
-// (1 + p/100). A server without threshold_rule judges every alert by the
-// current rule.
-export const usesEarlierRule = (alert) =>
-  (alert?.thresholdRule ?? alert?.threshold_rule) === "earlier" &&
-  (alert?.thresholdType ?? alert?.threshold_type) === "percentage_change";
-
-export const EARLIER_RULE_ROW_TEXT = "Uses the rule it was saved with";
-
-const EARLIER_RULE_SIDE = {
+const THRESHOLD_SIDE = {
   greater_than: "above",
   less_than: "below",
-};
-
-// The earlier rule's band in standard deviations: 400 reads 5, 50 reads 1.5.
-const earlierRuleDeviations = (percent) =>
-  Number(((100 + Number(percent)) / 100).toFixed(6));
-
-// History window in minutes, as the create form offers it: 60 reads "hour",
-// 10080 reads "7 days".
-const formatHistoryWindow = (minutes) => {
-  const value = Number(minutes);
-  if (!Number.isFinite(value) || value <= 0) return "";
-  const [count, unit] =
-    value % (24 * 60) === 0
-      ? [value / (24 * 60), "day"]
-      : value % 60 === 0
-        ? [value / 60, "hour"]
-        : [value, "minute"];
-  return count === 1 ? unit : `${count} ${unit}s`;
-};
-
-// One calm line for an alert that keeps its earlier rule: why, and what the
-// current rule would be for its critical percentage.
-export const earlierRuleNote = (alert) => {
-  if (!usesEarlierRule(alert)) return "";
-  const reason =
-    "Saved before the update, so this alert keeps its earlier rule. Change a threshold and save to switch to the current rule";
-  const critical =
-    alert?.criticalThresholdValue ?? alert?.critical_threshold_value;
-  const criticalLabel =
-    alert?.criticalThresholdLabel ?? alert?.critical_threshold_label;
-  // A critical level saved as infinity or not-a-number has words, not a
-  // percentage to quote.
-  if (critical == null && criticalLabel) return `${reason}.`;
-  const percent =
-    critical ?? alert?.warningThresholdValue ?? alert?.warning_threshold_value;
-  const operator = alert?.thresholdOperator ?? alert?.threshold_operator;
-  const direction = PERCENTAGE_CHANGE_DIRECTION[operator];
-  if (percent == null || !direction) return `${reason}.`;
-  return `${reason}: more than ${percent}% ${direction} than the previous period.`;
 };
 
 // The name of an alert chart's line. For service provider error rate it says
@@ -703,8 +654,8 @@ export const providerThresholdHelp = ({
   earlier,
 }) => {
   if (metricType !== "service_provider_error_rates") return undefined;
-  // A saved percentage row on the earlier rule scales a band of standard
-  // deviations (the note above the fields says so); name only the share.
+  // A saved row on the earlier rule is on the share with no errors; name only
+  // the share.
   if (earlier) {
     return thresholdType === "percentage_change"
       ? "Share of providers with no errors"
@@ -742,13 +693,13 @@ export const formatConditionText = (condition) => {
   const value = condition.value ?? "";
 
   // A level saved as infinity or not-a-number shows its words where the number
-  // would be. No percentage or standard deviations can be worked out from
-  // words, so every rule and threshold type reads this plain form.
+  // would be. No percentage can be worked out from words, so every rule and
+  // threshold type reads this plain form.
   if (condition.valueLabel) {
     return `If ${metric} ${operator} ${condition.valueLabel}`;
   }
 
-  const side = EARLIER_RULE_SIDE[condition.thresholdOperator];
+  const side = THRESHOLD_SIDE[condition.thresholdOperator];
   // Service provider error rate now measures the share of providers that had
   // an error; say so beside the number. A row still on the earlier rule reads
   // its own metric name, the share with no errors.
@@ -762,14 +713,6 @@ export const formatConditionText = (condition) => {
     return condition.thresholdType === "percentage_change"
       ? `If the share of providers with errors is more than ${value}% ${providerDirection} compared to previous period`
       : `If the share of providers with errors is ${side} ${value}`;
-  }
-  if (usesEarlierRule(condition) && side) {
-    const deviations = earlierRuleDeviations(value);
-    const unit =
-      deviations === 1 ? "standard deviation" : "standard deviations";
-    const history = formatHistoryWindow(condition.autoThresholdTimeWindow);
-    const over = history ? ` over the last ${history}` : "";
-    return `If ${metric} is more than ${deviations} ${unit} ${side} its average${over}`;
   }
 
   const direction = PERCENTAGE_CHANGE_DIRECTION[condition.thresholdOperator];

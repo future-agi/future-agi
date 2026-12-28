@@ -4,7 +4,7 @@ DB-backed (monitor rows), no real ClickHouse."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, List, Optional
 from unittest import mock
@@ -714,6 +714,70 @@ def test_percentage_graph_alert_bar_matches_evaluator_threshold(
         out = graphs_mod.get_percentage_change_metric_graph_data(user_alert_monitor)
 
     assert [bar["status"] for bar in out["alert_bar_data"]] == [expected]
+
+
+@pytest.mark.parametrize("threshold_rule", ["earlier", "current"])
+@pytest.mark.parametrize(
+    "operator,percent,mean,stddev,value,expected", PERCENTAGE_CHANGE_CASES
+)
+def test_percentage_rule_agrees_for_both_threshold_rules(
+    user_alert_monitor,
+    threshold_rule: str,
+    operator: str,
+    percent: float,
+    mean: float,
+    stddev: float,
+    value: float,
+    expected: str,
+) -> None:
+    # Worker, graph and threshold preview judge a percentage-change alert by
+    # the same percent-of-mean rule, whatever threshold_rule it was saved with.
+    from tracer.utils import monitor_graphs as graphs_mod
+    from tracer.utils.monitor_preview import get_threshold_preview
+
+    user_alert_monitor.metric_type = "span_response_time"
+    user_alert_monitor.threshold_rule = threshold_rule
+    user_alert_monitor.auto_threshold_time_window = 60
+    _set_percentage_change(user_alert_monitor, operator, percent)
+    sign = 1 if operator == "greater_than" else -1
+    threshold = monitor_mod.percentage_change_threshold(mean, percent, sign)
+
+    now = timezone.now()
+    with (
+        mock.patch.object(
+            monitor_mod, "_get_historical_stats", return_value=(mean, stddev)
+        ),
+        mock.patch.object(monitor_mod, "_handle_alert_trigger") as trigger,
+    ):
+        monitor_mod._check_percentage_change_threshold(
+            user_alert_monitor, value, now - timedelta(hours=1), now
+        )
+    worker_status = trigger.call_args.args[2] if trigger.called else "healthy"
+    assert worker_status == expected
+    if trigger.called:
+        assert trigger.call_args.kwargs["threshold_value"] == threshold
+
+    assert graphs_mod._bucket_status(user_alert_monitor, value, mean, sign) == expected
+
+    preview_now = datetime(2026, 11, 16, 12, tzinfo=UTC)
+    builder = mock.Mock()
+    builder.build_time_series_query.return_value = ("SELECT series", {})
+    builder.build_historical_stats_query.return_value = ("SELECT stats", {})
+    with (
+        mock.patch(
+            "tracer.utils.monitor_preview._build_monitor_graph_ch_builder",
+            return_value=builder,
+        ),
+        mock.patch("tracer.utils.monitor_preview.AnalyticsQueryService") as service,
+    ):
+        bucket = {"timestamp": preview_now - timedelta(hours=1), "value": value}
+        service.return_value.execute_ch_query.side_effect = [
+            _ch_result([bucket]),
+            _ch_result([{"mean": mean, "stddev": stddev}]),
+        ]
+        result = get_threshold_preview(user_alert_monitor, now=preview_now)
+    assert [point["status"] for point in result["series"]] == [expected]
+    assert result["series"][0]["critical_threshold"] == threshold
 
 
 # --- Static threshold operators & tiers ---------------------------------------

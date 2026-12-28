@@ -6,7 +6,6 @@ import SvgColor from "src/components/svg-color";
 import PropTypes from "prop-types";
 import { anomalyStateNote } from "../../anomalyModel";
 import {
-  earlierRuleNote,
   formatConditionText,
   shareCannotFireNote,
   transformAlertToConditions,
@@ -251,7 +250,6 @@ export default function AlertDetails() {
   );
   // A condition on an Insights topic is said in the alert's own words.
   const onTopic = topicAlert(alertRuleDetails);
-  const earlierNote = earlierRuleNote(alertRuleDetails);
   const cannotFireNote = shareCannotFireNote(alertRuleDetails);
   const anomalyNote = anomalyStateNote(alertRuleDetails);
   // An alert that has never fired says so, and the time it was last checked
@@ -283,16 +281,6 @@ export default function AlertDetails() {
         </Typography>
       ) : (
         <AlertConditions conditions={conditions} />
-      )}
-      {earlierNote && (
-        <Typography
-          variant="s1"
-          color="text.secondary"
-          fontWeight="fontWeightRegular"
-          data-alert-earlier-rule=""
-        >
-          {earlierNote}
-        </Typography>
       )}
       {anomalyNote && (
         <Typography

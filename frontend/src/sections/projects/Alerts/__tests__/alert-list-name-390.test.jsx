@@ -45,11 +45,6 @@ const alerts = [
   { id: "west", name: "walk7-g2-alert-west-prod01" },
   { id: "east", name: "walk7-g2-alert-east-prod01" },
 ];
-const earlierAlert = {
-  ...alerts[2],
-  threshold_type: "percentage_change",
-  threshold_rule: "earlier",
-};
 
 const css = (element, property) =>
   window.getComputedStyle(element).getPropertyValue(property);
@@ -100,15 +95,6 @@ describe("Alerts list name at 390 px", () => {
       expect(name.firstChild.textContent).toBe(alert.name);
     }
     expect(grid.rowHeight).toBe(ROW_HEIGHT.twoLine);
-  });
-
-  it("makes room for the earlier-rule note below a wrapped name", async () => {
-    renderList(390, { rows: [earlierAlert, alerts[3]] });
-
-    expect(
-      await screen.findByText("Uses the rule it was saved with"),
-    ).toBeVisible();
-    expect(grid.rowHeight).toBeGreaterThan(ROW_HEIGHT.twoLine);
   });
 
   it.each([
