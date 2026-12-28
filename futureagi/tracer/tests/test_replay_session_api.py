@@ -551,3 +551,243 @@ def test_generate_scenario_still_updates_an_agent_no_environment_made(
     assert calls == ["scenario", "workflow"]
     replay_session.refresh_from_db()
     assert replay_session.agent_definition_id == agent.id
+
+
+@pytest.mark.django_db
+def test_generate_scenario_passes_no_of_rows_limit_to_get_transcripts(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    _stub_generation(monkeypatch, agent)
+    recorded: dict = {}
+
+    def record_get_transcripts(**kwargs):
+        recorded.update(kwargs)
+        return None
+
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_transcripts", record_get_transcripts
+    )
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data={**RENAMED, "no_of_rows": 10},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert recorded["limit"] == 10
+
+
+@pytest.mark.django_db
+def test_generate_scenario_marks_scenario_failed_on_confirmed_absent_workflow_and_retry(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    from tfc.temporal.eval_tasks.client import WF_ABSENT
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_transcripts", lambda **kwargs: None
+    )
+
+    def fail_start(**_kwargs):
+        raise RuntimeError("Blob data size exceeds limit")
+
+    async def describe_absent(_wf_id):
+        return WF_ABSENT
+
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        fail_start,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.describe_insight_run_async",
+        describe_absent,
+    )
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    replay_session.refresh_from_db()
+    failed_scenario_id = replay_session.scenario_id
+    assert failed_scenario_id is not None
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    failed_scenario = Scenarios.objects.get(id=failed_scenario_id)
+    assert failed_scenario.status == StatusType.FAILED.value
+    assert failed_scenario.metadata.get("failure_reason")
+
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        lambda **_kwargs: "workflow-retry",
+    )
+    retry = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert retry.status_code == status.HTTP_200_OK, retry.content
+    replay_session.refresh_from_db()
+    assert replay_session.scenario_id != failed_scenario_id
+    assert (
+        Scenarios.objects.filter(
+            agent_definition=agent, status=StatusType.PROCESSING.value
+        ).count()
+        == 1
+    )
+
+
+@pytest.mark.django_db
+def test_generate_scenario_keeps_processing_when_workflow_is_progressing(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    from tfc.temporal.eval_tasks.client import WF_PROGRESSING
+
+    _linked_agent(observe_project, workspace, owner=None)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_transcripts", lambda **kwargs: None
+    )
+
+    def fail_start(**_kwargs):
+        raise RuntimeError("transient start timeout")
+
+    async def describe_running(_wf_id):
+        return WF_PROGRESSING
+
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        fail_start,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.describe_insight_run_async",
+        describe_running,
+    )
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.GENERATING
+    scenario = Scenarios.objects.get(id=replay_session.scenario_id)
+    assert scenario.status == StatusType.PROCESSING.value
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("describe_exc_kind", ["rpc_deadline", "timeout"])
+def test_generate_scenario_keeps_processing_when_describe_raises(
+    auth_client,
+    observe_project,
+    trace_session,
+    workspace,
+    monkeypatch,
+    describe_exc_kind,
+):
+    from unittest.mock import MagicMock
+
+    from temporalio.service import RPCError, RPCStatusCode
+
+    _linked_agent(observe_project, workspace, owner=None)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_transcripts", lambda **kwargs: None
+    )
+
+    def fail_start(**_kwargs):
+        raise RuntimeError("start failed")
+
+    async def describe_raises(_wf_id):
+        if describe_exc_kind == "rpc_deadline":
+            raise RPCError("deadline", RPCStatusCode.DEADLINE_EXCEEDED, b"")
+        raise TimeoutError("bridge timed out")
+
+    log_mock = MagicMock()
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        fail_start,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.describe_insight_run_async",
+        describe_raises,
+    )
+    monkeypatch.setattr("tracer.views.replay_session.logger.exception", log_mock)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.GENERATING
+    scenario = Scenarios.objects.get(id=replay_session.scenario_id)
+    assert scenario.status == StatusType.PROCESSING.value
+    assert any(
+        call.args and call.args[0] == "Could not mark replay scenario failed"
+        for call in log_mock.call_args_list
+    )
+
+
+@pytest.mark.django_db
+def test_generate_scenario_logs_original_error_when_fail_cleanup_raises_db_error(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    from django.db import DatabaseError
+
+    from tfc.temporal.eval_tasks.client import WF_ABSENT
+
+    _linked_agent(observe_project, workspace, owner=None)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_transcripts", lambda **kwargs: None
+    )
+
+    def fail_start(**_kwargs):
+        raise RuntimeError("original start failure")
+
+    async def describe_absent(_wf_id):
+        return WF_ABSENT
+
+    def fail_cleanup(_scenario, _error):
+        raise DatabaseError("db unavailable")
+
+    log_mock = MagicMock()
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        fail_start,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.describe_insight_run_async",
+        describe_absent,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.fail_replay_scenario", fail_cleanup
+    )
+    monkeypatch.setattr("tracer.views.replay_session.logger.exception", log_mock)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert any(
+        call.args
+        and call.args[0] == "Error generating scenario"
+        and "original start failure" in str(call.kwargs.get("error", ""))
+        for call in log_mock.call_args_list
+    )

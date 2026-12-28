@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import cast
 
 from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -17,8 +18,10 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agentcc.permissions import IsOrganizationAdminOrAbove
 from agentcc.services import managed_tool_usage as usage
+from agentcc.services.config_push import OrgConfigRejected
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.general_methods import GeneralMethods
 
 
 class ManagedToolUsageQuerySerializer(serializers.Serializer):
@@ -202,12 +205,24 @@ class ManagedToolSettingsView(APIView):
         actor = (
             request.user if getattr(request.user, "is_authenticated", False) else None
         )
-        usage.apply_settings_change(
-            org,
-            workspace,
-            change,
-            actor,  # type: ignore[arg-type]
-        )
+        try:
+            usage.apply_settings_change(
+                org,
+                workspace,
+                change,
+                actor,  # type: ignore[arg-type]
+            )
+        except OrgConfigRejected as exc:
+            raise ValidationError({"config": [str(exc)]}) from exc
+        except usage.GatewayPushError as exc:
+            return cast(
+                Response,
+                GeneralMethods().custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    str(exc),
+                    code="gateway_unavailable",
+                ),
+            )
         return Response(
             usage.settings_for(org, workspace),
             status=status.HTTP_200_OK,

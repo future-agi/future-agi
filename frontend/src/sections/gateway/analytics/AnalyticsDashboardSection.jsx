@@ -27,7 +27,10 @@ import Iconify from "src/components/iconify";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import AnalyticsKpis from "./AnalyticsKpis";
-import { AnalyticsPageErrorContext } from "./analyticsPageError";
+import {
+  AnalyticsPageErrorContext,
+  READ_TIMEOUT_CODE,
+} from "./analyticsPageError";
 import UsageCharts from "./UsageCharts";
 import RangeToggle from "./RangeToggle";
 import CustomAnalyticsRangeDialog from "./CustomAnalyticsRangeDialog";
@@ -46,6 +49,7 @@ import AnalyticsReadLabel from "./AnalyticsReadLabel";
 import EventRangeTimes from "./EventRangeTimes";
 import { zoneNote } from "../utils/timeZone";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
@@ -66,10 +70,11 @@ const PANELS = {
   errors: ErrorAnalytics,
   models: ModelComparison,
 };
-const MCP_TOOL_CALLS_HREF = `${paths.dashboard.gateway.mcp}?tab=calls`;
+const MCP_TOOL_CALLS_HREF = `${paths.dashboard.gateway.mcp}?tab=calls&sub=log`;
 
 // Why the page could not be read, in words: never axios' "Network Error".
 function loadErrorReason(error) {
+  if (error?.code === READ_TIMEOUT_CODE) return error.message;
   const status = error?.response?.status;
   if (!status) {
     return "The gateway did not answer. Check your connection, then try again.";
@@ -138,6 +143,7 @@ export default function AnalyticsDashboardSection({
     sectionEnforcement(gatewayConfig, "cache") === "not_enforced";
   // Only link to MCP > Tool calls when the tool-call explorer is available.
   const mcpStatus = useMCPStatus(gatewayId);
+  const { canEdit } = useGatewayAdmin();
   const toolCallsAvailable =
     Boolean(gatewayId) &&
     !isMCPRuntimeOff(mcpStatus.data) &&
@@ -186,14 +192,16 @@ export default function AnalyticsDashboardSection({
           {toolCallsAvailable && (
             <>
               {" "}
-              Every tool call is in{" "}
+              {canEdit
+                ? "Every tool call is in the"
+                : "Your own tool calls are in the"}{" "}
               <Link
                 color="text.link"
                 component={RouterLink}
                 href={MCP_TOOL_CALLS_HREF}
                 underline="hover"
               >
-                MCP &gt; Tool calls
+                Call log
               </Link>
               .
             </>

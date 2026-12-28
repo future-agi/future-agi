@@ -40,6 +40,11 @@ import {
   NEVER_TRIGGERS_WARNING,
 } from "./storedCheckSummary";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
+import {
+  badCheckTimeout,
+  CHECK_TIMEOUT_HINT,
+  WHOLE_NUMBER_HINT,
+} from "./valueProblems";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
@@ -53,7 +58,10 @@ import {
   listEntryAsCheck,
   ruleAsCheck,
 } from "../guardrails/catalog/rule-model";
-import { storedThreshold } from "../guardrails/catalog/form-model";
+import {
+  startingConfig,
+  storedThreshold,
+} from "../guardrails/catalog/form-model";
 import { fieldRowSx } from "../components/frame/fieldRow";
 
 // The settings a built-in check cannot run without, as the Guardrails page
@@ -391,6 +399,7 @@ const GuardrailConfigTab = ({
     storedTimeout !== undefined &&
     storedTimeout !== null &&
     storedTimeout !== "";
+  const timeoutBad = badCheckTimeout(config, saved);
 
   const handlePipelineChange = (field, value) => {
     onChange({ ...config, [field]: value });
@@ -433,9 +442,11 @@ const GuardrailConfigTab = ({
       handleEdit(checkName, meta);
       return;
     }
+    const starting = startingConfig(meta);
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
+      ...(starting ? { config: starting } : {}),
     };
     const { provider: _legacyProvider, ...cleanExisting } = existing;
     onChange({
@@ -812,6 +823,8 @@ const GuardrailConfigTab = ({
             label="Timeout (ms)"
             type="number"
             value={timeoutSet ? storedTimeout : ""}
+            error={timeoutBad}
+            helperText={timeoutBad ? WHOLE_NUMBER_HINT : CHECK_TIMEOUT_HINT}
             InputLabelProps={{ shrink: true }}
             onChange={(e) => {
               if (e.target.value === "") {

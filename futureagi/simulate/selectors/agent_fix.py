@@ -3702,16 +3702,23 @@ VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
 RECHECK_Q = Q(request__recheck__source_fix_run_id__isnull=False)
 ENGINE_SLOT_Q = ~(VERIFY_CHANGE_Q | RECHECK_Q)
 
-# Platform-fault failure codes excluded from the org's monthly run quota (matches OUR_FAILURES).
+# Platform-fault failure codes excluded from the org's monthly run quota.
+# Matches frontend OUR_FAILURES (frontend/src/api/simulate-environments/fixRuns.js),
+# plus "fix_queue_timeout" which the frontend special-cases separately.
 PLATFORM_FAILURE_CODES = frozenset(
     {
         "fix_engine_failed",
         "fix_engine_died",
+        "fix_recheck_prepare_failed",
+        "fix_sandbox_failed",
+        "fix_sandbox_unavailable",
+        "fix_verify_unavailable",
         "fix_watch_failed",
         "fix_workflow_lost",
         "fix_dispatch_failed",
         "fix_variations_failed",
         "fix_variations_timeout",
+        "public_base_url_missing",
         "scheduler_unavailable",
         "fix_queue_timeout",
     }

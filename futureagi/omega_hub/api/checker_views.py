@@ -39,7 +39,10 @@ class JobPreviousBundleView(JobBundleView):
 
 class JobContextView(CheckerView):
     def post(self, request, job_id):
-        data = body(request)
+        try:
+            data = body(request)
+        except RecursionError:  # what nests too deeply to be read is no name or version
+            data = {}
         return Response(
             checks.context(
                 job_id,
@@ -47,6 +50,7 @@ class JobContextView(CheckerView):
                 name=data.get("name"),
                 version=data.get("version"),
                 remix_of=data.get("remixOf"),
+                file_hashes=data.get("fileHashes"),
             )
         )
 
@@ -69,14 +73,17 @@ def _part(request, name: str) -> bytes | None:
 class JobResultView(CheckerView):
     def post(self, request, job_id):
         raw = _part(request, "report")
+        report: dict | None
         try:
-            report = json.loads(raw.decode("utf-8")) if raw else None
+            report = (json.loads(raw.decode("utf-8")) if raw else None) or {}
         except (ValueError, UnicodeDecodeError) as exc:
             raise HubError("OMEGA_HUB_REPORT_INVALID", 400) from exc
+        except RecursionError:  # it nests too deeply to be read
+            report = None
         result = checks.result(
             job_id,
             self.checker_id(request),
-            report=report or {},
+            report=report,
             bundle=_part(request, "bundle"),
             log=_part(request, "log"),
             cast=_part(request, "cast"),

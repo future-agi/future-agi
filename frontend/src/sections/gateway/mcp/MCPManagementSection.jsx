@@ -803,7 +803,11 @@ const MCPManagementSession = ({
         )}
       </Box>
       {siemAvailable && (
-        <SiemExportDrawer open={siemOpen} onClose={() => setSiemOpen(false)} />
+        <SiemExportDrawer
+          open={siemOpen}
+          onClose={() => setSiemOpen(false)}
+          hosted={hostedDeployment}
+        />
       )}
       <TurnOffMCPDialog
         open={turnOffShown}

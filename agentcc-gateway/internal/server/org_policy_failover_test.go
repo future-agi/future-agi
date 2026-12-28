@@ -114,6 +114,7 @@ func newOrgPolicyFailoverGateway(t *testing.T, rules *tenant.RoutingConfig, targ
 	}
 	cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
 	cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: true, FailureThreshold: 1, Cooldown: time.Hour}
+	cfg.A2A.Enabled = true
 	cfg.Auth.Enabled = true
 	cfg.Routing.AccessGroups = config.AccessGroupsConfig{"team": {Models: []string{orgPolicyModel}}}
 	key := func(token, keyType string, only ...string) config.AuthKeyConfig {

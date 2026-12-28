@@ -21,9 +21,9 @@ def _tracing_billing_mode(org_id_str: str) -> str:
     """
     cache_key = f"tracing_billing_mode:{org_id_str}"
     try:
-        from ee.usage.services.emitter import get_redis
+        from ee.usage.services.emitter import get_request_redis
 
-        cached = get_redis().get(cache_key)
+        cached = get_request_redis().get(cache_key)
         if cached is not None:
             return cached if isinstance(cached, str) else cached.decode()
     except Exception:
@@ -40,9 +40,9 @@ def _tracing_billing_mode(org_id_str: str) -> str:
     ) or "storage"
 
     try:
-        from ee.usage.services.emitter import get_redis
+        from ee.usage.services.emitter import get_request_redis
 
-        get_redis().setex(cache_key, _MODE_CACHE_TTL, mode)
+        get_request_redis().setex(cache_key, _MODE_CACHE_TTL, mode)
     except Exception:
         pass
 

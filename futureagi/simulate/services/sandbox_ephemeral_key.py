@@ -81,6 +81,7 @@ class EphemeralSandboxKey:
     models: tuple[str, ...]
     expires_at: datetime
     max_spend_usd: float
+    organization_id: str = ""
 
 
 def _env_truthy(name: str, *, default: bool = False) -> bool:
@@ -735,6 +736,7 @@ def _issue_with_client(
         models=tuple(scoped_models),
         expires_at=expires_at,
         max_spend_usd=spend_cap,
+        organization_id=resolved_org_id,
     )
 
 
@@ -803,6 +805,7 @@ def issue_platform_sandbox_key(
     customer_workspace_id: Any = None,
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
+    extra_metadata: Mapping[str, str] | None = None,
     speech_relay: bool = True,
     max_rpm: int | None = None,
     max_tpm: int | None = None,
@@ -823,7 +826,7 @@ def issue_platform_sandbox_key(
     client = _acquire_gateway_admin_client(run_id_str)
     if client is None:
         return None
-    attribution: dict[str, str] = {}
+    attribution: dict[str, str] = dict(extra_metadata) if extra_metadata else {}
     customer_org = str(customer_organization_id or "").strip()
     if customer_org:
         attribution["customer_org_id"] = customer_org
@@ -1021,3 +1024,92 @@ def revoke_ephemeral_sandbox_key_by_ref(
     if not fallback_id or has_other_live_lease():
         return False
     return revoke_ephemeral_sandbox_key(chat_run_id, key_id=fallback_id)
+
+
+def extend_ephemeral_sandbox_key(
+    run_id: str,
+    ttl_seconds: int,
+    *,
+    key_id: str | None = None,
+    now: datetime | None = None,
+) -> datetime | None:
+    """Move the gateway expiry of an ephemeral sandbox key forward (best-effort).
+
+    Updates the key's gateway ``expires_at`` via ``PUT /-/keys/{key_id}`` and
+    refreshes the local cache and sweep registry so renewed sandboxes keep
+    working while unrevoked keys still expire once their run ends.
+    """
+    run_id_str = str(run_id)
+    resolved_id = (key_id or "").strip() or _peek_key_id(run_id_str)
+    if not resolved_id:
+        return None
+
+    client = _build_gateway_admin_client()
+    if client is None:
+        return None
+    update_key = getattr(client, "update_key", None)
+    if not callable(update_key):
+        return None
+
+    clamped_ttl = _clamp_ttl(ttl_seconds)
+    new_expires_at = _normalize_utc(now or timezone.now()) + timedelta(
+        seconds=clamped_ttl
+    )
+
+    import httpx
+
+    from agentcc.services.gateway_client import GatewayClientError
+
+    try:
+        update_key(resolved_id, expires_at=new_expires_at)
+    except (
+        GatewayClientError,
+        httpx.HTTPError,
+        OSError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+    ) as exc:
+        logger.warning(
+            "sandbox_ephemeral_key_extend_failed",
+            run_id=run_id_str,
+            key_id=resolved_id,
+            error_type=type(exc).__name__,
+            error_code=getattr(exc, "error_code", None),
+        )
+        return None
+
+    _remember_key_id(run_id_str, resolved_id, clamped_ttl, expires_at=new_expires_at)
+    return new_expires_at
+
+
+def extend_ephemeral_sandbox_key_by_ref(
+    conversation_id: Any,
+    provider_ref: str,
+    ttl_seconds: int,
+    *,
+    key_id: str | None = None,
+    now: datetime | None = None,
+) -> datetime | None:
+    """Extend the ephemeral gateway key expiry for a renewed chat sandbox."""
+    chat_run_id = f"chat-{conversation_id}"
+    resolved_id = (
+        (key_id or "").strip()
+        or _peek_chat_ref_key_id(provider_ref)
+        or _peek_key_id(chat_run_id)
+    )
+    if not resolved_id:
+        return None
+    new_expires_at = extend_ephemeral_sandbox_key(
+        chat_run_id,
+        ttl_seconds,
+        key_id=resolved_id,
+        now=now,
+    )
+    if new_expires_at is not None:
+        remember_ephemeral_sandbox_key_alias(
+            provider_ref,
+            resolved_id,
+            ttl_seconds,
+        )
+    return new_expires_at

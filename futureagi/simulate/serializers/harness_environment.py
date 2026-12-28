@@ -16,6 +16,8 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_COMPUTER,
     AGENT_TYPE_VOICE,
     ARCHIVE_KEYS_MAX,
+    HAND_EDIT_KINDS,
+    HAND_EDIT_OPS,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
     STATUS_APPLYING_SOURCES,
@@ -2805,6 +2807,19 @@ class HarnessDefaultMoveValidatingSerializer(serializers.Serializer):
     validation = HarnessPairValidationSerializer()
 
 
+class HandEditSerializer(serializers.Serializer):
+    """One hand edit of the environment draft's contract, undoable until Save or Discard."""
+
+    id = serializers.RegexField(
+        r"^[0-9a-f]{32}$", help_text="Send it to undo the edit."
+    )
+    kind = serializers.ChoiceField(choices=HAND_EDIT_KINDS)
+    op = serializers.ChoiceField(choices=HAND_EDIT_OPS)
+    summary = serializers.CharField(help_text="The edit in words.")
+    at = serializers.DateTimeField()
+    by = HarnessVersionPersonSerializer(allow_null=True)
+
+
 class HarnessDraftItemSerializer(HarnessVersionSerializer):
     """An unsaved draft of the environment or the suite, as the Save bar shows it."""
 
@@ -2825,6 +2840,13 @@ class HarnessDraftItemSerializer(HarnessVersionSerializer):
         help_text=(
             "Counts against the parent: added, removed and changed for the suite;"
             " actors, tools, rules, sub_goals and world_files for the environment."
+        ),
+    )
+    hand_edits = HandEditSerializer(
+        many=True,
+        help_text=(
+            "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An"
+            " undo answers whether one still applies."
         ),
     )
 

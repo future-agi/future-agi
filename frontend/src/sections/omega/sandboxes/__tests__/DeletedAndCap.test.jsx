@@ -99,7 +99,7 @@ describe("At the running cap", () => {
     const api = fakeApi({
       list: vi.fn(async () => ({
         sandboxes: active(4),
-        caps: { ...CAPS_V2, maxActiveSandboxes: 4 },
+        caps: { ...CAPS_V2, maxActiveSandboxes: 4, limitedBy: "workspace" },
       })),
     });
     renderSandboxes(<SandboxesListPage />, { api });
@@ -159,7 +159,12 @@ describe("At the running cap", () => {
     const api = fakeApi({
       list: vi.fn(async () => ({
         sandboxes: active(2),
-        caps: { ...CAPS, maxActiveSandboxes: 2, settings: { canEdit: false } },
+        caps: {
+          ...CAPS,
+          maxActiveSandboxes: 2,
+          limitedBy: "workspace",
+          settings: { canEdit: false },
+        },
       })),
     });
     renderSandboxes(<SandboxesListPage />, { api });

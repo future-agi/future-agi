@@ -14,9 +14,10 @@ import (
 func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, models.StreamChunk) {
 	var envelope struct {
 		Error *struct {
-			Message string          `json:"message"`
-			Type    json.RawMessage `json:"type"`
-			Code    json.RawMessage `json:"code"`
+			Message  string          `json:"message"`
+			Type     json.RawMessage `json:"type"`
+			Code     json.RawMessage `json:"code"`
+			Metadata json.RawMessage `json:"metadata"`
 		} `json:"error"`
 		Usage    *models.Usage `json:"usage"`
 		Provider string        `json:"provider"`
@@ -41,6 +42,19 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 		err = models.ErrUpstreamProvider(status, message)
 	}
 	err.ProviderRejected = true
+	err.ContentModerated = isModerationMetadata(envelope.Error.Metadata)
 	err.BillingEvidence = &models.ProviderBillingEvidence{Generation: models.GenerationFromResponse(&chunk), Usage: envelope.Usage}
 	return err, chunk
+}
+
+// isModerationMetadata reports whether an error's metadata is OpenRouter's for
+// input that its moderation flagged. Its code is a plain 403, as for a
+// refused key. Metadata of another shape is not one, and never an error.
+func isModerationMetadata(metadata json.RawMessage) bool {
+	var flagged struct {
+		Reasons      []string `json:"reasons"`
+		FlaggedInput string   `json:"flagged_input"`
+	}
+	_ = json.Unmarshal(metadata, &flagged)
+	return len(flagged.Reasons) > 0 || flagged.FlaggedInput != ""
 }

@@ -1,7 +1,8 @@
 // Package connectors is the connector catalog the gateway reads:
 // the bundle agentcc-catalog build writes,
 // dist/catalog.json.gz (compressed connector-catalog-bundle/v1), embedded at
-// build time, or an operator's catalog directory (connectors.catalog_dir) in
+// build time (or read from disk when built with -tags external_connector_catalog),
+// or an operator's catalog directory (connectors.catalog_dir) in
 // its place. Either is checked as the catalog's own records are:
 // connector-manifest/v1, L0 and L1 (the catalog loader). A server added from
 // the catalog (its catalog_ref) takes its declared credential parts from it.
@@ -10,7 +11,6 @@ package connectors
 import (
 	"bytes"
 	"compress/gzip"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -23,11 +23,40 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 )
 
-//go:embed dist/catalog.json.gz
-var bundleJSONGzip []byte
+const envConnectorCatalogFile = "AGENTCC_CONNECTOR_CATALOG_FILE"
 
-// BundleJSON is dist/catalog.json as built (decompressed from the embedded gzip bundle).
-var BundleJSON = mustGunzip(bundleJSONGzip)
+var defaultExternalBundlePaths = []string{
+	"/app/catalog.json.gz",
+	"/app/backend/agentcc/connector_catalog/catalog.json.gz",
+}
+
+func readExternalBundle(explicitPath string, defaults []string) ([]byte, error) {
+	if p := strings.TrimSpace(explicitPath); p != "" {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("failed reading %s (%s): %w", envConnectorCatalogFile, p, err)
+		}
+		return data, nil
+	}
+	var lastErr error
+	for _, p := range defaults {
+		data, err := os.ReadFile(p)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("failed reading connector catalog bundle %s: %w", p, err)
+		}
+	}
+	if lastErr == nil {
+		return nil, fmt.Errorf("no connector catalog bundle path configured (set %s)", envConnectorCatalogFile)
+	}
+	return nil, fmt.Errorf("connector catalog bundle not found at %s (set %s): %w", strings.Join(defaults, ", "), envConnectorCatalogFile, lastErr)
+}
+
+// BundleJSON is dist/catalog.json as built (decompressed from the gzipped catalog bundle).
+var BundleJSON = mustGunzip(loadBundleJSONGzip())
 
 // Capture the build-embedded bytes before any external caller can mutate the
 // legacy exported slice. Admission and revision evidence use this same copy.

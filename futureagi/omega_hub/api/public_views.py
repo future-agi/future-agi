@@ -27,24 +27,17 @@ from omega_hub.services import (
 )
 from omega_hub.services.community import MAX_PICKS, monday
 
-IMAGE_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-}
 TEXT_LIMIT = 64 * 1024
 
 
 class EntriesView(PublicView):
     def get(self, request):
         params = request.query_params.dict()
-        entries, sort = search.browse(params)
+        entries, sort, kinds = search.browse(params)
         response = paginate(
             request, entries, lambda chunk: card_shapes.cards(chunk, viewer(request))
         )
-        response.data["facets"] = {"kinds": search.kind_counts(params)}
+        response.data["facets"] = {"kinds": kinds}
         response.data["sort"] = (
             sort  # the order applied, so a client that sent none shows the right one
         )
@@ -53,7 +46,7 @@ class EntriesView(PublicView):
 
 class EntryView(PublicView):
     def get(self, request, publisher, name):
-        entry = live_entry(publisher, name)
+        entry = live_entry(publisher, name, request)
         return Response(card_shapes.entry_detail(entry, viewer(request)))
 
 
@@ -86,13 +79,14 @@ class VersionFileView(PublicView):
         if data is None:
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         ext = posixpath.splitext(path)[1].lower()
+        content_type = bundles.content_type_of(path)
         csp = {
             "Content-Security-Policy": "default-src 'none'",
             "Cache-Control": "no-store",
         }
-        if ext in IMAGE_TYPES:
-            return bytes_response(data, IMAGE_TYPES[ext], csp)
-        return bytes_response(data[:TEXT_LIMIT], "text/plain; charset=utf-8", csp)
+        if ext not in bundles.IMAGE_TYPES:
+            data = data[:TEXT_LIMIT]
+        return bytes_response(data, content_type, csp)
 
 
 class VersionBundleView(PublicView):
@@ -150,10 +144,12 @@ class EntryRemixesView(PublicView):
 
 class PublishersView(PublicView):
     def get(self, request):
-        publishers, totals = search.list_publishers(request.query_params.dict())
-        return paginate(
-            request, publishers, lambda chunk: [profile(p, totals[p.pk]) for p in chunk]
-        )
+        def render(chunk):
+            totals = search.publisher_totals(chunk)
+            return [profile(p, totals[p.pk]) for p in chunk]
+
+        publishers = search.list_publishers(request.query_params.dict())
+        return paginate(request, publishers, render)
 
 
 class PicksView(PublicView):
@@ -168,7 +164,12 @@ class PicksView(PublicView):
             raise HubError("OMEGA_HUB_INVALID", 400, "week is YYYY-MM-DD") from exc
         week_picks = Pick.objects.select_related(
             "entry__publisher", "entry__latest_version"
-        ).filter(week=monday(week), entry__status="listed", entry__ranked=True)
+        ).filter(
+            week=monday(week),
+            entry__status="listed",
+            entry__ranked=True,
+            entry__latest_version__isnull=False,
+        )
         picks = list(week_picks[:MAX_PICKS])
         shapes = card_shapes.cards([pick.entry for pick in picks], viewer(request))
         # Only a pick card carries the demo excerpt (the entries list stays without it):

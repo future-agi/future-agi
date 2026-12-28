@@ -26,7 +26,8 @@
 // mock): GET /agentcc/api-keys/bulk/ answers the key sync in the 733 shape
 // from the person-owned keys registered with POST /__control-plane/keys
 // (DELETE /__control-plane/keys/{id} retires one, GET lists them). The org
-// config list is not served, so a scenario's pushed org configs stay.
+// config list is not served, so a scenario's pushed org configs stay, until
+// POST /__control-plane/org-configs registers what it lists.
 package main
 
 import (

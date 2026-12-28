@@ -77,6 +77,10 @@ from ee.usage.services.gateway_push import (
 from ee.usage.services.gateway_push import (
     sweep_unacked_pushes as sweep_unacked_pushes,
 )
+from ee.usage.services.low_balance_alerts import (
+    queue_low_balance_alert,
+    review_low_balance,
+)
 from ee.usage.services.money_freeze import (  # re-exported: BL-STRIPE's interface
     DISPUTE_OPEN as DISPUTE_OPEN,
 )
@@ -1204,6 +1208,11 @@ def _write(
             account.granted_total_micros = _credit_total(org)
             changed += ["version", "granted_total_micros"]
             push = True
+            if kind == Kind.TOPUP or (
+                kind == Kind.GRANT and account.purchased_total_micros == 0
+            ):
+                account.last_credit_micros = amount_micros
+                changed.append("last_credit_micros")
             if kind == Kind.TOPUP:
                 account.purchased_total_micros += amount_micros
                 changed.append("purchased_total_micros")
@@ -1214,7 +1223,10 @@ def _write(
                 elif bucket == Bucket.PROMO:
                     account.promo_total_micros += amount_micros
                     changed.append("promo_total_micros")
-        account.save(update_fields=[*changed, "updated_at"])
+        alert_level, alert_fields = review_low_balance(
+            account, before.balance, after.balance
+        )
+        account.save(update_fields=[*changed, *alert_fields, "updated_at"])
         profile = billing_profile_for_account(account)
         mode = (
             "lp"
@@ -1233,16 +1245,19 @@ def _write(
             ),
             robust=True,
         )
-        threshold = account.low_balance_threshold_micros
-        if threshold is not None and before.balance >= threshold > after.balance:
-            from ee.usage.services.low_balance_alerts import send_low_balance_alert
-
+        if alert_level is not None:
             # Publish the balance and request the gateway grant first: commit
-            # callbacks run in order, and synchronous mail may block.
-            # The account lock and unique ledger insert admit one callback per
-            # crossing. Commit-only delivery excludes rollbacks and replays.
+            # callbacks run in order, and starting the mail may wait.
+            # The account lock and the saved mark admit one callback per low
+            # period. Commit-only delivery excludes rollbacks and replays.
             transaction.on_commit(
-                partial(send_low_balance_alert, org, after.balance, threshold),
+                partial(
+                    queue_low_balance_alert,
+                    str(org.pk),
+                    after.balance,
+                    alert_level,
+                    account.low_balance_threshold_micros is None,
+                ),
                 robust=True,
             )
     return entry, True

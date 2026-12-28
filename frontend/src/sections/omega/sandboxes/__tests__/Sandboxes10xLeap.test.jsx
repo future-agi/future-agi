@@ -39,10 +39,11 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
   ...(await importOriginal()),
   useOmegaSession: () => session,
 }));
+const deployment = vi.hoisted(() => ({ display_mode: "oss", features: {} }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useCapabilities: () => ({
-    data: { display_mode: "oss", features: {} },
+    data: deployment,
     isLoading: false,
     isError: false,
   }),
@@ -54,6 +55,7 @@ const { default: SandboxesListPage } = await import("../SandboxesListPage");
 const ID = "sbx_0123456789abcdef01234567";
 
 beforeEach(() => {
+  deployment.display_mode = "oss";
   Object.assign(session, {
     state: "ready",
     code: null,
@@ -240,6 +242,7 @@ describe("omega.channel.v1 binary PTY protocol client", () => {
 describe("Sandboxes 10x Leap UI integration", () => {
 
   it("shows live pricing badge & persistent volume toggle in CreateSandboxDrawer", async () => {
+    deployment.display_mode = "cloud";
     const api = fakeApi();
     renderSandboxes(
       <CreateSandboxDrawer
@@ -292,7 +295,7 @@ describe("Sandboxes 10x Leap UI integration", () => {
     );
   });
 
-  it("renders isolation posture, live metrics, accrued cost, preview ports, and one-click Fork", async () => {
+  it("renders isolation posture, live metrics, preview ports, and one-click Fork", async () => {
     const api = fakeApi({
       list: vi.fn(async () => ({
         sandboxes: [sandboxView()],
@@ -329,7 +332,6 @@ describe("Sandboxes 10x Leap UI integration", () => {
       await screen.findByTestId("overview-isolation-posture"),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("metrics-cpu")).toHaveTextContent("18.5%");
-    expect(screen.getByTestId("sandbox-accrued-cost")).toBeInTheDocument();
 
     const mintBtn = await screen.findByTestId("mint-preview-web");
     fireEvent.click(mintBtn);

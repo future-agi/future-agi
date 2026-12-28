@@ -6,6 +6,7 @@ import {
   Chip,
   Divider,
   LinearProgress,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -20,8 +21,10 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { formatUsdCents } from "src/sections/common/format/money";
+import { paths } from "src/routes/paths";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import BillingCard from "./BillingCard";
+import { formatUtcDate, formatUtcMonth } from "./contractDates";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
@@ -132,24 +135,12 @@ const CUSTOM_LIMIT_META = {
     format: (v) => Number(v).toLocaleString("en-US"),
   },
   hard_spend_cap_usd: {
-    label: "Hard spend cap",
+    label: "Contract spend cap",
     format: (v) => usd(v),
+    // Reaching this amount does not reliably stop anything; a saved limit does.
+    note: "The contract spend cap is the amount agreed in your contract. Don't rely on it to pause usage. To stop at an amount, save a Monthly Spend Limit on the Billing page.",
   },
 };
-
-function formatUtcDate(value, { includeYear = true } = {}) {
-  if (!value || typeof value !== "string") return null;
-  const date = new Date(
-    /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value,
-  );
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(includeYear ? { year: "numeric" } : {}),
-    timeZone: "UTC",
-  });
-}
 
 function formatCadenceLabel(contract) {
   if (!contract) return "";
@@ -213,7 +204,7 @@ function formatLimitEntries(customLimits) {
     )
     .map(([key, value]) => {
       const meta = CUSTOM_LIMIT_META[key];
-      return { key, label: meta.label, value: meta.format(value) };
+      return { ...meta, key, value: meta.format(value) };
     });
 }
 
@@ -237,18 +228,26 @@ ContractStatusBadge.propTypes = {
   map: PropTypes.object.isRequired,
 };
 
-function ScopedCreditGrantRow({ grant, compact }) {
+// `remaining_balance_usd` changes only when a month is closed, so it is never shown
+// as what is left. `month` and `left_in_month_usd` come with the amounts of a month.
+function ScopedCreditGrantRow({ grant, month, compact }) {
   const monthlyRaw = grant.monthly_amount_usd ?? 0;
-  const remainingRaw = grant.remaining_balance_usd ?? 0;
   const monthly = Number(monthlyRaw);
-  const remaining = Number(remainingRaw);
+  const left = month ? grant.left_in_month_usd : undefined;
+  const isLeftKnown = typeof left === "number";
+  const isUsedUp = isLeftKnown && left <= 0;
   const pct =
-    Number.isFinite(monthly) && monthly > 0 && Number.isFinite(remaining)
-      ? Math.max(0, Math.min(100, (remaining / monthly) * 100))
+    isLeftKnown && Number.isFinite(monthly) && monthly > 0
+      ? Math.max(0, Math.min(100, (left / monthly) * 100))
       : 0;
   const resetLabel = formatUtcDate(grant.next_refill_at, {
     includeYear: false,
   });
+  // The bill of a month is made after its end, so it gets new credits that come
+  // inside the month too.
+  const inThisBill = Boolean(
+    resetLabel && month && grant.next_refill_at.startsWith(month),
+  );
   const categories = (grant.eligible_categories || []).map((code, index) =>
     formatCategoryChip(code, index, grant.eligible_category_labels),
   );
@@ -259,7 +258,9 @@ function ScopedCreditGrantRow({ grant, compact }) {
     );
   }
   if (resetLabel) {
-    durationParts.push(`Resets ${resetLabel}`);
+    durationParts.push(
+      `Resets ${resetLabel}${inThisBill ? `, still for the bill of ${formatUtcMonth(month)}` : ""}`,
+    );
   }
   const durationLine = durationParts.join(" · ");
 
@@ -301,22 +302,31 @@ function ScopedCreditGrantRow({ grant, compact }) {
           color="text.primary"
           sx={TABULAR}
         >
-          {`${usd(remainingRaw)} / ${usd(monthlyRaw)}`}
+          {isLeftKnown ? `${usd(left)} / ${usd(monthlyRaw)}` : usd(monthlyRaw)}
           <Box
             component="span"
             sx={{ color: "text.secondary", fontWeight: 400, ml: 0.5 }}
           >
-            remaining this month
+            {isLeftKnown ? `left for ${formatUtcMonth(month)}` : "each month"}
           </Box>
         </Typography>
       </Stack>
 
-      <LinearProgress
-        variant="determinate"
-        value={pct}
-        aria-label={`${grant.name || "Scoped credits"} remaining balance`}
-        sx={{ height: 6, borderRadius: 1, mb: 1.25 }}
-      />
+      {isLeftKnown && (
+        <LinearProgress
+          variant="determinate"
+          value={pct}
+          aria-label={`${grant.name || "Scoped credits"} left`}
+          sx={{ height: 6, borderRadius: 1, mb: 1.25 }}
+        />
+      )}
+      {isUsedUp && (
+        <Typography typography="s2" color="text.primary" sx={{ mb: 1.25 }}>
+          {inThisBill
+            ? `Used up for now. New credits come on ${resetLabel}.`
+            : `Used up for ${formatUtcMonth(month)}. More use of these products is not covered by these credits.`}
+        </Typography>
+      )}
 
       {categories.length > 0 && (
         <Stack
@@ -355,6 +365,7 @@ function ScopedCreditGrantRow({ grant, compact }) {
 
 ScopedCreditGrantRow.propTypes = {
   grant: PropTypes.object.isRequired,
+  month: PropTypes.string,
   compact: PropTypes.bool,
 };
 
@@ -373,6 +384,7 @@ export default function CustomContractAndCreditsCard({
     ? scopedCredits.grants
     : [];
   const hasCredits = grants.length > 0;
+  const creditMonth = scopedCredits?.month;
 
   if (!hasContract && !hasCredits) return null;
 
@@ -468,17 +480,10 @@ export default function CustomContractAndCreditsCard({
                   typography={compact ? "m3" : "m1"}
                   fontWeight={600}
                   color="text.primary"
+                  sx={{ overflowWrap: "anywhere" }}
                 >
                   {compact ? bannerHeadline : planDisplayName}
                 </Typography>
-                {hasContract && (
-                  <Chip
-                    size="small"
-                    color="default"
-                    variant="outlined"
-                    label={planDisplayName}
-                  />
-                )}
                 {effectiveStatus && (
                   <ContractStatusBadge
                     status={effectiveStatus}
@@ -561,15 +566,16 @@ export default function CustomContractAndCreditsCard({
                 >
                   Monthly Scoped Credits
                 </Typography>
-                {scopedCredits.total_remaining_usd != null &&
-                  scopedCredits.total_monthly_usd != null &&
+                {scopedCredits.total_monthly_usd != null &&
                   grants.length > 1 && (
                     <Typography
                       typography="s2"
                       color="text.secondary"
                       sx={TABULAR}
                     >
-                      {`Total: ${usd(scopedCredits.total_remaining_usd)} / ${usd(scopedCredits.total_monthly_usd)}`}
+                      {creditMonth
+                        ? `Total: ${usd(scopedCredits.left_in_month_usd)} / ${usd(scopedCredits.total_monthly_usd)}`
+                        : `Total: ${usd(scopedCredits.total_monthly_usd)}`}
                     </Typography>
                   )}
               </Stack>
@@ -579,6 +585,7 @@ export default function CustomContractAndCreditsCard({
                   <ScopedCreditGrantRow
                     key={grant.id ?? grant.name}
                     grant={grant}
+                    month={creditMonth}
                     compact={compact}
                   />
                 ))}
@@ -587,7 +594,12 @@ export default function CustomContractAndCreditsCard({
               <Typography typography="s3" color="text.secondary">
                 Automatically covers eligible product usage first. Other
                 products, add-ons, and plan upgrades remain available on
-                standard billing.
+                standard billing.{" "}
+                {compact && !creditMonth && (
+                  <Link href={paths.dashboard.settings.billing}>
+                    See what is left this month
+                  </Link>
+                )}
               </Typography>
             </Stack>
           )}
@@ -707,6 +719,17 @@ export default function CustomContractAndCreditsCard({
                   </Box>
                 ))}
               </Box>
+              {limitEntries
+                .filter((entry) => entry.note)
+                .map((entry) => (
+                  <Typography
+                    key={entry.key}
+                    typography="s3"
+                    color="text.secondary"
+                  >
+                    {entry.note}
+                  </Typography>
+                ))}
             </Stack>
           )}
         </Stack>

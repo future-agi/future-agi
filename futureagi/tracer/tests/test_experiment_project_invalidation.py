@@ -1,4 +1,6 @@
-"""Collector invalidation hooks when Experiment projects are created or renamed."""
+"""Collector invalidation hooks when projects are renamed,
+or Experiment projects are created.
+"""
 
 import uuid
 from contextlib import nullcontext
@@ -18,10 +20,11 @@ from tracer.views.project import ProjectView
     [
         ("experiment", "old-exp", "new-exp", True),
         ("experiment", "same-exp", "same-exp", False),
-        ("observe", "old-obs", "new-obs", False),
+        ("observe", "old-obs", "new-obs", True),
+        ("observe", "same-obs", "same-obs", False),
     ],
 )
-def test_update_project_name_invalidation_for_experiment_rename(
+def test_update_project_name_invalidation_on_rename(
     trace_type, old_name, new_name, should_publish
 ):
     project_id = uuid.uuid4()
@@ -75,6 +78,48 @@ def test_update_project_name_invalidation_for_experiment_rename(
         )
     else:
         publish.assert_not_called()
+
+
+def test_update_project_name_unicode_rename_tolerates_invalidation_errors():
+    """Renaming succeeds even when collector invalidation cannot be scheduled."""
+    project_id = uuid.uuid4()
+    minimal_project = SimpleNamespace(name="old", trace_type="observe", save=Mock())
+    view = ProjectView()
+    view.action_map = {"post": "update_project_name"}
+    request = view.initialize_request(
+        APIRequestFactory().post(
+            "/projects/update_project_name/",
+            {"project_id": str(project_id), "name": "プロジェクト-α"},
+            format="json",
+        )
+    )
+    view.request = request
+    view.format_kwarg = None
+
+    with patch.object(view, "_get_project_in_scope", return_value=minimal_project):
+        response = view.update_project_name(request)
+    assert response.status_code == 200
+    assert minimal_project.name == "プロジェクト-α"
+
+    full_project = SimpleNamespace(
+        id=project_id,
+        name="old",
+        trace_type="observe",
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        save=Mock(),
+    )
+    with (
+        patch.object(view, "_get_project_in_scope", return_value=full_project),
+        patch.object(view, "_invalidate_pii_cache"),
+        patch(
+            "tracer.views.project.transaction.on_commit",
+            side_effect=RuntimeError("broker unavailable"),
+        ),
+    ):
+        response = view.update_project_name(request)
+    assert response.status_code == 200
+    assert full_project.name == "プロジェクト-α"
 
 
 @pytest.mark.parametrize(

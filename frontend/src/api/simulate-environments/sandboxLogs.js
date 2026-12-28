@@ -16,7 +16,7 @@ import {
   LOG_KEPT_DAYS,
   logText,
   triggerTextDownload,
-} from "src/sections/simulate/components/logs/sandboxLogUtils";
+} from "src/api/simulate-environments/sandboxLogText";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
   MIN_FALLBACK_POLL_MS,
@@ -478,9 +478,12 @@ function useSandboxLogQuery(
   const query = useQuery(
     {
       queryKey: effectiveQueryKey,
-      queryFn: async () => {
+      queryFn: async ({ signal }) => {
         const url = resolveUrlRef.current?.();
-        const res = await axios.get(url, { params: paramsRef.current });
+        const res = await axios.get(url, {
+          params: paramsRef.current,
+          signal,
+        });
         return mapSandboxLog(res.data);
       },
       enabled: queryEnabled,

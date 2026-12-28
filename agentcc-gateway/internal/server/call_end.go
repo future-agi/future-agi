@@ -32,6 +32,8 @@ const (
 	// (the org's model timeout, the node's, a failover attempt's, or the
 	// server's ceiling).
 	callEndGatewayTimeout = "gateway_timeout"
+	// The gateway reached its shutdown deadline while the stream was still open.
+	callEndServerShutdown = "server_shutdown"
 )
 
 // callEndAfter is why a call that was sent ended early. The first of ctxs
@@ -45,10 +47,13 @@ func callEndAfter(failure error, ctxs ...context.Context) string {
 		if ctx == nil || ctx.Err() == nil {
 			continue
 		}
+		if isServerShutdown(ctx) {
+			return callEndServerShutdown
+		}
 		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return callEndClientCancelled
 		}
-		if errors.Is(context.Cause(ctx), middleware.ErrRequestTimeLimit) {
+		if errors.Is(models.EndCause(ctx), middleware.ErrRequestTimeLimit) {
 			return callEndDeadline
 		}
 		return callEndGatewayTimeout
@@ -99,4 +104,14 @@ func markStreamCallEnd(rc *models.RequestContext, upstreamEnded bool, reqCtx, ca
 		return
 	}
 	markCallEnd(rc, streamCallEnd(reqCtx, callCtx, clientWriteFailed, failure))
+}
+
+// markShutdownCut records a stream whose write to the client failed because the
+// shutdown closed the connection, so that it is logged as that 503 and not as a
+// 200. upstreamEnded is the route's own answer to whether the upstream had
+// already sent the stream's end.
+func markShutdownCut(ctx context.Context, rc *models.RequestContext, upstreamEnded bool) {
+	if !upstreamEnded && isServerShutdown(ctx) {
+		markCallEnd(rc, callEndServerShutdown)
+	}
 }

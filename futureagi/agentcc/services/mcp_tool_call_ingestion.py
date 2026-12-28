@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from accounts.models import Organization
 from agentcc.models import AgentccRequestLog, AgentccToolCall
-from agentcc.models.mcp_tool_call import URL_MAX_LENGTH
+from agentcc.models.mcp_tool_call import GUARDRAIL_BLOCK_CODES, URL_MAX_LENGTH
 from agentcc.services.mcp_refused_arguments import is_refused, withheld_marker
 
 logger = structlog.get_logger(__name__)
@@ -163,7 +163,31 @@ def _ingest_organization(organization, records):
         _settle_managed_tool_calls(organization, stored)
         projected = _project_denials(organization, stored)
         _queue_exports(organization, [row.event_id for row in stored])
+    _note_credential_use(organization, stored)
     return len(stored), projected
+
+
+def _note_credential_use(organization, calls):
+    """Tell the shared credentials of the servers that these calls were sent to. The
+    calls are stored by now, so an error here must not send the batch again."""
+    used: dict[str, datetime] = {}
+    for call in calls:
+        # A person's own account and a key of ours are no stored credential.
+        if call.dispatched and call.credential_source not in ("user", "managed"):
+            at = min(call.started_at, timezone.now())
+            used[call.server_id] = max(at, used.get(call.server_id, at))
+    if not used:
+        return
+    from agentcc.services.mcp_credentials import note_shared_use
+
+    try:
+        note_shared_use(organization.pk, used)
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
+        logger.warning(
+            "mcp_credential_use_not_noted",
+            organization_id=str(organization.pk),
+            error_type=type(exc).__name__,
+        )
 
 
 def _insert_rows(rows):
@@ -209,6 +233,8 @@ def _project_denials(organization, calls):
     for call in denied:
         if cutoff is not None and call.started_at < cutoff:
             continue
+        guardrail_blocked = call.error_code in GUARDRAIL_BLOCK_CODES
+        checks = _blocking_checks(call) if guardrail_blocked else []
         metadata = {
             "mcp_tool_call_id": call.event_id,
             "mcp_tool": call.tool,
@@ -222,6 +248,9 @@ def _project_denials(organization, calls):
             "agent_run_id": call.agent_run_id,
             "agent_parent_run_id": call.agent_parent_run_id,
             "agent_root_run_id": call.agent_root_run_id,
+            # As the gateway writes them for a request that a guardrail blocked.
+            "guardrail_action": "blocked" if guardrail_blocked else "",
+            "guardrail_name": ",".join(checks),
         }
         logs.append(
             AgentccRequestLog(
@@ -232,7 +261,9 @@ def _project_denials(organization, calls):
                 latency_ms=call.latency_ms or 0,
                 is_error=True,
                 error_message=call.error_message or call.error_code,
-                guardrail_triggered=call.denied_by in ("policy", "guardrail", "dlp"),
+                guardrail_triggered=guardrail_blocked,
+                guardrail_results=[{"name": name, "action": "block"} for name in checks]
+                or None,
                 error_code=call.error_code or None,
                 error_source="gateway",
                 error_category="denied",
@@ -252,6 +283,14 @@ def _project_denials(organization, calls):
             organization, [{"session_id": log.session_id} for log in logs]
         )
     return len(logs)
+
+
+def _blocking_checks(call):
+    """The names of the checks that blocked a call; an older gateway sends none."""
+    names = (call.guardrail or {}).get("blocked")
+    if not isinstance(names, list):
+        return []
+    return [name for name in names if isinstance(name, str) and name]
 
 
 _ROW_REJECTIONS = (DataError, IntegrityError, RecursionError)
@@ -622,9 +661,12 @@ def _approval_reference(value):
 
 
 def _error_message(value):
-    """Upstream error text cut to the column; callers keep it only in full mode."""
+    """Upstream error text cut to the column; callers keep it only in full mode.
+
+    A cut text ends with "…", as the gateway's own cut does.
+    """
     text = _text(value, None)
-    return text[:512]
+    return text if len(text) <= 512 else text[:511] + "…"
 
 
 def _non_negative_int(value, default=None):

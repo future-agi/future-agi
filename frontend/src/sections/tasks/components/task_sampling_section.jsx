@@ -28,6 +28,7 @@ import {
   samplingWindowInvalid,
   simpleSamplingPolicy,
   simpleSelectionText,
+  toSamplingIsoTimestamp,
 } from "./simpleSamplingPolicy";
 
 export function TaskSamplingSummary({ control }) {
@@ -140,7 +141,10 @@ export default function TaskSamplingSection({ control, getValues }) {
     const next = simpleSamplingPolicy(getValues());
     const originalWindow = {
       ...next,
-      window: { start: getValues("startDate"), end: getValues("endDate") },
+      window: {
+        start: toSamplingIsoTimestamp(getValues("startDate")),
+        end: toSamplingIsoTimestamp(getValues("endDate")),
+      },
     };
     if (next.mode === "closed" && samplingWindowInvalid(originalWindow))
       setPending({ kind: "window", policy: next });

@@ -136,6 +136,16 @@ dig needs a plain map: .Values itself is chartutil.Values, so start from .Values
 {{- else if $v.secrets.omegaEeInternalToken -}}
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" $chartSecret "key" "OMEGA_EE_INTERNAL_TOKEN") -}}
 {{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "osApiKey" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" (dig "osApiKey" "existingSecret" "" $omegaValues) "key" (dig "osApiKey" "secretKey" "key" $omegaValues)) -}}
+{{- else if $v.secrets.omegaOsApiKey -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" $chartSecret "key" "OMEGA_OS_API_KEY") -}}
+{{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "triggerAssertion" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" (dig "triggerAssertion" "existingSecret" "" $omegaValues) "key" (dig "triggerAssertion" "secretKey" "secret" $omegaValues)) -}}
+{{- else if $v.secrets.omegaTriggerAssertionSecret -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" $chartSecret "key" "OMEGA_TRIGGER_ASSERTION_SECRET") -}}
+{{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
 {{- /* Both admin tokens come from the app Secret only, as the gateway reads them. */ -}}
@@ -503,11 +513,7 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- if $collectorRedis }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
 {{- if and $redisTls $trajectoryOn }}{{ $_ := set $plain "FI_REDIS_TLS" "true" }}{{ end -}}
 {{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
-{{- $usageRedisUrl := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = include "futureagi.redis.url" (dict "root" $root "db" 0) -}}{{- end -}}
-{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (toString $usageRedisUrl) "" -}}
+{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (include "futureagi.redis.usageUrl" $root) "" -}}
 {{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
 {{- $billingDB := ternary (trimPrefix "/" $usageRedisDbMatch) "0" (ne $usageRedisDbMatch "") -}}
 {{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
@@ -582,6 +588,33 @@ envFrom:
 - name: {{ $key }}
   value: ""
 {{- end -}}
+{{- end -}}
+
+{{/*
+The gateway config as the ConfigMap gets it. An install that sets no limit of
+its own for requests at once gets one with a share for each organization, and a
+provider entry with room for as many. Whoever sets one of the two limits, in
+the config or in the environment, keeps max_in_flight 1024 and gets no share.
+extraEnvFrom counts as set: its variables are not known here.
+*/}}
+{{- define "futureagi.gateway.config" -}}
+{{- $g := .Values.agentccGateway -}}
+{{- $config := deepCopy ($g.config | default dict) -}}
+{{- $server := get $config "server" | default dict -}}
+{{- $env := $g.extraEnv | default dict -}}
+{{- $own := or (hasKey $server "max_in_flight") (hasKey $server "max_in_flight_per_org") (hasKey $env "AGENTCC_MAX_IN_FLIGHT") (hasKey $env "AGENTCC_MAX_IN_FLIGHT_PER_ORG") (not (empty $g.extraEnvFrom)) -}}
+{{- if not $own -}}
+{{- $_ := set $server "max_in_flight" 1536 -}}
+{{- $_ := set $server "max_in_flight_per_org" 1024 -}}
+{{- else if not (hasKey $server "max_in_flight") -}}
+{{- $_ := set $server "max_in_flight" 1024 -}}
+{{- end -}}
+{{- $_ := set $config "server" $server -}}
+{{- $openai := dig "providers" "openai" dict $config -}}
+{{- if and $openai (not (hasKey $openai "max_concurrent")) -}}
+{{- $_ := set $openai "max_concurrent" (ternary 1024 1536 $own) -}}
+{{- end -}}
+{{- toYaml $config -}}
 {{- end -}}
 
 {{- define "futureagi.env.gateway" -}}
@@ -676,4 +709,23 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
 {{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "gateway") }}
+{{- /* The backend writes usage pauses and free limits to its own Redis. Last in
+the list, and after each variable that its address uses: Kubernetes fills in
+only the variables that come earlier. */ -}}
+{{- if and (eq (include "futureagi.usageEvents" $root) "true") (not (hasKey $overrides "AGENTCC_QUOTA_REDIS_URL")) }}
+{{- $usageUrl := include "futureagi.redis.usageUrl" $root -}}
+{{- $backendEnv := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) -}}
+{{- range $ref := regexFindAll "\\$\\([A-Za-z_][A-Za-z0-9_]*\\)" $usageUrl -1 | uniq }}
+{{- $name := $ref | trimPrefix "$(" | trimSuffix ")" }}
+{{- if hasKey $plain $name }}
+{{- else if hasKey $backendEnv $name }}
+- name: {{ $name }}
+  value: {{ get $backendEnv $name | toString | quote }}
+{{- else if and (eq $name "REDIS_PASSWORD") (eq (include "futureagi.redis.auth" $root) "true") }}
+{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" $name) }}
+{{- end }}
+{{- end }}
+- name: AGENTCC_QUOTA_REDIS_URL
+  value: {{ $usageUrl | quote }}
+{{- end }}
 {{- end -}}

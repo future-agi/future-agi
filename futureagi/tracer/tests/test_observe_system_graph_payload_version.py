@@ -163,12 +163,13 @@ def test_session_graph_identity_is_versioned(monkeypatch):
 )
 @pytest.mark.parametrize(
     "earlier",
-    [None, 1, 3, 4],
+    [None, 1, 3, 4, 5],
     ids=[
         "unversioned",
         "median-v1",
         "whole-second-bounds-v3",
         "root-only-session-usage-v4",
+        "weekly-month-long-window-v5",
     ],
 )
 def test_versioned_identity_never_reads_an_earlier_snapshot(namespace, earlier):
@@ -509,7 +510,16 @@ def test_eval_chart_series_list_snapshot_is_served_without_a_refresh(
     # The eval chart worker caches a list of series. It must pass the read
     # guards and be served from the cache, not counted as a miss.
     series = [
-        _cached_payload("quality", name=choice, id="quality")
+        _cached_payload(
+            "quality",
+            name=choice,
+            id="quality",
+            **{
+                graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
+                    graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
+                )
+            },
+        )
         for choice in ("good", "bad")
     ]
     seeded = _seed_before_first_read(monkeypatch, graph_dispatch, series)

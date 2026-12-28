@@ -1390,6 +1390,7 @@ function ThreadComment({
   queueId,
   itemId,
   labels = [],
+  members = [],
   onFocusScope,
   onReact,
   isReacting,
@@ -1408,12 +1409,21 @@ function ThreadComment({
 
   const handleSaveEdit = () => {
     if (!canSaveEdit) return;
+    const trimmedComment = editDraft.trim();
+    const mentionableMembers = uniqueMembers([
+      ...(members || []),
+      ...(comment?.mentioned_users || []),
+    ]);
     updateComment(
       {
         queueId,
         itemId,
         commentId: comment.id,
-        comment: editDraft.trim(),
+        comment: trimmedComment,
+        mentionedUserIds: mentionedIdsFromDraft(
+          trimmedComment,
+          mentionableMembers,
+        ),
       },
       { onSuccess: () => setIsEditing(false) },
     );
@@ -1575,6 +1585,7 @@ ThreadComment.propTypes = {
   queueId: PropTypes.string,
   itemId: PropTypes.string,
   labels: PropTypes.array,
+  members: PropTypes.array,
   onFocusScope: PropTypes.func,
   onReact: PropTypes.func,
   isReacting: PropTypes.bool,
@@ -1689,6 +1700,7 @@ function DiscussionThreadCard({
               queueId={queueId}
               itemId={itemId}
               labels={labels}
+              members={members}
               onFocusScope={onFocusScope}
               onReact={(targetComment, emoji) =>
                 onReact?.({

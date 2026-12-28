@@ -238,32 +238,32 @@ type upstreamErrorProvider struct {
 	body   string
 }
 
-func (p upstreamErrorProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
-func (p upstreamErrorProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
 func (p upstreamErrorProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return io.NopCloser(strings.NewReader(p.body)), p.status, nil
 }
 
-func (p upstreamErrorProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
 func (p upstreamErrorProvider) StreamGenerateContent(context.Context, string, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return io.NopCloser(strings.NewReader(p.body)), p.status, nil
 }
 
-func (p upstreamErrorProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
-func (p upstreamErrorProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
 // anthropicView is the body of a native Anthropic Messages call, as the
@@ -617,7 +617,7 @@ func TestAssistantsErrorBodyWithRegisteredValueIsWithheld(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", false)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, withheldStatus, []byte(tc.body), upstreamVersionHeader())
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, withheldStatus, []byte(tc.body), upstreamVersionHeader())
 
 			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, withheldStatus)
 			if got := w.Header().Get("openai-version"); got != "" {
@@ -723,7 +723,7 @@ func TestAssistantsErrorBodyWithOrgKeyIsWithheld(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", tc.carried)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, withheldStatus, []byte(tc.body), nil)
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, withheldStatus, []byte(tc.body), nil)
 
 			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, withheldStatus)
 			assertOpenAIFailure(t, w.Code, w.Body.String(), withheldStatus, fmt.Sprintf("provider_%d", withheldStatus), tc.withheld)
@@ -751,7 +751,7 @@ func TestAssistantsWithheldErrorKeepsEachStatus(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", true)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, status, []byte(body), nil)
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, status, []byte(body), nil)
 
 			assertWithheldLogged(t, logged(withheldLogMessage), true, rc, status)
 			assertOpenAIFailure(t, w.Code, w.Body.String(), status, fmt.Sprintf("provider_%d", status), true)
@@ -790,7 +790,7 @@ func TestNativeAuthRejectionCarriesNoUpstreamText(t *testing.T) {
 			nil},
 		{"assistants", "assistants",
 			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
-				h.writeAssistantsAnswer(w, rc, nil, p.status, []byte(p.body), nil)
+				h.writeAssistantsAnswer(context.Background(), w, rc, nil, p.status, []byte(p.body), nil)
 			},
 			func(t *testing.T, w *httptest.ResponseRecorder) string {
 				var payload models.ErrorResponse
@@ -868,9 +868,10 @@ func TestWithheldProviderErrorKeepsOtherErrors(t *testing.T) {
 			if got == tc.err || !errors.As(got, &withheld) {
 				t.Fatalf("withheldProviderError returned %T, want a copy of the APIError", got)
 			}
-			if withheld.Status != http.StatusBadGateway || withheld.Type != models.ErrTypeUpstream || withheld.Code != "provider_401" || withheld.Message != upstreamErrorWithheld {
+			wantCode := fmt.Sprintf("provider_%d", tc.status)
+			if withheld.Status != http.StatusBadGateway || withheld.Type != models.ErrTypeUpstream || withheld.Code != wantCode || withheld.Message != upstreamErrorWithheld {
 				t.Errorf("withheld error = %d %q %q %q, want %d %q %q with the fixed message",
-					withheld.Status, withheld.Type, withheld.Code, withheld.Message, http.StatusBadGateway, models.ErrTypeUpstream, "provider_401")
+					withheld.Status, withheld.Type, withheld.Code, withheld.Message, http.StatusBadGateway, models.ErrTypeUpstream, wantCode)
 			}
 			if original := tc.err.(*models.APIError); original.Message != message {
 				t.Errorf("the provider's error now has message %q, want it left as it was", original.Message)
@@ -924,12 +925,12 @@ func TestGenAINativeOnlyErrorBodyWithCredentialIsWithheld(t *testing.T) {
 	for _, action := range []struct {
 		name  string
 		route string
-		call  func(context.Context, upstreamErrorProvider) ([]byte, int, error)
+		call  func(context.Context, upstreamErrorProvider) ([]byte, int, http.Header, error)
 	}{
-		{"countTokens", "genai_count_tokens", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, error) {
+		{"countTokens", "genai_count_tokens", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, http.Header, error) {
 			return p.GenAICountTokens(ctx, "gemini-3.7-flash", []byte(genaiNativeRoute.body), nil)
 		}},
-		{"embedContent", "genai_embed", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, error) {
+		{"embedContent", "genai_embed", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, http.Header, error) {
 			return p.EmbedContent(ctx, "gemini-3.7-flash", []byte(`{"content":{"parts":[{"text":"hi"}]}}`), nil)
 		}},
 	} {
@@ -942,7 +943,7 @@ func TestGenAINativeOnlyErrorBodyWithCredentialIsWithheld(t *testing.T) {
 					p := upstreamErrorProvider{status: withheldStatus, body: tc.body}
 					w := httptest.NewRecorder()
 
-					h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, error) {
+					h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 						return action.call(ctx, p)
 					})
 
@@ -966,7 +967,7 @@ func TestGenAICountTokensSuccessBodyIsForwardedAsSent(t *testing.T) {
 	p := upstreamErrorProvider{status: http.StatusOK, body: upstreamBody}
 	w := httptest.NewRecorder()
 
-	h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, error) {
+	h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 		return p.GenAICountTokens(ctx, "gemini-3.7-flash", []byte(genaiNativeRoute.body), nil)
 	})
 
@@ -986,7 +987,7 @@ func TestAssistantsSuccessBodyIsForwardedAsSent(t *testing.T) {
 	rc := orgKeyRequest(t, "assistants", true)
 	w := httptest.NewRecorder()
 
-	h.writeAssistantsAnswer(w, rc, nil, http.StatusOK, []byte(upstreamBody), upstreamVersionHeader())
+	h.writeAssistantsAnswer(context.Background(), w, rc, nil, http.StatusOK, []byte(upstreamBody), upstreamVersionHeader())
 
 	assertWithheldLogged(t, logged(withheldLogMessage), false, rc, http.StatusOK)
 	assertRelayedAsSent(t, w.Code, w.Body.String(), http.StatusOK, upstreamBody)
@@ -1175,7 +1176,14 @@ func TestAssistantsProviderErrorWithCredentialIsWithheld(t *testing.T) {
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
 					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, withheldStatus)
-					assertOpenAIFailure(t, resp.StatusCode, body, withheldStatus, "invalid_api_key", tc.withheld)
+					wantCode := "invalid_api_key"
+					if tc.withheld {
+						wantCode = fmt.Sprintf("provider_%d", withheldStatus)
+					}
+					assertOpenAIFailure(t, resp.StatusCode, body, withheldStatus, wantCode, tc.withheld)
+					if tc.withheld && (strings.Contains(body, "invalid_request_error") || strings.Contains(body, "invalid_api_key")) {
+						t.Errorf("withheld answer kept upstream type/code: %s", body)
+					}
 				})
 			}
 		})
@@ -1205,18 +1213,16 @@ func TestAssistantsProviderErrorFromPlainBodyWithCredentialIsWithheld(t *testing
 
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
-					registered := strings.Contains(tc.message, withheldFixtureValue) || strings.Contains(tc.message, withheldFixtureEscaped)
-					withheld := tc.withheld && !registered
-					assertWithheldLoggedStatus(t, logged(withheldLogMessage), withheld, withheldStatus)
+					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, withheldStatus)
 					var payload models.ErrorResponse
 					if err := json.Unmarshal([]byte(body), &payload); err != nil {
 						t.Fatalf("not an OpenAI error body: %v\n%s", err, body)
 					}
 					if resp.StatusCode != http.StatusBadGateway || payload.Error.Type != models.ErrTypeUpstream {
-						t.Errorf("error = %d %q, want the upstream's failure %d %q",
+						t.Errorf("error = %d %q, want %d %q",
 							resp.StatusCode, payload.Error.Type, http.StatusBadGateway, models.ErrTypeUpstream)
 					}
-					assertWithheldMessage(t, resp.StatusCode, body, payload.Error.Message, withheld)
+					assertWithheldMessage(t, resp.StatusCode, body, payload.Error.Message, tc.withheld)
 					credentials := []string{withheldFixtureValue, withheldFixtureEscaped}
 					if tc.caller == withheldOrgCaller {
 						credentials = append(credentials, withheldOrgKey, withheldOrgKeyEscaped)
@@ -1270,7 +1276,14 @@ func TestAssistantsUnfollowedRedirectErrorWithCredentialIsWithheld(t *testing.T)
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
 					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, status)
-					assertOpenAIFailure(t, resp.StatusCode, body, http.StatusBadGateway, "invalid_api_key", tc.withheld)
+					wantCode := "invalid_api_key"
+					if tc.withheld {
+						wantCode = fmt.Sprintf("provider_%d", status)
+					}
+					assertOpenAIFailure(t, resp.StatusCode, body, http.StatusBadGateway, wantCode, tc.withheld)
+					if tc.withheld && (strings.Contains(body, "invalid_request_error") || strings.Contains(body, "invalid_api_key")) {
+						t.Errorf("withheld redirect answer kept upstream type/code: %s", body)
+					}
 				})
 			}
 		})
@@ -1410,15 +1423,40 @@ func plainCall(t *testing.T, method, target, body string) (int, string) {
 	return resp.StatusCode, string(out)
 }
 
+// backgroundConnectivityLogHandler wraps an slog.Handler and drops async
+// startup connectivity-check lines emitted by background goroutines of earlier
+// test servers after their mock providers have closed.
+type backgroundConnectivityLogHandler struct {
+	slog.Handler
+}
+
+func (h backgroundConnectivityLogHandler) Handle(ctx context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, "connectivity check:") {
+		return nil
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h backgroundConnectivityLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return backgroundConnectivityLogHandler{Handler: h.Handler.WithAttrs(attrs)}
+}
+
+func (h backgroundConnectivityLogHandler) WithGroup(name string) slog.Handler {
+	return backgroundConnectivityLogHandler{Handler: h.Handler.WithGroup(name)}
+}
+
 // captureEveryLogLine sends slog, and the standard logger through it, to a
 // text handler that keeps every line, whatever its level, for the rest of the
 // test, and returns a function that reads what has been logged so far.
+// Background startup connectivity-check lines from earlier test servers are
+// filtered out so they cannot pollute assertions on the current test's calls.
 func captureEveryLogLine(t *testing.T) func() string {
 	t.Helper()
 	old := slog.Default()
 	oldOutput, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
 	buf := &syncBuffer{}
-	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	textHandler := slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	slog.SetDefault(slog.New(backgroundConnectivityLogHandler{Handler: textHandler}))
 	t.Cleanup(func() {
 		slog.SetDefault(old)
 		log.SetOutput(oldOutput)
@@ -1426,6 +1464,22 @@ func captureEveryLogLine(t *testing.T) func() string {
 		log.SetPrefix(oldPrefix)
 	})
 	return buf.String
+}
+
+func TestCaptureEveryLogLineIgnoresBackgroundConnectivityChecks(t *testing.T) {
+	logs := captureEveryLogLine(t)
+	slog.Warn("connectivity check: provider unreachable (may start later)",
+		"provider", "gemini", "error", "dial tcp 127.0.0.1:38863: connect: connection refused")
+	slog.Info("connectivity check: provider reachable", "provider", "gemini", "status", 200)
+	slog.Error("provider call failed", "provider", "openai", "error", "connection refused")
+
+	got := logs()
+	if strings.Contains(got, "connectivity check:") || strings.Contains(got, "dial tcp") {
+		t.Fatalf("captured logs should omit background connectivity checks, got: %s", got)
+	}
+	if !strings.Contains(got, "provider call failed") {
+		t.Fatalf("captured logs should retain request logs, got: %s", got)
+	}
 }
 
 // misreadRemoteAddr is the remote address a connection names when url.Parse
@@ -1552,32 +1606,32 @@ func openAIErrorAnswer(t *testing.T, gotStatus int, body string, wantStatus int,
 // body and no stream, and the gateway's own 502 beside err.
 type failingNativeProvider struct{ err error }
 
-func (p failingNativeProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
-func (p failingNativeProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
 func (p failingNativeProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return nil, http.StatusBadGateway, p.err
 }
 
-func (p failingNativeProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
 func (p failingNativeProvider) StreamGenerateContent(context.Context, string, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return nil, http.StatusBadGateway, p.err
 }
 
-func (p failingNativeProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
-func (p failingNativeProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
 // nativeErrorRoute is a native Anthropic or GenAI route a handler serves
@@ -1653,12 +1707,12 @@ func nativeErrorRoutes() []nativeErrorRoute {
 			h.handleGenAIStream(ctx, w, rc, p, geminiModel, genaiView(genaiNativeRoute.body, geminiModel, true), nil)
 		}},
 		{name: "countTokens", route: "genai_count_tokens", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
-			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 				return p.GenAICountTokens(ctx, geminiModel, []byte(genaiNativeRoute.body), nil)
 			})
 		}},
 		{name: "embedContent", route: "genai_embed", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
-			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 				return p.EmbedContent(ctx, geminiModel, []byte(embedBody), nil)
 			})
 		}},
@@ -2184,13 +2238,13 @@ func TestNativeRedirectBodyWithCredentialIsWithheld(t *testing.T) {
 			}},
 		{"countTokens", "genai_count_tokens", false,
 			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
-				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 					return p.GenAICountTokens(ctx, geminiModel, []byte(genaiNativeRoute.body), nil)
 				})
 			}},
 		{"embedContent", "genai_embed", false,
 			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
-				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 					return p.EmbedContent(ctx, geminiModel, []byte(embedBody), nil)
 				})
 			}},

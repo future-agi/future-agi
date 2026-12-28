@@ -76,6 +76,36 @@ func TestStatedFreeStrictSync(t *testing.T) {
 	}
 }
 
+// Strict sync preserves nonzero per-request-only and positive tier-only
+// embedding declarations in the provenance index without adding them to the
+// monetary table or counting them toward the minimum fetch size.
+func TestStatedNonzeroStrictSyncRetainsPerRequestAndTierOnlyRates(t *testing.T) {
+	body := strings.TrimSuffix(catalogueJSON(60, 1e-6), "}") +
+		`,"per-request-alias":{"mode":"embedding","input_cost_per_request":0.01}` +
+		`,"tier-only-alias":{"mode":"embedding","tiered_pricing":[{"range":[0,100000],"input_cost_per_token":0.0001}]}}`
+	f := newFakeCatalogue(t, body)
+	s, ptr, c := newTestSyncer(f.URL, 100)
+	s.syncOnce(context.Background(), time.Second)
+	if c.Info().LastError != "" {
+		t.Fatalf("unexpected sync error: %s", c.Info().LastError)
+	}
+	if c.Info().Fetched != 60 {
+		t.Fatalf("fetched = %d, want 60 (non-monetary entries must not count toward minimum)", c.Info().Fetched)
+	}
+	db := ptr.Load()
+	for _, key := range []string{"per-request-alias", "tier-only-alias"} {
+		if _, ok := db.Get(key); ok {
+			t.Errorf("%s entered the monetary table", key)
+		}
+		if !db.StatedNonzero(key, "", "") {
+			t.Errorf("%s: want StatedNonzero=true", key)
+		}
+		if db.StatedFree(key, "", "") {
+			t.Errorf("%s: want StatedFree=false", key)
+		}
+	}
+}
+
 // Preserve the parser's declaration type without coupling these black-box checks
 // to its internal representation.
 func emptyDeclarations[V any](_ map[string]V) map[string]V { return make(map[string]V) }

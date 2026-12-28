@@ -1180,11 +1180,13 @@ def test_shared_trace_hydration_failure_is_a_retryable_503_not_gone(
     from rest_framework.test import APIRequestFactory
 
     from tracer.models.trace import Trace
+    from tracer.utils import shared_trace_projection
     from tracer.views import shared_link
 
     monkeypatch.setattr(
         shared_link, "_get_shared_trace_project_id", lambda *_args: PROJECT_ID
     )
+    monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: None)
     traces = MagicMock()
     traces.filter.return_value.first.return_value = None
     monkeypatch.setattr(Trace, "no_workspace_objects", traces)

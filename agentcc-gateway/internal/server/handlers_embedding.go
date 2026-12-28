@@ -74,7 +74,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.PassThrough = requestview.Embedding(&req)
 
 	setAuthMetadataFromRequest(rc, r)
-	applyCallerMetadata(rc, r, nil)
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
@@ -95,7 +95,6 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
-	h.applyOrgRateLimitOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
@@ -110,7 +109,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -184,7 +183,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerEmbeddingSpace, embeddingSpace(rc.Provider, rc.EmbeddingRequest, rc.EmbeddingResponse))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.EmbeddingResponse)
+	writeAnswer(ctx, w, rc.EmbeddingResponse)
 }
 
 // embedOnce makes the request's one upstream attempt on the resolved target
@@ -236,6 +235,10 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		if attempts := rc.AttemptsSnapshot(); len(attempts) > 0 {
 			rc.UpdateAttempt(attempts[len(attempts)-1].AttemptID, func(a *models.Attempt) { a.UsageEstimated = true })
 		}
+	}
+	rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, req.Model)
+	if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
+		rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()
 	}
 	rc.EmbeddingResponse = resp
 	return nil

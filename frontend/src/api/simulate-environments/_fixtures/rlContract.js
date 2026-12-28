@@ -25,7 +25,7 @@
  *    row) is stripped; the mocked-integrations fallback is the only path.
  *  - Colours are read from BUILD_TONES.
  */
-import { BUILD_TONES } from "src/sections/simulate/environments/buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 
 // The modality a surface resolves to. The observation space, action space,
 // fidelity controls and runtime connection all fall out of it.

@@ -4,7 +4,17 @@ import logger from "src/utils/logger";
 /**
  * Debounce calls per key. flush(key) awaits pending/in-flight work and rejects
  * on failure; a failed call stays queued, so the next flush retries it unless a
- * newer call has replaced it.
+ * newer call has replaced it. cancel(key) forgets the call still waiting.
+ *
+ * @template {unknown[]} Args
+ * @param {(...args: Args) => unknown} mutationFn
+ * @param {number} [delay]
+ * @param {(args: Args) => unknown} [keySelector]
+ * @returns {((...args: Args) => void) & {
+ *   flush: (key: unknown) => Promise<unknown>,
+ *   isPending: (key: unknown) => boolean,
+ *   cancel: (key: unknown) => void,
+ * }}
  */
 export const useDebouncedFunction = (
   mutationFn,
@@ -45,6 +55,11 @@ export const useDebouncedFunction = (
     return inFlightRef.current.get(key) || Promise.resolve();
   }, []);
 
+  const cancel = useCallback((key) => {
+    clearTimeout(pendingRef.current.get(key)?.timeoutId);
+    pendingRef.current.delete(key);
+  }, []);
+
   const debouncedFn = useCallback(
     (...variables) => {
       const key = keySelector(variables);
@@ -57,6 +72,7 @@ export const useDebouncedFunction = (
     [mutationFn, delay, keySelector, flush],
   );
   debouncedFn.flush = flush;
+  debouncedFn.cancel = cancel;
   debouncedFn.isPending = (key) =>
     pendingRef.current.has(key) || inFlightRef.current.has(key);
 

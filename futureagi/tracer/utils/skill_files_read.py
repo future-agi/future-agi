@@ -327,7 +327,9 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer
     when its own name is, as stored: ``fi.skill.files_read.path`` nested below
     ``fi.skill`` names the namespace whatever path it flattens to. A key
     named ``fi`` or ``fi.skill`` at any depth is read as a container is at the
-    top, JSON text included. An ordinary map or list is walked on its own
+    top, JSON text included, except that below the top level such a key
+    holding text or a list without the namespace mark is kept as sent. An
+    ordinary map or list is walked on its own
     (with no prefix), so a key in another namespace keeps its value, and it
     stays, as ``{}`` when evidence was all it held. Ordinary text that names
     the namespace is read as container text is, and stays text. Keys in
@@ -352,6 +354,11 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer
         if reserved(key) or reserved(path) or (outer and reserved(dotted)):
             cleaned = None
         elif path in CONTAINER_KEYS or name in CONTAINER_KEYS:
+            if depth and isinstance(value, str | list) and not _names_namespace(value):
+                # Below the top level, kept as sent unless it names the
+                # namespace, as the write path and the collector keep it:
+                # {"labels": {"fi": "Hei"}}.
+                continue
             container = f"{path if path in CONTAINER_KEYS else name}."
             if isinstance(value, str):
                 decoded, repeated = _read_flagged(value)

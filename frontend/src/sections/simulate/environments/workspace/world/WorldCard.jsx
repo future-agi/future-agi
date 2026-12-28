@@ -22,6 +22,7 @@ import {
 
 const REMOVAL = PropTypes.shape({
   onRemove: PropTypes.func.isRequired,
+  onEdit: PropTypes.func.isRequired,
   blockedReason: PropTypes.string,
 });
 
@@ -62,20 +63,36 @@ function ToolChip({ tool, changes, open, onOpen, removal }) {
           {tool.tool}
         </Typography>
         {!onOpen && removal && (
-          <ViewerLock
-            locked={Boolean(removal.blockedReason)}
-            title={removal.blockedReason || D.remove}
-          >
-            <IconButton
-              size="small"
-              aria-label={D.removeNamed(tool.tool)}
-              disabled={Boolean(removal.blockedReason)}
-              onClick={() => removal.onRemove(tool)}
-              sx={{ p: 0.25, mr: -0.5, color: "text.tertiary" }}
+          <>
+            <ViewerLock
+              locked={Boolean(removal.blockedReason)}
+              title={removal.blockedReason || D.edit}
             >
-              <Iconify icon="solar:close-circle-linear" width={13} />
-            </IconButton>
-          </ViewerLock>
+              <IconButton
+                size="small"
+                aria-label={D.editNamed(tool.tool)}
+                disabled={Boolean(removal.blockedReason)}
+                onClick={() => removal.onEdit(tool)}
+                sx={{ p: 0.25, color: "text.tertiary" }}
+              >
+                <Iconify icon="solar:pen-linear" width={13} />
+              </IconButton>
+            </ViewerLock>
+            <ViewerLock
+              locked={Boolean(removal.blockedReason)}
+              title={removal.blockedReason || D.remove}
+            >
+              <IconButton
+                size="small"
+                aria-label={D.removeNamed(tool.tool)}
+                disabled={Boolean(removal.blockedReason)}
+                onClick={() => removal.onRemove(tool)}
+                sx={{ p: 0.25, mr: -0.5, color: "text.tertiary" }}
+              >
+                <Iconify icon="solar:close-circle-linear" width={13} />
+              </IconButton>
+            </ViewerLock>
+          </>
         )}
       </Base>
     </Tooltip>

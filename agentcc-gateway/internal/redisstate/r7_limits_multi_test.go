@@ -40,16 +40,21 @@ type r7Local struct {
 	mockLocalLimiter
 	allowN, settle int
 	lastDelta      int64
+	lastDecision   LimitDecision
+	refuse         bool
 }
 
 func (m *r7Local) AllowN(checks []LimitCheck) LimitDecision {
 	m.allowN++
+	if m.refuse {
+		return LimitDecision{Window: 42}
+	}
 	return LimitDecision{Allowed: true, Refused: -1, Window: 42}
 }
 
-func (m *r7Local) Settle(keys []string, window, delta int64, local bool) {
+func (m *r7Local) Settle(keys []string, d LimitDecision, delta int64) {
 	m.settle++
-	m.lastDelta = delta
+	m.lastDelta, m.lastDecision = delta, d
 }
 
 func (r *RateLimiter) r7Count(t *testing.T, key string, window int64) int64 {
@@ -105,11 +110,11 @@ func TestR7OrgTPMRedisSettleClampsAtZero(t *testing.T) {
 	if !d.Allowed {
 		t.Fatalf("refused: %+v", d)
 	}
-	rl.Settle([]string{"org:a:tpm"}, d.Window, 250, false)
+	rl.Settle([]string{"org:a:tpm"}, d, 250)
 	if got := rl.r7Count(t, "org:a:tpm", d.Window); got != 350 {
 		t.Errorf("after +250: %d, want 350", got)
 	}
-	rl.Settle([]string{"org:a:tpm"}, d.Window, -1000, false)
+	rl.Settle([]string{"org:a:tpm"}, d, -1000)
 	if got := rl.r7Count(t, "org:a:tpm", d.Window); got != 0 {
 		t.Errorf("after -1000: %d, want 0", got)
 	}
@@ -123,7 +128,7 @@ func TestR7OrgTPMRedisSettleClampsAtZero(t *testing.T) {
 func TestR7OrgTPMRedisSettleLeavesAnExpiredWindow(t *testing.T) {
 	c, prefix := r7Client(t)
 	rl := NewRateLimiter(c, &r7Local{}, prefix)
-	rl.Settle([]string{"org:a:tpm"}, 1000, 500, false)
+	rl.Settle([]string{"org:a:tpm"}, LimitDecision{Window: 1000}, 500)
 	if n := c.Redis().Exists(context.Background(), prefix+"org:a:tpm:1000").Val(); n != 0 {
 		t.Errorf("settle recreated an expired window")
 	}
@@ -137,7 +142,7 @@ func TestR7OrgWideRPMLocalFallback(t *testing.T) {
 	if !d.Allowed || !d.Local || local.allowN != 1 {
 		t.Fatalf("decision %+v, local calls %d", d, local.allowN)
 	}
-	rl.Settle([]string{"org:a:tpm"}, d.Window, -7, d.Local)
+	rl.Settle([]string{"org:a:tpm"}, d, -7)
 	if local.settle != 1 || local.lastDelta != -7 {
 		t.Errorf("local settle calls %d delta %d, want 1 and -7", local.settle, local.lastDelta)
 	}

@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Button, TextField } from "@mui/material";
+import { Button, Stack, TextField, Typography } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import {
@@ -9,9 +9,30 @@ import {
   CONTRACT_TEXT_MAX,
 } from "./contract.constants";
 
-const LIST_OF = { rule: L.rules, useCase: L.useCases };
+const LIST_OF = { rule: L.rules, useCase: L.useCases, objective: L.objective };
 
-export default function ContractEditDialog({ edit, onClose, onConfirm }) {
+// The server's refusal, shown in the dialog that stays open.
+export function Refusal({ text }) {
+  if (!text) return null;
+  return (
+    <Typography
+      role="alert"
+      sx={{ typography: "s3", color: "status.danger.fg" }}
+    >
+      {text}
+    </Typography>
+  );
+}
+
+Refusal.propTypes = { text: PropTypes.string };
+
+export default function ContractEditDialog({
+  edit,
+  onClose,
+  onConfirm,
+  pending = false,
+  error = null,
+}) {
   const [text, setText] = useState(edit.op === "edit" ? edit.text : "");
   const list = LIST_OF[edit.target];
   const position = edit.index + 1;
@@ -22,12 +43,18 @@ export default function ContractEditDialog({ edit, onClose, onConfirm }) {
         open
         onClose={onClose}
         title={E.removeTitle(list.noun, list.id(position))}
-        content={E.removeExplain(list.noun)}
+        content={
+          <Stack spacing={1}>
+            <span>{E.removeExplain(list.noun)}</span>
+            <Refusal text={error} />
+          </Stack>
+        }
         action={
           <Button
             size="small"
             variant="contained"
             color="error"
+            disabled={pending}
             onClick={() => onConfirm(null)}
           >
             {E.removeAction(list.noun)}
@@ -51,36 +78,45 @@ export default function ContractEditDialog({ edit, onClose, onConfirm }) {
       title={
         edit.op === "add"
           ? E.addTitle(list.noun)
-          : E.editTitle(list.noun, list.id(position))
+          : edit.text
+            ? E.editTitle(list.noun, list.id(position))
+            : E.setTitle(list.noun)
       }
       subTitle={E.explain}
       actionBtnTitle={E.submit}
-      isValid={isValid}
-      onSubmit={() => isValid && onConfirm(next)}
+      isValid={isValid && !pending}
+      isLoading={pending}
+      onSubmit={() => isValid && !pending && onConfirm(next)}
     >
-      <TextField
-        autoFocus
-        fullWidth
-        multiline
-        minRows={2}
-        size="small"
-        label={list.field}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        error={tooLong}
-        helperText={tooLong ? E.tooLong : E.count(next.length)}
-      />
+      <Stack spacing={1}>
+        <TextField
+          autoFocus
+          fullWidth
+          multiline
+          minRows={2}
+          size="small"
+          label={list.field}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          error={tooLong}
+          helperText={tooLong ? E.tooLong : E.count(next.length)}
+        />
+        <Refusal text={error} />
+      </Stack>
     </ModalWrapper>
   );
 }
 
 ContractEditDialog.propTypes = {
   edit: PropTypes.shape({
-    target: PropTypes.oneOf(["rule", "useCase"]).isRequired,
+    target: PropTypes.oneOf(["rule", "useCase", "objective"]).isRequired,
     op: PropTypes.oneOf(["add", "edit", "remove"]).isRequired,
     index: PropTypes.number,
     text: PropTypes.string,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   onConfirm: PropTypes.func.isRequired,
+  pending: PropTypes.bool,
+  // The server's words for a refused edit.
+  error: PropTypes.string,
 };

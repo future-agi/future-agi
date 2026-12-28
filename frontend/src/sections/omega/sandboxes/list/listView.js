@@ -19,9 +19,19 @@ export const SORT_LABEL_SX = {
 };
 
 /** The states a list filter offers, in the order the chips show them. */
-export const STATE_FILTERS = ["active", "recovery_required", "hibernated"];
+export const STATE_FILTERS = [
+  "active",
+  "paused",
+  "recovery_required",
+  "hibernated",
+];
 
-const STATE_RANK = { active: 0, recovery_required: 1, hibernated: 2 };
+const STATE_RANK = {
+  active: 0,
+  paused: 1,
+  recovery_required: 2,
+  hibernated: 3,
+};
 
 const text = (value) => (typeof value === "string" ? value : "");
 

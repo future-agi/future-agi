@@ -615,18 +615,21 @@ class RlEvaluationsView(_EvaluationView):
         validation_error_response=_evaluation_refused,
     )
     def post(self, request):
-        from simulate.services.rl_training_runs import resolve_key_workspace
-
         organization = rl_sessions.request_organization(request)
         api_key = getattr(request, "org_api_key", None)
+        workspace = rl_training_runs.resolve_key_workspace(
+            api_key, organization=organization
+        )
+        env_name = request.validated_data.get("env_name") or request.headers.get(
+            "X-Deployment"
+        )
         evaluation, created = rl_evaluations.start_evaluation(
             request.validated_data,
             organization=organization,
-            workspace=resolve_key_workspace(api_key, organization=organization),
+            workspace=workspace,
             api_key=api_key,
             idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
-            env_name=request.validated_data.get("env_name")
-            or request.headers.get("X-Deployment"),
+            env_name=env_name,
             request=request,
         )
         return Response(
@@ -746,7 +749,7 @@ class ReadyRlAccessView(_RlAccessScreenView):
             raise _environment_not_found()
         suite, sessions = found
         playable = rl_sessions.Playable.of_release(suite)
-        counts = playable.split_counts()
+        counts = rl_ready.ready_suite_split_counts(suite, playable)
         rows = []
         for session in sessions.order_by("-created_at")[:50]:
             row = rl_sessions.session_view(session)

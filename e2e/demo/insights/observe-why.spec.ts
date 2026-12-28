@@ -85,7 +85,7 @@ test('Open project changes from Observe, return, and analyze the span error grap
   try {
     await projectChanges.click();
     await expect(page).toHaveURL(new RegExp(`${list}$`));
-    await expect(page.getByRole('heading', { name: 'What changed this week' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'What changed' })).toBeVisible();
     await expect(page.getByText('Whole project · Observe filters do not apply')).toBeVisible();
     const back = page.getByRole('button', { name: 'Back to Observe' });
     await expect(back).toBeVisible();

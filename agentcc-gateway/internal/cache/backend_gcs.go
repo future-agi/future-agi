@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gauth"
 )
@@ -130,8 +131,8 @@ func (g *GCSBackend) Get(key string) (*models.ChatCompletionResponse, bool) {
 		return nil, false
 	}
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCacheObjectBytes+1))
+	if err != nil || int64(len(body)) > maxCacheObjectBytes {
 		return nil, false
 	}
 
@@ -153,9 +154,9 @@ func (g *GCSBackend) Get(key string) (*models.ChatCompletionResponse, bool) {
 		if err != nil {
 			return nil, false
 		}
-		payload, err = io.ReadAll(gr)
+		payload, err = io.ReadAll(io.LimitReader(gr, maxCacheObjectBytes+1))
 		gr.Close()
-		if err != nil {
+		if err != nil || int64(len(payload)) > maxCacheObjectBytes {
 			return nil, false
 		}
 	}
@@ -298,7 +299,7 @@ func (g *GCSBackend) getToken() string {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &tokenResp); err != nil {
 		return ""
 	}
 

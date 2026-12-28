@@ -311,16 +311,22 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
             "raw_eval_logger", include_cdc_tombstone_guard=True
         )
         completed = eval_completed_predicate(raw_table)
-        choice_cols: list[str] = []
         choice_array_expr = "JSONExtract(output_str_list, 'Array(String)')"
+        choice_params: list[str] = []
         for i, choice in enumerate(self.choices):
             param_name = f"choice_{i}"
             self.params[param_name] = choice
+            choice_params.append(f"%({param_name})s")
+        answered = (
+            f"{completed} AND (notEmpty({choice_array_expr}) "
+            f"OR output_str IN ({', '.join(choice_params)}))"
+        )
+        choice_cols: list[str] = [f"countIf({answered}) AS answered_count"]
+        for i, param in enumerate(choice_params):
             choice_cols.append(
-                f"countIf({completed} AND "
-                f"(has({choice_array_expr}, %({param_name})s) "
-                f"OR output_str = %({param_name})s)) * 100.0 "
-                f"/ greatest(countIf({completed}), 1) AS `choice_{i}`"
+                f"countIf({answered} AND (has({choice_array_expr}, {param}) "
+                f"OR output_str = {param})) * 100.0 "
+                f"/ nullIf(answered_count, 0) AS `choice_{i}`"
             )
 
         choice_select = ",\n            ".join(choice_cols)
@@ -430,6 +436,7 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
                     end_date=self.end_date,
                     value_keys=["value"],
                 )
+                self._restore_pass_fail_gaps([], ["time_bucket", "value"], data_points)
             else:
                 # Extract (time_bucket, choice_value) tuples
                 def _get_val(row, key, idx):
@@ -448,6 +455,9 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
                     start_date=self.start_date,
                     end_date=self.end_date,
                     value_keys=["value"],
+                )
+                self._restore_pass_fail_gaps(
+                    choice_rows, ["time_bucket", "value"], data_points
                 )
 
             results.append(

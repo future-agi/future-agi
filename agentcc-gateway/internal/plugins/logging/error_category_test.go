@@ -49,6 +49,7 @@ func TestErrorCategoryInRequestLogFormats(t *testing.T) {
 		{"usage_paused", gatewayRefusal("usage_paused"), "budget"},
 		{"managed_spend_velocity", gatewayRefusal("managed_spend_velocity"), "budget"},
 		{"rate_limit_exceeded", gatewayRefusal("rate_limit_exceeded"), "rate_limit"},
+		{"account_pool_exhausted", gatewayRefusal("account_pool_exhausted"), "rate_limit"},
 		{"token_rate_limit_exceeded", gatewayRefusal("token_rate_limit_exceeded"), "rate_limit"},
 		{"upstream_budget_code", upstreamRefusal("budget_exceeded"), "provider"},
 		{"upstream_rate_limit_code", upstreamRefusal("rate_limit_exceeded"), "provider"},

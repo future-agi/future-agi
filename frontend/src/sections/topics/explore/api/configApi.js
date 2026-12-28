@@ -93,11 +93,12 @@ export function topicsModeFrom({ config, configError, hasReport, loading }) {
   }
 }
 
-export async function fetchTopicsConfig(projectId, signal) {
+export async function fetchTopicsConfig(projectId, signal, options = {}) {
   return result(
     await axios.get(apiPath("/tracer/topics/config/"), {
       params: { project_id: projectId },
       signal,
+      ...options,
     }),
   );
 }

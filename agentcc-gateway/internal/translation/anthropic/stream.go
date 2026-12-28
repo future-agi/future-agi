@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -28,16 +29,17 @@ import (
 
 // streamState tracks the evolving state of one Anthropic stream.
 type streamState struct {
-	messageStarted    bool
-	messageID         string
-	currentBlockIdx   int
-	currentBlockType  string // "text" | "tool_use" | ""
-	tools             map[int]*streamTool
-	toolOrder         []int
-	toolBytes         int
-	pendingStopReason string
-	pendingUsage      *models.Usage
-	startStatedCache  bool
+	messageStarted        bool
+	messageID             string
+	currentBlockIdx       int
+	currentBlockType      string // "text" | "tool_use" | ""
+	tools                 map[int]*streamTool
+	toolOrder             []int
+	toolBytes             int
+	pendingStopReason     string
+	pendingUsage          *models.Usage
+	startStatedCache      bool
+	startStatedCacheWrite bool
 	// toolNameMapping maps truncated tool name → original name, populated
 	// when the caller used WithMapping. Applied on tool_use content_block_start
 	// emission so the SDK sees the original name the client sent.
@@ -114,7 +116,11 @@ func streamEvents(
 						emitStreamError(ctx, redactForCaller, events, err)
 						return
 					}
-					// Stream closed — flush any pending stop reason.
+					// Stream closed — flush any pending stop reason. One that never got
+					// a reason says so when a call was cut: older tool runners run it.
+					if state.pendingStopReason == "" && state.cutInACall() {
+						state.pendingStopReason = "max_tokens"
+					}
 					if state.pendingStopReason != "" {
 						flushPendingStop(ctx, state, events)
 					} else if state.currentBlockType != "" {
@@ -152,10 +158,25 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 	// can be partial or superseded. Only canonical EOF seals the final report.
 	// If a later chunk restates prompt tokens with zero cached tokens, clear
 	// any earlier cached token count so it is not double-counted.
-	if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 && chunk.Usage.CachedTokens() == 0 && state.pendingUsage != nil && state.pendingUsage.CachedTokens() > 0 {
+	if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 && state.pendingUsage != nil {
+		chunkCached := max(chunk.Usage.CachedTokens(), chunk.Usage.PromptDetails.CachedTokens)
+		pendingCached := max(state.pendingUsage.CachedTokens(), state.pendingUsage.PromptDetails.CachedTokens)
+		clearRead := chunkCached == 0 && pendingCached > 0
+		clearWrite := chunk.Usage.PromptDetails.CacheWriteTokens == 0 && state.pendingUsage.PromptDetails.CacheWriteTokens > 0
 		merged := models.MergeUsage(state.pendingUsage, chunk.Usage)
-		merged.PromptDetails.CachedTokens = 0
-		merged.PromptTokensDetails = nil
+		if clearRead {
+			merged.PromptDetails.CachedTokens = 0
+			merged.PromptTokensDetails = nil
+		} else if clearWrite {
+			if merged.PromptDetails.CachedTokens == 0 && chunkCached > 0 {
+				merged.PromptDetails.CachedTokens = chunkCached
+			}
+			merged.PromptDetails.CacheWriteTokens = 0
+			merged.PromptTokensDetails = nil
+		}
+		if clearRead && clearWrite {
+			merged.PromptDetails.CacheWriteTokens = 0
+		}
 		state.pendingUsage = merged
 	} else {
 		state.pendingUsage = models.MergeUsage(state.pendingUsage, chunk.Usage)
@@ -175,6 +196,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		}
 		startUsage := dialectUsage(start)
 		state.startStatedCache = startUsage.CacheReadInputTokens != nil
+		state.startStatedCacheWrite = startUsage.CacheCreationInputTokens != nil
 		emit(ctx, events, sseFrame("message_start", MessageStartEvent{
 			Type: "message_start",
 			Message: MessageStartMsg{
@@ -243,7 +265,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		if err := finishTools(ctx, state, events); err != nil {
 			return err
 		}
-		state.pendingStopReason = reverseMapFinishReasonForStream(*choice.FinishReason)
+		state.pendingStopReason = streamStopReason(state, *choice.FinishReason)
 		// Flush once when chunks close, after every trailing usage report.
 		// This does not wait for the provider's auxiliary error channel.
 	}
@@ -266,6 +288,10 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 	if state.startStatedCache && deltaUsage.CacheReadInputTokens == nil {
 		zero := 0
 		deltaUsage.CacheReadInputTokens = &zero
+	}
+	if state.startStatedCacheWrite && deltaUsage.CacheCreationInputTokens == nil {
+		zero := 0
+		deltaUsage.CacheCreationInputTokens = &zero
 	}
 	emit(ctx, events, sseFrame("message_delta", MessageDeltaEvent{
 		Type: "message_delta",
@@ -330,4 +356,5 @@ func emit(ctx context.Context, ch chan<- []byte, frame []byte) {
 	case ch <- frame:
 	case <-ctx.Done():
 	}
+	answer.Taken(ctx, ch, len(frame))
 }

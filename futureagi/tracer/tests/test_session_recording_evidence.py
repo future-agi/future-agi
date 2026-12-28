@@ -399,7 +399,8 @@ def test_session_statements_read_every_row_and_bound_time_only_to_derive_keys():
     fragments = query.identity_fragments()
 
     for sql, params in statements:
-        assert not re.search(r"\bLIMIT\b", sql, flags=re.IGNORECASE)
+        code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", sql)
+        assert not re.search(r"\bLIMIT\b", code, flags=re.IGNORECASE)
         # The only version collapse is of the session id map, never of spans.
         assert set(re.findall(r"(\w+)\s+FINAL\b", sql)) == {"trace_session_id_remap"}
         assert not re.search(r"\bSETTINGS\b", sql)
