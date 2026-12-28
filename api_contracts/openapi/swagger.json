@@ -369926,6 +369926,72 @@
             },
             "x-nullable": true
         },
+        "RunCondition": {
+            "required": [
+                "eval_config_id",
+                "operator",
+                "task_id"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "x-nullable": true
+        },
+        "WebhookCondition": {
+            "required": [
+                "eval_config_id",
+                "operator"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "EvalTask": {
             "required": [
                 "project",
@@ -423258,72 +423324,6 @@
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
                 }
             }
-        },
-        "RunCondition": {
-            "required": [
-                "eval_config_id",
-                "operator",
-                "task_id"
-            ],
-            "type": "object",
-            "properties": {
-                "eval_config_id": {
-                    "title": "Eval config id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "operator": {
-                    "title": "Operator",
-                    "type": "string",
-                    "enum": [
-                        "gt",
-                        "lt",
-                        "eq",
-                        "fail"
-                    ]
-                },
-                "value": {
-                    "title": "Value",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "task_id": {
-                    "title": "Task id",
-                    "type": "string",
-                    "format": "uuid"
-                }
-            },
-            "x-nullable": true
-        },
-        "WebhookCondition": {
-            "required": [
-                "eval_config_id",
-                "operator"
-            ],
-            "type": "object",
-            "properties": {
-                "eval_config_id": {
-                    "title": "Eval config id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "operator": {
-                    "title": "Operator",
-                    "type": "string",
-                    "enum": [
-                        "gt",
-                        "lt",
-                        "eq",
-                        "fail"
-                    ]
-                },
-                "value": {
-                    "title": "Value",
-                    "type": "object",
-                    "x-nullable": true
-                }
-            },
-            "x-nullable": true
         }
     }
 }

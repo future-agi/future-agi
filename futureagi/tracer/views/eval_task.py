@@ -3,7 +3,7 @@ import json
 import math
 import uuid as uuid_module
 from collections import Counter, defaultdict
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from itertools import islice
@@ -2373,7 +2373,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     def _locked_detail_edit(self, request, *args, **kwargs):
         # Validation resolves the pin and checks queued work against this exact
         # revision. A concurrent edit/freeze must not slip in before save.
-        lock_cm = nullcontext()
+        lock_cm: AbstractContextManager[Any] = nullcontext()
         if any(key in request.data for key in ("run_condition", "evals", "project")):
             lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
             lookup_value = kwargs.get(lookup_url_kwarg)

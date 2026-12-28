@@ -173373,7 +173373,6 @@ export const tracerEvalTaskListResponseResultsItemSamplingPolicyPrnStartMax = 10
 export const tracerEvalTaskListResponseResultsItemSpansLimitMax = 1000000;
 
 export const tracerEvalTaskListResponseResultsItemRowTypeDefault = `spans`;
-
 export const tracerEvalTaskListResponseResultsItemWebhookUrlMax = 2048;
 
 export const TracerEvalTaskListResponse = zod.object({
@@ -173959,7 +173958,7 @@ export const TracerEvalTaskListResponse = zod.object({
         .object({
           eval_config_id: zod.guid(),
           operator: zod.enum(["gt", "lt", "eq", "fail"]),
-          value: zod.looseObject({}).nullish(),
+          value: zod.looseObject({}).optional(),
           task_id: zod.guid(),
         })
         .optional(),
@@ -173971,7 +173970,7 @@ export const TracerEvalTaskListResponse = zod.object({
         .object({
           eval_config_id: zod.guid(),
           operator: zod.enum(["gt", "lt", "eq", "fail"]),
-          value: zod.looseObject({}).nullish(),
+          value: zod.looseObject({}).optional(),
         })
         .optional(),
       webhook_configured: zod.boolean().optional(),
@@ -174061,7 +174060,6 @@ export const tracerEvalTaskCreateBodySamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskCreateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskCreateBodyRowTypeDefault = `spans`;
-
 export const tracerEvalTaskCreateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskCreateBody = zod.object({
@@ -174557,19 +174555,16 @@ export const TracerEvalTaskCreateBody = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
       task_id: zod.guid(),
     })
     .optional(),
-  webhook_url: zod
-    .url()
-    .max(tracerEvalTaskCreateBodyWebhookUrlMax)
-    .optional(),
+  webhook_url: zod.url().max(tracerEvalTaskCreateBodyWebhookUrlMax).optional(),
   webhook_condition: zod
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
     })
     .optional(),
 });
@@ -175271,9 +175266,9 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
     last_run: zod.iso.datetime({ offset: true }).nullable(),
     run_type: zod.enum(["continuous", "historical", ""]).nullable(),
     row_type: zod.enum(["spans", "traces", "sessions", "voiceCalls"]),
-    run_condition: zod.looseObject({}).nullable(),
+    run_condition: zod.union([zod.looseObject({}), zod.null()]),
     webhook_configured: zod.boolean(),
-    webhook_condition: zod.looseObject({}).nullable(),
+    webhook_condition: zod.union([zod.looseObject({}), zod.null()]),
   }),
 });
 
@@ -177892,7 +177887,7 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
       task_id: zod.guid(),
     })
     .optional(),
@@ -177904,7 +177899,7 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
     })
     .optional(),
   edit_type: zod.enum(["edit_rerun", "fresh_run"]),
@@ -178013,7 +178008,6 @@ export const tracerEvalTaskReadResponseSamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskReadResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskReadResponseRowTypeDefault = `spans`;
-
 export const tracerEvalTaskReadResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskReadResponse = zod.object({
@@ -178520,7 +178514,7 @@ export const TracerEvalTaskReadResponse = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
       task_id: zod.guid(),
     })
     .optional(),
@@ -178532,7 +178526,7 @@ export const TracerEvalTaskReadResponse = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
     })
     .optional(),
   webhook_configured: zod.boolean().optional(),
@@ -178624,7 +178618,6 @@ export const tracerEvalTaskUpdateBodySamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskUpdateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskUpdateBodyRowTypeDefault = `spans`;
-
 export const tracerEvalTaskUpdateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateBody = zod.object({
@@ -179120,19 +179113,16 @@ export const TracerEvalTaskUpdateBody = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
       task_id: zod.guid(),
     })
     .optional(),
-  webhook_url: zod
-    .url()
-    .max(tracerEvalTaskUpdateBodyWebhookUrlMax)
-    .optional(),
+  webhook_url: zod.url().max(tracerEvalTaskUpdateBodyWebhookUrlMax).optional(),
   webhook_condition: zod
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
     })
     .optional(),
 });
@@ -179219,7 +179209,6 @@ export const tracerEvalTaskUpdateResponseSamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskUpdateResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskUpdateResponseRowTypeDefault = `spans`;
-
 export const tracerEvalTaskUpdateResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateResponse = zod.object({
@@ -179730,7 +179719,7 @@ export const TracerEvalTaskUpdateResponse = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
       task_id: zod.guid(),
     })
     .optional(),
@@ -179742,7 +179731,7 @@ export const TracerEvalTaskUpdateResponse = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
     })
     .optional(),
   webhook_configured: zod.boolean().optional(),
@@ -179834,7 +179823,6 @@ export const tracerEvalTaskPartialUpdateBodySamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskPartialUpdateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskPartialUpdateBodyRowTypeDefault = `spans`;
-
 export const tracerEvalTaskPartialUpdateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskPartialUpdateBody = zod.object({
@@ -180364,7 +180352,7 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
       task_id: zod.guid(),
     })
     .optional(),
@@ -180376,7 +180364,7 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
     })
     .optional(),
 });
@@ -180463,7 +180451,6 @@ export const tracerEvalTaskPartialUpdateResponseSamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskPartialUpdateResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskPartialUpdateResponseRowTypeDefault = `spans`;
-
 export const tracerEvalTaskPartialUpdateResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskPartialUpdateResponse = zod.object({
@@ -181024,7 +181011,7 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
       task_id: zod.guid(),
     })
     .optional(),
@@ -181036,7 +181023,7 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
     .object({
       eval_config_id: zod.guid(),
       operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).nullish(),
+      value: zod.looseObject({}).optional(),
     })
     .optional(),
   webhook_configured: zod.boolean().optional(),

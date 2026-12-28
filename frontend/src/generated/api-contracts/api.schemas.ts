@@ -75320,7 +75320,7 @@ export const RunConditionApiOperator = {
   fail: "fail",
 } as const;
 
-export type RunConditionApiValue = { [key: string]: unknown } | null;
+export type RunConditionApiValue = { [key: string]: unknown };
 
 export interface RunConditionApi {
   eval_config_id: string;
@@ -75339,19 +75339,13 @@ export const WebhookConditionApiOperator = {
   fail: "fail",
 } as const;
 
-export type WebhookConditionApiValue = { [key: string]: unknown } | null;
+export type WebhookConditionApiValue = { [key: string]: unknown };
 
 export interface WebhookConditionApi {
   eval_config_id: string;
   operator: WebhookConditionApiOperator;
   value?: WebhookConditionApiValue;
 }
-
-export type EvalTaskDetailsResultApiRunCondition = { [key: string]: unknown };
-
-export type EvalTaskDetailsResultApiWebhookCondition = {
-  [key: string]: unknown;
-};
 
 export interface EvalTaskApi {
   readonly id?: string;
@@ -75714,6 +75708,14 @@ export type EvalTaskDetailsResultApiFiltersApplied = {
   span_attributes_filters?: EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItem[];
 };
 
+export type EvalTaskDetailsResultApiRunCondition = {
+  [key: string]: unknown;
+} | null;
+
+export type EvalTaskDetailsResultApiWebhookCondition = {
+  [key: string]: unknown;
+} | null;
+
 export interface EvalTaskDetailsResultApi {
   id: string;
   name: string | null;
@@ -75731,9 +75733,9 @@ export interface EvalTaskDetailsResultApi {
   last_run: string | null;
   run_type: EvalTaskDetailsResultApiRunType | null;
   row_type: EvalTaskDetailsResultApiRowType;
-  run_condition: EvalTaskDetailsResultApiRunCondition | null;
+  run_condition: EvalTaskDetailsResultApiRunCondition;
   webhook_configured: boolean;
-  webhook_condition: EvalTaskDetailsResultApiWebhookCondition | null;
+  webhook_condition: EvalTaskDetailsResultApiWebhookCondition;
 }
 
 export interface EvalTaskDetailsResponseApi {
