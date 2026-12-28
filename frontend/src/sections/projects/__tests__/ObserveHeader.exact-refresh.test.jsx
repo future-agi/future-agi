@@ -968,59 +968,22 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
     it.each([
       [
-        "a bookmarked trace view",
-        "LLM Tracing",
-        "/dashboard/observe/project-1/llm-tracing",
-        {
-          selectedTab: "trace",
-          filterTrace: [errorsFilter],
-          bookmarkedOnly: true,
-        },
-        "/tracer/trace/get_trace_export_data/",
-        true,
-      ],
-      [
-        "a trace view without bookmark scope",
-        "LLM Tracing",
-        "/dashboard/observe/project-1/llm-tracing",
-        {
-          selectedTab: "trace",
-          filterTrace: [errorsFilter],
-          bookmarkedOnly: false,
-        },
-        "/tracer/trace/get_trace_export_data/",
-        false,
-      ],
-      [
         "the Spans tab",
         "LLM Tracing",
         "/dashboard/observe/project-1/llm-tracing",
-        {
-          selectedTab: "spans",
-          filterSpan: [errorsFilter],
-          bookmarkedOnly: true,
-        },
+        { selectedTab: "spans", filterSpan: [errorsFilter] },
         "/tracer/observation-span/get_spans_export_data/",
-        false,
       ],
       [
         "Sessions",
         "Sessions",
         "/dashboard/observe/project-1/sessions",
-        { filterSession: [errorsFilter], bookmarkedOnly: true },
+        { filterSession: [errorsFilter] },
         "/tracer/trace-session/get_trace_session_export_data/",
-        false,
       ],
     ])(
-      "sends bookmarked only for a bookmark-scoped trace export: %s",
-      async (
-        _label,
-        text,
-        pathname,
-        headerConfig,
-        expectedEndpoint,
-        sendsBookmarked,
-      ) => {
+      "sends the header's list scope for %s",
+      async (_label, text, pathname, headerConfig, expectedEndpoint) => {
         h.pathname = pathname;
         const [endpoint, options] = await exportWithHeaderConfig({
           props: { text },
@@ -1032,7 +995,6 @@ describe("ObserveHeader exact aggregation refresh state", () => {
           params: {
             project_id: "project-1",
             filters: JSON.stringify([errorsFilter]),
-            ...(sendsBookmarked ? { bookmarked: true } : {}),
           },
           responseType: "text",
         });

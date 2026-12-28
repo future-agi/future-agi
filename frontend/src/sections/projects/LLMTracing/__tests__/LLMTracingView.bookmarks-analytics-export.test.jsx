@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   readQuery: vi.fn(),
   agGridProps: null,
   agGridInstances: new Map(),
+  callLogsGridProps: null,
   urlState: {},
   emptyArray: [],
   projectDetail: { id: "project-1", name: "Demo", source: "observe" },
@@ -189,6 +190,17 @@ vi.mock("../SpanGrid", async () => {
   return { default: ReactModule.forwardRef(() => null) };
 });
 
+vi.mock("src/sections/agents/CallLogs/CallLogsGrid", async () => {
+  const ReactModule = await import("react");
+  return {
+    default: ReactModule.forwardRef(function MockCallLogsGrid(props) {
+      // The compare grid passes hideDrawer; keep the primary grid's props.
+      if (!props.hideDrawer) mocks.callLogsGridProps = props;
+      return null;
+    }),
+  };
+});
+
 vi.mock("../LLMTracingTraceDetailDrawer", () => ({ default: () => null }));
 vi.mock("src/styles/clean-data-table.css", () => ({}));
 vi.mock("src/hooks/use-ag-theme", async (importOriginal) => ({
@@ -257,6 +269,7 @@ beforeEach(() => {
   mocks.readQuery.mockReset();
   mocks.agGridProps = null;
   mocks.agGridInstances.clear();
+  mocks.callLogsGridProps = null;
   mocks.urlState = {};
   mocks.observeHeader.setHeaderConfig.mockClear();
   mocks.axiosGet.mockResolvedValue({ data: { result: [] } });
@@ -618,7 +631,7 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
     )[1];
   };
 
-  it("gives the header CSV export the trace grid's list scope and bookmark scope", async () => {
+  it("gives the header CSV export the trace grid's list scope", async () => {
     const user = userEvent.setup();
     mocks.urlState = { ...allToggles };
     mocks.axiosPost.mockResolvedValueOnce({
@@ -631,7 +644,6 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
       expect(lastHeaderConfig()?.filterTrace).toEqual(toggleFilters),
     );
     const header = lastHeaderConfig();
-    expect(header.bookmarkedOnly).toBe(true);
 
     mocks.readQuery.mockClear();
     const traceGrids = Array.from(mocks.agGridInstances.values()).filter(
@@ -664,7 +676,7 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
     expect(body.filters.bookmarked).toBe(true);
   });
 
-  it("gives the header the spans list scope and no bookmark scope on the Spans tab", async () => {
+  it("gives the header the spans list scope on the Spans tab", async () => {
     const user = userEvent.setup();
     mocks.urlState = { ...allToggles, selectedTab: "spans" };
     mocks.axiosPost.mockResolvedValueOnce({
@@ -678,10 +690,35 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
       expect(lastHeaderConfig()?.filterSpan).toEqual(toggleFilters);
     });
     const header = lastHeaderConfig();
-    expect(header.bookmarkedOnly).toBe(false);
 
     const body = await postBulkExport(user);
     expect(body.row_type).toBe("spans");
     expect(body.filters).toEqual({ filters: header.filterSpan });
+  });
+
+  it("gives the header CSV export the call grid's list scope on a simulator project", async () => {
+    mocks.urlState = {
+      hasEvalFilter: true,
+      showErrors: true,
+      showNonAnnotated: true,
+    };
+    mocks.projectDetail = { ...mocks.projectDetail, source: "simulator" };
+    const byJson = (filters) =>
+      filters.map((filter) => JSON.stringify(filter)).sort();
+    try {
+      renderTracingView();
+
+      await waitFor(() => {
+        expect(mocks.callLogsGridProps?.params?.filters).toBeDefined();
+        expect(lastHeaderConfig()?.filterTrace).toEqual(
+          expect.arrayContaining(toggleFilters),
+        );
+      });
+      const header = lastHeaderConfig();
+      const gridFilters = JSON.parse(mocks.callLogsGridProps.params.filters);
+      expect(byJson(header.filterTrace)).toEqual(byJson(gridFilters));
+    } finally {
+      mocks.projectDetail = { id: "project-1", name: "Demo", source: "observe" };
+    }
   });
 });

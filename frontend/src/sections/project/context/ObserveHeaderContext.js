@@ -5,7 +5,6 @@ export const ObserveHeaderContext = createContext({
     text: "",
     filterTrace: null,
     filterSpan: null,
-    bookmarkedOnly: false,
     selectedTab: null,
     filterSession: null,
     refreshData: null,

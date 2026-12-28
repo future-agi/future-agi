@@ -474,9 +474,6 @@ const ObserveHeader = ({
     if (normalizedFilters.length > 0) {
       params.filters = JSON.stringify(normalizedFilters);
     }
-    if (!isSessionsExport && !isSpansExport && headerConfig?.bookmarkedOnly) {
-      params.bookmarked = true;
-    }
 
     setIsExportingCsv(true);
     try {
@@ -528,7 +525,6 @@ const ObserveHeader = ({
     filterSpan,
     filterTrace,
     getViewConfig,
-    headerConfig?.bookmarkedOnly,
     headerConfig?.filterSession,
     headerConfig?.filterSpan,
     headerConfig?.filterTrace,

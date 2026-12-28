@@ -3643,7 +3643,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       text: "LLM Tracing",
       filterTrace: traceViewSeed.filters,
       filterSpan: spanViewSeed.filters,
-      bookmarkedOnly: Boolean(bulkExportConfig?.bookmarkedOnly),
       selectedTab: selectedTab,
       refreshData: refreshAll,
       resetFilters: resetFilters,
@@ -3655,7 +3654,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setHeaderConfig,
     traceViewSeed.filters,
     spanViewSeed.filters,
-    bulkExportConfig?.bookmarkedOnly,
     resetFilters,
   ]);
 
