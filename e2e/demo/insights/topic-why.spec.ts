@@ -60,13 +60,12 @@ test('Explain one sampled topic and build a dataset from its failing sessions', 
     url.searchParams.get('run') === seed.runId);
   const plan = page.getByRole('region', { name: 'Close the loop' });
   await expect(plan).toBeVisible();
-  await plan.getByRole('button', { name: /Simulate fix/ }).click();
-  const simulate = page.getByRole('dialog', { name: 'Simulate fix' });
-  await expect(simulate.getByRole('button', { name: 'Choose environment' })).toBeEnabled();
+  await plan.getByRole('button', { name: /Build tests/ }).click();
+  const drawer = page.getByRole('dialog', { name: 'Build tests' });
+  await drawer.getByRole('radio', { name: /^Environment/ }).check();
+  await expect(drawer.getByRole('button', { name: 'Choose environment' })).toBeEnabled();
   await linger();
-  await simulate.getByRole('button', { name: 'Cancel' }).click();
-  await plan.getByRole('button', { name: /Build dataset/ }).click();
-  const drawer = page.getByRole('dialog', { name: 'Build dataset' });
+  await drawer.getByRole('radio', { name: /^Dataset/ }).check();
   await expect(drawer.getByRole('button', { name: 'Create dataset' })).toBeEnabled();
   await page.screenshot({ path: info.outputPath('dataset-confirmation.png') });
   await linger();
@@ -85,7 +84,7 @@ test('Explain one sampled topic and build a dataset from its failing sessions', 
     [seed.runId, ids],
   );
   expect(selected.n).toBe(ids.length);
-  await expect(plan.getByRole('button', { name: /Open dataset/ })).toBeVisible();
+  await expect(plan.getByRole('button', { name: /Dataset built/ })).toBeVisible();
   console.log('Verified failing dataset scope',JSON.stringify({selected:ids.length, matching:selected.n}));
   await linger();
   await stop?.();

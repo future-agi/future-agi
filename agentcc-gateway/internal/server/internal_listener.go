@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // tls12CipherSuites are the TLS 1.2 suites the gateway offers: ECDHE key
@@ -202,8 +203,10 @@ func (s *Server) shutdownListeners(ctx context.Context) error {
 	if s.cancelRequests != nil {
 		s.cancelRequests(errServerShutdown)
 	}
+	// net/http does not wait for a WebSocket session. Its handler ends now, and
+	// records what the session used.
+	done := s.waitInFlight(s.cancelGraceTimeout())
 	if len(timedOut) > 0 {
-		done := s.waitInFlight(s.cancelGraceTimeout())
 		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownCloseGrace)
 		defer cancel()
 		for _, srv := range timedOut {
@@ -238,6 +241,12 @@ func (s *Server) cancelGraceTimeout() time.Duration {
 
 func (s *Server) trackInFlight(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An item of a batch that is stored has a stop of its own: the batch
+		// processor cuts it, and Shutdown waits for that one.
+		if stop := models.ServerStop(r.Context()); stop != nil && stop != s.reqBaseCtx {
+			next.ServeHTTP(w, r)
+			return
+		}
 		s.inFlightMu.Lock()
 		s.inFlight++
 		s.inFlightMu.Unlock()
@@ -264,7 +273,7 @@ func (s *Server) trackInFlight(next http.Handler) http.Handler {
 					cancel(nil)
 				}()
 			}
-			r = r.WithContext(ctx)
+			r = r.WithContext(models.WithServerStop(ctx, s.reqBaseCtx))
 		}
 		next.ServeHTTP(w, r)
 	})

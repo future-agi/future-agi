@@ -43,6 +43,13 @@ def _price(model, tokens, at):
     return calculate_total_cost(model, dict(tokens), at=at)["total_cost"]
 
 
+@pytest.fixture(autouse=True)
+def prices_follow_the_schedule(settings):
+    """Cloud holds the prices of 2026 for these charges until somebody decides
+    otherwise. Which instant decides is only seen where nothing is held."""
+    settings.PLATFORM_AI_PRICES_AT = None
+
+
 @pytest.fixture
 def clock(monkeypatch):
     now = {"at": DECEMBER}

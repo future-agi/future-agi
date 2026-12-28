@@ -89,9 +89,14 @@ func assertCatalogueSpendParity(t *testing.T, g *managedTestGateway, req *models
 	if result := g.credits.ProcessRequest(t.Context(), rc); result.Error != nil {
 		t.Fatalf("credits reserve: %v", result.Error)
 	}
+	// The guard counts the credit estimate. The hold is at least that: it covers
+	// the most that the call can cost.
 	want := rc.Billing.HoldMicros
-	if got != want {
-		t.Errorf("%s: guard estimate=%d credits hold=%d", req.Model, got, want)
+	if rc.Billing.UnansweredMicros != nil {
+		want = *rc.Billing.UnansweredMicros
+	}
+	if got != want || rc.Billing.HoldMicros < want {
+		t.Errorf("%s: guard estimate=%d credits estimate=%d hold=%d", req.Model, got, want, rc.Billing.HoldMicros)
 	}
 	if card.Inclusive != nil {
 		bound, err := inclusive.Bound(req, card.Inclusive)

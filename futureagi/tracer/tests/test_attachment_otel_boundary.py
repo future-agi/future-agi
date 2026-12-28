@@ -10,7 +10,12 @@ from unittest.mock import Mock, patch
 import pytest
 
 from tracer.services.attachments.binding import Parent, Scope
-from tracer.services.attachments.reads import AuthorizedStatus, ReadTarget, StatusPage
+from tracer.services.attachments.reads import (
+    AuthorizedStatus,
+    ReadTarget,
+    StatusPage,
+    Truncation,
+)
 from tracer.services.attachments.references import NONCE, REFS, SCHEMA, SESSION
 from tracer.services.attachments.view_enrichment import (
     enrich_observations,
@@ -161,6 +166,67 @@ def test_real_trace_detail_and_voice_use_identical_authorized_projection():
     observation.pop("attachments")
     enrich_trace_detail(request=request, result=result, reader=reader)
     assert "attachments" not in observation
+
+
+def test_enrich_trace_detail_propagates_span_and_trace_truncation_flags():
+    request = SimpleNamespace(
+        organization=SimpleNamespace(id=A), workspace=SimpleNamespace(id=B)
+    )
+    scope = Scope(A, B, C)
+    span_a = {"id": "0000000000000001", "trace": A}
+    span_b = {"id": "ffffffffffffff01", "trace": A}
+    target_a = ReadTarget(scope, Parent(A, span_a["id"]))
+    target_b = ReadTarget(scope, Parent(A, span_b["id"]))
+    status_a = AuthorizedStatus(
+        target_a, REF, "ready", True, True, datetime.now(UTC) + timedelta(hours=1)
+    )
+    status_b = AuthorizedStatus(
+        target_b, REF, "ready", True, True, datetime.now(UTC) + timedelta(hours=1)
+    )
+    result = {
+        "trace": {"project": C, "id": A},
+        "observation_spans": [
+            {"observation_span": span_a},
+            {"observation_span": span_b},
+        ],
+    }
+
+    reader = Mock()
+    reader.list_authorized.return_value = StatusPage(
+        [status_a, status_b],
+        complete=False,
+        truncation=Truncation(targets=frozenset({target_a}), trace=False),
+    )
+    enrich_trace_detail(request=request, result=result, reader=reader)
+    assert span_a["attachments_truncated"] is True
+    assert "attachments_truncated" not in span_b
+    assert "attachments" in span_b
+    assert "attachments_trace_truncated" not in span_a
+    assert "attachments_trace_truncated" not in span_b
+
+    reader.list_authorized.return_value = StatusPage(
+        [status_a],
+        complete=False,
+        truncation=Truncation(targets=frozenset(), trace=True),
+    )
+    enrich_trace_detail(request=request, result=result, reader=reader)
+    assert span_a["attachments_trace_truncated"] is True
+    assert span_b["attachments_trace_truncated"] is True
+    assert "attachments" not in span_b
+    assert "attachments_truncated" not in span_a
+    assert "attachments_truncated" not in span_b
+
+    voice_rows = [
+        {"id": span_a["id"], "trace_id": A},
+        {"id": span_b["id"], "trace_id": A},
+    ]
+    mapping, complete = enrich_observations(
+        request=request, project_id=C, observations=voice_rows, reader=reader
+    )
+    assert complete is False
+    assert target_a in mapping
+    assert "attachments_trace_truncated" not in voice_rows[0]
+    assert "attachments_trace_truncated" not in voice_rows[1]
 
 
 def test_trace_parent_is_not_guessed_from_voice_shape():

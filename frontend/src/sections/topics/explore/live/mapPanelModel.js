@@ -47,6 +47,19 @@ export function overallShare(points, key, value) {
   return all ? holding / all : 0;
 }
 
+/**
+ * A group's share of all units this week: the server's, else from the total
+ * (`sessions` of it); null where neither is known. Where AI falls short draws
+ * only sessions a topic holds, so its groups' own shares are of those: this
+ * one is of every session, as the table's is.
+ */
+export function shareOfAll(topic, { lens, meta = {}, sessions }) {
+  if (lens === "short" && meta.total_all > 0)
+    return Number.isFinite(topic?.size) ? topic.size / meta.total_all : null;
+  if (Number.isFinite(topic?.share)) return topic.share;
+  return meta.total > 0 ? sessions / meta.total : null;
+}
+
 export const attrValueName = (row) => String(row.v_label ?? row.v ?? "");
 
 /**
@@ -149,13 +162,17 @@ export function groupChip(topic) {
   return null;
 }
 
-/** A group's change in size against last week, or null when flat. */
+/**
+ * A group's change in size against last week, or null when flat, or when it
+ * only has more than in the part of last week there is (`part_before`).
+ */
 export function sizeChange(topic) {
-  if (topic.flags?.new) return { label: "New", dir: "new" };
-  const { size, prevSize } = topic;
+  const { size, prevSize, flags } = topic;
+  if (flags?.new) return { label: "New", dir: "new" };
   if (!Number.isFinite(size) || !(prevSize > 0)) return null;
   const change = (size - prevSize) / prevSize;
-  if (Math.abs(change) < 0.005) return null;
+  if (Math.abs(change) < 0.005 || (change > 0 && flags?.part_before))
+    return null;
   return {
     label: `${change > 0 ? "+" : "−"}${Math.round(Math.abs(change) * 100)}%`,
     dir: change > 0 ? "up" : "down",
@@ -173,6 +190,14 @@ export function badShare(mix) {
   }
   return all ? bad / all : 0;
 }
+
+/**
+ * Whether a group's change in size is a worry: it grew by the one rule every
+ * page says it by (`flags.grew`, against the others), and half of it or
+ * more ended badly (`badShare`).
+ */
+export const worseGrowth = (topic, bad) =>
+  Boolean(topic.flags?.grew) && bad >= 0.5;
 
 // The share of a selection one group must hold for "mostly <group>".
 const MOSTLY = 0.5;

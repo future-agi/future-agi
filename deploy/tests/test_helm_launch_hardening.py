@@ -534,6 +534,7 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             {
                 "collector-span-rows-lost",
                 "collector-usage-events-dropped",
+                "collector-usage-events-kept",
                 "gateway-5xx-error-rate",
                 "redis-memory-saturation",
             },
@@ -546,6 +547,13 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             "fi_collector_usage_events_dropped_total",
             slo_rules["collector-usage-events-dropped"]["data"][0]["model"]["expr"],
         )
+        # While Redis is away usage waits, and nothing is dropped or failed yet.
+        kept_rule = slo_rules["collector-usage-events-kept"]
+        self.assertIn(
+            "fi_collector_usage_events_kept",
+            kept_rule["data"][0]["model"]["expr"],
+        )
+        self.assertEqual(kept_rule["for"], "2m")
         self.assertIn(
             "agentcc_requests_total",
             slo_rules["gateway-5xx-error-rate"]["data"][0]["model"]["expr"],

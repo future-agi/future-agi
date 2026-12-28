@@ -68,6 +68,32 @@ describe("Add property dialog", () => {
     );
   });
 
+  it("saves a value still in the box, and says when one is a repeat", async () => {
+    const onSubmit = renderDialog({
+      property: {
+        id: "p-plan",
+        name: "plan",
+        property_type: "enum",
+        allowed_values: ["free", "pro"],
+      },
+    });
+    const box = screen.getByPlaceholderText("Add a value");
+    expect(box).toBeRequired();
+    await userEvent.type(box, "pro");
+    await userEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(box).toHaveAccessibleDescription("pro is already in the list.");
+
+    await userEvent.clear(box);
+    await userEvent.type(box, "enterprise");
+    expect(box).toHaveAccessibleDescription("");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowed_values: ["free", "pro", "enterprise"],
+      }),
+    );
+  });
+
   it("edits a stored property's rules and keeps its stored default", async () => {
     const onSubmit = renderDialog({
       property: {

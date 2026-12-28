@@ -93,7 +93,15 @@ export function makeTypography(type = dsTypography, density = "compact") {
       fontWeight: 500,
       letterSpacing: "0.04em",
     },
-    // Interface and reading text are both 12px; nothing uses 13px.
+    // Text a person reads through, such as a conversation: a message at 14px
+    // and what stands beside it at 12px. The same in both densities.
+    reading: { fontSize: pxToRem(14), lineHeight: "22px", fontWeight: 400 },
+    reading_side: {
+      fontSize: pxToRem(12),
+      lineHeight: "18px",
+      fontWeight: 400,
+    },
+    // Interface and body text are both 12px; nothing uses 13px.
     s1: at("s1"),
     s1_2: at("s1_2"),
     s2: at("s2"),

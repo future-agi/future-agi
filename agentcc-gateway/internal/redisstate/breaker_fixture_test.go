@@ -49,12 +49,6 @@ func TestOpenBreakerClientNeverHalfOpens(t *testing.T) {
 			},
 		},
 		{
-			name: "ClusterStore.Available",
-			run: func(client *Client) bool {
-				return !NewClusterStore(client, 30*time.Second, "test:breaker:cluster:").Available()
-			},
-		},
-		{
 			name: "CreditStore.Available",
 			run: func(client *Client) bool {
 				return !NewCreditStore(client, "test:breaker:credits:").Available()

@@ -323,7 +323,8 @@ def test_admin_without_workspace_scopes_workspace_and_org_providers(
     )
     _log(other_org, workspace=other_org_ws, provider="shared-openai", latency_ms=1000)
 
-    # Workspace A provider counts only ws_a traffic even for an org admin.
+    # Workspace A provider counts ws_a's requests and the ones stored with no workspace,
+    # even for an org admin.
     _log(organization, workspace=ws_a, provider="ws-a-provider", latency_ms=150)
     _log(
         organization,
@@ -358,13 +359,51 @@ def test_admin_without_workspace_scopes_workspace_and_org_providers(
     assert stats["shared-openai"]["avg_latency"] == 200.0
     assert stats["shared-openai"]["error_rate"] == 25.0
 
-    assert stats["ws-a-provider"]["request_count"] == 1
-    assert stats["ws-a-provider"]["avg_latency"] == 150.0
-    assert stats["ws-a-provider"]["error_rate"] == 0.0
+    assert stats["ws-a-provider"]["request_count"] == 2
+    assert stats["ws-a-provider"]["avg_latency"] == 525.0
+    assert stats["ws-a-provider"]["error_rate"] == 50.0
 
     assert stats["default-provider"]["request_count"] == 2
     assert stats["default-provider"]["avg_latency"] == 200.0
     assert stats["default-provider"]["error_rate"] == 0.0
+
+
+def test_an_owner_sees_the_same_numbers_in_every_workspace(
+    organization, provider_workspaces
+):
+    """The gateway stores requests with no workspace.
+
+    The Logs page shows them to an Owner or Admin whichever workspace is selected. A
+    member of one workspace reads none of them, there or here.
+    """
+    default_ws, ws_a, ws_b, _other_org, _other_org_ws = provider_workspaces
+    owner = _org_user(organization, Level.OWNER, OrganizationRoles.OWNER)
+    member_a = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (ws_a,))
+    _provider(organization, "shared-openai", workspace=None)
+    _provider(organization, "ws-a-provider", workspace=ws_a)
+    for provider in ("shared-openai", "ws-a-provider"):
+        for _ in range(5):
+            _log(
+                organization,
+                workspace=None,
+                provider=provider,
+                latency_ms=100,
+                is_error=True,
+            )
+
+    for selected in (default_ws, ws_a, ws_b):
+        stats = _get_providers(owner, organization=organization, workspace=selected)
+        shared = stats["shared-openai"]
+        assert (shared["request_count"], shared["status"]) == (5, "unhealthy"), selected
+        assert ("ws-a-provider" in stats) == (selected == ws_a)
+    own = _get_providers(owner, organization=organization, workspace=ws_a)[
+        "ws-a-provider"
+    ]
+    assert (own["request_count"], own["error_rate"]) == (5, 100.0)
+    assert (own["status"], own["recent_failures"]) == ("unhealthy", 5)
+
+    read_by_member = _get_providers(member_a, organization=organization, workspace=ws_a)
+    assert {row["request_count"] for row in read_by_member.values()} == {0}
 
 
 def test_member_without_workspace_and_no_workspace_access_read_zero_traffic(
@@ -753,9 +792,10 @@ class TestGatewayProvidersSummaryRealHttpAuth:
         admin_token = _login_jwt_token(client, admin.email)
 
         admin_ws_a = _http_providers_by_name(client, admin_token, workspace=ws_a)
-        assert admin_ws_a["shared-openai"]["request_count"] == 1
-        assert admin_ws_a["shared-openai"]["avg_latency"] == 100.0
-        assert admin_ws_a["shared-openai"]["error_rate"] == 0.0
+        # ws_a's own request, and the one that is stored with no workspace.
+        assert admin_ws_a["shared-openai"]["request_count"] == 2
+        assert admin_ws_a["shared-openai"]["avg_latency"] == 200.0
+        assert admin_ws_a["shared-openai"]["error_rate"] == 50.0
         assert admin_ws_a["ws-a-provider"]["request_count"] == 1
         assert admin_ws_a["ws-a-provider"]["avg_latency"] == 150.0
         assert admin_ws_a["ws-a-provider"]["error_rate"] == 0.0

@@ -26,13 +26,14 @@ const RATE_FIELDS = [
   ["reasoning_token_cost", "Reasoning per 1M tokens", false],
 ];
 
-// Blank detail rates are priced at the input (cache) or output (reasoning) rate.
+// Detail rates (cache read/write, reasoning) are stored on price entries but
+// not yet applied to trace span costs.
 const COLUMNS = [
   ["input_token_cost", "Input"],
   ["output_token_cost", "Output"],
-  ["cache_read_token_cost", "Cache read", "Uses input rate"],
-  ["cache_write_token_cost", "Cache write", "Uses input rate"],
-  ["reasoning_token_cost", "Reasoning", "Uses output rate"],
+  ["cache_read_token_cost", "Cache read", "Not set"],
+  ["cache_write_token_cost", "Cache write", "Not set"],
+  ["reasoning_token_cost", "Reasoning", "Not set"],
 ];
 
 const EMPTY_FORM = {
@@ -283,9 +284,7 @@ const CustomModelPriceHistory = ({ modelId }) => {
                 errors[field] ??
                 (required
                   ? undefined
-                  : field === "reasoning_token_cost"
-                    ? "Blank uses output rate"
-                    : "Blank uses input rate")
+                  : "Optional · stored only, not applied to span costs yet")
               }
             />
           ))}

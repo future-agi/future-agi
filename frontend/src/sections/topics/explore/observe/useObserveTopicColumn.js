@@ -1,9 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
-import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
-import { useTopicsLiveEnabled } from "../../topicsLiveFlag";
-import { fetchTopicsConfig, isTopicsActive } from "../api/configApi";
+import { useQueries } from "@tanstack/react-query";
 import { topicsKeys } from "../api/topicsKeys";
 import { readLiveTopics } from "../live/liveApi";
 import { cohortCacheParams } from "../live/liveCohort";
@@ -11,13 +7,12 @@ import { currentWindow } from "../live/liveModel";
 import { readTopicFilter } from "../topicSessionsLink";
 import {
   readTopicColumnVisible,
-  useTopicLookupStore,
   writeTopicColumnVisible,
 } from "./observeTopicColumn";
+import { useTopicsReadable } from "./useTopicsReadable";
 
 // The map-only lens has no topics of its own to filter by.
 const MAP_ONLY_LENS = "did";
-const NOT_RETRIED = new Set([402, 403, 404, 409]);
 
 /**
  * Whether Observe's Sessions or Trace list (`list`: "sessions" or
@@ -28,27 +23,7 @@ const NOT_RETRIED = new Set([402, 403, 404, 409]);
  * calls). `visible` is the viewer's own View columns choice.
  */
 export function useObserveTopicColumn({ projectId, list }) {
-  const hub = useInsightsHubEnabled();
-  const live = useTopicsLiveEnabled();
-  const insights = useFeatureAllowed(CAPABILITY.INSIGHTS, {
-    enabled: Boolean(hub && live && projectId),
-  });
-  const canReadConfig = Boolean(
-    hub && live && insights.allowed && !insights.isLoading && projectId,
-  );
-  const config = useQuery({
-    queryKey: topicsKeys.config(projectId),
-    queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal),
-    enabled: canReadConfig,
-    staleTime: 60_000,
-    retry: (failures, error) =>
-      !NOT_RETRIED.has(Number(error?.statusCode ?? error?.response?.status)) &&
-      failures < 1,
-    meta: { errorHandled: true },
-  });
-  const refused = useTopicLookupStore((state) =>
-    Boolean(projectId && state.unavailable[projectId]),
-  );
+  const { readable, unit, config: data } = useTopicsReadable(projectId);
   const [visible, setVisibleState] = useState(() =>
     readTopicColumnVisible(list),
   );
@@ -59,16 +34,9 @@ export function useObserveTopicColumn({ projectId, list }) {
     },
     [list],
   );
-  const data = config.data;
-  const unit = data?.unit === "traces" ? "traces" : "sessions";
   // The Sessions list of a project whose Topics counts traces has no topic
   // per row (a session holds several traces), so it shows no Topic column.
-  const enabled = Boolean(
-    canReadConfig &&
-      !refused &&
-      isTopicsActive(data, projectId) &&
-      (list === "traces" || unit === "sessions"),
-  );
+  const enabled = readable && (list === "traces" || unit === "sessions");
   // Read from the address on each render, as the lists read their topic
   // filter (they render again on every address change, through their URL
   // state).

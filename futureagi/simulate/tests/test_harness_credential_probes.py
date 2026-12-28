@@ -3384,3 +3384,247 @@ def test_google_generative_ai_gateway_passes_on_404_when_invalid_key_is_rejected
     assert result.ok is True
     assert result.rejected is False
     assert provider_request.call_count == 3
+
+
+def test_custom_base_request_sets_default_user_agent_and_bounded_error_body_read():
+    from simulate.services.harness_credential_probes import (
+        _PROBE_USER_AGENT,
+        SCOPE_BODY_BYTES,
+        _request,
+    )
+    from tfc.utils.ssrf_guard import SsrfResponse
+
+    fake_resp = SsrfResponse(
+        200, {}, b"{}", "https://gateway.example.com/v1beta/models"
+    )
+    with patch(
+        "simulate.services.harness_credential_probes.safe_fetch", return_value=fake_resp
+    ) as fetch:
+        _request(
+            "GET",
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+            base_name="GOOGLE_GEMINI_BASE_URL",
+            headers={"x-goog-api-key": "k"},
+            timeout=5,
+        )
+        assert fetch.call_args.kwargs["headers"]["User-Agent"] == _PROBE_USER_AGENT
+        assert fetch.call_args.kwargs["read_error_body_max_bytes"] == SCOPE_BODY_BYTES
+
+        _request(
+            "GET",
+            "https://gateway.example.com/v1beta/models?pageSize=1",
+            base_name="GOOGLE_GEMINI_BASE_URL",
+            headers={"x-goog-api-key": "k", "user-agent": "custom-agent/2.0"},
+            timeout=5,
+        )
+        assert fetch.call_args.kwargs["headers"]["user-agent"] == "custom-agent/2.0"
+        assert "User-Agent" not in fetch.call_args.kwargs["headers"]
+
+
+def test_direct_google_gemini_403_remains_auth_rejected(provider_request):
+    provider_request.return_value = Mock(status_code=403, headers={}, content=b"")
+
+    result = probe("gemini", {"GEMINI_API_KEY": "bad-direct-key"})
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert provider_request.call_count == 1
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_custom_base_403_on_models_falls_back_to_generate_content(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=403, headers={}, content=b""),
+        Mock(status_code=200, headers={}, content=b"{}"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 2
+    assert provider_request.call_args_list[1].args[0] == "POST"
+    assert ":generateContent" in provider_request.call_args_list[1].args[1]
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_custom_base_403_on_models_and_400_fallback_uses_invalid_key_control(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=403, headers={}, content=b""),
+        Mock(
+            status_code=400,
+            headers={},
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401, headers={}, content=b""),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_custom_base_403_on_bare_model_retries_prefixed_model_before_refusal(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=403, headers={}, content=b""),
+        Mock(
+            status_code=403,
+            headers={},
+            content=b'{"error":{"code":"model_not_permitted"}}',
+        ),
+        Mock(status_code=200, headers={}, content=b"{}"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.8-flash",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/gemini-3.8-flash:generateContent",
+    )
+    assert provider_request.call_args_list[2].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.8-flash:generateContent",
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_custom_base_403_on_both_bare_and_prefixed_rejects_and_logs_safe_diagnostics(
+    provider_request,
+):
+    from tfc.utils.ssrf_guard import SsrfResponse
+
+    denied = SsrfResponse(
+        403,
+        {"Content-Type": "application/json; charset=utf-8"},
+        b'{"error":{"code":"key_scope_denied","status":"PERMISSION_DENIED","message":"secret-token-leak"}}',
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.8-flash:generateContent",
+    )
+    provider_request.side_effect = [denied, denied, denied]
+
+    with patch("simulate.services.harness_credential_probes.logger") as mock_logger:
+        result = probe(
+            "gemini",
+            {
+                "GEMINI_API_KEY": "scoped-key",
+                "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+                "GEMINI_MODEL": "vertex_ai/gemini-3.8-flash",
+            },
+        )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert provider_request.call_count == 3
+    rejected_calls = [
+        call
+        for call in mock_logger.warning.call_args_list
+        if call.args and call.args[0] == "credential_probe_rejected"
+    ]
+    assert len(rejected_calls) == 1
+    kwargs = rejected_calls[0].kwargs
+    assert kwargs["content_type"] == "application/json"
+    assert kwargs["error_code"] == "key_scope_denied"
+    assert kwargs["error_status"] == "PERMISSION_DENIED"
+    assert "secret-token-leak" not in str(kwargs)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_credential_probe_rejected_never_logs_echoed_secret_in_error_code(
+    provider_request,
+):
+    from tfc.utils.ssrf_guard import SsrfResponse
+
+    submitted_key = "AIzaSyEchoedSecretKey1234567890"
+    echoed = SsrfResponse(
+        403,
+        {"Content-Type": "application/json"},
+        f'{{"error":{{"code":"{submitted_key}","status":"PERMISSION_DENIED"}}}}'.encode(),
+        "https://gateway.example.com/v1beta/models/gemini-3.8-flash:generateContent",
+    )
+    provider_request.side_effect = [echoed, echoed]
+
+    with patch("simulate.services.harness_credential_probes.logger") as mock_logger:
+        result = probe(
+            "gemini",
+            {
+                "GEMINI_API_KEY": submitted_key,
+                "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            },
+        )
+
+    assert result.ok is False
+    assert result.rejected is True
+    rejected_calls = [
+        call
+        for call in mock_logger.warning.call_args_list
+        if call.args and call.args[0] == "credential_probe_rejected"
+    ]
+    assert len(rejected_calls) == 1
+    kwargs = rejected_calls[0].kwargs
+    assert "error_code" not in kwargs
+    assert kwargs["error_status"] == "PERMISSION_DENIED"
+    assert submitted_key not in str(kwargs)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize("fallback_status", [404, 400])
+def test_gemini_control_returning_403_does_not_false_positive_pass(
+    provider_request, fallback_status
+):
+    fallback_resp = (
+        Mock(
+            status_code=400,
+            headers={},
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        )
+        if fallback_status == 400
+        else Mock(status_code=404, headers={}, content=b"")
+    )
+    provider_request.side_effect = [
+        Mock(status_code=403, headers={}, content=b""),
+        fallback_resp,
+        Mock(status_code=403, headers={}, content=b"<html>WAF blocked</html>"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False

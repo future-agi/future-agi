@@ -62,7 +62,7 @@ function Bar({ list, filtered }) {
         pathname: location.pathname,
         search: withoutTopicFilter(location.search),
       },
-      { replace: true },
+      { replace: true, state: location.state },
     );
     enqueueSnackbar("Topic filter removed", { variant: "info" });
   };
@@ -139,7 +139,7 @@ function Bar({ list, filtered }) {
                     pathname: location.pathname,
                     search: withTopicSlice(location.search, chip.rest),
                   },
-                  { replace: true },
+                  { replace: true, state: location.state },
                 )
               }
               sx={{ maxWidth: 360 }}

@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useMCPStatus } from "./useMCPConfig";
 import { isMCPRuntimeOff } from "./mcpRuntimeState";
+import { approvalStoreMissing } from "../approvals/approvalStore";
 
 // The catalog is browsable but its separate write gate is shut.
 export const MCP_CONNECT_OFF_NOTICE =
@@ -67,6 +68,7 @@ export function useMCPReleaseFeatures(gatewayId = "default") {
     ...releaseFeatures(status),
     shown: releaseShown(status),
     off: releaseSwitchesOff(status),
+    approvalStoreMissing: approvalStoreMissing(status),
   };
 }
 

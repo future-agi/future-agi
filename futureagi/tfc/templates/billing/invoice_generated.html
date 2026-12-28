@@ -1,6 +1,6 @@
 {% extends "billing/base_billing.html" %}
 {% block title %}Invoice Ready — Future AGI{% endblock %}
-{% block preheader %}Your Future AGI invoice for {{ period }} — {{ total }}.{% endblock %}
+{% block preheader %}Your Future AGI invoice for {{ period }} — {{ left_to_pay|default:total }}.{% endblock %}
 {% block txid %}◦ INVOICE / ISSUED{% endblock %}
 {% block content %}
 <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:26px; line-height:1.2; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:0 0 14px 0;">Invoice ready</h1>
@@ -21,11 +21,21 @@
       <td style="padding:8px 0; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:#71717a; border-top:1px solid #1a1a1d;">Total amount</td>
       <td style="padding:8px 0; text-align:right; font-family:'JetBrains Mono',monospace; font-size:15px; font-weight:600; color:#fafafa; border-top:1px solid #1a1a1d;">{{ total }}</td>
     </tr>
+    {% if covered %}
+    <tr>
+      <td style="padding:8px 0; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:#71717a; border-top:1px solid #1a1a1d;">Covered by your plan</td>
+      <td style="padding:8px 0; text-align:right; font-family:'JetBrains Mono',monospace; font-size:15px; font-weight:600; color:#fafafa; border-top:1px solid #1a1a1d;">−{{ covered }}</td>
+    </tr>
+    <tr>
+      <td style="padding:8px 0; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:#71717a; border-top:1px solid #1a1a1d;">Left to pay</td>
+      <td style="padding:8px 0; text-align:right; font-family:'JetBrains Mono',monospace; font-size:15px; font-weight:600; color:#fafafa; border-top:1px solid #1a1a1d;">{{ left_to_pay }}</td>
+    </tr>
+    {% endif %}
   </table>
 </div>
 
 <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:0 0 20px 0;">
-  Your card on file will be charged automatically. Full line-item breakdown is in your billing dashboard.
+  {% if by_card is False %}{% elif covered %}{{ left_to_pay }} will be charged to your card on file automatically. {% else %}Your card on file will be charged automatically. {% endif %}Full line-item breakdown is in your billing dashboard.
 </p>
 
 <div style="margin: 8px 0 0 0;">
