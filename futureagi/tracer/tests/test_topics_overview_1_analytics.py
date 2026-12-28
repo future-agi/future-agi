@@ -585,6 +585,35 @@ def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
     assert row["measure"]["previous"] == pytest.approx(0.75)
 
 
+def test_daily_reads_as_many_days_as_asked(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    old = NOW - timedelta(days=25)
+    many(observe_project, refunds, 10, 4, started_at=old)
+    many(observe_project, refunds, 10, 9)
+    old_day = old.date().isoformat()
+
+    def read(**kwargs):
+        return analytics.daily(
+            observe_project,
+            "want",
+            [str(refunds.id)],
+            window=(NOW - timedelta(days=30), NOW),
+            measure_id="resolution_rate",
+            unit_ids=None,
+            **kwargs,
+        )[str(refunds.id)]
+
+    month = read(days=30)
+    assert len(month) == 30
+    [point] = [p for p in month if p["date"] == old_day]
+    assert point["sessions"] == 10
+    assert point["measure"] == pytest.approx(0.4)
+    fortnight = read()
+    assert len(fortnight) == analytics.DAILY_DAYS
+    assert old_day not in {p["date"] for p in fortnight}
+
+
 def test_with_why_and_no_lookup_module_gives_no_why(observe_project, monkeypatch):
     monkeypatch.setitem(sys.modules, "tracer.services.why.lookup", None)
     live(observe_project)

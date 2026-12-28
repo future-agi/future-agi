@@ -462,6 +462,11 @@ def _plan(query: dict) -> dict:
     return {"start": start, "end": end, "bucket": bucket}
 
 
+def _first_day(plan: dict) -> datetime:
+    """The midnight a plan's per-day series start on."""
+    return plan["start"].replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def _point(at, value, n) -> dict | None:
     at = _utc(at)
     if at is None or value is None:
@@ -490,6 +495,8 @@ def _daily(project, lens: str, topic_ids: list[str], plan: dict, measure_id: str
             window=(plan["start"], plan["end"]),
             measure_id=measure_id,
             unit_ids=None,
+            # Every day from the one the plan starts on, as _overall reads.
+            days=math.ceil((plan["end"] - _first_day(plan)) / DAY),
         )
     except ValueError:
         return {}
@@ -517,7 +524,7 @@ def _overall(project, measure_id: str, plan: dict) -> list[dict] | None:
     from django.db.models import Count
     from django.db.models.functions import TruncDay
 
-    start = plan["start"].replace(hour=0, minute=0, second=0, microsecond=0)
+    start = _first_day(plan)
     try:
         aggregates = measures.aggregates(measure_id)
     except ValueError:
