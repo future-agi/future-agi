@@ -127,6 +127,62 @@ def test_turning_on_starts_the_first_sort(
     assert config.last_swept_at is not None
 
 
+def _production_config(project) -> TopicConfig:
+    return TopicConfig.objects.create(
+        project=project,
+        basic_only=True,
+        reading_mode="basic",
+        environment="production",
+    )
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["every", "no-environment"])
+def test_a_preview_of_another_environment_is_not_used(
+    auth_client, observe_project, organization, starters, legacy
+):
+    """Read before the environment was saved: neither its month nor its
+    sample is used, so the first sort is counted and sampled afresh."""
+    _production_config(observe_project)
+    preview_id = setup_preview.start(
+        organization_id=organization.id,
+        project_id=observe_project.id,
+        sessions_per_month=52_000,
+    )
+    if legacy:
+        # Kept before previews said their environment.
+        entry = setup_preview.get(preview_id)
+        del entry["environment"]
+        cache.set(setup_preview._key(preview_id), entry, setup_preview.TTL_S)
+
+    response = turn_on(auth_client, observe_project, preview_id=preview_id)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["progress"] == {"done": 0, "total": 0}
+    assert starters.enabled == [(str(observe_project.id), str(organization.id), None)]
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.backfill_progress["total"] == 0
+
+
+def test_a_preview_of_the_saved_environment_is_used(
+    auth_client, observe_project, organization, starters
+):
+    _production_config(observe_project)
+    preview_id = setup_preview.start(
+        organization_id=organization.id,
+        project_id=observe_project.id,
+        sessions_per_month=12_000,
+        environment="production",
+    )
+
+    response = turn_on(auth_client, observe_project, preview_id=preview_id)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["progress"] == {"done": 0, "total": 12_000}
+    assert starters.enabled == [
+        (str(observe_project.id), str(organization.id), preview_id)
+    ]
+
+
 def test_asking_again_while_it_runs_starts_nothing(
     auth_client, observe_project, starters
 ):
