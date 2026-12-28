@@ -323,10 +323,16 @@ export default function LiveRunHeader({
     LIVE_RUN_COPY.header.notScoredSummary(counts.not_scored),
   ].join(" · ");
   const metadataSummary = metadataParts.map((part) => ` · ${part}`).join("");
+  const elapsedSummary = elapsed != null && (
+    <>
+      {" · "}
+      {elapsed}
+    </>
+  );
   const tooltipSummary = (
     <>
-      {`${countsSummary} · `}
-      {elapsed}
+      {countsSummary}
+      {elapsedSummary}
       {metadataSummary}
     </>
   );
@@ -449,8 +455,8 @@ export default function LiveRunHeader({
                   >
                     {counts.failed}
                   </Box>
-                  {` ${LIVE_RUN_COPY.header.failedLabel} · ${LIVE_RUN_COPY.header.notScoredSummary(counts.not_scored)} · `}
-                  {elapsed}
+                  {` ${LIVE_RUN_COPY.header.failedLabel} · ${LIVE_RUN_COPY.header.notScoredSummary(counts.not_scored)}`}
+                  {elapsedSummary}
                   {metadataSummary}
                 </Typography>
               </Stack>

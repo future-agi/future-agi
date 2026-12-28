@@ -794,18 +794,20 @@ describe("LiveRunView", () => {
         list: vi.fn(() => null),
         rightPane: vi.fn(() => null),
         groupBar: vi.fn(() => null),
+        header: vi.fn(() => null),
       };
       renderLiveRunView({
         liveRun,
         scenarioListSlot: renders.list,
         rightPaneSlot: renders.rightPane,
         groupBarSlot: renders.groupBar,
+        stopControlSlot: renders.header,
       });
       return renders;
     };
     const summary = () => screen.getByTestId("live-header-summary").textContent;
 
-    it("counts the run's time up without rendering the columns or the banners again", () => {
+    it("counts the run's time up without rendering the header, the columns or the banners again", () => {
       const renders = renderTicking();
       expect(summary()).toContain(" · 0:40 · ");
       const before = Object.values(renders).map((r) => r.mock.calls.length);

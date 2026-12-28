@@ -62,6 +62,15 @@ function buildLiveRun(overrides = {}) {
   };
 }
 
+describe("LiveRunHeader summary", () => {
+  it("leaves no empty gap when the run has no time to show", () => {
+    renderLiveRunHeader({ run: buildLiveRun() });
+    expect(screen.getByTestId("live-header-summary")).toHaveTextContent(
+      "1 failed · 0 not scored · Support Line · environment v1",
+    );
+  });
+});
+
 describe("LiveRunHeader status chip tooltip", () => {
   it("puts retried count and original stop history in the status chip tooltip with no extra header text", async () => {
     const user = userEvent.setup();
