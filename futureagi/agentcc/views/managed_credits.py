@@ -657,6 +657,12 @@ def credit_statement(
         # spend is negative: the largest first
         .order_by("billed", "model", "usage_estimated")
     )
+    usage = (
+        during.filter(kind=ledger.Kind.USAGE_DEBIT)
+        .values_list("dimension")
+        .annotate(total=Sum("amount_micros"))
+        .order_by("total", "dimension")
+    )
     return {
         "month": f"{year:04d}-{month:02d}",
         "currency": CURRENCY,
@@ -671,13 +677,15 @@ def credit_statement(
             }
             for line in spend
         ],
+        # For the CSV; the JSON answer does not name platform usage.
+        "usage_by_dimension": [(dimension, usd(total)) for dimension, total in usage],
         "closing_balance": usd(opening + change),
     }
 
 
 def statement_csv_rows(statement: dict) -> list[list]:
-    """Spend has a minus, so opening balance, credits and spend add up to the
-    closing balance."""
+    """Spend and platform usage have a minus, so all lines before the closing
+    balance add up to it."""
     rows = [["opening_balance", "", "", statement["opening_balance"], ""]]
     for kind, amount in statement["credits_by_kind"].items():
         rows.append(["credit", kind, "", amount, ""])
@@ -691,6 +699,8 @@ def statement_csv_rows(statement: dict) -> list[list]:
                 "true" if line["estimated"] else "false",
             ]
         )
+    for dimension, amount in statement["usage_by_dimension"]:
+        rows.append(["usage_debit", dimension, "", amount, ""])
     rows.append(["closing_balance", "", "", statement["closing_balance"], ""])
     return [[csv_cell(cell) for cell in row] for row in rows]
 
