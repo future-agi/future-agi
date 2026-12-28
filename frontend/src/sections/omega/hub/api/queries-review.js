@@ -42,8 +42,10 @@ export const useReviewSubmission = (id, enabled = true) =>
   useRead(reviewKeys.submission(id), () => hubGet(R.submission(id)), {
     enabled: Boolean(enabled && id),
     // With no checker running the recheck is off: ask until one runs again.
-    // Only while the submission is in a state that has a recheck.
+    // Only while the submission is in a state that has a recheck. And while
+    // the checks run again, until they have answered.
     refetchInterval: ({ state: { data } }) =>
+      ["received", "checking"].includes(data?.status) ? 5000 :
       data?.checkerRunning === false &&
       ["in_review", "check_error"].includes(data.status)
         ? 30000
@@ -224,8 +226,11 @@ export const usePublisherAction = () =>
 export const useAddBlock = () =>
   useReviewMutation(
     (data) => hubPost(R.blocklist, data),
-    [reviewKeys.blocklist()],
+    [reviewKeys.blocklist(), publicAll],
   );
 
 export const useLiftBlock = () =>
-  useReviewMutation((id) => hubPost(R.liftBlock(id)), [reviewKeys.blocklist()]);
+  useReviewMutation(
+    (id) => hubPost(R.liftBlock(id)),
+    [reviewKeys.blocklist(), publicAll],
+  );

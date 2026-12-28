@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -141,6 +142,44 @@ func ReportedCostVendor(p Provider, providerID string) string {
 	return vendor
 }
 
+// Vendor is the vendor whose own API p calls: the preset with the host of p's
+// base URL, else the type its config records. It is "" when neither says, and for
+// the type "openai", which is also that of any server with OpenAI's API.
+func Vendor(p Provider) string {
+	s, ok := p.(ReportedCostSource)
+	if !ok {
+		return ""
+	}
+	if vendor := vendorsByHost()[strings.ToLower(s.BaseURLHost())]; vendor != "" {
+		return vendor
+	}
+	if kind := s.ConfiguredType(); kind != "openai" {
+		return kind
+	}
+	return ""
+}
+
+var vendorsByHost = sync.OnceValue(func() map[string]string {
+	hosts := make(map[string]string, len(config.KnownProviders))
+	for vendor := range config.KnownProviders {
+		if host := officialHost(vendor); host != "" {
+			hosts[host] = vendor
+		}
+	}
+	return hosts
+})
+
+// OutputLimitVendor is the maker whose own API p sends its requests to ("openai",
+// "anthropic" or "google"), which ends an answer at the request's output limit and
+// refuses a prompt above the model's context. "" is any other address: a server
+// there can do as it likes.
+func OutputLimitVendor(p Provider) string {
+	if k, ok := p.(interface{ OutputLimitVendor() string }); ok {
+		return k.OutputLimitVendor()
+	}
+	return ""
+}
+
 // AcceptsStatedCost reports whether the cost plugin may record the usage.cost
 // p states when nothing else prices the request. It is true for an
 // OpenAI-format provider whose config does not set ignore_provider_cost,
@@ -260,10 +299,10 @@ type AssistantsProvider interface {
 // AnthropicNativeProvider is implemented by providers that support the native Anthropic Messages API.
 type AnthropicNativeProvider interface {
 	// CreateAnthropicMessage sends a raw Anthropic Messages API request.
-	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// CountAnthropicTokens sends a raw Anthropic count_tokens request.
-	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// StreamAnthropicMessage sends a streaming Anthropic Messages API request.
 	StreamAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (stream io.ReadCloser, statusCode int, err error)
@@ -272,16 +311,16 @@ type AnthropicNativeProvider interface {
 // GenAINativeProvider is implemented by providers that support the native Google GenAI API.
 type GenAINativeProvider interface {
 	// GenerateContent sends a raw Google GenAI generateContent request.
-	GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// StreamGenerateContent sends a streaming Google GenAI request.
 	StreamGenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (stream io.ReadCloser, statusCode int, err error)
 
 	// GenAICountTokens sends a countTokens request.
-	GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// EmbedContent sends an embedContent request.
-	EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 }
 
 // SearchProvider is implemented by providers that support web search.

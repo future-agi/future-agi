@@ -55,6 +55,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
@@ -72,6 +73,7 @@ from agentcc.contracts.gateway_admin import (
 )
 from agentcc.mcp_settings import MCP_CREDENTIAL_PLACEHOLDER
 from agentcc.models.mcp_credential import URL_MAX_LENGTH, AgentccMCPCredential
+from agentcc.models.mcp_oauth import AgentccMCPRegistrationHost
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import (
     config_push,
@@ -797,6 +799,37 @@ def use_managed(org: Organization, server_id: str, actor: User | None) -> dict:
     }
 
 
+# How exact "Last used" is, and so how often a busy credential is written.
+LAST_USED_RESOLUTION = timedelta(minutes=1)
+
+
+def note_shared_use(org_id, used: dict[str, datetime]) -> None:
+    """Keep when the org's shared static credentials were last used: ``used`` has
+    the newest call sent to each server. Only a credential that the active config
+    sends counts, and no call from before it was stored. (An account that is signed
+    in is noted where its token is fetched, mcp_upstream_tokens.)"""
+    rows = AgentccMCPCredential.objects.filter(
+        organization_id=org_id,
+        server_id__in=used,
+        scope=Scope.SHARED,
+        status=Status.ACTIVE,
+        kind__in=STATIC_KINDS,
+    )
+    due = [
+        row
+        for row in rows
+        if (at := used[row.server_id]) >= row.created_at
+        and (row.last_used_at is None or at >= row.last_used_at + LAST_USED_RESOLUTION)
+    ]
+    mcp = _active_mcp(org_id) if due else {}
+    for row in due:
+        if pushes_credential(mcp, row):
+            at = used[row.server_id]
+            AgentccMCPCredential.objects.filter(
+                Q(last_used_at__isnull=True) | Q(last_used_at__lt=at), pk=row.pk
+            ).update(last_used_at=at)
+
+
 def assemble_for_push(org_id) -> dict[str, dict[str, str]]:
     """``{server_id: push_form}`` for the org's active shared static
     credentials that the active config references (``{type, header, value}``,
@@ -1496,8 +1529,10 @@ def _locked_oauth_client(credential: AgentccMCPCredential) -> AgentccMCPCredenti
 def _revoke_server_clients(org: Organization, server_ids, reason: str) -> list:
     """Revoke the active org client keyed to each of ``server_ids``; returns
     their ids. An id no client can be keyed to (a managed one, or one a
-    forged config holds) has none. The caller holds the lock, and each
-    revocation is logged once its transaction commits."""
+    forged config holds) has none. The registration host an admin confirmed
+    for such a server is forgotten with it: the yes was for that server. The
+    caller holds the lock, and each revocation is logged once its transaction
+    commits."""
     keys = [
         f"server:{server_id}"
         for server_id in server_ids
@@ -1507,6 +1542,10 @@ def _revoke_server_clients(org: Organization, server_ids, reason: str) -> list:
     ]
     if not keys:
         return []
+    AgentccMCPRegistrationHost.objects.filter(
+        organization=org,
+        server_id__in=[key.removeprefix("server:") for key in keys],
+    ).delete()
     rows = list(
         AgentccMCPCredential.objects.filter(
             organization=org,
@@ -1884,9 +1923,18 @@ def vault_sent_tokens(
             entries[server_id], _server_entries(shown)[server_id]
         )
         new = _sent_secret(entry.get("auth"))
-        if new is None:
-            continue
+        header = _sent_header(entry.get("auth")) if new is None else None
         old = held.get(server_id) or {}
+        if new is None:
+            if not header:
+                continue
+            old_auth = old.get("auth")
+            if (
+                isinstance(old_auth, dict)
+                and old_auth.get("type") == Kind.API_KEY
+                and old_auth.get("header") == header
+            ):
+                continue
         credential, old_credential = entry.get("credential"), old.get("credential")
         mode = credential.get("mode") if isinstance(credential, dict) else None
         if new is _REMOVE and (

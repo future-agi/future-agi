@@ -184,6 +184,7 @@ def test_the_token_file_serves_a_scrubbed_environment(monkeypatch, tmp_path):
 
 def test_health_and_readiness_need_no_token(monkeypatch):
     configured = load_executor(monkeypatch, token=TOKEN)
+    monkeypatch.setattr(configured, "_sandbox_works", lambda: True)
     resp = Response()
     configured.ReadyResource().on_get(Request(), resp)
     assert resp.status == "200 OK"

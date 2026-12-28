@@ -103,7 +103,7 @@ func (h *Handlers) handleResponseNonStreamViaCanonical(
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // handleResponseStreamViaCanonical executes a streaming /v1/responses request
@@ -137,6 +137,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 
 	opened, err := h.openRoutedChatStream(streamCtx, rc, provider, orgCfg)
 	if err != nil {
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, h.attemptLimitError(w, rc, err)))
 		return
 	}
@@ -180,7 +181,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write(respBody)
+		sendAnswer(ctx, w, respBody)
 		return
 	}
 	if opened == nil {
@@ -229,7 +230,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 	capture := newStreamCapture(rc.Flags.AnswerReaders != 0)
 	var held *heldStream
 	if holdsTheStream(rc) {
-		held = newHeldStream(w)
+		held = newHeldStream(rc, w, &h.held)
 		capture.holdAll()
 	}
 	chunkCh, usageCh := teeStreamUsage(streamCtx, startedChunks, capture)
@@ -275,8 +276,9 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 		settle()
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
-		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded, clientWriteFailed))
+		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
+		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
@@ -439,7 +441,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 			}
 			if isTerminal && wantsStreamMetadata(rc) {
 				upstreamEnded = true
-				holdResponsesTail(held, len(event))
+				holdTail(held, len(event))
 				finalize(false)
 				persistTerminal(isCompleted, event)
 				stop, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()

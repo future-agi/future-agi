@@ -64,7 +64,14 @@ vi.mock("src/api/project/project-detail", () => ({
   }),
 }));
 vi.mock("../LLMTracing/common", () => ({
+  PROJECT_SWITCHER_LIMIT: 50,
   useProjectList: () => ({ data: [], isLoading: false }),
+  useProjectSwitcherPage: () => ({
+    data: { projects: [] },
+    isLoading: false,
+    isFetching: false,
+    isPlaceholderData: false,
+  }),
   DOC_LINKS: {
     llmTracing: "https://example.test/tracing",
     sessions: "https://example.test/sessions",
@@ -74,6 +81,13 @@ vi.mock("../LLMTracing/common", () => ({
 vi.mock("../LLMTracing/states", () => ({
   resetTraceGridStore: vi.fn(),
   resetSpanGridStore: vi.fn(),
+  useLLMTracingStore: {
+    getState: () => ({
+      resetStates: vi.fn(),
+      initUrlState_traceDetailDrawerOpen: vi.fn(),
+      initUrlState_spanDetailDrawerOpen: vi.fn(),
+    }),
+  },
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
@@ -87,7 +101,10 @@ vi.mock("src/utils/axios", () => ({
     },
   },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/components/iconify", () => ({
   default: ({ icon }) => <span data-testid={icon} />,
 }));

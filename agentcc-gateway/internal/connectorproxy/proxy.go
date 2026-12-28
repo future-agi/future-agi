@@ -19,6 +19,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	answers "github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pcae"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
@@ -421,9 +422,10 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 409, "connector_not_connected")
 		return
 	}
-	// Sent from the headers on: a vendor can act on them and answer before it has the
-	// body, and WroteRequest comes only after the whole of it.
-	sending := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
+	// Sent from the moment there is a connection to the vendor, TLS included. It can
+	// answer before it has the body, or refuse headers that are too long while they
+	// are still being written, and net/http reports neither as written.
+	sending := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
 	upstream, err := http.NewRequestWithContext(sending, in.Method, u.String(), strings.NewReader(string(in.Body)))
 	if err != nil {
 		answer(w, 400, "proxy_invalid_request")
@@ -458,8 +460,14 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 502, "proxy_response_too_large")
 		return
 	}
-	if responseHasCredential(body, credential, parts) {
+	leaks := false
+	answers.InTurn(ctx, len(body), func() { leaks = responseHasCredential(body, credential, parts) })
+	if leaks {
 		answer(w, 502, "proxy_upstream_failed")
+		return
+	}
+	if !valid() { // the search can wait for its turn
+		answer(w, 409, "connector_not_connected")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

@@ -68,6 +68,10 @@ from model_hub.models.evals_metric import Feedback
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from model_hub.models.score import Score
+from model_hub.services.annotation_label_archive import (
+    LabelInUseError,
+    archive_label,
+)
 from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
     build_span_context,
@@ -99,6 +103,7 @@ from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
+from tracer.models.why import NOT_A_RESCORE_COPY
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
     CURSOR_REQUIRED_MESSAGE,
@@ -156,6 +161,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
@@ -260,6 +266,7 @@ from tracer.utils.create_otel_span import (
     SpanFieldValueError,
     SpanIdCollisionError,
     admitted_otel_spans,
+    hold_projects_to_seed,
     insert_changed_span,
     mirrored_otel_spans,
     prepare_otel_span,
@@ -285,6 +292,7 @@ from tracer.utils.otel import (
     NumberFieldError,
     ResourceLimitError,
     calculate_cost,
+    fill_total_tokens,
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
@@ -1242,15 +1250,15 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
     return True
 
 
-def _record_action_type(feedback, action_type) -> None:
+def _record_action_type(feedback, action_type, extra_fields=()) -> None:
     feedback.action_type = action_type
-    feedback.save(update_fields=["action_type"])
+    feedback.save(update_fields=["action_type", *extra_fields])
 
 
-def _accepted(feedback, action_type, properties) -> None:
+def _accepted(feedback, action_type, properties, extra_fields=()) -> None:
     """A Recalculate was accepted and its previous result retired: record
     the feedback's action and report the run as started."""
-    _record_action_type(feedback, action_type)
+    _record_action_type(feedback, action_type, extra_fields)
     track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
 
 
@@ -2440,6 +2448,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     if observation_span.get(field) is not None:
                         observation_span[field] = sanitize(observation_span[field])
 
+                fill_total_tokens(observation_span)
+
                 # A sender's Observe cost, including zero, takes precedence over an estimate.
                 if (
                     observation_span["project"].trace_type == "observe"
@@ -2573,6 +2583,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
     def _save_span(self, serializer, **fields):
         row = {**serializer.validated_data, **fields}
+        fill_total_tokens(row, serializer.instance)
         if "project" not in row:
             row["project"] = serializer.instance.project
         scrub_pii_in_span_rows([row])
@@ -2745,6 +2756,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if len(admitted) > 1 and any(p.get("changed_pk") for p in admitted):
                     with transaction.atomic(using="default"):
+                        hold_projects_to_seed(admitted)
                         for parsed in admitted:
                             observation_span = store_otel_span(
                                 parsed, organization_id, span_rows
@@ -3150,7 +3162,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Error updating tags")
 
     def _recalculate(
-        self, request, observation_span, custom_eval_config, feedback, action_type
+        self,
+        request,
+        observation_span,
+        custom_eval_config,
+        feedback,
+        action_type,
+        extra_fields=(),
     ):
         """Retire the span's live result for the config and recompute it.
         Raises ``RecalculationRefused`` before writing anything (the
@@ -3208,7 +3226,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 eval_logger,
                 entry,
                 feedback_id,
-                accepted=lambda: _accepted(feedback, action_type, properties),
+                accepted=lambda: _accepted(
+                    feedback, action_type, properties, extra_fields
+                ),
             )
 
         # Two-phase: the result keeps its Error Feed memberships until its
@@ -3219,7 +3239,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         try:
             # Inside the guarded region: if it raises, the recalculation is
             # closed (the previous result put back) before the error goes on.
-            _accepted(feedback, action_type, properties)
+            _accepted(feedback, action_type, properties, extra_fields)
             if observation_span.project_version:
                 # Experiment spans: results carry no eval task, and the
                 # activity takes (span, config, feedback_id).
@@ -3274,10 +3294,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
             except Feedback.DoesNotExist:
                 raise Exception("Feedback not found")  # noqa: B904
-            if action_type != "recalculate":
-                # A Recalculate records it once it is accepted: a refused
-                # duplicate must not overwrite what the winning request wrote.
-                _record_action_type(feedback, action_type)
 
             try:
                 observation_span = ObservationSpan.objects.get(
@@ -3297,6 +3313,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             except CustomEvalConfig.DoesNotExist:
                 raise Exception("Custom eval config not found")  # noqa: B904
 
+            edit_fields: list[str] = []
+            if "value" in validated_data:
+                feedback.value = validated_data["value"]
+                edit_fields.append("value")
+            if "explanation" in validated_data:
+                feedback.feedback_improvement = validated_data["explanation"]
+                edit_fields.append("feedback_improvement")
+            if action_type != "recalculate":
+                # A Recalculate records it once it is accepted: a refused
+                # duplicate must not overwrite what the winning request wrote.
+                _record_action_type(feedback, action_type, edit_fields)
+
             if action_type == "retune":
                 pass  ### This is coz we are using mapping_fields fxn in utils
 
@@ -3312,6 +3340,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         custom_eval_config,
                         feedback,
                         action_type,
+                        extra_fields=edit_fields,
                     )
                 except RecalculationRefused as refused:
                     # Refused before anything changed: the feedback too.
@@ -3586,6 +3615,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         eval_config_ids = []
         if org_scope:
             eval_configs = CustomEvalConfig.objects.filter(
+                NOT_A_RESCORE_COPY,
                 project_id__in=org_project_ids,
                 deleted=False,
             ).select_related("eval_template")
@@ -3600,7 +3630,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # cell for configs without page data.
             eval_configs = list(
                 CustomEvalConfig.objects.filter(
-                    project_id=project_id, deleted=False
+                    NOT_A_RESCORE_COPY,
+                    project_id=project_id,
+                    deleted=False,
                 ).select_related("eval_template")
             )
             eval_config_ids = [str(c.id) for c in eval_configs]
@@ -4340,7 +4372,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config,
+            annotation_labels,
+            project_id=None if org_scope else project_id,
+            project_ids=org_project_ids if org_scope else None,
         )
 
         # Batch-resolve end_user UUIDs → (user_id, user_id_type, user_id_hash)
@@ -4904,7 +4939,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             column_config, eval_configs
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # Recording gate matching list_spans_observe: decide each span by every
@@ -5153,6 +5188,27 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             "Evaluation config is not available for this project"
                         )
                     )
+            elif metric_type == "ANNOTATION":
+                try:
+                    uuid.UUID(str(metric_id or ""))
+                except (ValueError, TypeError, AttributeError):
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
+                with graph_action_postgres_budget(deadline):
+                    annotation_label_available = (
+                        get_annotation_labels_for_project(project_id)
+                        .filter(id=metric_id)
+                        .exists()
+                    )
+                if not annotation_label_available:
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # (ObservationSpan.objects.filter + per-config eval-metric
@@ -5277,6 +5333,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Graph data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
+            )
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
             )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
@@ -6534,18 +6594,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 id=label_id,
                 organization=_get_request_organization(request),
             )
-            # Check if label is in use by active annotation tasks
-            if Annotations.objects.filter(labels=label_id, deleted=False).exists():
-                return self._gm.bad_request(
-                    "Cannot delete label: it is in use by active annotation tasks"
-                )
-            label.delete()
-            Score.objects.filter(
-                label_id=label_id, organization=_get_request_organization(request)
-            ).update(deleted=True)
+            archive_label(label, refuse_if_in_use=True)
 
             return self._gm.success_response(
                 {"message": "Annotation label deleted successfully"}
+            )
+        except LabelInUseError:
+            return self._gm.bad_request(
+                "Cannot delete label: it is in use by active annotation tasks"
             )
         except AnnotationsLabels.DoesNotExist:
             return self._gm.bad_request("Annotation label not found")

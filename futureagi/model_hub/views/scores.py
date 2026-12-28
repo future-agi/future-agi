@@ -300,7 +300,11 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     ):
         required_by_queue[ql.queue_id].add(ql.label_id)
 
-    from model_hub.views.annotation_queues import _has_queue_role
+    from model_hub.views.annotation_queues import (
+        _has_queue_role,
+        _item_has_required_label_coverage,
+        _scores_for_queue_item,
+    )
 
     role_cache: dict[Any, bool] = {}
     for qi in queue_items:
@@ -322,16 +326,32 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
             if not can_annotate:
                 continue
 
-        # If all required labels are scored *for this queue_item*, mark it complete
+        # If all required labels are scored *for this queue_item*, evaluate
+        # the queue's annotations_required and requires_review settings before
+        # transitioning status.
         if required_label_ids <= scored_by_item.get(qi.id, set()):
-            qi.status = QueueItemStatus.COMPLETED.value
-            qi.save(update_fields=["status", "updated_at"])
-            logger.info(
-                "queue_item_auto_completed",
-                queue_item_id=str(qi.id),
-                source_type=source_type,
-                annotator_id=str(annotator.id) if annotator else None,
+            required_count = max(int(qi.queue.annotations_required or 1), 1)
+            annotation_count = (
+                _scores_for_queue_item(qi).values("annotator").distinct().count()
             )
+            has_coverage = _item_has_required_label_coverage(qi, required_label_ids)
+            if annotation_count >= required_count and has_coverage:
+                if qi.queue.requires_review:
+                    qi.status = QueueItemStatus.IN_PROGRESS.value
+                    qi.review_status = "pending_review"
+                    qi.save(update_fields=["status", "review_status", "updated_at"])
+                else:
+                    qi.status = QueueItemStatus.COMPLETED.value
+                    qi.save(update_fields=["status", "updated_at"])
+                    logger.info(
+                        "queue_item_auto_completed",
+                        queue_item_id=str(qi.id),
+                        source_type=source_type,
+                        annotator_id=str(annotator.id) if annotator else None,
+                    )
+            elif qi.status != QueueItemStatus.IN_PROGRESS.value:
+                qi.status = QueueItemStatus.IN_PROGRESS.value
+                qi.save(update_fields=["status", "updated_at"])
 
 
 def _auto_create_queue_items_for_default_queues(
@@ -777,11 +797,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         # Tracer sources (trace / observation_span / trace_session) resolve
         # CH-native via the single boundary — the PG tracer tables are dropped.
+        # project_id pins the trace / span to the project it was opened from.
         source_obj = resolve_source_object(
             source_type,
             source_id,
             organization=request.organization,
             workspace=getattr(request, "workspace", None),
+            project_id=data.get("project_id"),
         )
         if not source_obj:
             return self._gm.not_found(f"Source not found: {source_type}={source_id}")
@@ -1071,33 +1093,48 @@ class ScoreViewSet(viewsets.ModelViewSet):
             from model_hub.models.annotation_queues import QueueItemNote
             from model_hub.views.annotation_queues import _user_exclusively_in_org
 
-            if span_notes_target is not None and _user_exclusively_in_org(
-                request.user, request.organization
+            if (
+                span_notes_target is not None
+                and span_notes_pk is not None
+                and _user_exclusively_in_org(request.user, request.organization)
             ):
-                if span_notes:
-                    from tracer.models.observation_span import ObservationSpan
-
-                    note_defaults = {
-                        "notes": span_notes,
-                        "created_by_annotator": request.user.email,
-                        "organization": request.organization,
-                    }
-                    if (
-                        isinstance(span_notes_target, ObservationSpan)
-                        and span_notes_target.project_id is not None
-                    ):
-                        note_defaults["project"] = span_notes_target.project
-                    SpanNotes.objects.update_or_create(
-                        span_id=span_notes_pk,
-                        created_by_user=request.user,
-                        defaults=note_defaults,
+                note_project_id = (
+                    getattr(span_notes_target, "project_id", None) or tracer_project_id
+                )
+                existing_qs = SpanNotes.objects.filter(
+                    Q(organization=request.organization) | Q(organization__isnull=True),
+                    span_id=span_notes_pk,
+                    created_by_user=request.user,
+                )
+                if note_project_id is not None:
+                    existing_qs = existing_qs.filter(
+                        Q(project_id=note_project_id) | Q(project_id__isnull=True)
                     )
+                if span_notes:
+                    span_note = existing_qs.first()
+                    if span_note is not None:
+                        span_note.notes = span_notes
+                        span_note.created_by_annotator = request.user.email
+                        update_fields = ["notes", "created_by_annotator"]
+                        if span_note.organization_id is None:
+                            span_note.organization = request.organization
+                            update_fields.append("organization")
+                        if span_note.project_id is None and note_project_id is not None:
+                            span_note.project_id = note_project_id
+                            update_fields.append("project")
+                        span_note.save(update_fields=update_fields)
+                    else:
+                        SpanNotes.objects.create(
+                            span_id=span_notes_pk,
+                            created_by_user=request.user,
+                            organization=request.organization,
+                            project_id=note_project_id,
+                            notes=span_notes,
+                            created_by_annotator=request.user.email,
+                        )
                 else:
                     # User explicitly cleared the notes field — delete the SpanNote
-                    SpanNotes.objects.filter(
-                        span_id=span_notes_pk,
-                        created_by_user=request.user,
-                    ).delete()
+                    existing_qs.delete()
 
             if span_notes is not None and queue_item is not None:
                 if span_notes:

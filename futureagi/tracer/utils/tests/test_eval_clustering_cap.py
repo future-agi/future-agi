@@ -141,7 +141,7 @@ def _drain_with(summaries):
     seq = list(summaries)
     calls = {"n": 0}
 
-    def _next(project_id):
+    def _next(project_id, skip=()):
         i = calls["n"]
         calls["n"] += 1
         return seq[i] if i < len(seq) else seq[-1]

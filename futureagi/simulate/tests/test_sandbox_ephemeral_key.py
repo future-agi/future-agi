@@ -2079,3 +2079,98 @@ def test_simulator_speech_models_unset_tts_provider_routes_model_by_family_and_c
         )
         is True
     )
+
+
+def test_extend_ephemeral_sandbox_key_updates_gateway_and_registry(monkeypatch):
+    from datetime import UTC
+
+    from simulate.services.sandbox_ephemeral_key import (
+        extend_ephemeral_sandbox_key,
+        list_tracked_sandbox_keys,
+        sweep_sandbox_ephemeral_keys,
+    )
+
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {
+        "id": "key-extend-1",
+        "key": "ephemeral-extend-1",
+    }
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        minted = issue_ephemeral_sandbox_key(
+            run_id="run-extend-1",
+            models=["openai/gpt-4o-mini"],
+            organization_id="org-1",
+            ttl_seconds=600,
+        )
+        assert minted is not None
+        create_kwargs = fake_client.create_key.call_args.kwargs
+        assert create_kwargs["expires_at"] == minted.expires_at
+
+        renew_at = datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC)
+        new_expiry = extend_ephemeral_sandbox_key(
+            "run-extend-1",
+            1800,
+            now=renew_at,
+        )
+
+        expected = renew_at + timedelta(seconds=1800)
+        assert new_expiry == expected
+        fake_client.update_key.assert_called_once_with(
+            "key-extend-1",
+            expires_at=expected,
+        )
+        tracked = list_tracked_sandbox_keys()
+        assert tracked["key-extend-1"]["expires_at"] == expected.isoformat()
+
+        stats = sweep_sandbox_ephemeral_keys(now=renew_at + timedelta(seconds=900))
+        assert stats["revoked"] == 0
+        assert stats["kept_active"] == 1
+
+
+def test_extend_ephemeral_sandbox_key_by_ref_uses_alias_and_handles_gateway_error():
+    from datetime import UTC
+
+    from agentcc.services.gateway_client import GatewayClientError
+    from simulate.services.sandbox_ephemeral_key import (
+        extend_ephemeral_sandbox_key_by_ref,
+    )
+
+    remember_ephemeral_sandbox_key_alias("sbx-chat-1", "key-chat-1", 600)
+    fake_client = MagicMock()
+    renew_at = datetime(2026, 5, 1, 13, 0, 0, tzinfo=UTC)
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        updated = extend_ephemeral_sandbox_key_by_ref(
+            "conv-1",
+            "sbx-chat-1",
+            1800,
+            now=renew_at,
+        )
+        assert updated == renew_at + timedelta(seconds=1800)
+        fake_client.update_key.assert_called_once_with(
+            "key-chat-1",
+            expires_at=renew_at + timedelta(seconds=1800),
+        )
+
+        fake_client.update_key.side_effect = GatewayClientError(
+            "gateway unavailable",
+            status_code=503,
+            error_code="unavailable",
+        )
+        assert (
+            extend_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-chat-1",
+                1800,
+                now=renew_at,
+            )
+            is None
+        )

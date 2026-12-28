@@ -2,7 +2,7 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -23,6 +24,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/azure"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
 	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/deepgram"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
@@ -223,7 +225,7 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	case "anthropic":
 		return anthropic.New(name, cfg)
 	case "gemini", "google":
-		return gemini.New(name, cfg)
+		return newGemini(name, cfg)
 	case "bedrock":
 		return bedrock.New(name, cfg)
 	case "cohere":
@@ -247,6 +249,25 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	default:
 		return nil, fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia, twelvelabs)", cfg.APIFormat)
 	}
+}
+
+// newGemini is the adapter for Google's APIs. A Vertex AI provider also gets the
+// adapters for the other models that Vertex AI serves. Without them, for a header
+// they cannot send, it still serves Gemini.
+func newGemini(name string, cfg config.ProviderConfig) (Provider, error) {
+	p, err := gemini.New(name, cfg)
+	if err != nil {
+		return nil, err
+	}
+	err = p.ServePartners(cfg,
+		func(id string, cfg config.ProviderConfig) (gemini.PartnerAdapter, error) {
+			return anthropic.New(id, cfg)
+		},
+		func(id string, cfg config.ProviderConfig) (gemini.PartnerAdapter, error) { return openai.New(id, cfg) })
+	if err != nil {
+		slog.Warn("this Vertex AI provider serves Gemini models only", "provider", name, "error", err)
+	}
+	return p, nil
 }
 
 // APIFormatSystemOne is the api_format of a structured-decision provider.
@@ -563,8 +584,12 @@ func (r *Registry) resolveWithRouting(model, preferredProvider string, knownOnly
 // the id it sends, so what the request carries is what reaches the host:
 // eligibility and catalogue lookups judge that id, and a native pass-through
 // body, which no adapter cuts, names it. An adapter that sends its model as
-// it is (the OpenAI adapter) and a managed provider, whose model id is cut by
-// ResolveManaged, keep the id as named. An id that still holds a "/" after the
+// it is (the OpenAI adapter) is routed with the id behind the prefix when the
+// provider lists that one and not the whole name: some hosts have the
+// provider's name in ids of their own ("groq/compound-mini"), and Perplexity
+// has them for one of its APIs only, so it gets every id whole. A managed
+// provider, whose model id is cut by ResolveManaged, keeps the id as named. An
+// id that still holds a "/" after the
 // cut (a Bedrock inference-profile ARN) also keeps it: the adapter cuts its
 // first segment on every call, so the id must reach it with that segment
 // still on, and the host gets it cut exactly once (orgModelFor in the server
@@ -575,6 +600,13 @@ func (r *Registry) prefixUpstreamModel(providerID string, p Provider, model stri
 	}
 	namer, ok := p.(UpstreamModelNamer)
 	if !ok {
+		if o, ok := p.(*openai.Provider); ok && o.KeepsModelPrefix() {
+			return ""
+		}
+		listed := strings.TrimPrefix(model, providerID+"/")
+		if slices.Contains(r.modelProviders[listed], providerID) && !slices.Contains(r.modelProviders[model], providerID) {
+			return listed
+		}
 		return ""
 	}
 	bare := namer.UpstreamModelName(model)
@@ -726,6 +758,26 @@ func applyConcurrencyDefaults(cfg *config.ProviderConfig, queueTimeout time.Dura
 
 // autoDiscoverModels calls GET /v1/models to discover available models from a provider.
 // Returns discovered model IDs, or nil if discovery is disabled or fails.
+var (
+	autoDiscoverTransportMu sync.RWMutex
+	autoDiscoverTransport   http.RoundTripper
+)
+
+// SetAutoDiscoverTransport overrides the HTTP transport used by
+// autoDiscoverModels when a provider config has no custom DialContext.
+// Returns a cleanup function that restores the previous transport.
+func SetAutoDiscoverTransport(rt http.RoundTripper) func() {
+	autoDiscoverTransportMu.Lock()
+	prev := autoDiscoverTransport
+	autoDiscoverTransport = rt
+	autoDiscoverTransportMu.Unlock()
+	return func() {
+		autoDiscoverTransportMu.Lock()
+		autoDiscoverTransport = prev
+		autoDiscoverTransportMu.Unlock()
+	}
+}
+
 func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	// Decision vendors serve no model listing; their models are configured.
 	if IsSystemOneFormat(cfg.APIFormat) {
@@ -743,6 +795,22 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
+	if cfg.DialContext != nil {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := base.Clone()
+			tr.DialContext = cfg.DialContext
+			client.Transport = tr
+		} else {
+			client.Transport = &http.Transport{DialContext: cfg.DialContext}
+		}
+	} else {
+		autoDiscoverTransportMu.RLock()
+		tr := autoDiscoverTransport
+		autoDiscoverTransportMu.RUnlock()
+		if tr != nil {
+			client.Transport = tr
+		}
+	}
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 	// Built the same way the provider builds its own URLs, or a provider that
 	// serves no /v1 would be probed at a path it does not have.
@@ -766,7 +834,7 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	if err := answer.Decode(resp.Body, common.MaxModelListBytes, &body); err != nil {
 		slog.Warn("auto-discover: failed to parse models response",
 			"provider", name, "error", err)
 		return nil
@@ -1058,6 +1126,10 @@ func (r *Registry) ResolveKnownForScope(model string, excluded map[string]bool, 
 	return r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent, true, known)
 }
 
+// ErrOnlyExcludedServe is in the error of a resolution when only providers that
+// its caller excluded serve the model.
+var ErrOnlyExcludedServe = errors.New("only excluded providers serve the model")
+
 func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bool, snap routing.TargetSnapshot, model string, excluded map[string]bool, independent func(string) bool, knownOnly bool, known func(providerID, model string) bool) (*ResolveResult, error) {
 	if router != nil && snap.Len() > 0 {
 		routingResult, err := router.SelectFromSnapshot(snap, excluded, explicitModelRequested, independent)
@@ -1092,6 +1164,12 @@ func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bo
 			if altP, exists := r.providers[altID]; exists {
 				return &ResolveResult{Provider: altP, ModelMapAfterRouting: routed}, nil
 			}
+		}
+		if p != nil && snap.DownExcept(excluded, explicitModelRequested) {
+			return nil, models.ErrServiceUnavailable(fmt.Sprintf("all providers for model %q are unavailable", model))
+		}
+		if p != nil {
+			return nil, errors.Join(models.ErrInternal(fmt.Sprintf("no provider that may serve model %q is configured", model)), ErrOnlyExcludedServe)
 		}
 		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", r.modelMap[model], model))
 	}

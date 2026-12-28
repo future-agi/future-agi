@@ -72,6 +72,7 @@ versions, never a value. It names a server only when it must be added again,
 and with ``--org``: the path of each secret, and the full text of a refusal.
 """
 
+import hashlib
 from typing import NamedTuple
 
 from django.core.management.base import BaseCommand, CommandError
@@ -100,8 +101,15 @@ VAULT_MIGRATIONS = (
     ("prism", "0035_gateway_v2_control_plane"),
     ("prism", "0035_mcp_credential"),
 )
-# The label prefix of a value that an earlier build's migration kept.
+# The label prefix of a value kept as a revoked unreferenced credential.
 KEPT_LABEL = "Kept from the org config, not accepted by the vault, never sent"
+MAX_VAULT_SERVER_ID_LENGTH = 64
+
+
+def _kept_server_id(server_id: str) -> str:
+    """Deterministic <=64-char server_id for revoked kept credentials."""
+    digest = hashlib.sha256(server_id.encode("utf-8")).hexdigest()[:59]
+    return f"kept-{digest}"
 
 
 class Command(BaseCommand):
@@ -464,6 +472,7 @@ class _Plan:
         self.revoked = []  # ids of active credentials no config pushed
         # Keys whose secret in the active version the gateway would refuse.
         self.refused = set()
+        self.kept_long_ids = set()
         self.dropped = 0
 
     def collect(self, mcp, *, active=False):
@@ -474,6 +483,10 @@ class _Plan:
                 self.dropped += 1
             elif key not in self.secrets:
                 self.secrets[key] = secret
+                if len(key) > MAX_VAULT_SERVER_ID_LENGTH:
+                    self.origins[key] = ""
+                    self.kept_long_ids.add(key)
+                    continue
                 self.origins[key] = vault.origin_of(vault.configured_url(mcp, key))
                 if not active:
                     continue
@@ -506,6 +519,9 @@ class _Plan:
         """What store_credentials would do, read only (the dry run)."""
         kept = active = revoked = unreferenced = 0
         for key in self.secrets:
+            if key in self.kept_long_ids:
+                revoked += 1
+                continue
             existing = vault.active_shared(self.org.pk, key)
             if existing is not None and vault.pushes_credential(
                 self.active_mcp, existing
@@ -527,6 +543,18 @@ class _Plan:
 
     def store_credentials(self):
         for key, secret in self.secrets.items():
+            if key in self.kept_long_ids:
+                credential = vault.store(
+                    self.org,
+                    _kept_server_id(key),
+                    secret,
+                    actor=None,
+                    label=f"{KEPT_LABEL}: {key}"[:255],
+                    status=Status.REVOKED,
+                    origin="",
+                )
+                self.stored.append(credential)
+                continue
             existing = vault.active_shared(self.org.pk, key)
             if existing is not None and vault.pushes_credential(
                 self.active_mcp, existing

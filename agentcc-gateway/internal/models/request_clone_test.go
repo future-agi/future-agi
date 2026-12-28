@@ -129,6 +129,9 @@ func fill(t *testing.T, v reflect.Value) {
 		v.SetBytes([]byte(`{"text" : [ "<b>" ]}`))
 		return
 	}
+	if v.Type() == reflect.TypeFor[ToolWords]() {
+		return // it fills itself, and a copy has none
+	}
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString("text <b>")
@@ -219,6 +222,9 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		want, err := viaJSON(req)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
+		}
+		for i := range want.Messages { // the one field that JSON does not give
+			want.Messages[i].Option, want.Messages[i].Sample = req.Messages[i].Option, req.Messages[i].Sample
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, want)
@@ -347,5 +353,13 @@ func TestCloneOfShortMessagesTakesLittleMemory(t *testing.T) {
 		}
 		runtime.KeepAlive(&req)
 		runtime.KeepAlive(own)
+	}
+}
+
+// The marks of an option keep its message off the slow way through JSON.
+func TestAMarkedMessageIsCopiedDirectly(t *testing.T) {
+	m := Message{Role: "user", Content: []byte("\"a\""), Option: true, Sample: true}
+	if !m.onlyContent() {
+		t.Error("a marked message goes through JSON")
 	}
 }

@@ -37,7 +37,7 @@ import FaIcon from "../providers/ui/FaIcon";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { GATEWAY_MONO } from "../utils/fonts";
 
-import { permits } from "./keyRouteAccess";
+import { routesForKey } from "./keyRouteAccess";
 
 // Keep desktop button sizes and give rotation controls a larger hit area on phones.
 const ROTATION_TOUCH_TARGET_SX = {
@@ -241,13 +241,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
   const failed = query.isError || Boolean(query.error);
   const routes =
     failed || query.isLoading ? [] : configuredRouteCandidates(providers);
-  const candidates = routes.filter(
-    (route) =>
-      permits(reveal.allowedModels, route.id) &&
-      permits(reveal.allowedProviders, route.provider) &&
-      permits(reveal.requestedModels ?? [], route.id) &&
-      permits(reveal.requestedProviders ?? [], route.provider),
-  );
+  const candidates = routesForKey(routes, reveal);
   // With no own-provider route at all, the next step depends on whether
   // Future AGI credits are ready; read that only when it is shown.
   const noOwnRoutes = !failed && !query.isLoading && !routes.length;

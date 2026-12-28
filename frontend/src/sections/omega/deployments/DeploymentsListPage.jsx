@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
@@ -13,6 +14,7 @@ import { projectWords } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import CodeButton from "../code/CodeButton";
+import DeployFromTerminal from "../code/DeployFromTerminal";
 import { deploymentListRequests } from "../code/deploymentRequests";
 import {
   useCredentials,
@@ -35,7 +37,12 @@ import {
   deriveDeploymentStatus,
   lastFailureOf,
 } from "./lib/deploymentStatus";
-import { UNDELETED, UNDELETED_LABEL, isBusy } from "./lib/format";
+import {
+  UNDELETED,
+  UNDELETED_LABEL,
+  absoluteTime,
+  isBusy,
+} from "./lib/format";
 import { deleteFailureOf, holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { useAccessTokenEntry } from "./lib/useAccessToken";
@@ -278,6 +285,7 @@ function ListBody() {
             <CodeButton
               requests={deploymentListRequests()}
               subject="Deployments"
+              lead={<DeployFromTerminal />}
             />
           )}
           <SecretsButton />
@@ -286,6 +294,29 @@ function ListBody() {
       }
     >
       <DeploymentPreviewNotice />
+      {list.error && !errorWithoutData(list) && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 1.5 }}
+          data-testid="deployments-stale"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              // Never disabled: that would take the keyboard's place on the page away.
+              onClick={() => {
+                if (!list.isFetching) list.refetch();
+              }}
+              data-testid="deployments-stale-retry"
+            >
+              Try again
+            </Button>
+          }
+        >
+          Could not refresh the deployments. This is the list as it was at{" "}
+          {absoluteTime(new Date(list.dataUpdatedAt).toISOString())}.
+        </Alert>
+      )}
       {/* A token nobody has copied yet: the browser asks before it is lost,
           so the page shows what it asks about. */}
       <Box

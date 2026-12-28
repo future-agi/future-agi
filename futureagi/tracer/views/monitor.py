@@ -42,6 +42,8 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
@@ -87,6 +89,8 @@ from tracer.utils.monitor_preview import get_threshold_preview
 from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
+
+_ALERT_LOG_SORT_FIELDS = frozenset({"created_at", "message"})
 
 
 def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
@@ -317,6 +321,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             if log_types:
                 logs_queryset = logs_queryset.filter(type__in=log_types)
+
+            search_text = (request.query_params.get("search_text") or "").strip()
+            if search_text:
+                logs_queryset = logs_queryset.filter(message__icontains=search_text)
+
+            sort_by = request.query_params.get("sort_by")
+            if sort_by in _ALERT_LOG_SORT_FIELDS:
+                prefix = (
+                    "" if request.query_params.get("sort_direction") == "asc" else "-"
+                )
+            else:
+                sort_by = "created_at"
+                prefix = "-"
+            logs_queryset = logs_queryset.order_by(f"{prefix}{sort_by}", "id")
 
             # Get total count before slicing
             total_logs = logs_queryset.count()
@@ -728,7 +746,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        current_count = UserAlertMonitor.objects.filter(
+        current_count = UserAlertMonitor.no_workspace_objects.filter(
             organization=org, deleted=False
         ).count()
         check_ee_can_create(
@@ -807,6 +825,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+
+        if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
+            return self._gm.bad_request(
+                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
+            )
 
         new_name = data["name"]
         if (
@@ -917,6 +940,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
+                    *UNSUPPORTED_ALERT_METRIC_TYPES,
                 }
             ]
 

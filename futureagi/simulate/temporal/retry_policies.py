@@ -143,6 +143,29 @@ NO_RETRY_POLICY = RetryPolicy(
     maximum_attempts=1,
 )
 
+# =============================================================================
+# Hosted Simulation Runner Activities
+# =============================================================================
+
+HOSTED_RUNNER_RETRY_POLICY = RetryPolicy(
+    # Retry transient worker restarts or deploys (e.g., heartbeat timeout) while
+    # bounding total attempts so persistent failures do not loop indefinitely.
+    maximum_attempts=3,
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(seconds=30),
+    backoff_coefficient=2.0,
+    non_retryable_error_types=[
+        "ValueError",
+        "HostedRunnerBuildError",
+        "hosted_run_budget_missing",
+        "hosted_run_invalid_job_storage_key",
+        "hosted_run_invalid_job_payload",
+        "did_lease_required",
+        "inbound_originator_requires_leased_did",
+        "leased_slot_requires_room",
+    ],
+)
+
 
 # =============================================================================
 # Provider Call Result Reads

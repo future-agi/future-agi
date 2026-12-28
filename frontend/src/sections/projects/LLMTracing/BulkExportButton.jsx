@@ -8,6 +8,10 @@ import BulkExportScheduleDialog from "./BulkExportScheduleDialog";
 import BulkExportSchedulesDialog from "./BulkExportSchedulesDialog";
 import { fetchExportColumns } from "./bulkExportCatalog";
 import { requestErrorMessage } from "./exportScheduleAccess";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  isAttributeKeyBudgetError,
+} from "./traceAttributeRequest";
 
 const isPending = (job) =>
   job?.status === "queued" || job?.status === "running";
@@ -18,6 +22,7 @@ export default function BulkExportButton({
   filters,
   attributeKeys = [],
   bookmarkedOnly = false,
+  topic = "",
   compact = false,
   onOpenDialog,
 }) {
@@ -37,8 +42,9 @@ export default function BulkExportButton({
       filters: filters || [],
       ...(rowType === "traces" ? { attribute_keys: attributeKeys } : {}),
       ...(rowType === "traces" && bookmarkedOnly ? { bookmarked: true } : {}),
+      ...(rowType !== "spans" && topic ? { topic } : {}),
     }),
-    [filters, rowType, attributeKeys, bookmarkedOnly],
+    [filters, rowType, attributeKeys, bookmarkedOnly, topic],
   );
   const exportFiltersKey = JSON.stringify(exportFilters);
   const scopeKey = JSON.stringify([projectId, rowType, exportFiltersKey]);
@@ -149,12 +155,16 @@ export default function BulkExportButton({
       if (isCurrent()) setJob(data);
     } catch (e) {
       if (isCurrent()) {
-        const reason = requestErrorMessage(e, "");
-        setError(
-          reason
-            ? `Export could not be queued: ${reason}`
-            : "Export could not be queued. Please retry.",
-        );
+        if (isAttributeKeyBudgetError(e)) {
+          setError(ATTRIBUTE_KEY_BUDGET_MESSAGE);
+        } else {
+          const reason = requestErrorMessage(e, "");
+          setError(
+            reason
+              ? `Export could not be queued: ${reason}`
+              : "Export could not be queued. Please retry.",
+          );
+        }
       }
     } finally {
       if (isCurrent()) {
@@ -336,6 +346,7 @@ BulkExportButton.propTypes = {
   filters: PropTypes.array,
   attributeKeys: PropTypes.arrayOf(PropTypes.string),
   bookmarkedOnly: PropTypes.bool,
+  topic: PropTypes.string,
   compact: PropTypes.bool,
   onOpenDialog: PropTypes.func,
 };

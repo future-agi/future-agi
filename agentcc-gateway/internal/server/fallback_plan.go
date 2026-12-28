@@ -54,7 +54,9 @@ import (
 // chain of the route's inherited name (fallbackChainModel), and only when
 // that is missing too, the chain of the model without its provider: a chain
 // saved for "gpt-4o" also covers "openai/gpt-4o" (modelWithoutProvider), less
-// the request's own name when it lists that.
+// the request's own name when it lists that. The provider in a chain's name
+// counts in any letter case, as it does in a request's: "OpenAI/gpt-4o" is the
+// chain of "openai/gpt-4o".
 func (h *Handlers) effectiveFallbackPlan(rc *models.RequestContext, route models.FallbackRoute) []string {
 	plan, _ := h.fallbackPlan(rc, route)
 	return plan
@@ -94,22 +96,31 @@ func (h *Handlers) fallbackPlan(rc *models.RequestContext, route models.Fallback
 		}
 		return slices.DeleteFunc(slices.Clone(plan), func(m string) bool { return m == requested }), true
 	}
-	names := [3]string{requested, route.Inherit(), route.Plain()}
-	if len(rc.OrgModelFallbacks) > 0 {
-		for _, name := range names {
-			if plan, present := rc.OrgModelFallbacks[name]; present && name != "" {
+	// lookup finds the chain of a name as it is written, else with its provider
+	// in another letter case. withProvider says that the name has one: the first
+	// part of a model's own name is no provider.
+	lookup := func(exact, ofProvider func(name string) ([]string, bool)) ([]string, bool) {
+		for _, name := range [3]string{requested, route.Inherit(), route.Plain()} {
+			if name == "" {
+				continue
+			}
+			plan, present := exact(name)
+			if withProvider := route.Plain() != "" && strings.HasSuffix(name, "/"+route.Plain()); !present && withProvider {
+				plan, present = ofProvider(name)
+			}
+			if present {
 				return saved(plan, name)
 			}
 		}
 		return nil, false
 	}
-	node := h.modelFallbacks.Load()
-	for _, name := range names {
-		if plan, present := node.LookupChain(name); present && name != "" {
-			return saved(plan, name)
-		}
+	if chains := rc.OrgModelFallbacks; len(chains) > 0 {
+		return lookup(
+			func(name string) ([]string, bool) { plan, present := chains[name]; return plan, present },
+			func(name string) ([]string, bool) { return routing.ChainOfProvider(chains, name) })
 	}
-	return nil, false
+	node := h.modelFallbacks.Load()
+	return lookup(node.LookupChain, node.LookupChainOfProvider)
 }
 
 // applyConfigFallback applies the fallback section of x-agentcc-config to rc

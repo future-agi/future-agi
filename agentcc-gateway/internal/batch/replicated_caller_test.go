@@ -83,7 +83,7 @@ func delegatedTestCaller(t *testing.T, p *Processor, _ *auth.APIKey) Caller {
 }
 
 func apiKeyTestCaller(_ *testing.T, _ *Processor, k *auth.APIKey) Caller {
-	return CallerForAPIKey(r7Submit(""), k.ID, callerTestKeyOrg)
+	return CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: k.ID, OrgID: callerTestKeyOrg})
 }
 
 func checkDelegatedItem(t *testing.T, s itemIdentity, c Caller) {
@@ -362,7 +362,7 @@ func TestSubmitForOnAReplicatedProcessorRunsAsTheCaller(t *testing.T) {
 	rec := &identityRecorder{}
 	p := NewSharedProcessor(rec.handle, newRepMemStore(), WithKeyStore(keys, true))
 	t.Cleanup(p.Stop)
-	c := CallerForAPIKey(r7Submit(""), k.ID, callerTestKeyOrg)
+	c := CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: k.ID, OrgID: callerTestKeyOrg})
 
 	b, err := p.SubmitFor(r7Requests(2), 1, "trace-v1", c)
 	if err != nil {
@@ -634,10 +634,10 @@ func TestReplicatedBatchResumeRejectsDifferentSubmitterOrKind(t *testing.T) {
 			caller Caller
 		}{
 			{"empty caller", Caller{}},
-			{"different key same org", CallerForAPIKey(r7Submit(""), otherKey.ID, callerTestKeyOrg)},
-			{"different org", CallerForAPIKey(r7Submit(""), otherOrgKey.ID, "org-other")},
-			{"same key id wrong kind", CallerForAPIKey(r7Submit(""), delegated.KeyID, delegated.OrgID)},
-			{"api key caller on delegated batch", CallerForAPIKey(r7Submit(""), k.ID, callerTestKeyOrg)},
+			{"different key same org", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: otherKey.ID, OrgID: callerTestKeyOrg})},
+			{"different org", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: otherOrgKey.ID, OrgID: "org-other"})},
+			{"same key id wrong kind", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: delegated.KeyID, OrgID: delegated.OrgID})},
+			{"api key caller on delegated batch", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: k.ID, OrgID: callerTestKeyOrg})},
 		}
 		for _, wc := range wrongCallers {
 			if _, err := b.ResumeAs(ctx, wc.caller, created.ID, ""); !errors.Is(err, ErrNotFound) {

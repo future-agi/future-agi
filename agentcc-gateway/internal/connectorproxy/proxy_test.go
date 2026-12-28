@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	answers "github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 )
@@ -393,7 +394,7 @@ func TestProxyAsksTheLimits(t *testing.T) {
 		change func(*mcp.AuthOverride)
 		trip   error
 		status int
-		sent   bool // the request was written to the vendor
+		sent   bool // there was a connection to the vendor
 	}{
 		{name: "answered", raw: `{"method":"GET","path":"/items"}`, status: 200, sent: true},
 		{name: "the vendor does not answer", raw: `{"method":"GET","path":"/items"}`, trip: errors.New("reset"), status: 502, sent: true},
@@ -408,7 +409,7 @@ func TestProxyAsksTheLimits(t *testing.T) {
 					t.Error("the place was free while the call ran")
 				}
 				if tc.sent {
-					httptrace.ContextClientTrace(r.Context()).WroteHeaders()
+					httptrace.ContextClientTrace(r.Context()).GotConn(httptrace.GotConnInfo{})
 				}
 				if tc.trip != nil {
 					return nil, tc.trip
@@ -430,8 +431,10 @@ func TestProxyAsksTheLimits(t *testing.T) {
 		})
 	}
 	t.Run("the count over a real connection", func(t *testing.T) {
-		vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }))
-		counts := func(body string) bool {
+		vendor := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+		vendor.Config.MaxHeaderBytes = 8 << 10
+		vendor.Start()
+		counts := func(body, header string) bool {
 			h, _, auth := proxyHarness(t, func(r *http.Request) (*http.Response, error) {
 				r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(vendor.URL, "http://")
 				return (&http.Transport{DisableKeepAlives: true}).RoundTrip(r)
@@ -440,22 +443,25 @@ func TestProxyAsksTheLimits(t *testing.T) {
 			auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
 				return auth, func(sent bool) { ended = append(ended, sent) }, nil
 			}
-			proxyCall(h, `{"method":"POST","path":"/items","body":"`+body+`"}`)
+			proxyCall(h, `{"method":"POST","path":"/items","headers":{"X-Note":"`+header+`"},"body":"`+body+`"}`)
 			if len(ended) != 1 {
 				t.Fatalf("ended %d times, want once", len(ended))
 			}
 			return ended[0]
 		}
-		if !counts("") {
+		if !counts("", "short") {
 			t.Error("an answered call does not count")
 		}
 		for range 10 { // the vendor answers without reading the body
-			if !counts(strings.Repeat("x", 1000<<10)) {
+			if !counts(strings.Repeat("x", 1000<<10), "short") {
 				t.Fatal("a call that was answered before its body was written does not count")
+			}
+			if !counts("", strings.Repeat("x", 900<<10)) {
+				t.Fatal("a call whose headers the vendor refused does not count")
 			}
 		}
 		vendor.Close()
-		if counts("") {
+		if counts("", "short") {
 			t.Error("a call whose connection was refused counts")
 		}
 	})
@@ -484,4 +490,36 @@ func TestProxyAsksTheLimits(t *testing.T) {
 			t.Fatalf("status %d, Retry-After %q, body %s", w.Code, w.Header().Get("Retry-After"), w.Body)
 		}
 	})
+}
+
+// The search for the credential in a large answer is work, so it has its turn.
+func TestProxySearchesALargeAnswerInItsTurn(t *testing.T) {
+	for body, want := range map[string]int{strings.Repeat("a", 200<<10): 1, "short": 0} {
+		h, _, _ := proxyHarness(t, func(*http.Request) (*http.Response, error) { return proxyResponse(200, body), nil })
+		turns := 0
+		r := httptest.NewRequest("POST", "/v1/connectors/mine/proxy", strings.NewReader(`{"method":"GET","path":"/ok"}`))
+		w := httptest.NewRecorder()
+		h.Serve(w, r.WithContext(answers.WithTurns(r.Context(), func(int) func() { turns++; return func() {} })), "mine")
+		if w.Code != 200 || w.Body.String() != body || turns != want {
+			t.Errorf("%d bytes: status %d, %d turns, want %d", len(body), w.Code, turns, want)
+		}
+	}
+}
+
+// A connection that ends while the search waits for its turn gives no answer.
+func TestProxyAsksForTheConnectionAfterTheTurn(t *testing.T) {
+	body, revoked := strings.Repeat("a", 200<<10), false
+	h, _, auth := proxyHarness(t, func(*http.Request) (*http.Response, error) { return proxyResponse(200, body), nil })
+	auth.Check = func(context.Context) error {
+		if revoked {
+			return errors.New("revoked")
+		}
+		return nil
+	}
+	r := httptest.NewRequest("POST", "/v1/connectors/mine/proxy", strings.NewReader(`{"method":"GET","path":"/ok"}`))
+	w := httptest.NewRecorder()
+	h.Serve(w, r.WithContext(answers.WithTurns(r.Context(), func(int) func() { revoked = true; return func() {} })), "mine")
+	if w.Code != 409 || strings.Contains(w.Body.String(), "aaaa") {
+		t.Errorf("status %d, %d bytes", w.Code, w.Body.Len())
+	}
 }

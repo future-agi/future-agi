@@ -32,7 +32,10 @@ type CallOptions struct {
 	// per-user token), or nil.
 	Auth *AuthOverride
 	// Timeout bounds the call; 0 leaves the caller's deadline.
-	Timeout       time.Duration
+	Timeout time.Duration
+	// Longest bounds the call with the time for which its answer waits for the
+	// gateway's memory, which Timeout does not count; 0: no such bound.
+	Longest       time.Duration
 	ProgressToken string
 	// Meta entries are added to the outgoing params._meta (traceparent).
 	Meta map[string]json.RawMessage
@@ -133,6 +136,9 @@ func (l *legacyClient) GetPrompt(ctx context.Context, name string, args json.Raw
 }
 
 func (l *legacyClient) Healthy() bool { return l.c.Healthy() }
+
+// Unwrap is the Client underneath, which reads its server's lists on its own clock.
+func (l *legacyClient) Unwrap() *Client { return l.c }
 
 func (l *legacyClient) Fault() error { return l.c.Fault() }
 

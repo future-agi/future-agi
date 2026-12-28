@@ -13,7 +13,7 @@ import redis
 from django.test import override_settings
 
 from ee.usage.schemas.events import UsageEvent
-from ee.usage.services import emitter
+from ee.usage.services import emitter, unsent_usage
 from ee.usage.services.unsent_usage import Unsent, UnsentUsage
 
 REAL_STREAM_REDIS = emitter._get_stream_redis.__wrapped__
@@ -131,23 +131,93 @@ def test_an_event_without_an_id_of_its_own_is_not_kept(server):
     assert not emitter._unsent._waiting
 
 
-def test_a_report_that_gets_no_answer_waits_in_the_queue(server, monkeypatch):
-    """The server takes the bytes and stays silent. The caller must not hang, and
-    an event that hangs would be in no queue and in no report of a loss."""
-    monkeypatch.setattr(emitter, "STREAM_TIMEOUT_SECONDS", 0.1)
-    with socket.create_server(("127.0.0.1", 0)) as silent:
-        url = f"redis://127.0.0.1:{silent.getsockname()[1]}/0"
-        with override_settings(REDIS_URL=url):
-            client = REAL_STREAM_REDIS()
-        monkeypatch.setattr(emitter, "_get_stream_redis", lambda: client)
-        event, start = _event(3), time.monotonic()
-        emitter.emit(event)
-        assert time.monotonic() - start < 2
-        assert len(emitter._unsent._waiting) == 1
+@pytest.fixture
+def silent(server, monkeypatch):
+    """Redis takes the bytes and never answers, for the seconds given."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
 
-        monkeypatch.setattr(emitter, "_get_stream_redis", lambda: server)
-        assert _wait_for(lambda: server.entries)
+        def _silent(seconds):
+            monkeypatch.setattr(emitter, "STREAM_TIMEOUT_SECONDS", seconds)
+            url = f"redis://127.0.0.1:{listener.getsockname()[1]}/0"
+            with override_settings(REDIS_URL=url):
+                client = REAL_STREAM_REDIS()
+            monkeypatch.setattr(emitter, "_get_stream_redis", lambda: client)
+            return listener
+
+        yield _silent
+
+
+def test_a_report_that_gets_no_answer_waits_in_the_queue(server, silent, monkeypatch):
+    """The caller must not hang."""
+    silent(0.1)
+    event, start = _event(3), time.monotonic()
+    emitter.emit(event)
+    assert time.monotonic() - start < 2
+    assert len(emitter._unsent._waiting) == 1
+
+    monkeypatch.setattr(emitter, "_get_stream_redis", lambda: server)
+    assert _wait_for(lambda: server.entries)
     assert [entry["event_id"] for entry in server.entries] == [event.event_id]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [_event(3), UsageEvent(org_id="org-1", event_type="gateway_request", amount=3)],
+    ids=["with an id", "without an id"],
+)
+def test_the_end_reports_what_still_gets_no_answer(silent, monkeypatch, event):
+    """The process ends while a thread waits for the answer: the event is in no queue
+    yet, and nobody is left to put it there."""
+    listener = silent(30)
+    monkeypatch.setattr(unsent_usage, "EXIT_WAIT_SECONDS", 0.2)
+    reporter = threading.Thread(target=emitter.emit, args=(event,), daemon=True)
+    reporter.start()
+    connection, _ = listener.accept()
+    assert connection.recv(1)
+
+    start = time.monotonic()
+    with patch.object(unsent_usage, "capture_message") as alarm:
+        emitter.close_unsent_usage()
+        emitter.close_unsent_usage()
+    took = time.monotonic() - start
+    connection.close()
+    reporter.join(5)
+
+    assert took < 2
+    alarm.assert_called_once()
+    assert alarm.call_args.kwargs["tags"] == {"alarm": "emit_failed_total"}
+    assert alarm.call_args.kwargs["context"]["billing"] == {
+        "events": 1,
+        "lost": [{"org_id": "org-1", "event_type": "gateway_request", "amount": 3.0}],
+    }
+
+
+def test_the_end_waits_for_an_answer_that_comes(server, monkeypatch):
+    asked, take = threading.Event(), server.xadd
+
+    def slowly(*args, **kwargs):
+        asked.set()
+        time.sleep(0.3)
+        take(*args, **kwargs)
+
+    monkeypatch.setattr(server, "xadd", slowly)
+    threading.Thread(target=emitter.emit, args=(_event(),), daemon=True).start()
+    assert asked.wait(5)
+
+    with patch.object(unsent_usage, "capture_message") as alarm:
+        emitter.close_unsent_usage()
+
+    assert len(server.entries) == 1
+    alarm.assert_not_called()
+
+
+def test_who_asks_for_the_receipt_does_not_hang_either(silent):
+    silent(0.1)
+    start = time.monotonic()
+    with patch.object(emitter, "capture_message") as alarm:
+        assert emitter.emit_with_ack(_event()) is False
+    assert time.monotonic() - start < 2
+    alarm.assert_called_once()
 
 
 def test_the_alarm_says_whether_the_event_is_kept(server, monkeypatch):

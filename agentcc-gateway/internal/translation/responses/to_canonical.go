@@ -87,6 +87,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		ToolChoice:          toolChoice,
 		ParallelToolCalls:   req.ParallelToolCalls,
 		ResponseFormat:      respFormat,
+		FormatBefore:        respFormat,
 		User:                req.User,
 	}
 

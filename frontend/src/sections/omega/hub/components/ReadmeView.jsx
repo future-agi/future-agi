@@ -6,6 +6,8 @@ import Link from "@mui/material/Link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { runWithoutCli } from "../lib/startSteps";
+
 import CopyCommand, { CopyButton } from "./CopyCommand";
 
 // A remote image (any scheme, or protocol-relative) is shown as a link, never
@@ -67,13 +69,23 @@ const SHORT_COMMAND =
 // (`commands.run` or `commands.add`, which carry the registry when it is not
 // the default); the rest of the line, a `--live` model or `-- --serve`,
 // follows it. Lines about anything else are left as written.
+// With `commands.start`, the command of the downloaded files, there is no
+// Omega command line to install yet: the lines that run the entry then run
+// those files.
 export function pinReadmeCommands(markdown, commands) {
   if (!markdown || !commands) return markdown;
   const names = commands.names || [];
-  return markdown.replace(SHORT_COMMAND, (line, indent, verb, id, rest) =>
-    names.includes(id) ? `${indent}${commands[verb]}${rest}` : line,
-  );
+  return markdown.replace(SHORT_COMMAND, (line, indent, verb, id, rest) => {
+    if (!names.includes(id)) return line;
+    if (!commands.start) return `${indent}${commands[verb]}${rest}`;
+    const run = verb === "run" ? runWithoutCli(commands.start, rest) : null;
+    return run ? `${indent}${run}` : line;
+  });
 }
+
+// Whether a README still has lines for the Omega command line.
+const CLI_LINE = /^\s*(\$\s+)?omega hub /m;
+export const asksForCli = (markdown) => CLI_LINE.test(markdown || "");
 
 const SHELL = new Set(["bash", "sh", "shell", "zsh"]);
 
@@ -341,6 +353,7 @@ ReadmeView.propTypes = {
     names: PropTypes.arrayOf(PropTypes.string),
     run: PropTypes.string,
     add: PropTypes.string,
+    start: PropTypes.string,
   }),
   headingOffset: PropTypes.number,
 };

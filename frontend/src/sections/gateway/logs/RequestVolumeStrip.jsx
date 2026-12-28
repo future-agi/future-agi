@@ -218,6 +218,12 @@ export default function RequestVolumeStrip({ filters, now }) {
   const windowTooLong =
     readError?.statusCode === 400 &&
     /choose a shorter window/i.test(readError.message);
+  let failedText = "Request volume could not be loaded.";
+  if (windowTooLong)
+    failedText =
+      "This time range is too long for the chart. Choose a shorter one.";
+  else if (readError?.code === READ_TIMEOUT_CODE)
+    failedText = readError.message;
   let body;
   if (none) {
     body = (
@@ -230,9 +236,7 @@ export default function RequestVolumeStrip({ filters, now }) {
   } else if ((isError || oldest.isError) && !displayed) {
     body = (
       <Alert severity="error" action={windowTooLong ? null : retryButton}>
-        {windowTooLong || readError?.code === READ_TIMEOUT_CODE
-          ? readError.message
-          : "Request volume could not be loaded."}
+        {failedText}
       </Alert>
     );
   } else if (volume.requests === 0) {

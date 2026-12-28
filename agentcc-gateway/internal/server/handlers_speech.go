@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -137,6 +138,10 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	h.applyOrgPrivacyOverrides(orgCfg, rc)
 	h.applyOrgAuditOverrides(orgCfg, rc)
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
+	if refusal := h.stoppedRunRefusal(r.Context(), r, rc, nil, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(r.Context(), rc, refusal))
+		return
+	}
 
 	var session *speech.Session
 	var upstream *websocket.Conn
@@ -286,7 +291,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if voice := session.Voice(); voice != "" {
 		rc.SetMetadata("voice", voice)
 	}
-	rc.SetMetadata("close_reason", relaySession.CloseReason)
+	rc.SetMetadata("close_reason", relaySession.Reason())
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 
@@ -381,7 +386,7 @@ func (h *Handlers) platformSpeechProvider(vendor string) (providers.SpeechRelayP
 // admitSpeechProvider holds a session to the key's rules on providerID, then to
 // the org's.
 func (h *Handlers) admitSpeechProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID string) error {
-	if allowed, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowed), providerID) {
+	if allowed, ok := rc.Metadata["auth_allowed_providers"]; ok && !authpkg.MatchesPatternCSV(allowed, providerID) {
 		return models.ErrForbidden("API key does not have access to provider: " + providerID)
 	}
 	if err := h.engine.AdmitProvider(ctx, rc, providerID); err != nil {
