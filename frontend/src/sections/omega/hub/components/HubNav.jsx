@@ -127,13 +127,15 @@ export default function HubNav({ section = "main", counts = {} }) {
       data-testid={`hub-nav-${section}`}
       sx={{
         display: "flex",
+        flexWrap: { xs: "wrap", sm: "nowrap" },
         alignItems: "center",
         gap: 1,
         borderBottom: "1px solid",
         borderColor: "divider",
       }}
     >
-      {/* Before the tabs, away from Publish: there it would read as an action. */}
+      {/* Before the tabs, away from Publish: there it would read as an action.
+          On a phone in a line of its own, or it would read as the first tab. */}
       {section === "main" && (
         <Box
           sx={{
@@ -141,6 +143,7 @@ export default function HubNav({ section = "main", counts = {} }) {
             alignItems: "center",
             gap: 0.75,
             flexShrink: 0,
+            width: { xs: "100%", sm: "auto" },
           }}
         >
           <Typography
@@ -148,7 +151,6 @@ export default function HubNav({ section = "main", counts = {} }) {
             typography="s1"
             fontWeight="fontWeightSemiBold"
             color="text.primary"
-            sx={{ display: { xs: "none", sm: "inline" } }}
           >
             Hub
           </Typography>
