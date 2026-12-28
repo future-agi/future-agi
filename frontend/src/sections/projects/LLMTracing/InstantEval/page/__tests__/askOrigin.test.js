@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   inAppHref,
+  namedProblem,
   originBack,
   originFromSeed,
   runBack,
@@ -113,12 +114,16 @@ describe("where a handed-over question came from", () => {
       { ...asked, problemAnswer: "No" },
     ]);
     expect(originFromSeed(seed, [asked])).toHaveProperty("problem", "No");
-    // Beside another question only its own keeps it, and the run names none.
+    // Beside another question it keeps it, and the run names it for its first.
     expect(withHandedProblem(seed, [asked, added])).toEqual([
       { ...asked, problemAnswer: "No" },
       added,
     ]);
-    expect(originFromSeed(seed, [asked, added])).not.toHaveProperty("problem");
+    expect(originFromSeed(seed, [asked, added])).toHaveProperty(
+      "problem",
+      "No",
+    );
+    expect(originFromSeed(seed, [added, asked])).not.toHaveProperty("problem");
     // Reworded, or asked for categories, it is another question.
     expect(withHandedProblem(seed, [added])).toEqual([added]);
     expect(originFromSeed(seed, [added])).not.toHaveProperty("problem");
@@ -129,6 +134,31 @@ describe("where a handed-over question came from", () => {
     };
     expect(withHandedProblem(seed, [sorted])).toEqual([sorted]);
     expect(withHandedProblem(null, [asked])).toEqual([asked]);
+  });
+
+  // A hand-over that leads nowhere, checks nothing and splits nothing: the
+  // run still says which answer is the bad one.
+  it("keeps the bad answer alone when it is all the hand-over names", () => {
+    const question = "Does this session show “Tool failed”?";
+    const seed = {
+      unit: "sessions",
+      questions: [{ question, answerType: "yes_no" }],
+      writtenFrom: "root_cause",
+      problem: "Yes",
+    };
+    const origin = originFromSeed(seed, seed.questions);
+    expect(origin).toEqual({ kind: "ask", problem: "Yes" });
+    expect(originBack(origin)).toBeNull();
+    const other = { question: "Was the customer polite?" };
+    expect(originFromSeed(seed, [other])).toBeNull();
+
+    // Asked beside another question too.
+    expect(originFromSeed(seed, [...seed.questions, other])).toEqual(origin);
+
+    const summary = { scope: { origin } };
+    expect(namedProblem({ questions: [other], summary })).toBe("Yes");
+    expect(namedProblem({ questions: [other, other], summary })).toBe("Yes");
+    expect(namedProblem({ questions: [other], summary: null })).toBeNull();
   });
 
   it("reads the bad answer a question or an explanation names", () => {

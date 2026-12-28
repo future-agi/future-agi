@@ -17,7 +17,6 @@ import {
 } from "./instantEvalPayloads";
 import { normalizeReads, splitScopeFilters } from "./instantEvalUnits";
 import { ERROR_ANSWER } from "./instantEvalAnswers";
-import { unwantedAnswer } from "./page/viz/askAnswers";
 
 export { ERROR_ANSWER };
 
@@ -117,18 +116,12 @@ async function listProjectConfigs(projectId) {
   return result(response) || [];
 }
 
-// Whether a saved question marks the answer you want less of that the asker
-// names for it, by itself or by its words. The run's page, its card and Track
-// as topic read that answer from the saved question, and the server refuses to
-// change one a run has used, so one that marks another is not reused.
-const marksTheSame = (item, question, labels) =>
-  !labels.includes(question.problemAnswer) ||
-  unwantedAnswer(item) === question.problemAnswer;
-
 // Asking a question that already has an evaluator in this project (same
 // wording, answers, inputs and unit) reuses it, so its grid column and history
-// stay one series. Only new questions, and one whose saved evaluator doesn't
-// know its bad answer, create a Jev template and an eval config.
+// stay one series and a live task already answering it is found. Only new
+// questions create a Jev template and an eval config. The answer you want less
+// of is no reason for a second one: where the saved question doesn't name it,
+// the run's origin does, for the question handed over (the run's first).
 export async function resolveEvaluators({ projectId, questions, reads, unit }) {
   // The list comes back newest first, so the first match is the newest
   // evaluator for a question.
@@ -144,16 +137,15 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
       const text = question.question.trim();
       const labels = answerLabels(question);
       const definitions = cleanDefinitions(question.definitions, labels);
-      const reuse = existing.find(
-        (item) =>
-          matchesSavedQuestion(item, {
-            text,
-            answerType: question.answerType,
-            labels,
-            definitions,
-            reads,
-            unit,
-          }) && marksTheSame(item, question, labels),
+      const reuse = existing.find((item) =>
+        matchesSavedQuestion(item, {
+          text,
+          answerType: question.answerType,
+          labels,
+          definitions,
+          reads,
+          unit,
+        }),
       );
       if (reuse) return reuse;
       const template = await axios.post(
@@ -555,19 +547,36 @@ export class LiveTaskUnchecked extends Error {
 
 // The task list names a task's evaluators by config name, which is unique in
 // a project. The names are read fresh by config id, so a question shown
-// without its name, or renamed since, still finds its task.
+// without its name, or renamed since, still finds its task. One set of names
+// per question: a project can hold several evaluators of the same question,
+// and a live task on any of them already answers it.
 async function liveTaskNames(projectId, items) {
-  const ids = items.map((item) => item.configId);
+  const ids = [...new Set(items.map((item) => item.configId))];
   if (!ids.length || ids.some((id) => !id)) throw new LiveTaskUnchecked();
   const configs = await listProjectConfigs(projectId);
   const byId = new Map(configs.map((config) => [String(config.id), config]));
-  const names = ids.map((id) => byId.get(String(id))?.name);
-  if (names.some((name) => !name))
+  const asked = ids.map((id) => byId.get(String(id)));
+  if (asked.some((config) => !config?.name))
     throw new LiveTaskUnchecked(
       "One of these questions' evaluators is gone, so it can't be answered live.",
     );
-  return new Set(names);
+  const saved = configs.map(itemFromConfig).filter(Boolean);
+  return asked.map((config) => {
+    const item = itemFromConfig(config);
+    const same = item
+      ? saved.filter((other) =>
+          matchesSavedQuestion(other, { ...item, text: item.question }),
+        )
+      : [];
+    return new Set([config.name, ...same.map((other) => other.name)]);
+  });
 }
+
+// Whether a task's evaluators (by name) ask these questions and no others.
+const asksExactly = (applied, questions) =>
+  applied.length === questions.length &&
+  applied.every((name) => questions.some((names) => names.has(name))) &&
+  questions.every((names) => applied.some((name) => names.has(name)));
 
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -765,8 +774,7 @@ export async function findContinuousTask({
     task.run_type === "continuous" &&
     task.row_type === rowType &&
     !["deleted", "failed"].includes(task.status) &&
-    (task.evals_applied || []).length === wanted.size &&
-    (task.evals_applied || []).every((name) => wanted.has(name)) &&
+    asksExactly(task.evals_applied || [], wanted) &&
     scopedByFiltersOnly(task.filters_applied) &&
     filtersKey(task.filters_applied?.filters) === view;
   // `preferActive`: a matching task already answering wins over a stopped one

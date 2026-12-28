@@ -111,6 +111,22 @@ it("opens the form when the labels come after a double click on Annotate", async
   ).toBeInTheDocument();
 });
 
+it("opens the form after a double click on Annotate in the menu of one column", async () => {
+  window.innerWidth = 800;
+  await open();
+  fireEvent.click(button("More"));
+  const line = screen.getByRole("menuitem", { name: "Annotate" });
+  fireEvent.click(line, { detail: 1 });
+  expect(useScreenChoices.getState().annotating).toBe(true);
+  // The menu is closing, and its line is still there.
+  expect(line).toBeInTheDocument();
+  fireEvent.click(line, { detail: 2 });
+  expect(useScreenChoices.getState().annotating).toBe(true);
+  expect(
+    await screen.findByTestId("session-annotate-form"),
+  ).toBeInTheDocument();
+});
+
 it("takes Annotate back with a press of its own while the labels are on their way", async () => {
   const { letGo, after } = await annotateFirst();
   after(5000);

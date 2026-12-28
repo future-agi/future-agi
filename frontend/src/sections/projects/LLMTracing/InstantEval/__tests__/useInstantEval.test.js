@@ -341,34 +341,23 @@ describe("startAskRun", () => {
       return ask({ unit: "sessions", reads: "transcript", questions });
     };
 
-    // Saved before answers were kept, and the words don't give it: reused,
-    // the run's page and card marked nothing and Track as topic took "No".
-    it("is saved anew when its evaluator doesn't know the answer", async () => {
-      const started = await start(
-        [saved("c8", OTHER), saved("c7", SHOWS)],
-        [asked(SHOWS, "Yes"), asked(OTHER)],
-      );
-      expect(postBody("/config")).toMatchObject({
-        name: `${SHOWS} (2)`,
-        config: { instant_eval: { question: SHOWS, problem_answer: "Yes" } },
-      });
-      expect(postBody("/start").config_ids).toEqual(["c1", "c8"]);
-      expect(started.questions.map((item) => item.problemAnswer)).toEqual([
-        "Yes",
-        undefined,
-      ]);
-    });
-
+    // A second evaluator is a second question to the grid and to a live task
+    // answering the first: the bad answer goes with the run's origin instead.
     it.each([
       [
-        "that keeps the answer",
-        [saved("c9", SHOWS), saved("c7", SHOWS, { problem_answer: "Yes" })],
+        "that names no answer",
+        [saved("c8", OTHER), saved("c7", SHOWS)],
         asked(SHOWS, "Yes"),
       ],
       [
-        "whose words give the answer",
-        [saved("c7", "Was the issue resolved?")],
-        asked("Was the issue resolved?", "No"),
+        "that names the other answer",
+        [saved("c7", SHOWS, { problem_answer: "No" })],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "saved last, whichever of two names the answer",
+        [saved("c7", SHOWS), saved("c6", SHOWS, { problem_answer: "Yes" })],
+        asked(SHOWS, "Yes"),
       ],
       [
         "of a topic's eval",
@@ -378,6 +367,7 @@ describe("startAskRun", () => {
       ["when no answer is named", [saved("c7", SHOWS)], asked(SHOWS)],
     ])("reuses the evaluator %s", async (_, configs, question) => {
       await start(configs, [question]);
+      expect(postBody("/template")).toBeUndefined();
       expect(postBody("/config")).toBeUndefined();
       expect(postBody("/start").config_ids).toEqual(["c7"]);
     });
@@ -805,6 +795,53 @@ describe("Keep answering", () => {
       name: "Instant eval (live)",
       page_number: 0,
     });
+  });
+
+  it("finds the live task of a question asked again with its bad answer", async () => {
+    serveTasks([[taskRow("live-1")]]);
+    http.post.mockResolvedValueOnce(ok({ task_id: "task-2" }));
+    const { questions } = await startAskRun({
+      projectId: "p1",
+      unit: "traces",
+      reads: "input_output",
+      questions: [
+        {
+          question: "Did the user get help?",
+          answerType: "yes_no",
+          categories: [],
+          problemAnswer: "No",
+        },
+      ],
+    });
+    // Only the run was started: no second evaluator to answer live.
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual(["/start"]);
+    expect((await find({ items: questions }))?.id).toBe("live-1");
+  });
+
+  it("finds the live task on another evaluator of the same question", async () => {
+    const [help, why] = CONFIGS;
+    const again = { ...help, id: "c3", name: "Did the user get help? (2)" };
+    // The same words over other inputs are another question.
+    const whole = {
+      ...help,
+      id: "c4",
+      name: "Did the user get help? (3)",
+      config: {
+        instant_eval: { ...help.config.instant_eval, reads: "trace_tree" },
+      },
+    };
+    const configs = [whole, again, help, why];
+    const ask = (...ids) =>
+      find({ items: ids.map((configId) => ({ configId })) });
+    serveTasks([[taskRow("live-1")]], configs);
+    expect((await ask("c3"))?.id).toBe("live-1");
+    expect(await ask("c4")).toBeUndefined();
+    // Every question of the task, and no other.
+    expect(await ask("c3", "c2")).toBeUndefined();
+    const both = ["Why did they call?", "Did the user get help?"];
+    serveTasks([[taskRow("live-2", { evals_applied: both })]], configs);
+    expect((await ask("c3", "c2"))?.id).toBe("live-2");
+    expect(await ask("c3")).toBeUndefined();
   });
 
   it("reads past the first page, and finds none when the list ends", async () => {

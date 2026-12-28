@@ -157,7 +157,7 @@ function Where() {
   );
 }
 
-function renderRun(run, at = "/") {
+function renderRun(run, at = "/", props = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -166,7 +166,12 @@ function renderRun(run, at = "/") {
       <QueryClientProvider client={client}>
         <ThemeProvider theme={theme}>
           <MemoryRouter initialEntries={[at]}>
-            <AskRunView projectId="project-1" run={run} unit={run.unit} />
+            <AskRunView
+              projectId="project-1"
+              run={run}
+              unit={run.unit}
+              {...props}
+            />
             <Where />
           </MemoryRouter>
         </ThemeProvider>
@@ -340,22 +345,25 @@ describe("a question whose bad answer is Yes", () => {
     });
   });
 
-  // The origin's "No" is about the question it was handed over with.
+  // The origin's "No" is about the question it was handed over with, the
+  // run's first.
   it.each([
     [
       "asked beside the one handed over",
       { kind: "topic", check: "resolution", problem: "No" },
-      [{ ...QUESTION, configId: "q2" }],
+      [QUESTION],
     ],
     ["reworded from it", { kind: "topic", check: "resolution" }, []],
-  ])("keeps it when %s", (_why, origin, others) => {
+  ])("keeps it when %s", (_why, origin, handed) => {
     serve();
-    const asked = { ...QUESTION, question: "Did the agent hallucinate?" };
-    const run = runOf({ origin, questions: [asked, ...others] });
-    others.forEach((item) => {
-      run.summary.counts[item.configId] = { Yes: 700, No: 300 };
-    });
-    renderRun(run);
+    const asked = {
+      ...QUESTION,
+      configId: "q2",
+      question: "Did the agent hallucinate?",
+    };
+    const run = runOf({ origin, questions: [...handed, asked] });
+    run.summary.counts.q2 = { Yes: 700, No: 300 };
+    renderRun(run, "/", { initialQuestion: "q2" });
     expect(swatch(/^Yes/)).toHaveStyle({
       backgroundColor: theme.palette.status.danger.solid,
     });
@@ -363,6 +371,37 @@ describe("a question whose bad answer is Yes", () => {
       backgroundColor: theme.palette.text.disabled,
     });
   });
+
+  // Its evaluator, saved before, names no answer or the other one, and its
+  // words don't give it: the run's origin does, with a second question too.
+  it.each([undefined, "No"])(
+    "is marked beside another question (saved with %s)",
+    (saved) => {
+      serve();
+      const shows = {
+        ...QUESTION,
+        question: "Does this session show “Tool failed”?",
+        ...(saved ? { problemAnswer: saved } : {}),
+      };
+      const other = {
+        ...QUESTION,
+        configId: "q2",
+        question: "Is this a repeat customer?",
+      };
+      const run = runOf({
+        origin: { kind: "topic", problem: "Yes" },
+        questions: [shows, other],
+      });
+      run.summary.counts.q2 = { Yes: 700, No: 300 };
+      renderRun(run);
+      expect(swatch(/^Yes/)).toHaveStyle({
+        backgroundColor: theme.palette.status.danger.solid,
+      });
+      expect(swatch(/^No/)).toHaveStyle({
+        backgroundColor: theme.palette.text.disabled,
+      });
+    },
+  );
 });
 
 describe("a sample of a resolution question, against Topics", () => {

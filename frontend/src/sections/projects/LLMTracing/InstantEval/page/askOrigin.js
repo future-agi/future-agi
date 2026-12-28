@@ -79,8 +79,9 @@ function handedProblem(seed, question) {
 
 /**
  * The questions as they are started: each one asked as it was handed over
- * carries the answer the hand-over names, so it is saved with the question
- * and the run's page, its card and Track as topic all read it there.
+ * carries the answer the hand-over names, saved with it when the question is
+ * new. An evaluator saved before is reused as it is, whatever it names: the
+ * run's origin then says it for the first question (namedProblem).
  */
 export const withHandedProblem = (seed, asked) =>
   asked.map((question) => {
@@ -105,9 +106,11 @@ function trackNames(seed, asked) {
 /**
  * The origin a start keeps, from the hand-over the composer opened with:
  * a topic, a change explanation or an Observe view (its way back, as
- * `seed.back` names it), what it checks and its split. Null when the
- * question started here. `asked`: the questions started, so the problem
- * answer and a topic's Track names go only with the question they name.
+ * `seed.back` names it), what it checks, its split and its problem answer.
+ * Null with none of them. `asked`: the questions started, so the problem
+ * answer and a topic's Track names go only with the question they name. A
+ * hand-over's question is the composer's first: the problem answer is that
+ * one's, whatever is asked beside it.
  */
 export function originFromSeed(seed, asked = []) {
   if (!seed) return null;
@@ -134,11 +137,10 @@ export function originFromSeed(seed, asked = []) {
       ? "resolution"
       : undefined;
   const split = seedSplit(seed);
-  const problem =
-    asked.length === 1 ? handedProblem(seed, asked[0]) : undefined;
+  const problem = handedProblem(seed, asked[0]);
   const track = topic ? trackNames(seed, asked) : undefined;
   const href = back?.href || (inApp(seed.origin?.href) && seed.origin.href);
-  if (!kind && !check && !split) return null;
+  if (!kind && !check && !split && !problem) return null;
   return {
     kind: kind || "ask",
     ...(label ? { label } : {}),
@@ -149,6 +151,14 @@ export function originFromSeed(seed, asked = []) {
     ...(track ? { track } : {}),
   };
 }
+
+/**
+ * The answer you want less of that a run's origin names ("Yes" to "Did this
+ * trace fail …?"), for the question it was handed over with: the run's first.
+ * The questions asked beside it name their own. Null without one.
+ */
+export const namedProblem = ({ summary }) =>
+  summary?.scope?.origin?.problem || null;
 
 /** The summary's `split` parameter for an origin's split, or null. */
 export function splitParam(origin) {

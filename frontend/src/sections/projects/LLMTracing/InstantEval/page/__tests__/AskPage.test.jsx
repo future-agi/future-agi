@@ -921,7 +921,9 @@ describe("a question handed over with its bad answer, in the hub", () => {
       [HANDED, "No"],
       [OTHER, undefined],
     ]);
-    expect(origin).not.toHaveProperty("problem");
+    // The run still names the answer, for its first question: an evaluator
+    // saved before may not.
+    expect(origin.problem).toBe("No");
   });
 
   it("drops the answer once the question is reworded", async () => {
@@ -4407,6 +4409,80 @@ describe("the run's menu in the Insights hub", () => {
     expect(where().params.run).toBeUndefined();
     // Not a recreated question: its evaluator is still there.
     expect(screen.queryByText(/Review the question, labels/)).toBeNull();
+  });
+
+  describe("on a run whose origin names the bad answer", () => {
+    // The words don't give it, and neither does the saved question.
+    const SHOWS = "Does this session show “Tool failed”?";
+    const asked = { ...QUESTIONS[0], question: SHOWS };
+    beforeEach(() => {
+      fakes.saved = [asked];
+      fakes.askRuns["task-sessions"] = {
+        ...doneRun,
+        questions: [asked],
+        summary: {
+          ...doneRun.summary,
+          scope: {
+            ...doneRun.summary.scope,
+            origin: { kind: "ask", problem: "Yes" },
+          },
+        },
+      };
+    });
+
+    it("asks the unchanged question again with that answer", async () => {
+      fakes.estimate.mockResolvedValue(smallEstimate(4000));
+      fakes.startAskRun.mockResolvedValue({
+        taskId: "task-new",
+        questions: [asked],
+      });
+      renderAt(OPEN, { hub: true });
+      openMenu();
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Edit as a new question" }),
+      );
+      await screen.findByRole("radio", { name: "Every one of the 4,000" });
+      const ask = await screen.findByRole("button", { name: "Ask" });
+      await waitFor(() => expect(ask).toBeEnabled());
+      await act(async () => {
+        fireEvent.click(ask);
+      });
+      expect(fakes.startAskRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          questions: [
+            expect.objectContaining({ question: SHOWS, problemAnswer: "Yes" }),
+          ],
+          origin: { kind: "ask", problem: "Yes" },
+        }),
+      );
+    });
+
+    it("marks it on the run's card, and keeps it once another run is open", async () => {
+      globalThis.localStorage.setItem("hub-ask-rail-collapsed", "0");
+      fakes.runs = [
+        {
+          ...historyItem("task-sessions", "sessions", SHOWS),
+          items: [asked],
+          counts: { [CONFIG]: { Yes: 620, No: 380 } },
+        },
+        historyItem("task-other", "sessions", "Is it a repeat customer?"),
+      ];
+      renderAt(OPEN, { hub: true });
+      const bar = () =>
+        within(
+          screen.getByRole("link", { name: `Open the run: ${SHOWS}` }),
+        ).getByRole("img", { name: /^Answers:/ }).children;
+      const red = { backgroundColor: theme.palette.status.danger.solid };
+      const grey = { backgroundColor: theme.palette.text.disabled };
+      await waitFor(() => expect(bar()[0]).toHaveStyle(red));
+      expect(bar()[1]).toHaveStyle(grey);
+      fireEvent.click(
+        screen.getByRole("link", { name: /^Open the run: Is it a repeat/ }),
+      );
+      expect(where().params.run).toBe("task-other");
+      expect(bar()[0]).toHaveStyle(red);
+      expect(bar()[1]).toHaveStyle(grey);
+    });
   });
 
   it("deletes the run, refreshes History and opens another run", async () => {

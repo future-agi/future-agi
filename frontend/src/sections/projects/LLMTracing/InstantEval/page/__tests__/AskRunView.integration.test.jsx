@@ -1114,13 +1114,15 @@ describe("Track as topic on a run in the hub", () => {
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
-  // The origin names its answer for the question it was handed over with: of
-  // two questions each is tracked by its own words.
+  // The origin names its answer for the question it was handed over with, the
+  // first: one asked beside it is tracked by its own words.
   it("tracks the answer the question shown has as its bad one, not the origin's", async () => {
-    const wrong = { ...QUESTION, question: "Did the agent hallucinate?" };
-    const run = done({
-      questions: [wrong, { ...QUESTION, configId: "q2" }],
-    });
+    const wrong = {
+      ...QUESTION,
+      configId: "q2",
+      question: "Did the agent hallucinate?",
+    };
+    const run = done({ questions: [QUESTION, wrong] });
     run.summary = {
       ...run.summary,
       counts: { [CONFIG]: { Yes: 50, No: 3 }, q2: { Yes: 50, No: 3 } },
@@ -1130,7 +1132,7 @@ describe("Track as topic on a run in the hub", () => {
         origin: { kind: "topic", check: "resolution", problem: "No" },
       },
     };
-    renderRun(run, {}, { hub: true });
+    renderRun(run, { initialQuestion: "q2" }, { hub: true });
     fireEvent.click(trackButton());
     const item = await screen.findByRole("menuitem", {
       name: "Track as topic",

@@ -82,7 +82,7 @@ import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
 import { useJevAvailability } from "../useJevAvailability";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
-import { askedFromWords, runBack } from "./askOrigin";
+import { askedFromWords, namedProblem, runBack } from "./askOrigin";
 import {
   agreement,
   useAskSplit,
@@ -1123,18 +1123,17 @@ export default function AskRunView({
   // Its users' sessions are the most it can read, not a count.
   const upTo = unit === "users" ? "up to " : "";
   const { questions: runQuestions, records, summary } = run;
-  // The answer you want less of that the run's origin names ("Yes" to "Did
-  // this trace fail …?"), for the one question it was handed over with: of
-  // several questions each names its own.
-  const runProblem =
-    (runQuestions.length === 1 && summary?.scope?.origin?.problem) || null;
-  // In the hub each question carries it, else the one it names itself or its
-  // words point to, so the page's colours, estimate and links all speak of
-  // one answer, the one its card marks.
+  // The bad answer the run's origin names, for its first question.
+  const runProblem = namedProblem(run);
+  // In the hub that question carries it, and any other the one it names
+  // itself or its words point to, so the page's colours, estimate and links
+  // all speak of one answer, the one its card marks.
   const questions = useMemo(
     () =>
       inHub
-        ? runQuestions.map((item) => withUnwanted(item, runProblem))
+        ? runQuestions.map((item, index) =>
+            withUnwanted(item, index === 0 ? runProblem : null),
+          )
         : runQuestions,
     [inHub, runQuestions, runProblem],
   );
@@ -1187,6 +1186,7 @@ export default function AskRunView({
 
   const question =
     questions.find((item) => item.configId === focus.configId) || questions[0];
+  const originNames = question === questions[0] ? runProblem : null;
   const live = run.status === "running" || run.status === "preparing";
   // While Stop asks, the answers it says are kept are counted again from
   // the moment it opens and every 2 s: they land in bursts, and a busy
@@ -1221,7 +1221,7 @@ export default function AskRunView({
     question && question.answerType !== ANSWER_TYPES.CATEGORY
       ? trackProblemAnswer({
           focus: focusAnswer,
-          origin: unwantedAnswer(question, runProblem),
+          origin: unwantedAnswer(question, originNames),
         })
       : focusAnswer;
   const focused = split?.labels.find((entry) => entry.label === trackAnswer);
@@ -1319,8 +1319,8 @@ export default function AskRunView({
   // names or checks marks one.
   const problem =
     inHub || origin?.check === "resolution"
-      ? unwantedAnswer(question, runProblem)
-      : runProblem;
+      ? unwantedAnswer(question, originNames)
+      : originNames;
   const runDone = run.status === "done";
   const versionSplit = useAskSplit({
     projectId,

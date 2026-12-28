@@ -577,24 +577,31 @@ def _auto_create_queue_items_for_default_queues(
             project_id = getattr(project, "id", None) or getattr(
                 source_obj, "project_id", None
             )
-        item, _ = get_or_create_source_queue_item(
-            queue,
-            source_type,
-            source_obj.pk,
-            project_id=project_id,
-            defaults={
-                "organization": source_org,
-                "workspace": queue.workspace,
-                "status": QueueItemStatus.PENDING.value,
-                "metadata": dict(MADE_BY_ANSWER),
-            },
-            manager=QueueItem.no_workspace_objects,
-        )
-        attach_unlinked_scores(
-            item,
-            queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True),
-            project_id=score_project_id,
-        )
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # As for a save: an item that went before it was held is made again.
+            while True:
+                item, _ = get_or_create_source_queue_item(
+                    queue,
+                    source_type,
+                    source_obj.pk,
+                    project_id=project_id,
+                    defaults={
+                        "organization": source_org,
+                        "workspace": queue.workspace,
+                        "status": QueueItemStatus.PENDING.value,
+                        "metadata": dict(MADE_BY_ANSWER),
+                    },
+                    manager=QueueItem.no_workspace_objects,
+                )
+                if hold_queue_item(item.pk):
+                    break
+            attach_unlinked_scores(
+                item,
+                queue.queue_labels.filter(deleted=False).values_list(
+                    "label_id", flat=True
+                ),
+                project_id=score_project_id,
+            )
 
 
 class _ScorePagination(ExtendedPageNumberPagination):
@@ -794,7 +801,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     value = {"value": value}
             trace_id = _span_source_trace_id(source_type, source)
             try:
-                with transaction.atomic():
+                with cooperative_pg_response_writer(), transaction.atomic():
+                    # The item can have been removed since it was read.
+                    if not hold_queue_item(item.pk):
+                        return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
                     # A token's random Score PK makes retries single-use, even
                     # concurrently or after soft deletion. Different tokens can
                     # collect independent anonymous feedback on the same key.

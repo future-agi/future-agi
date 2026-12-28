@@ -580,6 +580,74 @@ describe("the rail's cards inside the hub", () => {
     },
   );
 
+  // Its evaluator, saved before, names no answer or the other one: the run's
+  // origin does, and the page passes it on.
+  it.each([undefined, "Yes"])(
+    "marks the open run's bad answer as its page does (saved with %s)",
+    (named) => {
+      const [asked] = item().items;
+      history.runs = [
+        done({
+          items: [
+            {
+              ...asked,
+              question: "Is it a repeat customer?",
+              ...(named ? { problemAnswer: named } : {}),
+            },
+          ],
+        }),
+      ];
+      const openProgress = {
+        taskId: "done-task",
+        settled: 1000,
+        total: 1000,
+        counts: { q1: { Yes: 708, No: 292 } },
+        status: "done",
+        problem: "No",
+      };
+      renderRail(vi.fn(), { selectedId: "done-task", openProgress }, true);
+      expect(screen.getByText("292 No")).toBeInTheDocument();
+      const [yes, no] = screen.getByRole("img", { name: /^Answers:/ }).children;
+      expect(no).toHaveStyle({
+        backgroundColor: theme.palette.status.danger.solid,
+      });
+      expect(yes).toHaveStyle({
+        backgroundColor: theme.palette.text.disabled,
+      });
+    },
+  );
+
+  // The origin names its answer for the run's first question only.
+  it("marks the origin's bad answer on the first question's card alone", () => {
+    const [asked] = item().items;
+    const [first, second] = ["Is it a repeat customer?", "Is it a trial?"];
+    history.runs = [
+      done({
+        items: [
+          { ...asked, question: first },
+          { ...asked, configId: "q2", question: second },
+        ],
+      }),
+    ];
+    const counts = { Yes: 708, No: 292 };
+    const openProgress = {
+      taskId: "done-task",
+      settled: 1000,
+      total: 1000,
+      counts: { q1: counts, q2: counts },
+      status: "done",
+      problem: "Yes",
+    };
+    renderRail(vi.fn(), { selectedId: "done-task", openProgress }, true);
+    const yes = (question) =>
+      within(
+        screen.getByRole("link", { name: `Open the run: ${question}` }),
+      ).getByRole("img", { name: /^Answers:/ }).children[0];
+    const red = { backgroundColor: theme.palette.status.danger.solid };
+    expect(yes(first)).toHaveStyle(red);
+    expect(yes(second)).not.toHaveStyle(red);
+  });
+
   it("counts a whole view's rows by their noun", () => {
     history.runs = [done({ rows: 49, counts: { q1: { Yes: 25, No: 24 } } })];
     renderRail(vi.fn(), {}, true);

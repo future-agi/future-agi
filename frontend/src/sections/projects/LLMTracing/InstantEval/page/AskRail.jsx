@@ -1,5 +1,5 @@
 import ChangeTemplate from "src/sections/insights-hub/ChangeTemplate";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -28,6 +28,7 @@ import { dayGroup, hintWhenCut, hubCardMeta } from "./askFormat";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
 import { savedAnswerCount, topAnswer } from "./askFilter";
+import { withUnwanted } from "./viz/askAnswers";
 
 const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
@@ -135,9 +136,16 @@ function RunCard({
         counts: progress.counts || listed.counts,
       }
     : listed;
+  // The answer the run's origin names as the one you want less of, for its
+  // first question, which History doesn't list. Its page says it, and the
+  // card keeps it once another run is opened.
+  const problem = useRef(null);
+  if (progress) problem.current = itemIndex ? null : progress.problem;
   // Inside the hub each question of a run has its own card (`itemIndex`).
   const perQuestion = itemIndex != null;
-  const item = runItem.items[itemIndex ?? 0];
+  const saved = runItem.items[itemIndex ?? 0];
+  const item =
+    inHub && problem.current ? withUnwanted(saved, problem.current) : saved;
   // As the run's header shows them: without the run's name in front.
   const fullQuestion = displayQuestions(
     runItem.items.map((entry) => entry.question),
@@ -361,7 +369,8 @@ RunCard.propTypes = {
   selected: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
   onRecreate: PropTypes.func,
-  // The open run's own counts and state: {settled, total, counts, status}.
+  // The open run's own counts, state and the bad answer its origin names:
+  // {settled, total, counts, status, problem}.
   progress: PropTypes.object,
   now: PropTypes.number.isRequired,
   // Inside the hub: which of the run's questions this card shows.
@@ -717,8 +726,8 @@ AskRail.propTypes = {
   onNew: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
   onRecreate: PropTypes.func,
-  // The open run's counts and state from its page: {taskId, settled, total,
-  // counts, status}.
+  // The open run's counts, state and the bad answer its origin names, from
+  // its page: {taskId, settled, total, counts, status, problem}.
   openProgress: PropTypes.object,
   // Shows the rail with nothing asked yet (the ?state=empty preview).
   empty: PropTypes.bool,

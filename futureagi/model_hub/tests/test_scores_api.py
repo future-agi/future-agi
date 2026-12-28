@@ -573,6 +573,8 @@ class TestRemoveFromDefaultQueue:
     takes none of them."""
 
     QUEUES = "/model-hub/annotation-queues/"
+    ADD_ANNOTATIONS = "/tracer/observation-span/add_annotations/"
+    BULK_ANNOTATION = "/tracer/bulk-annotation/"
 
     @pytest.fixture
     def queue(self, auth_client, observe_project, star_label):
@@ -892,6 +894,54 @@ class TestRemoveFromDefaultQueue:
         saved = Score.objects.get(label=thumbs_label, deleted=False)
         assert saved.queue_item_id == self._items(queue).get().pk != item.pk
 
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_an_annotation_given_while_the_last_answer_is_taken_back_has_a_live_item(
+        self,
+        auth_client,
+        observation_span,
+        star_label,
+        thumbs_label,
+        queue,
+        monkeypatch,
+        bulk,
+    ):
+        """The span's own endpoint and the bulk annotation API."""
+        from model_hub.utils import annotation_queue_helpers as helpers
+        from model_hub.views import scores as views
+
+        self._require(queue, thumbs_label)
+        self._answer(auth_client, observation_span, star_label, 4)
+        item = self._items(queue).get()
+        get_item = helpers.get_or_create_source_queue_item
+        found = []
+
+        def get_then_lose(*args, **kwargs):
+            got, created = get_item(*args, **kwargs)
+            if not found:
+                self._lose_answers(got)
+            found.append(got.pk)
+            return got, created
+
+        for module in (helpers, views):
+            monkeypatch.setattr(
+                module, "get_or_create_source_queue_item", get_then_lose
+            )
+        label_id = str(thumbs_label.id)
+        span = {"observation_span_id": observation_span.id}
+        given = {"annotation_label_id": label_id, "value_bool": True}
+        response = auth_client.post(
+            self.BULK_ANNOTATION if bulk else self.ADD_ANNOTATIONS,
+            {"records": [{**span, "annotations": [given]}]}
+            if bulk
+            else {**span, "annotation_values": {label_id: "up"}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert found[0] == item.pk
+        saved = Score.objects.get(label=thumbs_label, deleted=False)
+        assert saved.queue_item_id == self._items(queue).get().pk != item.pk
+
     @pytest.mark.parametrize("action", ["submit", "import"])
     def test_answers_in_the_queue_are_refused_once_their_item_went(
         self, auth_client, observation_span, star_label, queue, monkeypatch, action
@@ -950,6 +1000,8 @@ class TestRemoveFromDefaultQueue:
             "bulk save",
             "submit",
             "import",
+            "annotate span",
+            "feedback",
             "remove",
             "delete queue",
         ],
@@ -981,6 +1033,14 @@ class TestRemoveFromDefaultQueue:
                 f"{item_url}annotations/import/",
                 {"annotations": [given]},
             ),
+            "annotate span": (
+                "post",
+                self.ADD_ANNOTATIONS,
+                {
+                    "observation_span_id": observation_span.id,
+                    "annotation_values": {str(star_label.id): 5},
+                },
+            ),
             "remove": ("delete", item_url, None),
             "delete queue": (
                 "post",
@@ -988,6 +1048,22 @@ class TestRemoveFromDefaultQueue:
                 {"force": True, "confirm_name": queue.name},
             ),
         }
+        if action == "feedback":
+            minted = auth_client.post(
+                f"{SCORE_URL}feedback-token/",
+                {
+                    "source_type": "span",
+                    "source_id": observation_span.id,
+                    "key": "liked",
+                },
+                format="json",
+            )
+            token = minted.data["result"]["token"]
+            requests[action] = (
+                "post",
+                f"{SCORE_URL}feedback/",
+                {"token": token, "score": 1},
+            )
         method, url, body = requests[action]
         settings.FI_SESSIONS_PG_REVISIONS_ENABLED = True
 
@@ -1015,6 +1091,33 @@ class TestRemoveFromDefaultQueue:
                 steps.append("answer")
         order = [] if action == "delete queue" else ["writer"]
         assert list(dict.fromkeys(steps)) == [*order, "item", "answer"]
+
+    def test_the_bulk_annotation_api_takes_the_revision_writer_first(
+        self, auth_client, observation_span, star_label, queue, settings
+    ):
+        """Its own locks and the answers come after, as in every other save."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        given = {"annotation_label_id": str(star_label.id), "value_float": 4}
+        record = {"observation_span_id": observation_span.id, "annotations": [given]}
+        settings.FI_SESSIONS_PG_REVISIONS_ENABLED = True
+
+        with CaptureQueriesContext(connection) as asked:
+            response = auth_client.post(
+                self.BULK_ANNOTATION, {"records": [record]}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["result"]["annotations_created"] == 1, response.data
+        table = f'FROM "{Score._meta.db_table}"'
+        locks = [
+            sql
+            for sql in (query["sql"] for query in asked)
+            if "pg_advisory_xact_lock" in sql or (table in sql and "FOR UPDATE" in sql)
+        ]
+        assert "pg_advisory_xact_lock" in locks[0]
+        assert "hashtextextended" not in locks[0]
 
     def test_a_feedback_token_holds_up_no_save_that_adds_a_note_of_the_project(
         self, auth_client, observation_span, star_label, queue, settings
