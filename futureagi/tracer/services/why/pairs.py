@@ -56,6 +56,7 @@ from tracer.services.analysis_retention import (
     deleted_source_ids,
     source_time,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
@@ -124,6 +125,18 @@ def eval_outcome(config_id, pass_fail: bool) -> dict:
     """The outcome of an eval the caller has checked belongs to the project:
     its config id and whether it is a pass/fail eval."""
     return {"config_id": str(config_id), "pass_fail": pass_fail}
+
+
+def flips_on_pass(metric: dict) -> bool:
+    """Whether a saved eval metric has a failing side its pass reads: a
+    pass/fail eval whose verdict is not reversed."""
+    return metric.get("output") == PASS_FAIL and not metric.get("reverse_output")
+
+
+def outcome_for_metric(metric: dict) -> dict:
+    """The behaviour outcome of a saved eval metric the caller has checked
+    belongs to the project."""
+    return eval_outcome(metric["id"], flips_on_pass(metric))
 
 
 def _flip(row) -> str:
