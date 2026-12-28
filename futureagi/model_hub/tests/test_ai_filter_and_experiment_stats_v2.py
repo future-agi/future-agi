@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from model_hub.views.ai_filter import _run_smart_agent
+from model_hub.views.ai_filter import _run_smart_agent, _validate_smart_filters
 from model_hub.views.experiments import ExperimentStatsV2View
 
 pytestmark = pytest.mark.unit
@@ -93,7 +93,107 @@ def test_smart_agent_merges_grounded_values_across_multiple_searches(monkeypatch
         return ["gpt-4o"] if search_query == "gpt" else ["claude-sonnet-4"]
 
     filters = _run_smart_agent("gpt or claude", schema, fake_fetch)
-    assert [f["value"] for f in filters] == ["gpt-4o", "claude-sonnet-4"]
+    assert [f["value"] for f in filters] == [["gpt-4o", "claude-sonnet-4"]]
+
+
+_MODEL_SCHEMA = [
+    {
+        "field": "model_name",
+        "property_id": MODEL_PROP,
+        "label": "Model",
+        "category": "system",
+        "type": "string",
+    }
+]
+STATUS_PROP = "system_attribute:traces:status"
+_MODEL_AND_STATUS_SCHEMA = [
+    *_MODEL_SCHEMA,
+    {
+        "field": "status",
+        "property_id": STATUS_PROP,
+        "label": "Status",
+        "category": "system",
+        "type": "string",
+    },
+]
+_GROUNDED = {
+    MODEL_PROP: ("gpt-4o", "claude-sonnet-4", "gemini"),
+    STATUS_PROP: ("OK", "ERROR"),
+}
+
+
+def _row(prop, operator, value):
+    return {"field": prop, "operator": operator, "value": value}
+
+
+def test_smart_filters_merge_same_field_is_rows_into_any_of():
+    filters = _validate_smart_filters(
+        [
+            _row(MODEL_PROP, "is", "gpt-4o"),
+            _row(MODEL_PROP, "is", "claude-sonnet-4"),
+        ],
+        _MODEL_SCHEMA,
+        _GROUNDED,
+    )
+    assert filters == [
+        {
+            "field": "model_name",
+            "property_id": MODEL_PROP,
+            "operator": "is",
+            "value": ["gpt-4o", "claude-sonnet-4"],
+        }
+    ]
+
+
+def test_smart_filters_keep_is_not_rows_separate():
+    filters = _validate_smart_filters(
+        [
+            _row(MODEL_PROP, "is_not", "gpt-4o"),
+            _row(MODEL_PROP, "is_not", "claude-sonnet-4"),
+        ],
+        _MODEL_SCHEMA,
+        _GROUNDED,
+    )
+    assert [(f["operator"], f["value"]) for f in filters] == [
+        ("is_not", "gpt-4o"),
+        ("is_not", "claude-sonnet-4"),
+    ]
+
+
+def test_smart_filters_keep_is_rows_on_different_fields_separate():
+    filters = _validate_smart_filters(
+        [_row(MODEL_PROP, "is", "gpt-4o"), _row(STATUS_PROP, "is", "OK")],
+        _MODEL_AND_STATUS_SCHEMA,
+        _GROUNDED,
+    )
+    assert [(f["property_id"], f["value"]) for f in filters] == [
+        (MODEL_PROP, "gpt-4o"),
+        (STATUS_PROP, "OK"),
+    ]
+
+
+def test_smart_filters_merge_drops_duplicate_values_and_keeps_order():
+    filters = _validate_smart_filters(
+        [
+            _row(MODEL_PROP, "is", "gpt-4o"),
+            _row(STATUS_PROP, "is", "OK"),
+            _row(MODEL_PROP, "is", "GPT-4O"),
+            _row(MODEL_PROP, "is", "gemini"),
+        ],
+        _MODEL_AND_STATUS_SCHEMA,
+        _GROUNDED,
+    )
+    assert [(f["property_id"], f["value"]) for f in filters] == [
+        (MODEL_PROP, ["gpt-4o", "gemini"]),
+        (STATUS_PROP, "OK"),
+    ]
+
+
+def test_smart_filters_single_is_row_keeps_scalar_value():
+    filters = _validate_smart_filters(
+        [_row(MODEL_PROP, "is", "gpt-4o")], _MODEL_SCHEMA, _GROUNDED
+    )
+    assert filters[0]["value"] == "gpt-4o"
 
 
 def test_smart_agent_recovers_from_unknown_field_and_blank_search(monkeypatch):

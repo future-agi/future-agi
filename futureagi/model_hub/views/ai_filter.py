@@ -301,7 +301,7 @@ b. **Negation via is_not.** If the user asks for the OPPOSITE of an existing val
    - user: "non-test calls", returned test_execution values: ["test_run_a", "test_run_b"] → if the user wants to EXCLUDE all, use `is_not` for each, OR use `is_empty` if available
    - user: "failed traces", returned status values: ["success"] → emit `{status, is_not, "success"}`
 
-c. **Multi-value matching.** If the user named multiple things (e.g. "Spanish or French", "voicemail or busy"), emit one filter row per value, all using `is`. The application will OR them together.
+c. **Multi-value matching.** If the user named multiple things (e.g. "Spanish or French", "voicemail or busy"), emit one filter row per value, all using `is`. The server combines `is` rows on the same field into one "is any of" filter (for multi-valued fields such as tags or list columns: "has any of"). Same-field `is` rows always mean OR, never AND.
 
 d. **Substring fallback.** If no exact value matches but the user clearly named a substring (e.g. "production" but the only tag is "production-eu-west"), use `contains` instead of `is`.
 
@@ -1382,6 +1382,9 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
             field_schema
         )
     out = []
+    # Same-field `is` rows mean "any of" (prompt rule c): keep one row per
+    # field whose value lists the distinct grounded values.
+    any_of_rows: dict[str, dict] = {}
     for f in parsed_filters:
         if not isinstance(f, dict):
             continue
@@ -1446,6 +1449,22 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
         }
         if field_schema.get("property_id"):
             condition["property_id"] = field_schema["property_id"]
+        if (
+            operator == "is"
+            and ftype not in _NUMERIC_FIELD_TYPES
+            and ftype not in _DATE_FIELD_TYPES
+        ):
+            first = any_of_rows.get(identity)
+            if first is not None:
+                values = (
+                    first["value"]
+                    if isinstance(first["value"], list)
+                    else [first["value"]]
+                )
+                if value not in values:
+                    first["value"] = [*values, value]
+                continue
+            any_of_rows[identity] = condition
         out.append(condition)
     return out
 

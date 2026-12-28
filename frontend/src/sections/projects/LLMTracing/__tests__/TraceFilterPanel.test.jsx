@@ -44,6 +44,7 @@ import {
   getPickerOptionSecondaryLabel,
   normalizePickerValues,
 } from "../filterValuePickerUtils";
+import { panelRowsToApiFilters } from "../../observeFilterConfig";
 
 describe("property catalog rollout fallback", () => {
   it("only falls back for a settled terminal empty search", () => {
@@ -1712,6 +1713,56 @@ describe("TraceFilterPanel AI apply: additive, empty, single-call", () => {
         fieldCategory: "annotation",
         apiColType: "ANNOTATION",
         value: ["Approved"],
+      }),
+    ]);
+
+    document.body.removeChild(anchorEl);
+  });
+
+  it("applies a smart 'is any of' answer as one row sent as one `in` filter", async () => {
+    const modelId = "system_attribute:traces:model";
+    parseQueryMock.mockResolvedValue([
+      {
+        field: "model",
+        property_id: modelId,
+        operator: "is",
+        value: ["gpt-4o", "claude-3-5-sonnet"],
+      },
+    ]);
+    const { anchorEl, onApply } = renderPanel({
+      properties: [
+        {
+          id: "model",
+          name: "Model",
+          category: "system",
+          type: "string",
+          registryId: modelId,
+        },
+      ],
+    });
+
+    const aiInput = screen.getByPlaceholderText(/Ask AI/i);
+    fireEvent.change(aiInput, {
+      target: { value: "traces using gpt-4o or claude-3-5-sonnet" },
+    });
+    fireEvent.keyDown(aiInput, { key: "Enter" });
+
+    await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+    const [applied] = onApply.mock.calls[0];
+    expect(applied).toEqual([
+      expect.objectContaining({
+        field: "model",
+        registryId: modelId,
+        value: ["gpt-4o", "claude-3-5-sonnet"],
+      }),
+    ]);
+    expect(panelRowsToApiFilters(applied)).toEqual([
+      expect.objectContaining({
+        column_id: "model",
+        filter_config: expect.objectContaining({
+          filter_op: "in",
+          filter_value: ["gpt-4o", "claude-3-5-sonnet"],
+        }),
       }),
     ]);
 
