@@ -7,6 +7,7 @@ from typing import Any
 
 from agentcc.models import AgentccAPIKey, AgentccOrgConfig
 from agentcc.services import org_config_writer
+from agentcc.services.budget_periods import PERIOD_RANK, canonical_period
 from agentcc.services.budget_validation import (
     budget_key_identifiers,
     budget_user_identifiers,
@@ -90,12 +91,6 @@ def owner_budget_refusal(
     return None
 
 
-_PERIOD_STRICTNESS: dict[str, int] = {
-    "daily": 1,
-    "weekly": 2,
-    "monthly": 3,
-    "total": 4,
-}
 _ACTION_STRICTNESS: dict[str, int] = {
     "warn": 1,
     "throttle": 2,
@@ -118,19 +113,10 @@ def _stricter_positive(left: Any, right: Any) -> Any:
     return left if left is not None else right
 
 
-def _canonical_period(raw: Any) -> str:
-    """Match gateway CanonicalPeriod: recognized names stay, unknown maps to monthly."""
-    if isinstance(raw, str):
-        period = raw.strip().lower()
-        if period in _PERIOD_STRICTNESS:
-            return period
-    return "monthly"
-
-
 def _entry_period(entry: dict[str, Any], default_period: str) -> str:
     raw = entry.get("period")
     if isinstance(raw, str) and raw.strip():
-        return _canonical_period(raw)
+        return canonical_period(raw)
     return default_period
 
 
@@ -180,12 +166,12 @@ def _merge_stricter_budget_entry(
     if "limit" in target or "limit" in source:
         merged["limit"] = _stricter_positive(target.get("limit"), source.get("limit"))
 
-    fallback_period = _canonical_period(default_period or "monthly")
+    fallback_period = canonical_period(default_period or "monthly")
     target_period = _entry_period(target, fallback_period)
     source_period = _entry_period(source, fallback_period)
     merged["period"] = (
         source_period
-        if _PERIOD_STRICTNESS[source_period] > _PERIOD_STRICTNESS[target_period]
+        if PERIOD_RANK[source_period] > PERIOD_RANK[target_period]
         else target_period
     )
 

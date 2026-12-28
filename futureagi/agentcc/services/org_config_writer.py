@@ -29,7 +29,11 @@ from agentcc.contracts.gateway_admin import BudgetsConfig
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cost_tracking_config
 from agentcc.services import cap_ledger_status, config_push, guardrail_urls
-from agentcc.services.budget_periods import effective_budget_periods
+from agentcc.services.budget_periods import (
+    PERIOD_RANK,
+    canonical_period,
+    effective_budget_periods,
+)
 from agentcc.services.budget_validation import budget_hard_limit_error
 from agentcc.services.byok_unpriced_consent import (
     audit_unpriced_change,
@@ -161,18 +165,6 @@ def _is_hosted_gateway() -> bool:
     return bool(is_hosted_gateway())
 
 
-_BUDGET_PERIOD_RANK: dict[str, int] = {
-    "daily": 1,
-    "weekly": 2,
-    "monthly": 3,
-    "total": 4,
-}
-
-
-def _budget_period_rank(period: str) -> int:
-    return _BUDGET_PERIOD_RANK.get((period or "").strip().lower(), 3)
-
-
 def _refuse_hosted_budget_period_change(
     active: AgentccOrgConfig | None,
     config: AgentccOrgConfig,
@@ -192,9 +184,14 @@ def _refuse_hosted_budget_period_change(
     for level in before.keys() & after.keys():
         if before[level] == after[level]:
             continue
-        if allow_tightening and _budget_period_rank(
-            after[level]
-        ) >= _budget_period_rank(before[level]):
+        # Two budgets that a key replacement or rename merges into one can have
+        # different periods. The longer one is allowed: with the lower of both
+        # limits, the merged budget admits no more than either did.
+        if (
+            allow_tightening
+            and PERIOD_RANK[canonical_period(after[level])]
+            >= PERIOD_RANK[canonical_period(before[level])]
+        ):
             continue
         raise BudgetPeriodChangeRefused()
 
