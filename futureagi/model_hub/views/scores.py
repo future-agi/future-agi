@@ -297,7 +297,7 @@ def _safe_auto_complete_queue_items(*args, **kwargs):
 
 
 def _safe_reopen_queue_item(queue_item: QueueItem) -> None:
-    """Reopen one completed item missing a required label, in ``on_commit``."""
+    """Reopen one done or up-for-review item short a required label, on commit."""
     from model_hub.views.annotation_queues import (
         _reopen_items_missing_required_labels,
     )
@@ -495,6 +495,14 @@ def _settle_default_queue_item(queue_item_id):
     # What was up for review, or reviewed, is not there any more.
     item.review_status = None
     item.save(update_fields=["status", "review_status", "updated_at"])
+
+
+def _settle_queue_item_after_take_back(queue_item: QueueItem) -> None:
+    """Bring a held item in line with an answer taken back, by DELETE or a clear."""
+    if queue_item.queue.is_default:
+        _settle_default_queue_item(queue_item.pk)
+    else:
+        transaction.on_commit(lambda: _safe_reopen_queue_item(queue_item))
 
 
 def _auto_create_queue_items_for_default_queues(
@@ -1379,9 +1387,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         source_type, source_obj, request.user
                     )
                 )
-            if cleared_any and queue_item.status == QueueItemStatus.COMPLETED.value:
-                # A cleared required label leaves the completed item short.
-                transaction.on_commit(lambda: _safe_reopen_queue_item(queue_item))
+            if cleared_any or (queue_item.queue.is_default and not written_label_ids):
+                # As DELETE: a cleared answer, or a default item this save may
+                # have made and left without one, settles after the notes.
+                _settle_queue_item_after_take_back(queue_item)
 
         return self._gm.success_response(
             _bulk_scores_result(
@@ -1732,9 +1741,6 @@ class ScoreViewSet(viewsets.ModelViewSet):
             if score.queue_item_id is not None:
                 hold_queue_item(score.queue_item_id)
             score.save(update_fields=["deleted", "deleted_at", "updated_at"])
-            _settle_default_queue_item(score.queue_item_id)
-            queue_item = score.queue_item if score.queue_item_id else None
-            if queue_item and queue_item.status == QueueItemStatus.COMPLETED.value:
-                # Same as a bulk clear: a deleted required label reopens the item.
-                transaction.on_commit(lambda: _safe_reopen_queue_item(queue_item))
+            if score.queue_item_id is not None:
+                _settle_queue_item_after_take_back(score.queue_item)
         return self._gm.success_response({"deleted": True})

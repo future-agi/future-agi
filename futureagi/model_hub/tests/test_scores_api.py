@@ -2795,7 +2795,7 @@ class TestScoreValueRules:
             ],
         )
         saved = {s.label_id: s.updated_at for s in Score.objects.filter(deleted=False)}
-        queue_items_before = QueueItem.objects.count()
+        (item_id,) = {s.queue_item_id for s in Score.objects.filter(deleted=False)}
 
         resp = _bulk(
             auth_client,
@@ -2814,7 +2814,8 @@ class TestScoreValueRules:
         for score in Score.all_objects.filter(label__in=[star_label, thumbs_label]):
             assert score.deleted is True
             assert score.updated_at > saved[score.label_id]
-        assert QueueItem.objects.count() == queue_items_before
+        # As DELETE: the default item only these answers made goes with them.
+        assert QueueItem.all_objects.get(pk=item_id).deleted is True
 
         listed = auth_client.get(
             f"{SCORE_URL}for-source/",
@@ -2835,6 +2836,46 @@ class TestScoreValueRules:
         assert resp.data["result"]["failed_labels"] == []
         assert resp.data["result"]["errors"] == []
         assert not Score.all_objects.filter(label=star_label).exists()
+        # The default item this save made has no answer, so it does not stay.
+        assert not QueueItem.objects.filter(observation_span=observation_span).exists()
+
+    @pytest.mark.parametrize("route", ["bulk", "delete"])
+    @pytest.mark.parametrize("made_by_answer", [True, False])
+    def test_taking_back_last_answer_settles_item_the_same_way(
+        self, auth_client, observation_span, star_label, route, made_by_answer
+    ):
+        from django.test import TestCase
+
+        _bulk(
+            auth_client,
+            observation_span,
+            [{"label_id": str(star_label.id), "value": {"rating": 4}}],
+        )
+        score = Score.objects.get(label=star_label, deleted=False)
+        item_id = score.queue_item_id
+        if not made_by_answer:
+            QueueItem.objects.filter(pk=item_id).update(
+                metadata={}, status=QueueItemStatus.COMPLETED.value
+            )
+
+        if route == "bulk":
+            resp = _bulk(
+                auth_client,
+                observation_span,
+                [{"label_id": str(star_label.id), "value": {"rating": 0}}],
+            )
+        else:
+            with TestCase.captureOnCommitCallbacks(execute=True):
+                resp = auth_client.delete(f"{SCORE_URL}{score.id}/")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        item = QueueItem.all_objects.get(pk=item_id)
+        if made_by_answer:
+            assert item.deleted is True
+        else:
+            assert item.deleted is False
+            assert item.status == QueueItemStatus.PENDING.value
+            assert item.review_status is None
 
     def test_bulk_create_blank_value_only_clears_own_score(
         self,
@@ -2891,6 +2932,7 @@ class TestScoreValueRules:
         auto_create.assert_called_once()
         assert auto_create.call_args.args[2] == [thumbs_label.pk]
 
+    @pytest.mark.parametrize("requires_review", [False, True])
     def test_bulk_create_clear_reopens_completed_item(
         self,
         auth_client,
@@ -2899,12 +2941,14 @@ class TestScoreValueRules:
         observation_span,
         trace,
         star_label,
+        requires_review,
     ):
         queue = AnnotationQueue.objects.create(
             name="Required Queue",
             organization=organization,
             workspace=workspace,
             status=AnnotationQueueStatusChoices.ACTIVE.value,
+            requires_review=requires_review,
         )
         AnnotationQueueLabel.objects.create(
             queue=queue, label=star_label, required=True
@@ -2923,7 +2967,11 @@ class TestScoreValueRules:
             queue_item_id=str(item.id),
         )
         item.refresh_from_db()
-        assert item.status == QueueItemStatus.COMPLETED.value
+        if requires_review:
+            assert item.status == QueueItemStatus.IN_PROGRESS.value
+            assert item.review_status == "pending_review"
+        else:
+            assert item.status == QueueItemStatus.COMPLETED.value
         # Also short on the required label, but not the item being cleared.
         sibling = QueueItem.objects.create(
             queue=queue,
@@ -2942,9 +2990,11 @@ class TestScoreValueRules:
         assert resp.status_code == status.HTTP_200_OK, resp.data
         item.refresh_from_db()
         assert item.status == QueueItemStatus.IN_PROGRESS.value
+        assert item.review_status is None
         sibling.refresh_from_db()
         assert sibling.status == QueueItemStatus.COMPLETED.value
 
+    @pytest.mark.parametrize("requires_review", [False, True])
     def test_delete_reopens_completed_item(
         self,
         auth_client,
@@ -2954,12 +3004,14 @@ class TestScoreValueRules:
         trace,
         star_label,
         django_capture_on_commit_callbacks,
+        requires_review,
     ):
         queue = AnnotationQueue.objects.create(
             name="Required Queue",
             organization=organization,
             workspace=workspace,
             status=AnnotationQueueStatusChoices.ACTIVE.value,
+            requires_review=requires_review,
         )
         AnnotationQueueLabel.objects.create(
             queue=queue, label=star_label, required=True
@@ -2977,9 +3029,15 @@ class TestScoreValueRules:
             [{"label_id": str(star_label.id), "value": {"rating": 4}}],
             queue_item_id=str(item.id),
         )
-        QueueItem.objects.filter(pk=item.pk).update(
-            status=QueueItemStatus.COMPLETED.value
-        )
+        if requires_review:
+            QueueItem.objects.filter(pk=item.pk).update(
+                status=QueueItemStatus.IN_PROGRESS.value,
+                review_status="pending_review",
+            )
+        else:
+            QueueItem.objects.filter(pk=item.pk).update(
+                status=QueueItemStatus.COMPLETED.value
+            )
         score = Score.objects.get(label=star_label, queue_item=item)
         # Also short on the required label, but not the deleted score's item.
         sibling = QueueItem.objects.create(
@@ -2995,6 +3053,7 @@ class TestScoreValueRules:
         assert resp.status_code == status.HTTP_200_OK, resp.data
         item.refresh_from_db()
         assert item.status == QueueItemStatus.IN_PROGRESS.value
+        assert item.review_status is None
         sibling.refresh_from_db()
         assert sibling.status == QueueItemStatus.COMPLETED.value
 
