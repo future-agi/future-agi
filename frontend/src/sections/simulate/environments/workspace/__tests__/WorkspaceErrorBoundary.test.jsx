@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
+import { logger } from "src/utils/logger";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 
 import WorkspaceErrorBoundary from "../WorkspaceErrorBoundary";
@@ -41,6 +42,21 @@ describe("WorkspaceErrorBoundary", () => {
     expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to environments" })).toBeInTheDocument();
     spy.mockRestore();
+  });
+
+  it("reports the error with where it happened", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const report = vi.spyOn(logger, "error").mockImplementation(() => {});
+    render(
+      <WorkspaceErrorBoundary>
+        <Boom />
+      </WorkspaceErrorBoundary>,
+    );
+    expect(report).toHaveBeenCalledWith(
+      "Environment workspace render failed",
+      expect.objectContaining({ message: "kaboom" }),
+      { componentStack: expect.stringContaining("Boom") },
+    );
   });
 
   it("clears chunk_reload_attempted from sessionStorage before reloading", () => {

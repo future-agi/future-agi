@@ -23,9 +23,10 @@ from tracer.services.export_destination import WAREHOUSE_TYPES
 
 INTERVALS = {"hourly": timedelta(hours=1), "daily": timedelta(days=1)}
 
-# An attempt that ran and failed is repeated after this long, not on every
-# tick: each attempt reads the whole window again.
+# An attempt that ran and failed waits this long before its first retry,
+# doubling on each consecutive failure up to the schedule's own interval.
 RETRY_DELAY = timedelta(minutes=15)
+RETRY_BACKOFF_MAX_EXPONENT = 16
 # A window that timed out is read in parts this many times shorter.
 SPLIT_FACTOR = 4
 MIN_PART = timedelta(minutes=1)
@@ -37,7 +38,10 @@ MAX_LOOKBACK_SECONDS = 366 * 24 * 3600
 
 
 def _absolute_date_range_seconds(item):
-    """Duration of a top-level view date range, or None for any other filter."""
+    """Lookback of a top-level view date range, capped at MAX_LOOKBACK_SECONDS.
+
+    Returns None for any other filter.
+    """
     if not isinstance(item, dict) or item.get("column_id") != "created_at":
         return None
     config = item.get("filter_config")
@@ -62,7 +66,7 @@ def _absolute_date_range_seconds(item):
     if start is None or end is None or (start.tzinfo is None) != (end.tzinfo is None):
         return None
     seconds = int((end - start).total_seconds())
-    return seconds if 0 < seconds <= MAX_LOOKBACK_SECONDS else None
+    return min(seconds, MAX_LOOKBACK_SECONDS) if seconds > 0 else None
 
 
 def relativize_schedule_filters(options):
@@ -201,24 +205,53 @@ def _failed_window(schedule, lower):
     return None
 
 
-def _waits_to_retry(schedule, now):
-    """Whether the last attempt ran and failed within ``RETRY_DELAY``.
+def _retry_not_before(schedule, lower):
+    """Earliest time a failed schedule may retry, or None when not gated.
 
-    A timed-out window is not repeated, a job that never started cost
-    nothing, and a schedule edited since may have been put right: none waits.
+    A failed run waits ``RETRY_DELAY``, doubling on each consecutive failure
+    up to ``INTERVALS[schedule.interval]``. Timed-out windows (which split
+    immediately), jobs that never started, failures before the last success
+    (``window_end <= lower``), and failures before the last schedule edit do
+    not delay the next attempt.
     """
     latest = (
-        BulkExportJob.objects.filter(schedule=schedule).order_by("-created_at").first()
+        BulkExportJob.objects.filter(schedule=schedule, window_end__gt=lower)
+        .order_by("-created_at")
+        .first()
     )
-    return (
-        latest is not None
-        and latest.status == "failed"
-        and latest.error != EXPORT_TIMED_OUT_MESSAGE
-        and latest.started_at is not None
-        and latest.finished_at is not None
-        and schedule.updated_at <= latest.finished_at
-        and now < latest.finished_at + RETRY_DELAY
+    if (
+        latest is None
+        or latest.status != "failed"
+        or latest.error == EXPORT_TIMED_OUT_MESSAGE
+        or latest.started_at is None
+    ):
+        return None
+    last_finished = latest.finished_at or latest.created_at
+    if schedule.updated_at > last_finished:
+        return None
+    failed = (
+        BulkExportJob.objects.filter(
+            Q(finished_at__gte=schedule.updated_at)
+            | Q(finished_at__isnull=True, created_at__gte=schedule.updated_at),
+            schedule=schedule,
+            status="failed",
+            window_end__gt=lower,
+            started_at__isnull=False,
+        )
+        .exclude(error=EXPORT_TIMED_OUT_MESSAGE)
+        .order_by("-created_at")
     )
+    # Bounded: the exponent is capped, so never count more rows than that.
+    attempts = len(
+        failed.values_list("pk", flat=True)[: RETRY_BACKOFF_MAX_EXPONENT + 1]
+    )
+    if attempts == 0:
+        return None
+    delay = min(
+        RETRY_DELAY * 2 ** min(attempts - 1, RETRY_BACKOFF_MAX_EXPONENT),
+        INTERVALS[schedule.interval],
+    )
+    return last_finished + delay
 
 
 def _part_length(schedule, lower):
@@ -303,7 +336,8 @@ def dispatch_due_exports(*, now=None):
             if now < lower + INTERVALS[schedule.interval]:
                 continue
             # Hard worker termination or a lost enqueue must not wedge a
-            # schedule forever. Failed windows are retried without moving it.
+            # schedule forever. Failed windows are retried after backoff
+            # without moving the watermark.
             stale_before = now - timedelta(seconds=JOB_TIMEOUT_SECONDS + 300)
             active = BulkExportJob.objects.filter(
                 schedule=schedule, status__in=["queued", "running"]
@@ -321,7 +355,10 @@ def dispatch_due_exports(*, now=None):
             )
             for stale_id in stale_ids:
                 forget_warehouse_credentials(stale_id)
-            if active.exists() or _waits_to_retry(schedule, now):
+            if active.exists():
+                continue
+            not_before = _retry_not_before(schedule, lower)
+            if not_before is not None and now < not_before:
                 continue
             retry = _failed_window(schedule, lower)
             if retry is not None:

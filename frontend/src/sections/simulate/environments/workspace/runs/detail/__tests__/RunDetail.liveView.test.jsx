@@ -260,7 +260,7 @@ describe("RunDetail liveView feature gate and production mounts", () => {
       listen: LIVE_VIEW_FIXTURES.trialEvidenceLive.listen,
       isFinal: false,
       isLoading: false,
-      isFetching: false,
+      isRetrying: false,
       error: null,
       refetch: vi.fn(),
     });

@@ -74,7 +74,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 const guardrailWarningsMetadata = "guardrail_warnings"
 
 // ProcessResponse builds a trace record from the request context and emits it asynchronously.
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if isAuthoring(rc) {
 		if usage := rc.UsageForAccounting(); p.authoring != nil && usage != nil && !rc.Flags.CacheHit {
 			// Construct only accounting fields: never serialize guest content or metadata.
@@ -164,7 +164,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	if p.flusher != nil {
-		p.flusher.EnqueueRequest(record, rc, LogEntryOptions{IncludeBodies: includeBodies, ContentMode: content})
+		row := p.flusher.requestRow(record, rc, LogEntryOptions{IncludeBodies: includeBodies, ContentMode: content})
+		if take := models.LogRowTaker(ctx); take != nil && len(rc.Errors) > 0 && models.NotDispatched(ctx) {
+			take(row)
+		} else {
+			row.Send()
+		}
 	}
 
 	return pipeline.ResultContinue()

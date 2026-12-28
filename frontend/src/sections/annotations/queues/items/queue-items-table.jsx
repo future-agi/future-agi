@@ -79,12 +79,16 @@ function getPreviewText(preview) {
       return `${preview.dataset_name || "Dataset"} - Row ${preview.row_order ?? ""}`;
     case "trace":
       return preview.name || preview.input_preview || "Trace";
+    case "trace_session":
+      return preview.name || preview.session_id || "Session";
     case "observation_span":
       return `${preview.name || "Span"} (${preview.observation_type || ""})`;
     case "prototype_run":
       return `${preview.name || "Run"} - ${preview.model || ""}`;
     case "call_execution":
       return `${preview.simulation_call_type || "Call"} - ${preview.status || ""}`;
+    case "pairwise":
+      return `${getPreviewText(preview.source_a)} vs ${getPreviewText(preview.source_b)}`;
     default:
       return preview.type || "—";
   }

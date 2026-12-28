@@ -97,7 +97,10 @@ describe("old snapshots", () => {
     expect(result).toEqual({
       deleted: 2,
       gone: 1,
+      vanished: 0,
       failed: [{ snapshot: snapshots[0], error: broken }],
+      unknown: [],
+      late: [],
       left: 0,
     });
     expect(deletedLine(result)).toBe(
@@ -113,7 +116,7 @@ describe("old snapshots", () => {
 
   it("reads the list only when one has failed", async () => {
     const { result, list } = await run({});
-    expect(result).toEqual({ deleted: 4, gone: 0, failed: [], left: 0 });
+    expect(result).toMatchObject({ deleted: 4, gone: 0, failed: [], left: 0 });
     expect(list).not.toHaveBeenCalled();
   });
 
@@ -131,9 +134,49 @@ describe("old snapshots", () => {
     expect(unread.result.failed).toHaveLength(4);
   });
 
+  it("doesn't call one failed that the server may still delete", async () => {
+    const slow = { a: refusal(504), b: refusal(504), c: refusal(500) };
+    const { result, snapshots } = await run(slow, async () => [
+      made("b"),
+      made("c"),
+    ]);
+    expect(result).toMatchObject({ deleted: 1, vanished: 1, unknown: [] });
+    expect(result.late.map((one) => one.snapshot)).toEqual([snapshots[1]]);
+    expect(result.failed.map((one) => one.snapshot)).toEqual([snapshots[2]]);
+    const unread = await run({ a: refusal(504) }, async () => {
+      throw new Error("No connection");
+    });
+    expect(unread.result).toMatchObject({ deleted: 3, unknown: [] });
+    expect(unread.result.late).toHaveLength(1);
+  });
+
   it("counts one as deleted when only its answer was lost", async () => {
     const { result } = await run({ b: new Error("No connection") });
-    expect(result).toEqual({ deleted: 4, gone: 0, failed: [], left: 0 });
+    expect(result).toMatchObject({ deleted: 4, gone: 0, failed: [], left: 0 });
+  });
+
+  it("doesn't say who deleted one that is gone after a server error", async () => {
+    const { result } = await run({ a: refusal(502), b: refusal(500) });
+    expect(result).toMatchObject({ deleted: 2, gone: 0, vanished: 2 });
+    expect(deletedLine(result)).toBe(
+      "Deleted 2 snapshots. 2 snapshots are gone.",
+    );
+  });
+
+  it("doesn't know about lost answers when the list can't be read", async () => {
+    const lost = new Error("No connection");
+    const answers = { a: refusal(404), b: refusal(502), c: lost };
+    const { result, snapshots } = await run(answers, async () => {
+      throw lost;
+    });
+    expect(result).toMatchObject({ deleted: 1, gone: 0, vanished: 0, left: 0 });
+    expect(result.failed).toEqual([
+      { snapshot: snapshots[0], error: answers.a },
+    ]);
+    expect(result.unknown.map(({ snapshot }) => snapshot.id)).toEqual([
+      "b",
+      "c",
+    ]);
   });
 
   it.each([401, 403])("stops at %i, which all would get", async (status) => {
@@ -144,14 +187,32 @@ describe("old snapshots", () => {
     ]);
     expect(remove).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ deleted: 1, gone: 0, left: 2 });
+    expect(result.stopped.status).toBe(status);
+  });
+
+  it("doesn't count one as its own that was refused and is gone", async () => {
+    const { result } = await run({ a: refusal(403) }, async () => [
+      made("b"),
+      made("c"),
+      made("d"),
+    ]);
+    expect(result).toMatchObject({ deleted: 0, gone: 1, failed: [], left: 3 });
+  });
+
+  it("counts those it did not try as gone when they are", async () => {
+    const { result } = await run({ a: refusal(403) }, async () => [made("c")]);
+    expect(result).toMatchObject({ deleted: 0, gone: 3, failed: [], left: 1 });
   });
 
   it("stops after two in a row without any answer", async () => {
     const lost = new Error("No connection");
     const { remove } = await run({ a: lost, c: lost, d: lost });
     expect(remove).toHaveBeenCalledTimes(4);
-    const twice = await run({ a: lost, b: lost });
+    const twice = await run({ a: lost, b: lost }, async () => [
+      made("c"),
+      made("d"),
+    ]);
     expect(twice.remove).toHaveBeenCalledTimes(2);
-    expect(twice.result.left).toBe(2);
+    expect(twice.result).toMatchObject({ deleted: 2, left: 2, stopped: lost });
   });
 });

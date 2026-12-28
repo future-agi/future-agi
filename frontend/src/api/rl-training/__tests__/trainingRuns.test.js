@@ -16,8 +16,16 @@ const {
   useCompare,
   useTrainingRun,
   useTrainingRuns,
+  useWorkspaceRuns,
   workspaceRunsFromApi,
 } = await import("../trainingRuns");
+
+const queryWrapper = () => {
+  const client = new QueryClient();
+  const wrapper = ({ children }) =>
+    createElement(QueryClientProvider, { client }, children);
+  return wrapper;
+};
 
 describe("training runs adapters", () => {
   it("keeps the untagged bucket as a row, and unpriced credits and a missing held-out null", () => {
@@ -135,6 +143,14 @@ describe("training runs adapters", () => {
             { run_ref: "tr_a", pass_rate: null, scored: 0 },
           ],
         },
+        {
+          scenario: "s2",
+          title: "S2",
+          by_run: [
+            { run_ref: "tr_a", pass_rate: 1, scored: 1 },
+            { run_ref: "tr_b", pass_rate: 1, scored: 2 },
+          ],
+        },
       ],
     });
     expect(compare.runs.map((run) => run.isBaseline)).toEqual([true, false]);
@@ -146,7 +162,7 @@ describe("training runs adapters", () => {
       basis: "held_out",
       delta: 0.3,
       verdict: "improved",
-      training: { delta: 0.2, verdict: "improved" },
+      training: { delta: 0.2, verdict: "improved", fewestScored: 1 },
     });
     expect(compare.counts).toEqual({ better: 1, worse: 0 });
     expect(compare.scenarios[0]).toEqual({
@@ -158,13 +174,10 @@ describe("training runs adapters", () => {
 
   it("keeps a page on screen while the next loads, never another lock's runs", async () => {
     axios.get.mockResolvedValue({ data: { count: 12, results: [] } });
-    const client = new QueryClient();
-    const wrapper = ({ children }) =>
-      createElement(QueryClientProvider, { client }, children);
     const { result, rerender } = renderHook(
       ({ lockId, page }) =>
         useTrainingRuns("env-1", { lockId, page, keepPage: true }),
-      { wrapper, initialProps: { lockId: "lock-1", page: 1 } },
+      { wrapper: queryWrapper(), initialProps: { lockId: "lock-1", page: 1 } },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     axios.get.mockReturnValue(new Promise(() => {}));
@@ -172,6 +185,17 @@ describe("training runs adapters", () => {
     expect(result.current.isPlaceholderData).toBe(true);
     rerender({ lockId: "lock-2", page: 2 });
     expect(result.current.data).toBeUndefined();
+  });
+
+  it("shows a workspace run that arrives after the first read", async () => {
+    const page = (results) => ({ data: { count: results.length, results } });
+    const row = { environment_id: "env-1", run: { run_ref: "run-1" } };
+    axios.get.mockResolvedValue(page([row])).mockResolvedValueOnce(page([]));
+    const { result } = renderHook(
+      () => useWorkspaceRuns({ refetchInterval: 10 }),
+      { wrapper: queryWrapper() },
+    );
+    await waitFor(() => expect(result.current.data?.count).toBe(1));
   });
 
   it("groups ready rows and routes ready hooks to rl-ui/ready/", async () => {
@@ -216,16 +240,20 @@ describe("training runs adapters", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(u("runs/"), {
         params: { page: 1, page_size: 10 },
+        signal: expect.any(AbortSignal),
       }),
     );
     renderHook(() => useTrainingRun(rid, "tr_r1"), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(u("runs/tr_r1/")),
+      expect(axios.get).toHaveBeenCalledWith(u("runs/tr_r1/"), {
+        signal: expect.any(AbortSignal),
+      }),
     );
     renderHook(() => useCompare(rid, ["tr_r1", "tr_r2"]), { wrapper });
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(u("compare/"), {
         params: { runs: "tr_r1,tr_r2" },
+        signal: expect.any(AbortSignal),
       }),
     );
   });

@@ -66,10 +66,12 @@ export const verifyOptionsKey = (
 export async function getVerifyOptions(
   envId: string,
   sourceRunId?: string | null,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<AgentFixVerifyOptionsApi> {
   const res = await axios.get<AgentFixVerifyOptionsApi>(
     endpoints.agentFixRuns.verifyOptions(),
     {
+      signal,
       params: {
         environment_id: envId,
         ...(sourceRunId ? { source_run_id: sourceRunId } : {}),
@@ -86,7 +88,8 @@ export function useVerifyOptions(
 ) {
   return useQuery({
     queryKey: verifyOptionsKey(envId, sourceRunId),
-    queryFn: () => getVerifyOptions(envId as string, sourceRunId),
+    queryFn: ({ signal }) =>
+      getVerifyOptions(envId as string, sourceRunId, { signal }),
     enabled: enabled && Boolean(envId),
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },

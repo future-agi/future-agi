@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 func buildMetaMap(n int) map[string]string {
@@ -287,63 +288,44 @@ func TestHandleStreamMidStreamClientCancelMarksOutcome(t *testing.T) {
 	}
 }
 
-// A metadata key over 64 characters or a value over 8 KiB is refused with
-// 400 invalid_metadata on both the header and the body path; keys and values
-// at the bounds pass, and so does a large agent-context object.
-func TestEnforceCallerMetadataLimits_KeyLengthAndValueSize(t *testing.T) {
-	handler := enforceCallerMetadataLimits(1 << 20)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	send := func(header string, metadata any) *httptest.ResponseRecorder {
-		body := map[string]any{"model": "gpt-4o"}
-		if metadata != nil {
-			body["metadata"] = metadata
-		}
-		raw, _ := json.Marshal(body)
-		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(raw))
-		req.Header.Set("Content-Type", "application/json")
-		if header != "" {
-			req.Header.Set("x-agentcc-metadata", header)
-		}
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		return rec
-	}
-	headerOf := func(m any) string {
-		raw, _ := json.Marshal(m)
-		return string(raw)
-	}
-	maxKey := strings.Repeat("k", MaxCallerMetadataKeyLength)
-	longKey := strings.Repeat("k", MaxCallerMetadataKeyLength+1)
-	maxVal := strings.Repeat("v", MaxCallerMetadataValueBytes)
-	bigVal := strings.Repeat("v", 10<<10)
-	bigAgent := map[string]any{"agent": map[string]any{"id": "a1", "note": bigVal}}
-
-	for _, tc := range []struct {
-		name   string
-		header string
-		body   any
-		want   int
-	}{
-		{"body key and value at the bounds", "", map[string]string{maxKey: maxVal}, http.StatusOK},
-		{"header key and value at the bounds", headerOf(map[string]string{maxKey: maxVal}), nil, http.StatusOK},
-		{"body 65-char key", "", map[string]string{longKey: "ok"}, http.StatusBadRequest},
-		{"header 65-char key", headerOf(map[string]string{longKey: "ok"}), nil, http.StatusBadRequest},
-		{"body 10 KB value", "", map[string]string{"big": bigVal}, http.StatusBadRequest},
-		{"header 10 KB value", headerOf(map[string]string{"big": bigVal}), nil, http.StatusBadRequest},
-		{"body 10 KB non-string value", "", map[string]any{"big": []string{bigVal}}, http.StatusBadRequest},
-		{"body agent-context object", "", bigAgent, http.StatusOK},
+// The length of a metadata key or value is no reason to refuse a call: it is answered,
+// and the request log has what the caller sent.
+func TestLongCallerMetadataIsTaken(t *testing.T) {
+	longKey, bigValue := strings.Repeat("k", 80), strings.Repeat("v", 10<<10)
+	metadata, _ := json.Marshal(map[string]string{longKey: "ok", "big": bigValue})
+	for _, tc := range []struct{ name, path, body string }{
+		{"chat", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"metadata":` + string(metadata) + `}`},
+		{"Responses", "/v1/responses", `{"model":"gpt-4o","input":"hi","metadata":` + string(metadata) + `}`},
+		{"the header", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := send(tc.header, tc.body)
-			if rec.Code != tc.want {
-				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.want, rec.Body.String())
+			g := newOKGateway(t, func(cfg *config.Config, org *tenant.OrgConfig) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					if strings.HasSuffix(r.URL.Path, "/responses") {
+						_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","status":"completed","model":"gpt-4o","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+				}))
+				t.Cleanup(upstream.Close)
+				cfg.Providers = map[string]config.ProviderConfig{"own": {APIFormat: "openai", BaseURL: upstream.URL, APIKey: "synthetic-key"}}
+				org.Providers = map[string]*tenant.ProviderConfig{"own": {Enabled: true, APIKey: "org-key", Models: []string{"gpt-4o"}}}
+			})
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+okOrgKey)
+			if !strings.Contains(tc.body, "metadata") {
+				req.Header.Set("x-agentcc-metadata", string(metadata))
 			}
-			if tc.want == http.StatusBadRequest {
-				var errResp models.ErrorResponse
-				if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil || errResp.Error.Code != "invalid_metadata" {
-					t.Fatalf("got %s, want error code invalid_metadata", rec.Body.String())
-				}
+			w := httptest.NewRecorder()
+			g.srv.httpServer.Handler.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d: %.300s", w.Code, w.Body)
+			}
+			logged, _ := json.Marshal(g.logged(t))
+			if !bytes.Contains(logged, []byte(longKey)) || !bytes.Contains(logged, []byte(bigValue)) {
+				t.Errorf("the log entry lacks a part of the metadata: %.600s", logged)
 			}
 		})
 	}

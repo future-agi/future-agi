@@ -24,7 +24,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { sourceLabel } from "../connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 import { agentDetailPath } from "./agentDetailTabs";
 import {
   MOVE_PROJECT_WARNING,
@@ -37,7 +37,7 @@ import { observeProjectPath } from "./observeProject";
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
 import { LineSkeleton } from "./bits";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
-import ObserveProjectPicker from "./ObserveProjectPicker";
+import ObserveProjectPicker from "src/sections/common/agents/ObserveProjectPicker";
 import SendTracesSetup from "./SendTracesSetup";
 
 const NEXT_STEPS_HIDDEN_PREFIX = "agent.nextSteps.hidden.";
@@ -402,7 +402,9 @@ const CONFIRM = {
  *   steps, while Build environment is enabled right away.
  * - Linked agents can hide Next steps (stored in localStorage) and can build
  *   an environment immediately, even while waiting for the first trace.
- * - Supports `?setup=tracing` to auto-open inline Set up tracing.
+ * - Supports `?setup=tracing` to auto-open inline Set up tracing, and
+ *   `?setup=project` the choice of its project, also where it has one, on the
+ *   one `projectId` and `projectName` say.
  */
 export default function AgentNextSteps({ agent }) {
   const navigate = useNavigate();
@@ -421,8 +423,10 @@ export default function AgentNextSteps({ agent }) {
         ? ""
         : `You don't have permission to ${action}.`;
 
-  const setupRequested = searchParams.get("setup") === "tracing";
+  const setup = searchParams.get("setup");
+  const setupRequested = setup === "tracing" || setup === "project";
   const [panelMode, setPanelMode] = useState(null);
+  const [askedProject, setAskedProject] = useState(null);
   const [confirming, setConfirming] = useState(null);
   const [hidden, setHidden] = useState(() => readHidden(agent.id));
 
@@ -446,9 +450,12 @@ export default function AgentNextSteps({ agent }) {
         ? Boolean(agent.observabilityEnabled)
         : project.hasTraces !== false));
   const provider = agent.source ?? agent.provider;
-  const envLoading = !environments.data;
+  const envLoading = environments.isLoading;
   const envs = environments.data ?? [];
-  const envDone = envs.some((e) => e.status === ENV_STATUS.READY || e.lastRun);
+  // A list that could not be read: go by the agent's own count.
+  const envDone = environments.data
+    ? envs.some((e) => e.status === ENV_STATUS.READY || e.lastRun)
+    : !envLoading && agent.environmentCount > 0;
   const envCount = envDone
     ? 0
     : envs.filter((e) => !ENDED_UNBUILT.has(e.status)).length;
@@ -464,15 +471,20 @@ export default function AgentNextSteps({ agent }) {
     setHidden(false);
     if (isPhone) {
       setPanelMode(null);
-    } else if (!project) {
+    } else if (!project || setup === "project") {
       setPanelMode("link");
     } else if (!isHosted) {
       setPanelMode("setup");
     }
+    const id = searchParams.get("projectId");
+    setAskedProject(
+      id ? { id, name: searchParams.get("projectName") || id } : null,
+    );
     const next = new URLSearchParams(searchParams);
-    next.delete("setup");
+    ["setup", "projectId", "projectName"].forEach((key) => next.delete(key));
     setSearchParams(next, { replace: true });
   }, [
+    setup,
     setupRequested,
     project,
     isHosted,
@@ -732,7 +744,9 @@ export default function AgentNextSteps({ agent }) {
         }
       : envDone
         ? {
-            title: `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`,
+            title: envs.length
+              ? `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`
+              : `${agent.environmentCount} environment${agent.environmentCount === 1 ? "" : "s"}`,
             body: "Environment · scenarios run against simulated tools, data and callers",
             action: { label: "View environments", onClick: viewEnvironments },
           }
@@ -898,8 +912,12 @@ export default function AgentNextSteps({ agent }) {
           agent={agent}
           mode={panelMode}
           canEdit={canEdit}
+          askedProject={askedProject}
           onModeChange={setPanelMode}
-          onClose={() => setPanelMode(null)}
+          onClose={() => {
+            setPanelMode(null);
+            setAskedProject(null);
+          }}
         />
       )}
 

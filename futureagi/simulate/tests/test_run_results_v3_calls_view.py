@@ -757,7 +757,7 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
         artifact_level="standard",
         max_artifact_bytes=1024,
         deadline_at=timezone.now() + timedelta(hours=1),
-        scenario_count=151,
+        scenario_count=152,
         current_attempt_number=1,
         payload={},
         run_test=execution.run_test,
@@ -949,8 +949,27 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
         },
         expected_finished=True,
     )
+    # 1 finished call whose evidence was lost, stored before ingest settled its domain
+    idx += 1
+    evidence_missing_call_id = _add_trial(
+        idx=idx,
+        goal="Rebooking",
+        call_status="completed",
+        call_metadata={
+            "harness_outcome_status": "error",
+            "hosted_harness_receipt": {
+                "failure": {"domain": "simulator", "code": "evidence_missing"}
+            },
+        },
+        receipt_status="errored",
+        receipt_body={
+            "failure": {"domain": "simulator", "code": "evidence_missing"},
+            "call": {"turns": [{"role": "caller", "text": "completed call"}]},
+        },
+        expected_finished=True,
+    )
 
-    assert len(finished_ids) == 101
+    assert len(finished_ids) == 102
     assert len(unfinished_ids) == 50
 
     # Invalid trial_scope rejected with 400
@@ -972,22 +991,22 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
     )
     assert page1.status_code == status.HTTP_200_OK
     body1 = page1.json()
-    assert body1["count"] == 101
+    assert body1["count"] == 102
     # Grouped pagination keeps a single group ("Rebooking") together on one page.
     assert body1["total_pages"] == 1
-    assert body1["summary"]["total"] == 101
+    assert body1["summary"]["total"] == 102
     assert body1["status_counts"]["passed"] == 99
     assert body1["status_counts"]["failed"] == 1
-    assert body1["status_counts"]["error"] == 1
+    assert body1["status_counts"]["error"] == 2
     assert body1["status_counts"]["cancelled"] == 0
     assert [group["label"] for group in body1["groups"]] == ["Rebooking"]
-    assert body1["groups"][0]["total"] == 101
+    assert body1["groups"][0]["total"] == 102
     facet_statuses = {
         item["value"]: item["count"] for item in body1["facets"]["status"]
     }
-    assert facet_statuses == {"passed": 99, "failed": 1, "error": 1}
+    assert facet_statuses == {"passed": 99, "failed": 1, "error": 2}
 
-    # Page 3 reaches the 101st finished call; flat page_size=500 matches all 101 finished calls
+    # Page 3 reaches the last two finished calls; flat page_size=500 matches all 102 finished calls
     page3 = _get(
         auth_client,
         execution,
@@ -997,7 +1016,7 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
     )
     assert page3.status_code == status.HTTP_200_OK
     assert page3.json()["total_pages"] == 3
-    assert len(page3.json()["results"]) == 1
+    assert len(page3.json()["results"]) == 2
 
     all_matching = _get(
         auth_client,
@@ -1012,7 +1031,7 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
     assert grading_error_call_id in returned_ids
     assert returned_ids.isdisjoint(unfinished_ids)
 
-    # Filtering status=["error"] under trial_scope=["finished"] returns ONLY the finished grading error
+    # Filtering status=["error"] under trial_scope=["finished"] returns ONLY the two finished errors
     error_only = _get(
         auth_client,
         execution,
@@ -1022,7 +1041,10 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
     )
     assert error_only.status_code == status.HTTP_200_OK
     error_body = error_only.json()
-    assert error_body["count"] == 1
-    assert [row["id"] for row in error_body["results"]] == [grading_error_call_id]
-    assert error_body["status_counts"]["error"] == 1
+    assert error_body["count"] == 2
+    assert {row["id"] for row in error_body["results"]} == {
+        grading_error_call_id,
+        evidence_missing_call_id,
+    }
+    assert error_body["status_counts"]["error"] == 2
     assert error_body["status_counts"]["passed"] == 99

@@ -3805,8 +3805,11 @@ class TestSessionListQueryBuilder:
         count_query, _ = builder.build_count_query()
 
         assert "argMin(input, start_time) AS first_message" in query
-        assert "HAVING first_message ILIKE %(having_" in query
-        assert "%recursion%" in params.values()
+        assert (
+            "HAVING positionUTF8(lowerUTF8(toString(first_message)), "
+            "lowerUTF8(toString(%(having_"
+        ) in query
+        assert "recursion" in params.values()
         assert "argMin(input, start_time) AS first_message" in count_query
 
     def test_first_message_sort_projects_message_aggregates(self):
@@ -6000,11 +6003,10 @@ class TestTraceListQueryBuilderComprehensive:
         assert result["t2"]["label-thumbs"] is False
 
     def test_pivot_annotation_results_null_bool(self):
-        """THUMBS_UP_DOWN with missing value key should coerce to False.
+        """THUMBS_UP_DOWN without an answer is neither thumb.
 
-        The new model_hub_score pivot path treats any non-``up``/``True``
-        value as False (rather than preserving None).  A row with empty
-        value JSON therefore resolves to ``False``.
+        A row with empty value JSON holds no answer: the Annotation scores
+        page does not count it, and the list shows an empty cell for it.
         """
         from tracer.services.clickhouse.query_builders import TraceListQueryBuilder
 
@@ -6017,7 +6019,7 @@ class TestTraceListQueryBuilderComprehensive:
         ]
         label_types = {"label-thumbs": "THUMBS_UP_DOWN"}
         result = TraceListQueryBuilder.pivot_annotation_results(rows, label_types)
-        assert result["t1"]["label-thumbs"] is False
+        assert result == {}
 
     # ------------------------------------------------------------------
     # Eval query and pivoting

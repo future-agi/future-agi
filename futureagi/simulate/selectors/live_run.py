@@ -21,7 +21,7 @@ from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from simulate.constants.hosted_harness import USER_CANCELED
+from simulate.constants.hosted_harness import USER_CANCELED, failure_domain_of
 from simulate.constants.live_ended_reasons import (
     STOP_CANCEL_FAILURE_CODES,
     FailureDomain,
@@ -2468,9 +2468,7 @@ def _project_from_receipt(
     failure_code = (
         str(failure.get("code") or "").strip().lower() if failure is not None else ""
     )
-    failure_domain = (
-        str(failure.get("domain") or "").strip().lower() if failure is not None else ""
-    )
+    failure_domain = failure_domain_of(failure)
     harness_outcome = (
         str(call_metadata.get("harness_outcome_status") or "").strip().lower()
     )

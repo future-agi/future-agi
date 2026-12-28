@@ -598,6 +598,8 @@ export default function DashboardsListView() {
                   mr: 2,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
+                  // A phone has no room for every fixed column and the name.
+                  [theme.breakpoints.down("sm")]: { width: 88 },
                 }}
               >
                 Last Modified
@@ -611,6 +613,7 @@ export default function DashboardsListView() {
                   mr: 1,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
+                  [theme.breakpoints.down("sm")]: { display: "none" },
                 }}
               >
                 Created By
@@ -692,6 +695,7 @@ export default function DashboardsListView() {
                       mr: 2,
                       whiteSpace: "nowrap",
                       flexShrink: 0,
+                      [theme.breakpoints.down("sm")]: { width: 88 },
                     }}
                   >
                     {formatDashboardDate(db.updated_at || db.created_at)}
@@ -701,7 +705,13 @@ export default function DashboardsListView() {
                     direction="row"
                     alignItems="center"
                     spacing={1}
-                    sx={{ width: 180, mr: 1, flexShrink: 0, minWidth: 0 }}
+                    sx={{
+                      width: 180,
+                      mr: 1,
+                      flexShrink: 0,
+                      minWidth: 0,
+                      [theme.breakpoints.down("sm")]: { display: "none" },
+                    }}
                   >
                     {creatorName ? (
                       <>

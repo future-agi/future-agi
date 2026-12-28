@@ -18,6 +18,13 @@ const CELL_WRAPPER_STYLE = {
   whiteSpace: "nowrap",
 };
 
+/** `value` as text. A score can hold any JSON, and React draws no object: one
+ * that a list could not read as an answer is written out. */
+const asText = (value) =>
+  value !== null && typeof value === "object"
+    ? JSON.stringify(value)
+    : String(value);
+
 const NewAnnotationCellRenderer = ({
   annotationType,
   isAverage = false,
@@ -74,7 +81,7 @@ const NewAnnotationCellRenderer = ({
             whiteSpace: "nowrap",
           }}
         >
-          {value}
+          {asText(value)}
         </Typography>
       </Box>
     );
@@ -195,7 +202,7 @@ const NewAnnotationCellRenderer = ({
                   color="text.secondary"
                   sx={{ fontSize: 11, lineHeight: 1 }}
                 >
-                  {count}
+                  {asText(count)}
                 </Typography>
               </Box>
             </Box>
@@ -245,7 +252,7 @@ const NewAnnotationCellRenderer = ({
                     color="text.secondary"
                     sx={{ fontSize: 11, lineHeight: 1 }}
                   >
-                    {count}
+                    {asText(count)}
                   </Typography>
                 </Box>
               </Box>
@@ -256,8 +263,8 @@ const NewAnnotationCellRenderer = ({
     }
 
     const labels = Array.isArray(value)
-      ? value
-      : String(value)
+      ? value.map(asText)
+      : asText(value)
           .split(",")
           .map((v) => v.trim())
           .filter(Boolean);
@@ -359,7 +366,7 @@ const NewAnnotationCellRenderer = ({
   }
 
   return (
-    <CustomTooltip arrow={true} size="small" show={true} title={value}>
+    <CustomTooltip arrow={true} size="small" show={true} title={asText(value)}>
       <Box
         sx={{
           width: "100%",
@@ -389,7 +396,7 @@ const NewAnnotationCellRenderer = ({
                 }
           }
         >
-          {value}
+          {asText(value)}
         </Typography>
       </Box>
     </CustomTooltip>

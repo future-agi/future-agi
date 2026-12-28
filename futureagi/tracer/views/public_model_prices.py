@@ -16,6 +16,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from model_hub.models.custom_models import effective_index
 from model_hub.services.custom_model_prices import (
     PriceRefused,
     add_price,
@@ -82,10 +83,8 @@ def _entry(price):
 def _current(model, history, now):
     """The price in effect now: the latest ``effective_from`` <= now, else the
     earliest (``CustomAIModel.price_at``), computed on the prefetched history."""
-    started = [price for price in history if price.effective_from <= now]
-    if started:
-        return started[-1]
-    return history[0] if history else None
+    idx = effective_index([price.effective_from for price in history], now)
+    return None if idx is None else history[idx]
 
 
 def _record(model, now):

@@ -558,6 +558,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     "categorical",
                     "array",
                     "annotator",
+                    "score",
                 }
             ):
                 return item
@@ -2829,9 +2830,13 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 (NUMERIC, STAR, THUMBS_UP_DOWN, CATEGORICAL).
 
         Returns:
-            ``{span_id: {label_id: annotation_value}}``.
+            ``{span_id: {label_id: annotation_value}}``, without the values
+            that hold no answer (``list_cell``).
         """
         import json
+
+        # Imported here: the query builders load before the apps.
+        from tracer.services.score_analytics import list_cell
 
         label_types = label_types or {}
         result: dict[Any, dict[str, Any]] = {}
@@ -2853,19 +2858,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             else:
                 val = raw_val if isinstance(raw_val, dict) else {}
 
-            if label_type in ("numeric", "star"):
-                value_key = "value" if label_type == "numeric" else "rating"
-                value = val.get(value_key) if isinstance(val, dict) else val
-            elif label_type == "thumbs_up_down":
-                thumb_val = val.get("value") if isinstance(val, dict) else val
-                value = thumb_val in (True, "up", 1, "true")
-            elif label_type == "categorical":
-                value = val.get("selected", []) if isinstance(val, dict) else val
-            elif label_type == "text":
-                value = val.get("text", val) if isinstance(val, dict) else val
-            else:
-                value = val
-
-            result.setdefault(span_key, {})[label_id] = value
+            value = list_cell(val, label_type)
+            if value is not None:
+                result.setdefault(span_key, {})[label_id] = value
 
         return result

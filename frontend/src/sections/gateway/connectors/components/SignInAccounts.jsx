@@ -154,7 +154,9 @@ export default function SignInAccounts({
   const refused = (account, err) =>
     setOutcome({
       serverId,
-      message: err?.message || `${account.label} could not be disconnected.`,
+      message:
+        err?.message ||
+        `${wording(app, account).subject} could not be disconnected.`,
       severity: "error",
     });
 
@@ -339,6 +341,8 @@ export default function SignInAccounts({
                     READINESS_LABELS[READINESS_STATUS.UNCHECKED],
                 });
           const target = disconnectTarget(account, canManage, serverId);
+          // The API names no person for the organization's one account.
+          const name = account.label || `${app.name} account`;
           return (
             <Box
               component="li"
@@ -360,7 +364,7 @@ export default function SignInAccounts({
                   color="text.primary"
                   sx={{ overflowWrap: "anywhere" }}
                 >
-                  {account.label}
+                  {name}
                 </Typography>
                 <Typography typography="s2" color="text.secondary">
                   {whose(account)}
@@ -393,7 +397,7 @@ export default function SignInAccounts({
                     size="small"
                     variant="outlined"
                     color="inherit"
-                    aria-label={`Disconnect ${account.label}`}
+                    aria-label={`Disconnect ${name}`}
                     disabled={
                       (account.mine === true && !ownCurrent) ||
                       disconnect.isPending
