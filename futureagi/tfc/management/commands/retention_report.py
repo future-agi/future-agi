@@ -15,8 +15,8 @@ contract of the organization promises. By such a line nothing may be deleted, un
 fewer days were saved in the product.
 
 ``--recording-files`` also asks the storage for the recordings of hidden calls that
-are older than the days: how many files there are and their size, for each
-organization. No job takes these files, and this command does not either.
+are older than the days, with their separate tracks: how many files there are and their
+size, for each organization. No job takes these files, and this command does not either.
 
 Only the report goes to the output; the log goes to the error output (``manage.py``).
 """
@@ -33,6 +33,7 @@ import structlog
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Func, JSONField
 from django.utils import timezone
 from urllib3 import Retry, Timeout
 
@@ -117,7 +118,9 @@ class RecordingFiles:
     unread: int = 0
     # Not in the numbers above either: a record that is not hidden has the same file.
     still_used: int = 0
-    # Addresses that are not a file of this organization in our own storage.
+    # Nor these: files in our own storage whose name does not say whose they are.
+    unproven: int = 0
+    # Addresses outside our own storage.
     not_ours: int = 0
 
 
@@ -154,68 +157,92 @@ class _Storage:
         return size
 
 
+class _ProviderTracks(Func):
+    """The addresses under ``recording`` in what the voice provider sent about a call."""
+
+    function = "jsonb_path_query_array"
+    template = "%(function)s(%(expressions)s, '$.*.recording.*')"
+    output_field = JSONField()
+
+
 def _hidden_recording_files(
     org_id: str, days: int, storage: _Storage
 ) -> RecordingFiles:
     """Only reads. A file counts once, however many hidden records name it."""
     from ee.usage.services.data_retention_enforcement import (
-        _expired_calls,
-        _expired_snapshots,
-        _has_recording_url_q,
+        _recorded_alk_artifact_keys,
         is_owned_recording_object_key,
         storage_target_from_recording_url,
     )
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.storage import is_own_storage_url, own_storage_key_organization
+
+    def recordings(**conditions) -> Iterator[tuple[Any, Any, set[str]]]:
+        """The call of each record, its metadata, and every address of a recording."""
+        for model, call in (
+            (CallExecution, ""),
+            (CallExecutionSnapshot, "call_execution__"),
+        ):
+            of_org = {f"{call}test_execution__run_test__organization_id": org_id}
+            rows = (
+                model._base_manager.filter(**of_org, **conditions)
+                .order_by()
+                .values_list(
+                    f"{call}id",
+                    f"{call}call_metadata",
+                    _ProviderTracks("provider_call_data"),
+                    "recording_url",
+                    "stereo_recording_url",
+                )
+            )
+            for call_id, metadata, tracks, *urls in rows.iterator(
+                chunk_size=_FILES_BATCH_SIZE
+            ):
+                named = {url for url in (*urls, *(tracks or ())) if url}
+                if model is CallExecution:
+                    named |= {
+                        f"s3://{UPLOAD_BUCKET_NAME}/{key}"
+                        for key in _recorded_alk_artifact_keys(metadata)
+                    }
+                yield call_id, metadata, {url for url in named if isinstance(url, str)}
 
     found = RecordingFiles(org_id, days)
-    cutoff = timezone.now() - timedelta(days=days)
     targets: set[tuple[str, str]] = set()
+    unproven: set[tuple[str, str]] = set()
     not_ours: set[str] = set()
-    hidden: tuple[tuple[Any, Any, tuple[str, ...]], ...] = (
-        (CallExecution, _expired_calls(org_id, cutoff), ("id", "call_metadata")),
-        (
-            CallExecutionSnapshot,
-            _expired_snapshots(org_id, cutoff),
-            ("call_execution_id", "call_execution__call_metadata"),
-        ),
-    )
-    addresses = ("recording_url", "stereo_recording_url")
-    for model, expired, call in hidden:
-        rows = model._base_manager.filter(expired, deleted=True).order_by()
-        for call_id, metadata, *urls in rows.values_list(*call, *addresses).iterator(
-            chunk_size=_FILES_BATCH_SIZE
-        ):
-            for url in filter(None, urls):
-                target = storage_target_from_recording_url(url)
-                if target is not None and is_owned_recording_object_key(
-                    target[1], org_id=org_id, call_id=call_id, call_metadata=metadata
-                ):
-                    targets.add(target)
+    cutoff = timezone.now() - timedelta(days=days)
+    for call_id, metadata, urls in recordings(deleted=True, created_at__lt=cutoff):
+        for url in urls:
+            target = storage_target_from_recording_url(url)
+            if target is None:
+                if is_own_storage_url(url, UPLOAD_BUCKET_NAME):
+                    unproven.add(("", url))
                 else:
                     not_ours.add(url)
+            elif is_owned_recording_object_key(
+                target[1], org_id=org_id, call_id=call_id, call_metadata=metadata
+            ) or (
+                # Under a project of the organization, or under the call alone.
+                str(call_id) in target[1].split("/")
+                and own_storage_key_organization(target[1]) == org_id
+            ):
+                targets.add(target)
+            else:
+                unproven.add(target)
     found.not_ours = len(not_ours)
-    if not targets:
+    unproven -= targets
+    if not targets and not unproven:
         return found
 
     used: set[tuple[str, str]] = set()
-    for model, organization in (
-        (CallExecution, "test_execution__run_test__organization_id"),
-        (
-            CallExecutionSnapshot,
-            "call_execution__test_execution__run_test__organization_id",
-        ),
-    ):
-        shown = model._base_manager.filter(
-            _has_recording_url_q(), deleted=False, **{organization: org_id}
-        ).order_by()
-        for urls in shown.values_list(*addresses).iterator(
-            chunk_size=_FILES_BATCH_SIZE
-        ):
-            for url in filter(None, urls):
-                target = storage_target_from_recording_url(url)
-                if target in targets:
-                    used.add(target)
+    for _call_id, _metadata, urls in recordings(deleted=False):
+        for url in urls:
+            target = storage_target_from_recording_url(url)
+            if target in targets or target in unproven:
+                used.add(target)
     found.still_used = len(used)
+    found.unproven = len(unproven - used)
 
     for bucket, key in sorted(targets - used):
         size = storage.size(bucket, key)
@@ -256,12 +283,13 @@ class Command(BaseCommand):
 
     def _report_files(self, recordings: list[Expired], options) -> None:
         storage = _Storage()
-        columns = "{:<38}{:>6}{:>10}{:>14}{:>10}{:>12}{:>10}"
+        columns = "{:<38}{:>6}{:>10}{:>14}{:>10}{:>12}{:>10}{:>10}"
         if not options["json"]:
             self._line(
                 "Stored files of recordings that are hidden and older than the days. No "
                 "job takes them, and nothing was deleted now. Traces, evaluations and "
-                "exports that name such a file were not looked at."
+                "exports that name such a file were not looked at, nor were files that "
+                "only an earlier attempt of a call names."
             )
             self._line(
                 columns.format(
@@ -271,6 +299,7 @@ class Command(BaseCommand):
                     "GB",
                     "unread",
                     "still used",
+                    "unproven",
                     "not ours",
                 )
             )
@@ -294,9 +323,12 @@ class Command(BaseCommand):
                         )
                     )
                 continue
+            if expired.hidden == 0 and found == RecordingFiles(org_id, expired.days):
+                continue
             total.files += found.files
             total.size_bytes += found.size_bytes
             total.unread += found.unread
+            total.unproven += found.unproven
             if options["json"]:
                 self._line(
                     json.dumps({"data": "hidden_recording_files", **asdict(found)})
@@ -310,17 +342,24 @@ class Command(BaseCommand):
                         f"{found.size_bytes / _GB:.3f}",
                         found.unread,
                         found.still_used,
+                        found.unproven,
                         found.not_ours,
                     )
                 )
         if options["json"]:
             return
-        at_least = "AT LEAST " if total.unread or failed else ""
+        at_least = "AT LEAST " if total.unread or total.unproven or failed else ""
         self._line(
             f"{at_least}{total.files} files, {total.size_bytes / _GB:.3f} GB."
             + (
                 f" The storage did not answer for {total.unread} more."
                 if total.unread
+                else ""
+            )
+            + (
+                f" The names of {total.unproven} more in our storage do not say whose "
+                "they are."
+                if total.unproven
                 else ""
             )
         )
@@ -331,7 +370,8 @@ class Command(BaseCommand):
             )
 
     def _report(self, options) -> list[Expired]:
-        """Returns the lines of recordings that have hidden ones, or may have."""
+        """Returns the lines of recordings. Also those without a hidden address: a job
+        that empties the addresses of a call leaves its separate tracks."""
         recordings: list[Expired] = []
         failed: set[str] = set()
         windows = 0
@@ -361,7 +401,7 @@ class Command(BaseCommand):
             )
         for expired in _all_expired(failed):
             windows += 1
-            if expired.data == "simulation_recordings" and expired.hidden != 0:
+            if expired.data == "simulation_recordings":
                 recordings.append(expired)
             promised = None
             are_saved = False

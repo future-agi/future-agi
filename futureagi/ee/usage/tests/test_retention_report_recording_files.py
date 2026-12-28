@@ -26,6 +26,7 @@ from ee.usage.tests.test_retention_needs_a_known_plan import (
     billing,  # noqa: F401 - a fixture
 )
 from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
 
@@ -109,6 +110,7 @@ def _is(**numbers) -> dict:
         "size_bytes": 0,
         "unread": 0,
         "still_used": 0,
+        "unproven": 0,
         "not_ours": 0,
         **numbers,
     }
@@ -198,8 +200,103 @@ def test_what_is_not_ours_is_not_asked_for(storage):
         stereo_recording_url=_url(_make_org_context("other")[0], row, "a.wav"),
     )
 
-    assert _without_org(_files(org)) == _is(not_ours=2)
+    assert _without_org(_files(org)) == _is(unproven=1, not_ours=1)
     storage.stat_object.assert_not_called()
+
+
+def _with_four_tracks(org, call_id) -> dict:
+    """What is saved about a call whose recording came in four files."""
+    urls = {
+        kind: _url(org, SimpleNamespace(pk=call_id), f"{kind}.wav")
+        for kind in ("combined", "stereo", "assistant", "customer")
+    }
+    return {
+        "recording_url": urls["combined"],
+        "stereo_recording_url": urls["stereo"],
+        "call_metadata": {
+            "alk_recording_artifacts": {
+                kind: {
+                    "object_key": url.split("/fi-uploads/", 1)[1],
+                    "recording_url": url,
+                }
+                for kind, url in urls.items()
+            }
+        },
+    }
+
+
+def _with_provider_tracks(org, call_id) -> dict:
+    saved = _with_four_tracks(org, call_id)
+    recording = {
+        kind: entry["recording_url"]
+        for kind, entry in saved.pop("call_metadata")["alk_recording_artifacts"].items()
+    }
+    return {**saved, "provider_call_data": {"vapi": {"recording": recording}}}
+
+
+@pytest.mark.parametrize("saved", [_with_four_tracks, _with_provider_tracks])
+def test_the_separate_tracks_of_a_call_count_too(storage, saved):
+    org, call = _company("tracks")
+    row = call(400)
+    calls = CallExecution._base_manager
+    calls.filter(pk=row.pk).update(**saved(org, row.pk))
+
+    assert _without_org(_files(org)) == _is(files=4, size_bytes=6 * GB)
+
+    # A job took the two that the call shows, and emptied their addresses.
+    calls.filter(pk=row.pk).update(recording_url="", stereo_recording_url="")
+    storage.sizes = {
+        "combined.wav": _missing("NoSuchKey"),
+        "stereo.wav": _missing("NoSuchKey"),
+    }
+    assert _without_org(_files(org)) == _is(files=2, size_bytes=3 * GB)
+
+    # A call that is shown has the same files.
+    other = call(5, hidden=False)
+    calls.filter(pk=other.pk).update(**saved(org, row.pk))
+    assert _without_org(_files(org)) == _is(still_used=4)
+
+
+@pytest.mark.parametrize(
+    ("key", "is_counted"),
+    [
+        ("call-recordings/{project}/vapi/{call}/stereo.mp3", True),
+        ("call-recordings/{call}/0b0f.mp3", True),
+        ("call-recordings/{org}/{call}/0b0f.mp3", True),
+        ("call-recordings/unknown-project/vapi/{call}/stereo.mp3", False),
+        ("call-recordings/{project}/vapi/another-call/stereo.mp3", False),
+        ("call-recordings/{project_of_another}/vapi/{call}/stereo.mp3", False),
+    ],
+)
+def test_a_file_in_our_storage_is_counted_or_said(storage, key, is_counted):
+    org, call = _company("names")
+    row = call(400)
+
+    def project(owner):
+        return Project.objects.create(
+            name="Calls",
+            organization=owner,
+            model_type="GenerativeLLM",
+            trace_type="observe",
+        ).pk
+
+    key = key.format(
+        org=org.pk,
+        call=row.pk,
+        project=project(org),
+        project_of_another=project(_make_org_context("another")[0]),
+    )
+    CallExecution._base_manager.filter(pk=row.pk).update(
+        recording_url=f"https://storage.googleapis.com/fi-uploads/{key}"
+    )
+
+    text = _report("--recording-files")
+    if is_counted:
+        assert _without_org(_files(org)) == _is(files=1, size_bytes=3 * GB // 2)
+        assert "AT LEAST" not in text.splitlines()[-1]
+    else:
+        assert _without_org(_files(org)) == _is(unproven=1)
+        assert "AT LEAST 0 files, 0.000 GB. The names of 1 more" in text
 
 
 def test_a_file_that_is_gone_is_none_and_one_without_an_answer_is_said(storage):
