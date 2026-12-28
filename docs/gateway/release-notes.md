@@ -668,6 +668,19 @@ nothing to do.
 Proof: `TestFindersFindWhatTheirPatternsFind`,
 `TestATextFullOfStartsTakesTimeInProportion`, `TestMatchesAreThoseOfThePlainExpression`.
 
+### Relaying a stream of Claude takes less processor time
+
+- Reading a stream takes less processor time. This is for `POST /v1/messages` with a provider
+  that has this API itself. What the client gets, what a call costs and what the checks read
+  do not change.
+- A large event of any stream is also copied less often while it arrives.
+
+**Who notices:** nobody, apart from the processor time. **What to do:** nothing.
+
+Proof: `TestATextDeltaIsReadAsTheLongWayReadsIt`,
+`TestAStreamOfTextDeltasIsRelayedAsOneInAnotherForm`, `TestALargeEventHasMemoryOfItsSize`,
+`TestALargeEventKeepsEveryByte`.
+
 ### Reading a long error answer of a provider takes less processor time
 
 - Reading a long error answer of a provider takes less processor time. What the gateway
