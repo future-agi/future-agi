@@ -62,6 +62,12 @@ vi.mock("src/sections/insights-hub/dashboardWidgetApi", () => ({
   WEEKLY_REVIEW: "Weekly AI review",
   addTopicsWidget: (...args) => widgets.add(...args),
 }));
+// Whether the workspace role may write (false: a Viewer).
+const access = vi.hoisted(() => ({ canWrite: true }));
+vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCanStartRuns: () => access.canWrite,
+}));
 // The project's releases the charts read: none unless a test sets them.
 const releases = vi.hoisted(() => ({ list: [], asked: [] }));
 vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
@@ -142,6 +148,8 @@ beforeEach(() => {
   reads.error = false;
   reads.simulateReady = true;
   reads.refetch.mockReset();
+  access.canWrite = true;
+  widgets.add.mockReset();
   releases.list = [];
   releases.asked = [];
   globalThis.sessionStorage?.clear();
@@ -244,6 +252,22 @@ describe("Explore view states", () => {
         expect.objectContaining({ variant: "success" }),
       ),
     );
+  });
+
+  // The server refuses a Viewer the add, so the ⋯ item says why instead.
+  it("disables Add to dashboard in the ⋯ for a Viewer and says why", async () => {
+    access.canWrite = false;
+    reads.views.spend = envelope("spend", { title: "Where the money goes" });
+    setup("spend");
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const item = screen.getByRole("menuitem", { name: "Add to dashboard" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    fireEvent.mouseOver(item);
+    expect(
+      await screen.findByText("Viewers can't add views to a dashboard."),
+    ).toBeInTheDocument();
+    fireEvent.click(item);
+    expect(widgets.add).not.toHaveBeenCalled();
   });
 
   it("still calls an ok view with nothing in it empty, and shows the sorting footnote", () => {
