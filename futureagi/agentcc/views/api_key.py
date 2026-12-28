@@ -435,6 +435,26 @@ class AgentccAPIKeyViewSet(
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def _not_replaced(self, reason, code=key_replacement.REFUSED_CODE):
+        return self._gm.custom_error_response(
+            status.HTTP_409_CONFLICT, reason, code=code
+        )
+
+    def _gateway_failed(self, event, error):
+        """The answer when the gateway did not make a change.
+
+        A gateway that is down or not ready yet is a 503: the same request works
+        later. Any other refusal is a 400 with the reason of the gateway.
+        """
+        logger.exception(event, error=str(error))
+        if error.status_code in (None, status.HTTP_503_SERVICE_UNAVAILABLE):
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The gateway is not available right now. Try again in a moment.",
+                code="gateway_unavailable",
+            )
+        return self._gm.bad_request(f"Gateway error: {error}")
+
     def _end_replaced_key(
         self, org: Organization, source_key: AgentccAPIKey
     ) -> tuple[AgentccAPIKey, Response | None]:
@@ -463,26 +483,6 @@ class AgentccAPIKeyViewSet(
         locked.save(update_fields=["status", "updated_at"])
         deployment_grants.key_revoked(locked)
         return locked, None
-
-    def _not_replaced(self, reason, code=key_replacement.REFUSED_CODE):
-        return self._gm.custom_error_response(
-            status.HTTP_409_CONFLICT, reason, code=code
-        )
-
-    def _gateway_failed(self, event, error):
-        """The answer when the gateway did not make a change.
-
-        A gateway that is down or not ready yet is a 503: the same request works
-        later. Any other refusal is a 400 with the reason of the gateway.
-        """
-        logger.exception(event, error=str(error))
-        if error.status_code in (None, status.HTTP_503_SERVICE_UNAVAILABLE):
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "The gateway is not available right now. Try again in a moment.",
-                code="gateway_unavailable",
-            )
-        return self._gm.bad_request(f"Gateway error: {error}")
 
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
