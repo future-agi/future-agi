@@ -439,8 +439,8 @@
     },
     {
       "pattern": "fi-collector/pkg/pricing/custom_pattern_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL fixture, not a shipping entrypoint: the test skips unless OBS_TEST_PG_DSN is set, runs CREATE DATABASE for a throwaway per-test database on that PostgreSQL, creates minimal accounts_workspace and model_hub_customaimodel tables inside it through pgx to price the shared futureagi/tracer/tests/fixtures/custom_pattern_cases.json cases, and runs DROP DATABASE ... WITH (FORCE) in t.Cleanup. Nothing is sent to ClickHouse. Only this exact test blob is excluded.",
-      "sha256": "0278383104775957c13931e99ad9dfe30c4629c833675ddde2624e236a1577b1"
+      "reason": "Inspected testing.T disposable PostgreSQL fixture, not a shipping entrypoint: the test skips unless OBS_TEST_PG_DSN is set, runs CREATE DATABASE for a throwaway per-test database on that PostgreSQL, creates minimal accounts_workspace, model_hub_customaimodel and model_hub_customaimodelprice tables inside it through pgx to price the shared futureagi/tracer/tests/fixtures/custom_pattern_cases.json cases, and runs DROP DATABASE ... WITH (FORCE) in t.Cleanup. Nothing is sent to ClickHouse. Only this exact test blob is excluded. Re-pinned after the model_hub_customaimodelprice table was added; it adds no ClickHouse statement.",
+      "sha256": "e29cdc68d840357574987fb660c8ce985c455031e6f7b868b1c0fb69dcde7cef"
     },
     {
       "pattern": "futureagi/conftest.py",
