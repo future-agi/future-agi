@@ -208,12 +208,17 @@ function CronJobsCard({ deployment, canManage }) {
     }
   };
 
-  const follow = useRef(null);
-  useEffect(() => () => clearTimeout(follow.current), []);
+  // The next look for each job whose run was started here.
+  const follow = useRef(new Map());
+  useEffect(() => {
+    const looks = follow.current;
+    return () => looks.forEach((timer) => clearTimeout(timer));
+  }, []);
 
   /** Shows the end of a run that was started here, once the server has it. */
   const followRun = (job, known) => {
-    clearTimeout(follow.current);
+    const looks = follow.current;
+    clearTimeout(looks.get(job.id));
     const until = Date.now() + (job.timeoutMs || 30_000) + 5 * LOOK_MS;
     const look = async () => {
       const runs = await api
@@ -222,12 +227,15 @@ function CronJobsCard({ deployment, canManage }) {
       const ended =
         Array.isArray(runs) && runs.some(({ id }) => !known.has(id));
       if (ended) {
+        looks.delete(job.id);
         setRunsByJob((prev) => ({ ...prev, [job.id]: runs }));
-        setNotice("");
+        if (looks.size === 0) setNotice("");
         load();
-      } else if (Date.now() < until) follow.current = setTimeout(look, LOOK_MS);
+      } else if (Date.now() < until)
+        looks.set(job.id, setTimeout(look, LOOK_MS));
+      else looks.delete(job.id);
     };
-    follow.current = setTimeout(look, LOOK_MS / 4);
+    looks.set(job.id, setTimeout(look, LOOK_MS / 4));
   };
 
   const handleRunNow = async (job) => {
