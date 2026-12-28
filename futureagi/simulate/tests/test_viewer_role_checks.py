@@ -109,6 +109,7 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/conversation/messages/", "send messages to the builder"),
     ("patch", ENVIRONMENT, "edit an environment"),
     ("delete", ENVIRONMENT, "delete an environment"),
+    ("delete", f"/simulate/api/rl-ui/{ID}/runs/tr_{OTHER}/", "delete a training run"),
     ("post", f"{ENVIRONMENT}versions/agent/", "create an agent version"),
     ("post", f"{ENVIRONMENT}versions/lock/", "lock versions"),
     ("post", f"{ENVIRONMENT}versions/unlock/", "unlock versions"),

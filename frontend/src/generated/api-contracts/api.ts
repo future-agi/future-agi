@@ -134360,6 +134360,57 @@ export const simulateApiRlUiReadyRunsRead = async (
   );
 };
 
+export type simulateApiRlUiReadyRunsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 403>;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponseSuccess =
+  simulateApiRlUiReadyRunsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyRunsDeleteResponseError = (
+  | simulateApiRlUiReadyRunsDeleteResponse403
+  | simulateApiRlUiReadyRunsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponse =
+  | simulateApiRlUiReadyRunsDeleteResponseSuccess
+  | simulateApiRlUiReadyRunsDeleteResponseError;
+
+export const getSimulateApiRlUiReadyRunsDeleteUrl = (
+  suiteReleaseId: string,
+  runRef: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/${runRef}/`;
+};
+
+export const simulateApiRlUiReadyRunsDelete = async (
+  suiteReleaseId: string,
+  runRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyRunsDeleteResponse> => {
+  return apiMutator<simulateApiRlUiReadyRunsDeleteResponse>(
+    getSimulateApiRlUiReadyRunsDeleteUrl(suiteReleaseId, runRef),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type simulateApiRlUiReadyRunsLogsListResponse200 = {
   data: RlUiRunLogListApi;
   status: 200;
@@ -135164,6 +135215,57 @@ export const simulateApiRlUiRunsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiRunsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type simulateApiRlUiRunsDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiRlUiRunsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 403>;
+};
+
+export type simulateApiRlUiRunsDeleteResponseSuccess =
+  simulateApiRlUiRunsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiRunsDeleteResponseError = (
+  | simulateApiRlUiRunsDeleteResponse403
+  | simulateApiRlUiRunsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlUiRunsDeleteResponse =
+  | simulateApiRlUiRunsDeleteResponseSuccess
+  | simulateApiRlUiRunsDeleteResponseError;
+
+export const getSimulateApiRlUiRunsDeleteUrl = (
+  environmentId: string,
+  runRef: string,
+) => {
+  return `/simulate/api/rl-ui/${environmentId}/runs/${runRef}/`;
+};
+
+export const simulateApiRlUiRunsDelete = async (
+  environmentId: string,
+  runRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiRunsDeleteResponse> => {
+  return apiMutator<simulateApiRlUiRunsDeleteResponse>(
+    getSimulateApiRlUiRunsDeleteUrl(environmentId, runRef),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -168562,7 +168664,8 @@ export const getTracerTopicsAlertsLevelListUrl = (
  * What an alert on the topic would judge if it was saved now: the
 measure as the hourly check reads it, on how many days and how far from
 its line it must be, or that the topic holds too few sessions to judge.
-Without a line, also the goal to start one from.
+For a count, and for a rate without a line, also the goal to start one
+from.
  */
 export const tracerTopicsAlertsLevelList = async (
   params: TracerTopicsAlertsLevelListParams,

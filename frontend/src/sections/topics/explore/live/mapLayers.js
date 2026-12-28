@@ -42,6 +42,17 @@ export function windowDates(days, start, length, startsAt = null) {
 export const windowLabel = (days, start, length, startsAt = null) =>
   windowDates(days, start, length, startsAt).join(" – ");
 
+/**
+ * When a run of the map's days begins and ends (`{start, end}`): each is 24
+ * hours, and the last of them ends at `end`. Null without an end.
+ */
+export function windowRange(dayCount, start, length, end) {
+  const last = Date.parse(end);
+  if (!Number.isFinite(last)) return null;
+  const at = (day) => new Date(last - (dayCount - day) * DAY_MS).toISOString();
+  return { start: at(start), end: at(Math.min(dayCount, start + length)) };
+}
+
 /** Where Play goes next: the week one day on, or null at the end. */
 export function nextWindow(start, dayCount) {
   return start >= Math.max(0, dayCount - WEEK) ? null : start + 1;
@@ -68,6 +79,32 @@ export function failedShare(mix, size) {
   if (!mix || !size) return null;
   return ((mix.unresolved ?? 0) + (mix.escalated ?? 0)) / size;
 }
+
+/** Of a group of What the AI did, the share that failed with no error logged:
+ * what paints it red, however few ended unresolved. Null where the map does
+ * not say, or none did. */
+export const quietShare = ({ quiet, size }) =>
+  quiet > 0 && size > 0 ? Math.min(1, quiet / size) : null;
+
+/** How much of a group failed, in words: "30% failed", or what failed quietly
+ * beside what ended unresolved. */
+export function failedWords(topic, labels = {}) {
+  const { outcomeMix: mix, size } = topic;
+  const failed = failedShare(mix, size);
+  const quiet = quietShare(topic);
+  if (quiet == null) return failed == null ? "" : `${percent(failed)} failed`;
+  const unresolved = (labels.unresolved ?? "Unresolved").toLowerCase();
+  const rest = mix
+    ? ` · ${percent((mix.unresolved ?? 0) / size)} ${unresolved}`
+    : "";
+  return `${percent(quiet)} failed quietly${rest}`;
+}
+
+/** "Each dot ≈ 90 sessions", or that a dot is about one. */
+export const dotWords = (n, { one = "session", many = "sessions" } = {}) =>
+  n > 1
+    ? `Each dot ≈ ${formatCount(n)} ${many}`
+    : `Each dot is about one ${one}`;
 
 // A group's failing part that is nearly all of it.
 export const wholeLobe = (topic) => topic.lobes?.find((lobe) => lobe.whole);
@@ -197,7 +234,7 @@ export function withoutIslands(groups, decided, merged) {
     if (gone.includes(group)) {
       if (other) return [];
       const topic = { ...group.topic, kind: "other", emerging: null };
-      return [{ ...group, topic: { ...topic, name: "Other" } }];
+      return [{ ...group, topic: { ...topic, name: "Other", words: null } }];
     }
     if (group === other && joined.length) {
       const size = Number.isFinite(other.topic.size)
@@ -234,6 +271,8 @@ export function withAdded(groups, added) {
         ...topic,
         kind: "added",
         topic_id: added.get(topic.id) ?? topic.topic_id ?? null,
+        // A topic reads by its name, and by a new one once renamed.
+        words: null,
         emerging: null,
         chips: [],
         flags,
@@ -357,14 +396,21 @@ export function groupCount(group, exact) {
   return Math.round(sessions);
 }
 
+/**
+ * What a group is called on the map. A suggestion the model could not name
+ * has its most distinctive words for a name ("method · cybercrime"): it reads
+ * as a new group, and its panel and card say the words.
+ */
+export const groupName = (topic) => (topic.words ? "New group" : topic.name);
+
 // What a group's label says after its name, for its width.
 function labelExtra(topic, count, whole) {
   const since = topic.since ? ` · ${topic.since}` : "";
-  let extra = formatCount(count);
-  if (topic.kind === "emerging") extra = `Suggested · ${extra}${since}`;
-  else if (topic.kind === "added") extra = "Sorting";
-  else if (topic.flags?.new) extra = `${extra} New${since}`;
-  if (whole) extra = `${extra} ● 90% ${whole.name}`;
+  const extra = [formatCount(count)];
+  if (topic.kind === "emerging") extra[0] = `Suggested · ${extra[0]}${since}`;
+  else if (topic.kind === "added") extra[0] = "Sorting";
+  else if (topic.flags?.new) extra.push(`New${since}`);
+  if (whole) extra.push(`● 90% ${whole.name}`);
   return extra;
 }
 
@@ -376,9 +422,12 @@ function priorityOf(id, kind, rank, { selected, hovered, answerId }) {
   return 60 - rank;
 }
 
+const inFrame = (x, y, frame) =>
+  x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
+
 // The subtopics of a topic page's topic: one label each at the middle of
-// its dots, placed outside the topic's halo on a leader line.
-function subtopicLabels(group) {
+// its dots, placed outside the topic's halo with a line to that middle.
+function subtopicLabels(group, frame, measure) {
   const parts = new Map();
   for (const p of group.points) {
     if (!p.subtopic?.id || p.lobeId) continue;
@@ -404,7 +453,11 @@ function subtopicLabels(group) {
       y,
       r: group.radius,
       ring: true,
-      w: labelWidth(sub.name, formatCount(count)),
+      line: true,
+      // The circle may fill the map, with no room left beside it. One moved
+      // out of the frame is not named inside it.
+      keep: inFrame(x, y, frame),
+      w: labelWidth(sub.name, formatCount(count), measure),
       h: 16,
       priority: 70,
     });
@@ -414,7 +467,7 @@ function subtopicLabels(group) {
 
 // A feeling's lobes: its three biggest requests (the server's `parts`),
 // each named at the middle of its dots once the map is zoomed in.
-function partLabels(group, frame) {
+function partLabels(group, frame, measure) {
   const labels = [];
   for (const part of group.topic.parts ?? []) {
     const dots = group.points.filter((p) => p.links?.want === part.topic_id);
@@ -427,7 +480,6 @@ function partLabels(group, frame) {
     // block it (a request that is also a failing part, Confused's Cancel
     // subscription, lost its label to that part's ring), and all three in
     // the frame are named, out on a leader when crowded.
-    const inFrame = x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
     labels.push({
       key: `part:${part.id}`,
       owner: group.topic.id,
@@ -438,9 +490,9 @@ function partLabels(group, frame) {
       x,
       y,
       r: 6,
-      w: labelWidth(part.name, formatCount(count)),
+      w: labelWidth(part.name, formatCount(count), measure),
       h: 16,
-      keep: inFrame,
+      keep: inFrame(x, y, frame),
       priority: 55,
     });
   }
@@ -451,7 +503,8 @@ function partLabels(group, frame) {
  * Who gets a label and what it says: the biggest groups (18 on the full
  * map), every suggested or sorting group, new topics, the "Show me" groups,
  * the selected and hovered ones; past 2.5× zoom every group in view, past
- * 4× the failing parts (and always those of the open group).
+ * 4× the failing parts (and always those of the open group). `measure` is
+ * how wide a text is drawn (mapLabels' textMeasure).
  */
 export function labelCandidates({
   projected,
@@ -468,6 +521,7 @@ export function labelCandidates({
   height,
   focusTopic,
   compare = false,
+  measure = null,
 }) {
   // Every group is ranked by size, Other too (mapdata.js:833): Other is
   // named by rank like any group, on the card when it is among the six.
@@ -482,6 +536,7 @@ export function labelCandidates({
     projected.some((g) => g.topic.id === answerId) &&
     (rank.get(answerId) ?? Infinity) >= LABEL_LIMIT.card;
   const limit = LABEL_LIMIT[mode] - (answerOut ? 1 : 0);
+  const frame = { width, height };
   const out = [];
   for (const group of projected) {
     const { topic } = group;
@@ -508,13 +563,15 @@ export function labelCandidates({
     const whole = showLobes ? wholeLobe(topic) : null;
     const count = groupCount(group, exact);
     const name =
-      kind === "behaviour" && topic.shortName ? topic.shortName : topic.name;
+      kind === "behaviour" && topic.shortName
+        ? topic.shortName
+        : groupName(topic);
     const badge = compare && exact ? compareBadge(topic) : null;
-    let extra = labelExtra(topic, count, whole);
-    if (badge) extra = `${extra} ${badge.text}`;
-    const w = labelWidth(name, extra) + (callout ? 12 : 0);
+    const extra = labelExtra(topic, count, whole);
+    if (badge) extra.push(badge.text);
+    const w = labelWidth(name, extra, measure) + (callout ? 12 : 0);
     // A topic page names its topic's subtopics around it, not the topic.
-    if (id === focusTopic) out.push(...subtopicLabels(group));
+    if (id === focusTopic) out.push(...subtopicLabels(group, frame, measure));
     else if (always || (zoom > ZOOM_ALL && inView)) {
       out.push({
         key: id,
@@ -541,7 +598,7 @@ export function labelCandidates({
       });
     }
     if (zoom > ZOOM_ALL && inView)
-      out.push(...partLabels(group, { width, height }));
+      out.push(...partLabels(group, frame, measure));
     const parts =
       showLobes &&
       (zoom > ZOOM_PARTS || id === selected || id === focusTopic || focusLobe);
@@ -549,6 +606,9 @@ export function labelCandidates({
     for (const ring of group.rings ?? []) {
       if (focusLobe && ring.lobe.id !== focusLobe && id !== selected) continue;
       const size = Number.isFinite(ring.lobe.size) ? ring.lobe.size : ring.dots;
+      // Among a topic page's subtopics it says what it is.
+      const { name: part } = ring.lobe;
+      const said = id === focusTopic ? `Failing: ${part}` : part;
       out.push({
         key: `lobe:${ring.lobe.id}`,
         owner: id,
@@ -556,12 +616,17 @@ export function labelCandidates({
         group,
         lobe: ring.lobe,
         name: ring.lobe.name,
+        said,
         count: size,
         x: ring.x,
         y: ring.y,
         r: ring.r,
         ring: true,
-        w: labelWidth(ring.lobe.name, formatCount(size)) + 12,
+        // Spread out it has no ring of its own: a line goes to one of its
+        // ringed dots.
+        line: Boolean(ring.scattered),
+        dots: ring.members,
+        w: labelWidth(said, formatCount(size), measure) + 14,
         h: 16,
         priority: 75,
       });

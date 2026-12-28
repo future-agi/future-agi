@@ -183,6 +183,26 @@ describe("SessionEvalsList results", () => {
     expect(screen.queryByText(/"choice"/)).not.toBeInTheDocument();
   });
 
+  it("shows the answer to a question somebody asked without a score that judges it", async () => {
+    const output = '{"score": 1.0, "choice": "Yes"}';
+    const answer = {
+      ...sessionEval({
+        id: "log-ask",
+        name: "Said it was done too early?",
+        result: output,
+        reason: "The tool said pending.",
+        detail: { output_str: output },
+      }),
+      asked: { question: "Said it was done too early?", problem_answer: null },
+    };
+    axios.get.mockResolvedValue(page([answer]));
+    render(ui());
+    await screen.findByText("Said it was done too early?");
+    const row = rowOf("Said it was done too early?");
+    expect(row.getByText("Yes")).toBeInTheDocument();
+    expect(row.queryByText("1.00")).toBeNull();
+  });
+
   it("reads a single-quoted output when only the result carries it", async () => {
     const legacy = sessionEval({
       id: "log-legacy",

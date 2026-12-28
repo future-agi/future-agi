@@ -531,6 +531,14 @@ TurnList.propTypes = {
 };
 
 const GAP = 26;
+// The tooltips of this row: right under it stands the turn one reads.
+const ABOVE = {
+  arrow: true,
+  placement: "top",
+  enterDelay: 600,
+  enterNextDelay: 600,
+  disableInteractive: true,
+};
 
 /** One column: the turns as numbers, with the letters of their quotes. */
 export function TurnRail({
@@ -546,6 +554,9 @@ export function TurnRail({
 }) {
   const { model } = useReader();
   const ref = useRef(null);
+  // The number one just pressed: its words are read below, and not once more in
+  // its tooltip while the pointer rests there.
+  const [gone, setGone] = useState(null);
   // How much room the row has is measured in the page. Until then no more is
   // drawn than a drawer can hold.
   const [room, setRoom] = useState(900);
@@ -584,7 +595,7 @@ export function TurnRail({
   const shown = items.includes(reading + 1);
   const skip = (key, name, onClick) => (
     <li key={key}>
-      <Tooltip title={name} arrow>
+      <Tooltip title={name} {...ABOVE}>
         <Press
           className="skip"
           tabIndex={-1}
@@ -619,7 +630,10 @@ export function TurnRail({
             <React.Fragment key={n}>
               {gap && notLoaded(gap)}
               <li>
-                <Tooltip title={turn.says.slice(0, 110)} arrow>
+                <Tooltip
+                  title={gone === n ? "" : turn.says.slice(0, 110)}
+                  {...ABOVE}
+                >
                   <Press
                     className={[
                       mine?.tag?.red && "red",
@@ -632,7 +646,12 @@ export function TurnRail({
                     tabIndex={turn.index === reading || (!shown && !k) ? 0 : -1}
                     aria-current={turn.index === reading ? "true" : undefined}
                     aria-label={`${onChoose ? "It broke in turn" : "Turn"} ${n}${mine?.tag ? `, ${mine.tag.text}` : ""}${withQuotes(letters)}`}
-                    onClick={(event) => onPress(turn.index, event.detail === 0)}
+                    onClick={(event) => {
+                      setGone(n);
+                      onPress(turn.index, event.detail === 0);
+                    }}
+                    onMouseLeave={() => setGone(null)}
+                    onBlur={() => setGone(null)}
                   >
                     <span className="no1">{n}</span>
                     {turn.index === brokeAt && <em>broke</em>}

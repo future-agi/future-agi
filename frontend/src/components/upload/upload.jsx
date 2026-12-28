@@ -18,6 +18,31 @@ import SingleFilePreview from "./preview-single-file";
 
 // ----------------------------------------------------------------------
 
+/**
+ * @typedef {object} UploadOwnProps
+ * @property {boolean} [showIcon]
+ * @property {boolean} [error]
+ * @property {import("react").ReactNode} [helperText]
+ * @property {string | (File & { preview?: string }) | null} [file]
+ * @property {import("react").MouseEventHandler<HTMLButtonElement>} [onDelete]
+ * @property {(File | string)[]} [files]
+ * @property {boolean} [thumbnail]
+ * @property {import("react").MouseEventHandler<HTMLButtonElement>} [onUpload]
+ * @property {(file: File | string) => void} [onRemove]
+ * @property {import("react").MouseEventHandler<HTMLButtonElement>} [onRemoveAll]
+ * @property {import("@mui/system").SystemStyleObject<import("@mui/material/styles").Theme>} [sx]
+ * @property {boolean} [showIllustration]
+ * @property {string} [heading]
+ * @property {string | string[]} [description]
+ * @property {import("react").ReactNode} [uploadIcon]
+ * @property {import("react").ReactNode} [actionButton]
+ * @property {boolean} [showDropRejection]
+ * @property {boolean} [hidePreview]
+ */
+/**
+ * The rest goes to the drop zone.
+ * @param {UploadOwnProps & import("react-dropzone").DropzoneOptions} props
+ */
 export default function Upload({
   showIcon,
   disabled,
@@ -149,6 +174,7 @@ export default function Upload({
   const removeSinglePreview = hasFile && onDelete && (
     <IconButton
       size="small"
+      aria-label="Remove file"
       onClick={onDelete}
       sx={{
         top: 16,
