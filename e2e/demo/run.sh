@@ -28,14 +28,15 @@ flow() {
   # A flow that installs its own stack finds its head while it runs; every other take has to name it before.
   grep -q '^  ownStack: true,' "demo/flows/$step.flow.ts" || node demo/recorder/manifest.ts --head > /dev/null
   mkdir -p "$out"; email_domain
-  local code=0 dir raw
+  local code=0 dir raw read=--read-frames
+  if [ "${DEMO_FRAME_AUDIT:-}" = off ]; then read=; fi
   for dir in "$out/$step"-desktop "$out/$step"-phone; do rm -rf "$dir"; done
   DEMO_OUT="$out" npx playwright test -c demo/flows.config.ts "flows/$step.flow.ts" || code=$?
   for dir in "$out/$step"-*/; do
     dir="${dir%/}"; raw="$dir/raw.webm"
     [ -f "$raw" ] || continue
     if grep -q '"ended": true' "$dir/events.json"; then
-      python3 demo/postprocess.py "$raw" "$dir/events.json" "$dir" --read-frames > "$dir/postprocess.json" || code=1
+      python3 demo/postprocess.py "$raw" "$dir/events.json" "$dir" $read > "$dir/postprocess.json" || code=1
     else
       echo "NOT FINISHED $dir (see failure.png); this take cannot be used"
     fi

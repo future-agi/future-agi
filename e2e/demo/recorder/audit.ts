@@ -54,8 +54,10 @@ const CREDENTIALS: RegExp[] = [
   /\b(?:sk|rk|pk)[-_](?:[A-Za-z0-9]+[-_])*[A-Za-z0-9]{16,}/g, // model providers, gateway keys, Stripe
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[\w-]{16,})/g,
-  /\bxox[abeprs]-[\w-]{10,}/g,
+  /\b(?:xox[abeprs]|xapp)-[\w-]{10,}/g,
+  /\blin_(?:api|oauth)_[A-Za-z0-9]{16,}/g,
   /\bAIza[\w-]{30,}/g,
+  /\bAQ\.[\w-]{20,}/g,
   /\bya29\.[\w-]{20,}/g,
   /\b(?:hf|gsk|npm|whsec|omk)_[A-Za-z0-9]{16,}/g,
   /\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?/g, // JSON web token
@@ -74,11 +76,19 @@ const STAGING_WORDS = new Set(['staging', 'stage', 'stg', 'preprod', 'uat', 'qa'
 const PRIVATE_ENDINGS = new Set(['internal', 'local', 'lan', 'corp', 'intranet']);
 const PROXY_HOST = /(?:^|\.)(?:iap\.[a-z0-9.-]+|cloudflareaccess\.com|trycloudflare\.com|ngrok(?:-free)?\.(?:io|app|dev)|ts\.net|run\.app|nip\.io|sslip\.io)$/i;
 const PROXY_WORD = /\b(?:x-goog-iap[\w-]*|gcp-iap[\w-]*|tunnel-through-iap)/gi;
-const HOME = /(?<![\w.])(?:\/(?:home|Users)\/[\w.-]+|[A-Z]:\\Users\\[\w.-]+)/g;
-const PROMPT = /(?<![\w.])[a-z_][\w.-]*@[a-z0-9][\w.-]*:(?=[~/])/gi;
+const HOME = /(?<![\w.])(?:\/(?:home|Users)\/[\w.-]+|\/root(?![\w-])|[A-Z]:\\Users\\[\w.-]+)/g;
+// name@machine: before a path, in brackets, after ssh or its relatives, or with a hyphen in the machine's name.
+// A package with its version (`tool@latest`, `@scope/kit@1.2.0`) is none.
+const ACCOUNT = '[a-z_][\\w.-]*@[a-z0-9][\\w.-]*';
+const PROMPTS = [
+  new RegExp(`(?<![\\w.])${ACCOUNT}:(?=[~/])`, 'gi'),
+  new RegExp(`(?<=\\[)${ACCOUNT}(?= [^\\]\\n]*\\])`, 'gi'),
+  new RegExp(`(?<=\\b(?:ssh|scp|sftp|rsync|mosh)\\b[^\\n]*\\s)${ACCOUNT}`, 'gi'),
+  /(?<![\w./@+-])[a-z_][\w.-]*@[a-z0-9]+(?:-[a-z0-9]+)+(?![\w.@-])/gi,
+];
 const EMAIL = /(?<![\w.+-])[\w.+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])/gi;
-// The placeholder of the app's own e-mail fields; its end is open because a frame reader often misreads it.
-const PLACEHOLDER = /^you@company\.co/i;
+// The placeholder of the app's own e-mail fields; a frame reader often misreads its last letter.
+const PLACEHOLDER = /^you@company\.co[a-z]{0,2}$/i;
 const TEST_WORDS = /(?<![a-z0-9])(?:e2e|fixture|ctxhub|playwright)/gi;
 
 function addressKind(ip: string): HitKind | null {
@@ -96,7 +106,7 @@ function hostKind(host: string): HitKind | null {
   if (PROXY_HOST.test(host)) return 'access-proxy';
   if (PRIVATE_ENDINGS.has(ending)) return 'staging-host';
   if (FILE_ENDINGS.has(ending)) return null;
-  return labels.some((label) => label.split('-').some((word) => STAGING_WORDS.has(word))) ? 'staging-host' : null;
+  return labels.some((label) => label.split('-').some((word) => STAGING_WORDS.has(word.replace(/\d+$/, '')))) ? 'staging-host' : null;
 }
 
 export function emailAllowed(address: string, rules: Pick<AuditRules, 'emails' | 'emailDomains'>): boolean {
@@ -133,7 +143,7 @@ export function auditText(text: string, rules: AuditRules): Hit[] {
   for (const [value] of text.matchAll(HOST)) { const kind = hostKind(value); if (kind) add(kind, value); }
   for (const [value] of text.matchAll(PROXY_WORD)) add('access-proxy', value);
   for (const [value] of text.matchAll(HOME)) add('machine-path', value);
-  for (const [value] of text.matchAll(PROMPT)) add('machine-user', value);
+  for (const pattern of PROMPTS) for (const [value] of text.matchAll(pattern)) add('machine-user', value.replace(/:$/, ''));
   for (const [value] of text.matchAll(EMAIL)) if (!PLACEHOLDER.test(value) && !emailAllowed(value, rules)) add('email', value);
   for (const [value] of text.matchAll(TEST_WORDS)) add('test-word', value);
   for (const term of rules.forbidden) {

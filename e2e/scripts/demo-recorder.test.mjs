@@ -32,6 +32,7 @@ test('a planted key is found and never repeated in the report', () => {
   for (const value of [
     ['AKIA', 'ABCDEFGH23456789'].join(''), ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('_'), ['xoxb', '123456789012', 'abcdefghij'].join('-'),
     ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJkZW1vIn0', 'c2lnbmF0dXJl'].join('.'), `Bearer ${'a1b2'.repeat(6)}`,
+    ['xapp', '1', 'A0B1C2D3E4', '5f6a7b8c9d'].join('-'), `lin_api_${'a1B2'.repeat(6)}`, ['AQ', `Ab8${'c4D5'.repeat(6)}`].join('.'),
     `FI_SECRET_KEY=${'0a1b2c3d'.repeat(4)}`, `"password": "${'pa55word'.repeat(2)}"`, `postgresql://demo:${'s3cret'}@db/app`,
   ]) assert.ok(kinds(value).includes('credential'), value.slice(0, 6));
 });
@@ -42,7 +43,8 @@ test('a key that the recorder holds is found whatever it looks like', () => {
 });
 
 test('staging hosts, access proxies and private addresses are found', () => {
-  for (const host of ['console-staging.acme.example', 'https://staging.acme.example/x', 'api.dev.acme.example', 'vm-1.zone.c.project.internal', 'printer.local']) {
+  for (const host of ['console-staging.acme.example', 'https://staging.acme.example/x', 'api.dev.acme.example', 'vm-1.zone.c.project.internal', 'printer.local',
+    'staging2.acme.example', 'qa1.acme.example', 'https://console-dev2.acme.example']) {
     assert.deepEqual(kinds(host), ['staging-host'], host);
   }
   for (const host of ['iap.googleapis.com', 'acme.cloudflareaccess.com', 'a1b2.ngrok-free.app', 'app-xyz.a.run.app']) assert.ok(kinds(host).includes('access-proxy'), host);
@@ -54,7 +56,10 @@ test('home folders and shell prompts of a machine are found', () => {
   assert.deepEqual(auditText('saved to /home/jdoe/app/out.txt', rules()).map((hit) => [hit.kind, hit.sample]), [['machine-path', '/home/jdoe']]);
   assert.deepEqual(kinds('/Users/jdoe/app'), ['machine-path']);
   assert.deepEqual(kinds('C:\\Users\\jdoe\\app'), ['machine-path']);
-  assert.deepEqual(kinds('jdoe@build-vm:~/app$ ls'), ['machine-user']);
+  for (const line of ['jdoe@build-vm:~/app$ ls', '[jdoe@buildvm ~]$ ls', 'ssh -i key jdoe@buildvm', 'jdoe_acme_example@vm-3', 'jdoe@Jdoes-MacBook-Pro app %']) {
+    assert.deepEqual(kinds(line), ['machine-user'], line);
+  }
+  assert.deepEqual(kinds('/root/.cache/x'), ['machine-path']);
   assert.deepEqual(auditText('built by jane-doe-ci', rulesFromEnv({}, { user: 'jane-doe-ci', host: 'x' })).map((hit) => hit.kind), ['forbidden-term']);
   assert.deepEqual(kinds('Blue Heron rollout', { DEMO_FORBIDDEN_TERMS: 'blue heron' }), ['forbidden-term']);
   assert.deepEqual(kinds('/home/user/data.csv', { DEMO_ALLOWED_TERMS: '/home/user' }), []);
@@ -66,7 +71,8 @@ test('an address on the synthetic domain passes and any other is found', () => {
   assert.deepEqual(kinds('maya@company.com', { DEMO_EMAIL_DOMAIN: 'company.com' }), []);
   assert.deepEqual(kinds('maya@mail.company.com', { DEMO_EMAIL_DOMAIN: 'company.com' }), ['email']);
   assert.deepEqual(kinds('demo.person@mail.test and other@mail.test', { DEMO_ALLOWED_EMAILS: 'Demo.Person@mail.test' }), ['email']);
-  assert.deepEqual(kinds('Email address you@company.com'), []); // the placeholder of the sign-in page
+  for (const read of ['com', 'co', 'corn']) assert.deepEqual(kinds(`Email address you@company.${read}`), []); // the placeholder of the sign-in page
+  for (const other of ['you@company.co.evil.test', 'you@company.community']) assert.deepEqual(kinds(other), ['email'], other);
 });
 
 test('the fake credential that the Skills walkthrough types is allowed as a whole, and only there', () => {
@@ -78,7 +84,8 @@ test('the fake credential that the Skills walkthrough types is allowed as a whol
 test('ordinary words of the product are no hit', () => {
   assert.deepEqual(auditText(['gpt-4o-mini 6,412 tokens $0.0172', 'Release 10.2.0.1234', 'version 1.68.2', 'token: undefined', 'API key ••••••••••••',
     'Set <your API key>', 'staging area of a ship', 'src/app.dev.js', '203.0.113.0/24', 'trace 4f1d2c3b4a5968778695a4b3c2d1e0f9', 'sk-…',
-    'OPENAI_API_KEY="$OPENAI_API_KEY"'].join('\n'), rules()), []);
+    'OPENAI_API_KEY="$OPENAI_API_KEY"', 'npx tool@latest', 'npm i @acme/kit@1.2.0 left-pad@2', 'uses: acme/check-out@v4', 'device.acme.example', 'https://acme.example/root',
+    'maya@acme-support.example'].join('\n'), rules()), []);
 });
 
 test('a take is not clean when nothing was read', () => {
@@ -231,6 +238,22 @@ p.write_captions(${JSON.stringify(out)}, [{'chip': '1 · Keys', 'text': ${JSON.s
 
 const runSh = (args, env = {}) => spawnSync('bash', ['demo/run.sh', ...args], { cwd: e2e, encoding: 'utf8',
   env: { ...process.env, DEMO_SOURCE_CHECK: 'off', DEMO_APP_URL: '', DEMO_OUT: '', ...env } });
+
+// Playwright and the editor are stood in for, so this runs without a browser, ffmpeg or tesseract.
+test('the finished frames are read unless that is switched off', (t) => {
+  const bin = folder(t);
+  const out = folder(t);
+  const stub = (name, text) => writeFileSync(join(bin, name), `#!/bin/bash\n${text}\n`, { mode: 0o755 });
+  stub('npx', `mkdir -p "$DEMO_OUT/studio-desktop"; echo film > "$DEMO_OUT/studio-desktop/raw.webm"
+echo '${events({ ended: true }).replace('"ended":true', '"ended": true')}' > "$DEMO_OUT/studio-desktop/events.json"
+echo '${text}' > "$DEMO_OUT/studio-desktop/screen-text.jsonl"`);
+  stub('python3', `echo "$@" >> "${bin}/asked"`);
+  const env = { PATH: `${bin}:${process.env.PATH}`, DEMO_APP_URL: 'http://localhost:3000', DEMO_HEAD_SHA: 'a'.repeat(40), DEMO_OUT_ROOT: out };
+  for (const setting of ['', 'off']) runSh(['studio', 'take-1'], { ...env, DEMO_FRAME_AUDIT: setting });
+  const [read, off] = readFileSync(join(bin, 'asked'), 'utf8').trim().split('\n');
+  assert.match(read, /--read-frames$/);
+  assert.doesNotMatch(off, /--read-frames/);
+});
 
 // The selectors are not compared with the frontend here: a renamed button must not turn this suite red in a pull
 // request that never touched the demos. `demo/run.sh flows` compares them, before a take.
