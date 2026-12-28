@@ -120,6 +120,8 @@ def get_export_columns(row_type, project_id, validated_query=None):
             ],
         ]
         columns = [*columns, *[{"id": key, "name": key} for key in attribute_keys]]
+    # TODO: sessions accept attribute_keys (the list fills them from member
+    # spans) but the export catalog does not offer them as columns yet.
     # Keep display labels and ordering while eliminating overlapping schema keys.
     catalog: dict[str, dict[str, Any]] = {}
     for column in columns:

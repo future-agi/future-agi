@@ -36,6 +36,10 @@ import {
   toBackendFilters,
 } from "src/sections/projects/LLMTracing/common";
 import {
+  getTraceAttributeRequestKey,
+  getTraceAttributeRequestParamsFromKey,
+} from "src/sections/projects/LLMTracing/traceAttributeRequest";
+import {
   useSessionsGridStore,
   useSessionsGridStoreShallow,
 } from "./ReplaySessions/store";
@@ -584,6 +588,11 @@ const SessionGrid = React.forwardRef(
     const topicParam = userIdForUserMode
       ? null
       : topicParamOf(globalThis.location?.search);
+    // The server fills visible custom columns; a change is a new list.
+    const requestedAttributeKeysKey = useMemo(
+      () => getTraceAttributeRequestKey(columns),
+      [columns],
+    );
     const paginationRequestKey = useMemo(
       () =>
         JSON.stringify({
@@ -595,6 +604,7 @@ const SessionGrid = React.forwardRef(
           pageSize,
           sortSignature,
           topic: topicParam,
+          attributeKeys: requestedAttributeKeysKey,
         }),
       [
         dateInterval,
@@ -605,6 +615,7 @@ const SessionGrid = React.forwardRef(
         userIdForUserMode,
         sortSignature,
         topicParam,
+        requestedAttributeKeysKey,
       ],
     );
     const previousPaginationRequestKeyRef = useRef(paginationRequestKey);
@@ -668,6 +679,7 @@ const SessionGrid = React.forwardRef(
                 sort: sortParams,
                 pageSize: requestPageSize,
                 topic: topicParam,
+                attributeKeys: requestedAttributeKeysKey,
               });
               if (cursorQueryKeyRef.current !== queryKey) {
                 inFlightPageLoads.current.clear();
@@ -687,6 +699,9 @@ const SessionGrid = React.forwardRef(
                   filters: JSON.stringify(backendFilters),
                   ...(dateInterval && { interval: dateInterval }),
                   ...(topicParam && { topic: topicParam }),
+                  ...getTraceAttributeRequestParamsFromKey(
+                    requestedAttributeKeysKey,
+                  ),
                 });
 
               const generation = requestGeneration;

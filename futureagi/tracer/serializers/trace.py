@@ -84,6 +84,15 @@ def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
         raise serializers.ValidationError({"attribute_keys": RESERVED_KEY_MESSAGE})
 
 
+def validate_attribute_keys(keys: Iterable[str] | None) -> list[str]:
+    """De-duplicate requested attribute keys and refuse an over-budget or
+    reserved list."""
+    attribute_keys = tuple(dict.fromkeys(keys or ()))
+    _refuse_attribute_keys_over_budget(attribute_keys)
+    _refuse_reserved_attribute_keys(attribute_keys)
+    return list(attribute_keys)
+
+
 class TraceSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(queryset=Project.objects.none())
     project_version = serializers.PrimaryKeyRelatedField(
@@ -287,10 +296,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        _refuse_attribute_keys_over_budget(attribute_keys)
-        _refuse_reserved_attribute_keys(attribute_keys)
-        attrs["attribute_keys"] = list(attribute_keys)
+        attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
         if attrs.get("sort_params"):
             from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
             from tracer.services.clickhouse.query_builders.trace_usage import (
@@ -704,10 +710,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        _refuse_attribute_keys_over_budget(attribute_keys)
-        _refuse_reserved_attribute_keys(attribute_keys)
-        attrs["attribute_keys"] = list(attribute_keys)
+        attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
         return attrs
 
 
@@ -1313,7 +1316,6 @@ class UsersQuerySerializer(StrictInputSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         requested_columns = tuple(dict.fromkeys(attrs.get("requested_columns") or ()))
-        attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
         if len(requested_columns) > 100 or any(
             len(column) > 128 for column in requested_columns
         ):
@@ -1324,8 +1326,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
-        _refuse_attribute_keys_over_budget(attribute_keys)
-        _refuse_reserved_attribute_keys(attribute_keys)
+        attribute_keys = validate_attribute_keys(attrs.get("attribute_keys"))
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:
             raise serializers.ValidationError(
@@ -1357,7 +1358,7 @@ class UsersQuerySerializer(StrictInputSerializer):
         ):
             raise serializers.ValidationError({"filters": RESERVED_KEY_MESSAGE})
         attrs["requested_columns"] = list(requested_columns)
-        attrs["attribute_keys"] = list(attribute_keys)
+        attrs["attribute_keys"] = attribute_keys
         return validate_cursor_exclusivity(
             self,
             attrs,

@@ -2127,3 +2127,76 @@ describe("SessionGrid opening a session", () => {
     },
   );
 });
+
+describe("SessionGrid custom columns", () => {
+  const base = [{ id: "session_id", isVisible: true }];
+  const custom = (id, isVisible = true) => ({
+    id,
+    groupBy: "Custom Columns",
+    isVisible,
+  });
+  const element = (columns) => (
+    <SessionGrid
+      updateObj={{ session_id: true }}
+      columns={columns}
+      setColumns={vi.fn()}
+      filters={[{ column_id: "created_at" }]}
+      projectId="project-1"
+      cellHeight="Short"
+      onSelectionChanged={vi.fn()}
+      className=""
+      onGridReady={vi.fn()}
+    />
+  );
+
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.props = null;
+    gridState.api = null;
+    getMock.mockResolvedValue(
+      sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }),
+    );
+  });
+
+  it("asks the list for the visible custom columns only", async () => {
+    render(
+      element([...base, custom("custom.child_tag"), custom("hidden", false)]),
+    );
+    await getRows(makeParams());
+    expect(getMock.mock.calls[0][1].params.attribute_keys).toBe(
+      JSON.stringify(["custom.child_tag"]),
+    );
+  });
+
+  it("sends no attribute keys without custom columns", async () => {
+    render(element(base));
+    await getRows(makeParams());
+    expect(getMock.mock.calls[0][1].params).not.toHaveProperty(
+      "attribute_keys",
+    );
+  });
+
+  it("reads the list again from the start when a custom column is hidden or shown", async () => {
+    const shown = [...base, custom("custom.child_tag")];
+    const view = render(element(shown));
+    await getRows(makeParams());
+
+    const before = gridState.props.serverSideDatasource;
+    view.rerender(element([...base, custom("custom.child_tag", false)]));
+    expect(gridState.props.serverSideDatasource).not.toBe(before);
+    await getRows(makeParams());
+    expect(getMock.mock.calls[1][1].params).not.toHaveProperty(
+      "attribute_keys",
+    );
+
+    const hidden = gridState.props.serverSideDatasource;
+    view.rerender(element(shown));
+    expect(gridState.props.serverSideDatasource).not.toBe(hidden);
+    await getRows(makeParams());
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(getMock.mock.calls[2][1].params.attribute_keys).toBe(
+      JSON.stringify(["custom.child_tag"]),
+    );
+    expect(getMock.mock.calls[2][1].params).not.toHaveProperty("cursor");
+  });
+});
