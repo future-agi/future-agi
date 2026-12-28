@@ -26,8 +26,8 @@ demoFlow({
     'a cloud deployment: self-hosted ones have neither signup credits nor a Billing page',
     'no launch waitlist (LAUNCH_WAITLIST_ENABLED): it holds new accounts before the workspace is set up',
     'reCAPTCHA off (RECAPTCHA_ENABLED), or set so that it accepts the browser of the recorder',
-    'AI Gateway credits for the new organization: nothing in this repository grants them at sign-up. Where they come',
-    '  from a grant by hand, say so with DEMO_KNOWN_ISSUES in the step "Signup credits"',
+    'signup credits switched on, so that a new organization starts with AI Gateway credits above zero',
+    'room for two sign-ups per run: SIGNUP_MAX_PER_IP_PER_DAY is 3 and SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY is 5 by default',
   ],
   steps: [
     {
