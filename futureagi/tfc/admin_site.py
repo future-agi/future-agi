@@ -234,6 +234,7 @@ class TfcAdminSite(admin.AdminSite):
         """Ask for an authenticator-app code, then sign the session in."""
         from accounts.services.totp_service import verify_totp_code
         from accounts.services.two_factor_challenge import (
+            begun_with_current_password,
             consume_challenge,
             validate_challenge,
         )
@@ -263,7 +264,11 @@ class TfcAdminSite(admin.AdminSite):
             # Counts one attempt against the challenge and the account, as the
             # app's own two-factor login does.
             challenge = validate_challenge(challenge_id) if challenge_id else None
-            if challenge is None or challenge.get("user_id") != str(user.pk):
+            if (
+                challenge is None
+                or challenge.get("user_id") != str(user.pk)
+                or not begun_with_current_password(challenge, user)
+            ):
                 return self._restart_sign_in(request, next_url)
             code = request.POST.get("code", "").strip()
             if code and verify_totp_code(user, code):
@@ -280,7 +285,11 @@ class TfcAdminSite(admin.AdminSite):
                 if challenge_id
                 else None
             )
-            if challenge is None or challenge.get("user_id") != str(user.pk):
+            if (
+                challenge is None
+                or challenge.get("user_id") != str(user.pk)
+                or not begun_with_current_password(challenge, user)
+            ):
                 return self._restart_sign_in(request, next_url)
 
         context = {

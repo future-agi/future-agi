@@ -840,9 +840,19 @@ func TestUpstreamTimeoutFromServerConfig(t *testing.T) {
 	g, _ := egress.New(egress.Options{PrivateAllow: []string{"127.0.0.1"}})
 	for name, d := range map[string]Dialer{"plain": nil, "egress": g} {
 		hc := upstreamHTTPClient(d, AuthConfig{})
-		tr, _ := hc.Transport.(*http.Transport)
+		near, ok := hc.Transport.(interface{ Unwrap() http.RoundTripper })
+		if !ok {
+			t.Fatalf("%s client: %T does not bound what a near connection holds", name, hc.Transport)
+		}
+		tr, _ := near.Unwrap().(*http.Transport)
 		if hc.Timeout != 0 || tr == nil || tr.ResponseHeaderTimeout != 0 {
 			t.Errorf("%s client: Timeout %s, ResponseHeaderTimeout set: a fixed bound would cut a long tool", name, hc.Timeout)
+		}
+		governed := upstreamHTTPClient(d, GuardClientAuth(AuthConfig{}, nil))
+		if near, ok := governed.Transport.(interface{ Unwrap() http.RoundTripper }); !ok {
+			t.Errorf("%s client with a governed credential: %T does not bound what a near connection holds", name, governed.Transport)
+		} else if _, ok := near.Unwrap().(credentialTransport); !ok {
+			t.Errorf("%s client: %T has no governed credential", name, near.Unwrap())
 		}
 	}
 }

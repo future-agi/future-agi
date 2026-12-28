@@ -30,6 +30,7 @@ from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cost_tracking_config
 from agentcc.services import cap_ledger_status, config_push, guardrail_urls
 from agentcc.services.budget_periods import effective_budget_periods
+from agentcc.services.budget_validation import budget_hard_limit_error
 from agentcc.services.byok_unpriced_consent import (
     audit_unpriced_change,
     require_unpriced_admin,
@@ -317,6 +318,8 @@ def write_config_version_with(
         config.change_description = description or f"Config update v{version}"
         updater(config)
         stored_budgets = _stored_section(active, "budgets")
+        if reason := budget_hard_limit_error(config.budgets, stored_budgets):
+            raise config_push.OrgConfigRejected(reason)
         config.budgets = settle_org_budget(
             save_tag_budgets(org, config.budgets, stored_budgets),
             stored_budgets,

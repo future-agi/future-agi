@@ -76,8 +76,8 @@ UPDATE_SAFETY = {
         "postgres:auth_permission",
     ],
     "mitigation": "New empty tables. The migration is not atomic: the fact table's triggers and the assignment table's are installed in separate transactions, so no transaction ever holds both table locks and none can deadlock with a writer that takes the two tables in either order. Each waits for SHARE ROW EXCLUSIVE on its one table under a 2 s lock_timeout (writes to that table wait meanwhile, reads do not), holds it only until its commit, and is retried on a lock timeout. Every step leaves alone what is there already, so a failed run is run again, and holds one transaction-level advisory lock that only these steps take, so two runs at once take turns. The new tables' content types and permissions, which Django adds after a migrate, go in with the tables where they are missing (15 small rows, no existing one changed), so that two runs that end together do not both add them. The triggers insert rows keyed by their own transaction id and take one shared advisory lock per project, so they add no wait between writers. The pending-project list is one loose index scan of the facts' project ids. No existing row is rewritten here: a scheduled, resumable roll-up counts existing hours in short transactions afterwards, and until then reads use the raw rows, so an upgrade never shows partial counts. Reverse drops each table's triggers in a transaction of its own (ACCESS EXCLUSIVE, the same timeout and retries), then the functions and the new tables. The first of those transactions also has every project's reads use the raw rows, so a reversal that stops part way never leaves counts in use that a write could have missed; one that gives up on a lock puts back what it had dropped, and the roll-up counts nothing while any trigger is missing or disabled.",
-    "reviewer": "<real GitHub login of the reviewer>",
-    "review": "<real PR review-comment URL>",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/16059#discussion_r5068840041",
     "large_volume_rehearsal": True,
 }
 

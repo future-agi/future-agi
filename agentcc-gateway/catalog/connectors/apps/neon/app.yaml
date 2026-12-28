@@ -1,11 +1,11 @@
 schema: "connector-manifest/v1#app"
 id: neon
-version: 1.0.1
+version: 1.0.2
 name: Neon
 description: "Neon Postgres: projects, branches, SQL queries and schema changes."
 vendor:
   name: Neon
-  domains: [neon.com]
+  domains: [neon.com, neon.tech]
 eeCategory: developer
 group: other
 categories: [developer, database]
