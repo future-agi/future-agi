@@ -890,10 +890,16 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Extra domains a sandbox may reach, comma-separated."
 
     [[part.section.row]]
+    keys = ["ALK_HOSTED_FI_BASE_URL"]
+    default = "empty: `HARNESS_PUBLIC_BASE_URL`, then `FI_BASE_URL`"
+    setups = ["S", "D", "H"]
+    text = "Address hosted sandboxes send an agent's simulation traces to. Sandboxes must be able to reach it: with a private or local address, or one that carries a user name or password, runs export no traces. A TraceAI agent whose traces are collected also gets it as its `FI_BASE_URL`, so it must serve the platform's API as well as collect traces: with an address that only collects, the agent's other Future AGI calls fail."
+
+    [[part.section.row]]
     keys = ["ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit 0.3.3 or later, which both applies the export and sends the agent's key with it: an older exporter never sends the agent's key."
+    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit 0.3.3 or later, which both applies the export and sends the agent's key with it: an older exporter never sends the agent's key. Agents that save their own `FI_API_KEY` and `FI_SECRET_KEY` need a newer kit: 0.3.9 is still too old, because it can send a Node agent's simulation traces to the project of the agent's own keys. For them, use the first later release whose changelog says that a Node agent's simulation traces reach the simulation project."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS"]
@@ -3398,7 +3404,7 @@ container start (or when its image is built).
     keys = ["TOPICS_LIVE", "VITE_TOPICS_LIVE"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "Enable continuous Topics on the backend and Temporal workers with TOPICS_LIVE, and on the frontend with VITE_TOPICS_LIVE. Requires the Insights entitlement, Topics tab, and explore views. Each project must opt in separately. Turning off the flags does not delete stored topics."
+    text = "Enable continuous Topics on the backend and Temporal workers with TOPICS_LIVE, and on the frontend with VITE_TOPICS_LIVE. In Cloud, the organization-level PostHog flag is named `topicsLive`. Requires the Insights entitlement, Topics tab, and explore views. Each project must opt in separately. Turning off the flags does not delete stored topics."
 
     [[part.section.row]]
     keys = ["TOPICS_MAX_UNITS_PER_DAY"]
@@ -3408,9 +3414,9 @@ container start (or when its image is built).
 
     [[part.section.row]]
     keys = ["TOPICS_READER_CONNECTIONS"]
-    default = "by `GRANIAN_WORKERS`: `32` for one web process, `16` each for two, `12` each for three to eight, then a share of 96"
+    default = "by `GRANIAN_WORKERS`: `8` for one web/worker process, `4` each for two to eight, then a share of 32 (min `2`)"
     setups = ["S", "D", "H"]
-    text = "Extra PostgreSQL connections one API or worker process may open to read the parts of a Topics page at the same time. They are opened for a read and closed after it. One page takes at most 16, and the next build of a page or map, read behind the one shown, takes one of its own. A page that finds none free reads its parts one after another: with `4`, a filtered topic page over a large project takes about a third longer. `0` never opens any. Count them in `max_connections`: replicas x web processes x this value, on top of the connections of requests and activities. A Temporal worker, which reads Topics pages ahead, counts as one more process with `32`. The default keeps one container's web processes within 96, a third of the 300 connections that Distributed's and the chart's bundled PostgreSQL allow (Standalone's allows 200). Lower it, or put a pooler in front, when replicas times that is more than PostgreSQL can spare. From 0 to 256. Helm: set it with `config.extraEnv`."
+    text = "Extra PostgreSQL connections one API or worker process may open to read the parts of a Topics page at the same time. They are opened for a read and closed after it. The default is `8` for a single-worker process (and `4` each for 2–8 workers, capped at 32 per container), so four single-worker web replicas and one Topics worker use at most 40 reader connections against a 200-connection PgBouncer cap. One page takes at most 16, and the next build of a page or map, read behind the one shown, takes one of its own. A page that finds none free reads its parts one after another. `0` never opens any. Count them in `max_connections`: replicas x web processes x this value, on top of the connections of requests and activities. From 0 to 256. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TOPICS_READ_WORK_MEM"]
@@ -3434,13 +3440,13 @@ container start (or when its image is built).
     keys = ["TOPICS_EXPLORE"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) turns on the Topics explore reads. Off, they answer 404. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+    text = "`on` (or `true`, `1`) turns on the Topics explore reads. Off, they answer 404. In Cloud, the organization-level PostHog flag is `topicsExplore`. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["VITE_INSIGHTS_HUB"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_INSIGHTS_HUB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
+    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_INSIGHTS_HUB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). In Cloud, the organization-level PostHog flag is `insightsHub`. Off leaves the hub disabled unless an initialized PostHog client turns on that flag; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
 
     [[part.section.row]]
     keys = ["VITE_TOPICS_TAB"]
@@ -3476,7 +3482,7 @@ container start (or when its image is built).
     keys = ["WHY_EXPLAINER"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) turns on the change explainer's write APIs: recording release markers and saving explanations. Off, they answer 404 and tool spans are not read for changes; reading a project's other changes stays open. Self-hosted installs that turn on `VITE_WHY_EXPLAINER` must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+    text = "`on` (or `true`, `1`) turns on the change explainer's write APIs: recording release markers and saving explanations. Off, they answer 404 and tool spans are not read for changes; reading a project's other changes stays open. In Cloud, the organization-level PostHog flag is `whyExplainer`. Self-hosted installs that turn on `VITE_WHY_EXPLAINER` must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]

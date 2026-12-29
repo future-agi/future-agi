@@ -323,11 +323,10 @@ def test_summary_proof_crosses_bucket_and_partition_boundaries(native_graph_db):
         batches.append((result.data, result.columns))
     rows, columns = exact_graph_reads._merge_exact_trace_contribution_rows(batches)
     metrics = builder.format_result(rows, columns)
-    # Graph series retain the pre-existing inclusive zero-fill end bucket.
-    # The half-open row filter keeps that boundary bucket empty (not billable).
-    assert [p["value"] for p in metrics["cost"]] == [0.0, 1.25, 0]
-    assert [p["cost_coverage"] for p in metrics["cost"]] == [EMPTY, ONE, EMPTY]
-    assert [p["traffic"] for p in metrics["traffic"]] == [1, 1, 0]
+    # The series ends with the window: no bucket begins where it is over.
+    assert [p["value"] for p in metrics["cost"]] == [0.0, 1.25]
+    assert [p["cost_coverage"] for p in metrics["cost"]] == [EMPTY, ONE]
+    assert [p["traffic"] for p in metrics["traffic"]] == [1, 1]
     trace_builder = TimeSeriesQueryBuilder(
         project_id=PROJECT,
         filters=FILTERS,
@@ -343,8 +342,8 @@ def test_summary_proof_crosses_bucket_and_partition_boundaries(native_graph_db):
         [(result.data, result.columns)]
     )
     trace_metrics = trace_builder.format_result(rows, columns)
-    assert [p["cost_coverage"] for p in trace_metrics["cost"]] == [EMPTY, ONE, EMPTY]
-    assert [p["value"] for p in trace_metrics["cost"]] == [0.0, 1.25, 0]
+    assert [p["cost_coverage"] for p in trace_metrics["cost"]] == [EMPTY, ONE]
+    assert [p["value"] for p in trace_metrics["cost"]] == [0.0, 1.25]
 
 
 def test_candidate_filter_does_not_hide_summary_children(native_graph_db):

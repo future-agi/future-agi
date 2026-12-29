@@ -137,6 +137,12 @@ const EvalRow = ({
     (v) => v && resolveColumnName(v, allColumns),
   );
   const rc = item.run_config || {};
+  // The model an LLM or agent eval judges with, shown without expanding the
+  // row. Code evals and composites run no judge model of their own.
+  const judgeModel =
+    !isComposite && t !== TYPE_CFG.code && typeof item.model === "string"
+      ? item.model.trim()
+      : "";
   const hasOwner = Boolean(
     item.owner ||
       item.eval_owner ||
@@ -448,6 +454,34 @@ const EvalRow = ({
             </Typography>
           );
         })}
+        {judgeModel && (
+          <Tooltip title="Judge model" arrow>
+            <Box
+              data-testid="saved-eval-judge-model"
+              aria-label={`Judge model: ${judgeModel}`}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 0.4,
+                minWidth: 0,
+                color: "text.secondary",
+              }}
+            >
+              <Iconify
+                icon="solar:cpu-linear"
+                width={12}
+                sx={{ flexShrink: 0 }}
+              />
+              <Typography
+                variant="caption"
+                noWrap
+                sx={{ fontSize: "11px", color: "text.secondary" }}
+              >
+                {judgeModel}
+              </Typography>
+            </Box>
+          </Tooltip>
+        )}
         {item.updated_at && (
           <Typography
             variant="caption"

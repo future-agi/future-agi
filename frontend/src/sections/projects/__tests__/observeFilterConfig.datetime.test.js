@@ -19,6 +19,27 @@ const dateFilter = (filter_type, filter_op, filter_value) => ({
   },
 });
 
+// First Active / Last Active are instants: the panel's local wall time is
+// sent with the viewer's offset and reopens as the same wall time.
+const ZONED = (localDateTime) =>
+  new RegExp(`^${localDateTime}:00[+-]\\d{2}:\\d{2}$`);
+const expectSentAsLocalInstant = (sent, expected, value) => {
+  expect(sent).toEqual({
+    ...expected,
+    filter_config: {
+      ...expected.filter_config,
+      filter_value: Array.isArray(value)
+        ? value.map(() => expect.any(String))
+        : expect.any(String),
+    },
+  });
+  const sentValues = [].concat(sent.filter_config.filter_value);
+  [].concat(value).forEach((wallTime, index) => {
+    expect(sentValues[index]).toMatch(ZONED(wallTime));
+  });
+  expect(apiFilterToPanelRow(sent).value).toEqual(value);
+};
+
 describe.each(["datetime", "date", "timestamp"])(
   "reopen %s filters",
   (filterType) => {
@@ -43,9 +64,12 @@ describe.each(["datetime", "date", "timestamp"])(
         operator,
         value: END,
       });
-      expect(panelRowsToApiFilters([row])).toEqual([
+      const [sent] = panelRowsToApiFilters([row]);
+      expectSentAsLocalInstant(
+        sent,
         dateFilter("datetime", operator, END),
-      ]);
+        END,
+      );
     });
 
     it.each(["between", "not_between"])(
@@ -59,9 +83,12 @@ describe.each(["datetime", "date", "timestamp"])(
           operator,
           value: [START, END],
         });
-        expect(panelRowsToApiFilters([row])).toEqual([
+        const [sent] = panelRowsToApiFilters([row]);
+        expectSentAsLocalInstant(
+          sent,
           dateFilter("datetime", operator, [START, END]),
-        ]);
+          [START, END],
+        );
       },
     );
 
@@ -75,9 +102,12 @@ describe.each(["datetime", "date", "timestamp"])(
         operator: "between",
         value: [START, END],
       });
-      expect(panelRowsToApiFilters([row])).toEqual([
+      const [sent] = panelRowsToApiFilters([row]);
+      expectSentAsLocalInstant(
+        sent,
         dateFilter("datetime", "between", [START, END]),
-      ]);
+        [START, END],
+      );
     });
 
     it.each([null, undefined, ""])(
@@ -113,18 +143,17 @@ describe("reapply a reopened Users filter list", () => {
       value: "0",
     });
 
-    expect(panelRowsToApiFilters(rows)).toEqual([
-      after,
-      between,
-      {
-        column_id: "total_tokens",
-        filter_config: {
-          filter_type: "number",
-          filter_op: "greater_than",
-          filter_value: 0,
-          col_type: "SYSTEM_METRIC",
-        },
+    const [sentAfter, sentBetween, sentTokens] = panelRowsToApiFilters(rows);
+    expectSentAsLocalInstant(sentAfter, after, START);
+    expectSentAsLocalInstant(sentBetween, between, [START, END]);
+    expect(sentTokens).toEqual({
+      column_id: "total_tokens",
+      filter_config: {
+        filter_type: "number",
+        filter_op: "greater_than",
+        filter_value: 0,
+        col_type: "SYSTEM_METRIC",
       },
-    ]);
+    });
   });
 });

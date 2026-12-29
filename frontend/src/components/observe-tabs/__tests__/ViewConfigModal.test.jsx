@@ -309,3 +309,48 @@ describe("ViewConfigModal — duplicate-name guard", () => {
     );
   });
 });
+
+describe("ViewConfigModal — display template scope", () => {
+  const storedTemplate = {
+    enabled: true,
+    mode: "template",
+    template: "{{name}}",
+  };
+
+  beforeEach(() => {
+    mockCreate.mockReset();
+    mockUpdate.mockReset();
+    savedViewsResult = { custom_views: [] };
+  });
+
+  it("offers the template editor for trace views", () => {
+    renderWithCtx(() => null);
+    expect(
+      screen.getByLabelText("Custom trace display template"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the template editor for spans views", () => {
+    renderWithCtx(() => null, { initialValues: { tab_type: "spans" } });
+    expect(
+      screen.queryByLabelText("Custom trace display template"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("drops a carried-over template when creating a spans view", async () => {
+    const snapshot = {
+      filters: [canonicalFilter("status")],
+      display_template: storedTemplate,
+    };
+    renderWithCtx(() => snapshot, { initialValues: { tab_type: "spans" } });
+    fireEvent.change(screen.getByLabelText("Name *"), {
+      target: { value: "spans-view" },
+    });
+    fireEvent.click(screen.getByText("Create"));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+    const payload = mockCreate.mock.calls[0][0];
+    expect(payload.tab_type).toBe("spans");
+    expect(payload.config).not.toHaveProperty("display_template");
+    expect(payload.config.filters).toEqual(snapshot.filters);
+  });
+});

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 import { getLlmData } from "../getSpanData";
 import { messageBlockText } from "src/utils/message-text";
@@ -423,5 +423,173 @@ describe("unit: flattened multimodal message parts", () => {
       { role: "user", content: ["plain content."] },
       { role: "user", content: [{ type: "text", text: "with a part" }] },
     ]);
+  });
+});
+
+describe("unit: stored native message columns", () => {
+  const call = {
+    type: "tool_call",
+    id: "call-1",
+    name: "lookup",
+    arguments: { city: "Oslo" },
+  };
+  const stored = {
+    role: "assistant",
+    content: [{ type: "text", content: "Looking.", text: "Looking." }, call],
+  };
+  const attributes = {
+    "llm.output_messages.0.message.role": "assistant",
+    "llm.output_messages.0.message.content": "Attribute reply",
+  };
+  const outputMessage = (column) =>
+    getLlmData({ output: column, span_attributes: attributes }, "output")
+      .outputMessage;
+
+  it.each([
+    ["an object", stored],
+    ["an array", [stored]],
+    ["a JSON object string", JSON.stringify(stored)],
+    ["a JSON array string", ` ${JSON.stringify([stored])}`],
+  ])("reads a message stored as %s from the column", (_shape, column) => {
+    expect(outputMessage(column)).toEqual([
+      { role: "assistant", content: ["Looking.", call] },
+    ]);
+  });
+
+  it("reads plain text messages beside native ones", () => {
+    const plain = { role: "assistant", content: "Plain reply" };
+    expect(outputMessage([plain, stored])).toEqual([
+      plain,
+      { role: "assistant", content: ["Looking.", call] },
+    ]);
+  });
+
+  it("keeps the name and tool call id of a stored message", () => {
+    const labels = { name: "lookup", tool_call_id: "call-1" };
+    expect(outputMessage({ ...stored, ...labels })).toEqual([
+      { role: "assistant", ...labels, content: ["Looking.", call] },
+    ]);
+  });
+
+  it("shows the content of a text part whose text is empty", () => {
+    const parts = [{ type: "text", content: "Shown", text: "" }];
+    expect(outputMessage([{ role: "assistant", content: parts }])).toEqual([
+      { role: "assistant", content: ["Shown"] },
+    ]);
+  });
+
+  it.each([
+    ["another record", { note: "not a message" }],
+    ["separate tool calls", { ...stored, tool_calls: [{ name: "search" }] }],
+    [
+      "indexed tool calls",
+      {
+        role: "assistant",
+        content: "",
+        "tool_calls.0.function.name": "search",
+      },
+    ],
+  ])("reads none of an array that holds %s", (_label, other) => {
+    expect(outputMessage([other, stored])).toEqual([
+      { role: "assistant", content: ["Attribute reply"] },
+    ]);
+  });
+
+  it("leaves typed content blocks of other providers to the attributes", () => {
+    const blocks = [
+      { type: "text", text: "Typed block" },
+      { type: "image_url", image_url: { url: "fi-attachment:image" } },
+      { type: "tool_call", name: "search", args: {} },
+    ];
+    expect(outputMessage([{ role: "assistant", content: blocks }])).toEqual([
+      { role: "assistant", content: ["Attribute reply"] },
+    ]);
+  });
+
+  it.each([
+    ["text", { type: "text", text: "Typed block" }],
+    ["image", { type: "image_url", image_url: { url: "fi-attachment:image" } }],
+    ["tool call", { type: "tool_call", name: "search", args: {} }],
+  ])(
+    "reads none of an array that mixes native messages with a typed %s block of another provider",
+    (_label, block) => {
+      const other = { role: "assistant", content: [block] };
+      [
+        [stored, other],
+        [other, stored],
+      ].forEach((column) => {
+        [column, JSON.stringify(column)].forEach((value) =>
+          expect(outputMessage(value)).toEqual([
+            { role: "assistant", content: ["Attribute reply"] },
+          ]),
+        );
+      });
+    },
+  );
+
+  it("reads none of an array that mixes native messages with typed parts of another provider", () => {
+    const text = { type: "text", content: "Native reply" };
+    const blob = { type: "blob", modality: "image", content: "" };
+    const image = { type: "image_url", image_url: { url: "fi-attachment:a" } };
+    const native = { role: "assistant", parts: [text, blob] };
+    const other = { role: "assistant", parts: [image] };
+    // One native part is enough: the blob beside it stays visible as JSON.
+    expect(outputMessage([native])).toEqual([
+      { role: "assistant", content: ["Native reply", JSON.stringify(blob)] },
+    ]);
+    [
+      [native, other],
+      [other, native],
+    ].forEach((column) =>
+      expect(outputMessage(column)).toEqual([
+        { role: "assistant", content: ["Attribute reply"] },
+      ]),
+    );
+  });
+
+  it.each([
+    null,
+    "",
+    "  ",
+    "null",
+    "[]",
+    [],
+    "[redacted]",
+    "[REDACTED]",
+    "<redacted>",
+    " [REDACTED: could not be scanned]\n",
+  ])("reads no flattened attribute behind a present %j column", (column) => {
+    const span = {
+      input: column,
+      output: column,
+      span_attributes: {
+        ...attributes,
+        "llm.input_messages.0.message.role": "user",
+        "llm.input_messages.0.message.content": "Attribute prompt",
+      },
+    };
+    expect(getLlmData(span, "input").inputMessage).toEqual([]);
+    expect(getLlmData(span, "output").outputMessage).toEqual([]);
+  });
+
+  it.each([
+    undefined,
+    "Plain reply",
+    "The key was [redacted]",
+    "[redacted] and [redacted]",
+  ])("reads the flattened attributes for a %j column", (column) => {
+    expect(outputMessage(column)).toEqual([
+      { role: "assistant", content: ["Attribute reply"] },
+    ]);
+  });
+
+  it("parses only strings that can hold messages", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      outputMessage("Plain reply");
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
   });
 });

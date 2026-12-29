@@ -4,6 +4,7 @@ import {
   Box,
   Typography,
   MenuItem,
+  MenuList,
   CircularProgress,
 } from "@mui/material";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -98,26 +99,28 @@ const AgentSelectDropDown = forwardRef(
                 </Typography>
               </Box>
             ) : (
-              options.map((option) => (
-                <MenuItem
-                  key={option.value}
-                  onClick={() => handleSelect(option)}
-                >
-                  <Box display="flex" flexDirection="column">
-                    <Typography variant="s2_1" fontWeight={400}>
-                      {option.label}
-                    </Typography>
-                    <Typography
-                      variant="s2"
-                      color="text.tertiary"
-                      noWrap
-                      sx={{ maxWidth: 200 }} // adjust width
-                    >
-                      {option.description}
-                    </Typography>
-                  </Box>
-                </MenuItem>
-              ))
+              <MenuList disablePadding aria-label={labelText || "All Agents"}>
+                {options.map((option) => (
+                  <MenuItem
+                    key={option.value}
+                    onClick={() => handleSelect(option)}
+                  >
+                    <Box display="flex" flexDirection="column">
+                      <Typography variant="s2_1" fontWeight={400}>
+                        {option.label}
+                      </Typography>
+                      <Typography
+                        variant="s2"
+                        color="text.tertiary"
+                        noWrap
+                        sx={{ maxWidth: 200 }} // adjust width
+                      >
+                        {option.description}
+                      </Typography>
+                    </Box>
+                  </MenuItem>
+                ))}
+              </MenuList>
             )}
           </Box>
         </Box>

@@ -83,8 +83,19 @@ describe("Insights hub links", () => {
       cohort: "c1",
       example: "u1",
     });
-    expect(topicsTabSearch("want", `?${topicPage}`)).toBe(
+    const now = Date.parse("2026-12-14T23:30:00Z");
+    expect(topicsTabSearch("want", `?${topicPage}`, now)).toBe(
       "lens=want&days=14&cohort=c1",
+    );
+    // A page left open past the hour still goes back to the past 14 days.
+    const leftOpen = Date.parse("2026-12-15T01:05:00Z");
+    expect(topicsTabSearch("want", `?${topicPage}`, leftOpen)).toBe(
+      "lens=want&days=14&cohort=c1",
+    );
+    // Weeks on they are not the past 14 days: they go back by their dates.
+    const weeksOn = Date.parse("2026-12-28T10:00:00Z");
+    expect(topicsTabSearch("want", `?${topicPage}`, weeksOn)).toBe(
+      "lens=want&start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-15T00%3A00%3A00.000Z&cohort=c1",
     );
     // A ?days the page already holds wins over its start and end.
     expect(topicsTabSearch("short", "?days=30&start=x&end=y")).toBe(
@@ -108,18 +119,21 @@ describe("Insights hub links", () => {
     );
   });
 
-  it("leaves out a period the Topics tab does not offer", () => {
+  it("hands back by its dates a period the Topics tab does not offer", () => {
     expect(topicsTabSearch("want", "?days=5")).toBe("lens=want");
     expect(
       topicsTabSearch(
         "want",
         "?start=2026-12-01T00:00:00.000Z&end=2026-12-04T00:00:00.000Z",
       ),
-    ).toBe("lens=want");
+    ).toBe(
+      "lens=want&start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-04T00%3A00%3A00.000Z",
+    );
     expect(
       topicsTabSearch(
         "want",
-        "?start=2026-12-07T00:00:00.000Z&end=2026-12-08T00:00:00.000Z",
+        "?start=2026-12-07T10:00:00.000Z&end=2026-12-08T10:00:00.000Z",
+        Date.parse("2026-12-08T09:30:00Z"),
       ),
     ).toBe("lens=want&days=1");
     expect(topicsTabSearch("want", "?start=bad&end=2026-12-08")).toBe(

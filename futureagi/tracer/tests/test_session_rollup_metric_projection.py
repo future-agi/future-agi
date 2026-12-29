@@ -306,6 +306,20 @@ def test_dispatch_reads_the_column_the_statement_projected(metric_id, column, va
     assert response["data"][0]["primary_traffic"] == 4
 
 
+@pytest.mark.parametrize(
+    ("metric_id", "of_nothing"),
+    [("avg_duration", None), ("error_rate", None), ("session_count", 0)],
+)
+def test_a_day_without_a_session_has_a_count_but_no_average(metric_id, of_nothing):
+    row = {"time_bucket": datetime(2026, 6, 15), "traffic_count": 4, metric_id: 3}
+
+    _analytics, response = _fetch(metric_id, [row], list(row))
+
+    values = {point["timestamp"][:10]: point["value"] for point in response["data"]}
+    assert values.pop("2026-06-15") == 3
+    assert values and set(values.values()) == {of_nothing}
+
+
 DELETED_A = "22222222-2222-4222-8222-222222222222"
 DELETED_B = "33333333-3333-4333-8333-333333333333"
 

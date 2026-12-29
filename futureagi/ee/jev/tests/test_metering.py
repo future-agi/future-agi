@@ -1,5 +1,6 @@
 """R-16, R-17: attempt identities and usage units, with mocked emission."""
 
+import sys
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -77,6 +78,84 @@ def test_usage_events_are_accepted_by_the_billing_consumer():
 def test_flat_price_ignores_token_counts():
     # Bring your own key: the eval costs the same however many tokens it used.
     assert instance().cost["total_cost"] == 0
+
+
+def test_v2_credits_per_answer_uses_usd_rate_instead_of_run_count(monkeypatch):
+    """Pricing V2's ``per_call`` field is a run quantity, never dollars."""
+    from ee.jev import metering
+
+    config = SimpleNamespace(
+        # An AI provider's markup, which the flat judge fee must not carry.
+        calculate_ai_credits=lambda usd: float(usd) * 1.2 * 100,
+        get_eval_per_run_fee=lambda: 0.0005,
+        # This deliberately looks like the old broken path.  A value of one
+        # here must not become 100 credits.
+        get_call_type=lambda _name: SimpleNamespace(per_call=1),
+    )
+    from ee.usage.services.config import BillingConfig
+
+    monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: config))
+    monkeypatch.setattr(
+        "ee.usage.services.metering.get_cached_plan", lambda _org_id: "developer"
+    )
+    monkeypatch.setattr(metering, "_v2_eval_judge_usd_rate", lambda: 0.001)
+
+    assert metering.credits_per_answer(SimpleNamespace(id="org-v2")) == 0.1
+
+
+@pytest.mark.parametrize("error", ["validation", "database", "interface"])
+def test_an_unreadable_plan_is_charged_the_eval_fee(monkeypatch, error):
+    """The plan lookup failing must not drop the run's usage event."""
+    from django.core.exceptions import ValidationError
+    from django.db import DatabaseError, InterfaceError
+
+    from ee.jev import metering
+    from ee.usage.services.config import BillingConfig
+
+    raised = {
+        "validation": ValidationError("not an organization's id"),
+        "database": DatabaseError("down"),
+        "interface": InterfaceError("connection already closed"),
+    }[error]
+    config = SimpleNamespace(
+        calculate_ai_credits=lambda usd: float(usd) * 100,
+        get_eval_per_run_fee=lambda: 0.0005,
+    )
+    monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: config))
+    monkeypatch.setattr(
+        "ee.usage.services.metering.get_cached_plan", Mock(side_effect=raised)
+    )
+
+    assert metering.credits_per_answer("org") == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("takes_a_path", [True, False])
+def test_v2_eval_judge_rate_reads_first_usd_tier(monkeypatch, settings, takes_a_path):
+    """From the configured catalog, whose path the loader's one-path cache is
+    kept under; a loader that takes no path is asked without it."""
+    from ee.jev import metering
+
+    settings.BILLING_CONFIG_PATH = "/configured/billing.yaml"
+    paths = []
+
+    catalog = SimpleNamespace(
+        usage_rates={
+            "eval_judge_runs": SimpleNamespace(tiers=[SimpleNamespace(usd=0.001)])
+        }
+    )
+    pricing_v2 = SimpleNamespace(
+        load_catalog=(lambda path=None: paths.append(path) or catalog)
+        if takes_a_path
+        else (lambda: catalog)
+    )
+    billing = SimpleNamespace(pricing_v2=pricing_v2)
+    cloud = SimpleNamespace(billing=billing)
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pricing_v2)
+
+    assert metering._v2_eval_judge_usd_rate() == pytest.approx(0.001)
+    assert paths == (["/configured/billing.yaml"] if takes_a_path else [])
 
 
 @pytest.mark.parametrize(("markup", "credits"), [("1.2", 0.06), ("1.0", 0.05)])

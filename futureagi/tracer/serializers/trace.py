@@ -431,6 +431,7 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_id = serializers.CharField(required=False, allow_null=True)
     property_kind = serializers.CharField(required=False, allow_null=True)
     property_source = serializers.CharField(required=False, allow_null=True)
+    sortable = serializers.BooleanField(required=False)
 
 
 class TraceBookmarkUpdateSerializer(serializers.Serializer):
@@ -597,6 +598,10 @@ class TracePropertiesResponseSerializer(serializers.Serializer):
 class TraceEvalNamesQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     eval_id = serializers.UUIDField(required=False)
+    eval_ref = serializers.UUIDField(
+        required=False,
+        help_text="A CustomEvalConfig id or an EvalTemplate id.",
+    )
     name = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=False
     )
@@ -1202,6 +1207,28 @@ class TraceAgentGraphQuerySerializer(StrictInputSerializer):
             "every trace of that topic in the window."
         ),
     )
+    observe_type = serializers.ChoiceField(
+        choices=["trace", "span"],
+        required=False,
+        default="trace",
+        help_text=(
+            "Grain of the grid the filters come from: trace (Traces tab) or "
+            "span (Spans tab)"
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A topic unit can be a session id only the root carries, so it is
+        # never conjoined per span.
+        if (
+            attrs.get("observe_type") == "span"
+            and str(attrs.get("topic") or "").strip()
+        ):
+            raise serializers.ValidationError(
+                {"topic": "Requires observe_type 'trace'."}
+            )
+        return attrs
 
 
 class TraceAgentGraphNodeSerializer(serializers.Serializer):

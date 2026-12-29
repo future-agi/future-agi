@@ -703,6 +703,22 @@ export default function ReportPage({
   // In the hub, a category picked on the share card is shown in the table
   // below; a row still opens its explorer.
   const [focus, setFocus] = useState(null);
+  const latestRunId = config?.latest_run?.id ?? null;
+  const prevLatestRunIdRef = useRef(latestRunId);
+  useEffect(() => {
+    if (
+      prevLatestRunIdRef.current &&
+      latestRunId &&
+      prevLatestRunIdRef.current !== latestRunId &&
+      config?.id
+    ) {
+      queryClient.invalidateQueries({
+        queryKey: ["insights", "run"],
+        predicate: (q) => q.state.data?.config_id === config.id,
+      });
+    }
+    prevLatestRunIdRef.current = latestRunId;
+  }, [config?.id, latestRunId, queryClient]);
 
   const openCategory = useCallback(
     (id) => onView({ category: id, example: null }, { push: true }),
@@ -795,6 +811,10 @@ export default function ReportPage({
     deleting.run(async () => {
       await deleteConfig(config.id);
       forgetConfig(queryClient, config.id);
+      queryClient.invalidateQueries({
+        queryKey: ["insights", "run"],
+        predicate: (q) => q.state.data?.config_id === config.id,
+      });
       setConfirmDelete(false);
       onDeleted();
       return true;
@@ -934,6 +954,7 @@ export default function ReportPage({
               <Box sx={{ mt: 2 }}>
                 <TrendCard
                   runs={runs}
+                  run={run}
                   runId={effectiveRunId}
                   order={model.order}
                   taxonomy={config.taxonomy}
@@ -999,7 +1020,7 @@ export default function ReportPage({
         content={
           <Stack spacing={1}>
             <Typography variant="body2">
-              “{config.name}” and all {formatCount(runs.length)} of its runs
+              “{config.name}” and all {formatCount(config.run_count ?? runs.length)} of its runs
               will be deleted. This can&apos;t be undone.
             </Typography>
             {deleting.state.status === "error" && (
