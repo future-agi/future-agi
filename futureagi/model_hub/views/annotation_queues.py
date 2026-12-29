@@ -1445,7 +1445,7 @@ def _queue_items_before_work_cursor(queryset, current_item):
     )
 
 
-def _reopen_items_missing_required_labels(queue, item_ids=None):
+def _reopen_items_missing_required_labels(queue):
     """Move completed items back to work when queue labels become incomplete."""
     required_label_ids = _required_label_ids_for_queue(queue)
     if not required_label_ids:
@@ -1453,12 +1453,13 @@ def _reopen_items_missing_required_labels(queue, item_ids=None):
     required_label_set = set(required_label_ids)
     required_count = max(int(queue.annotations_required or 1), 1)
 
-    work_done = Q(status=QueueItemStatus.COMPLETED.value)
-    if item_ids is not None:
-        # Items an answer was taken back from: one up for review is short too.
-        work_done = (work_done | Q(review_status="pending_review")) & Q(id__in=item_ids)
-    completed_qs = QueueItem.objects.filter(work_done, queue=queue, deleted=False)
-    completed_items = list(completed_qs.select_related("queue"))
+    completed_items = list(
+        QueueItem.objects.filter(
+            queue=queue,
+            status=QueueItemStatus.COMPLETED.value,
+            deleted=False,
+        ).select_related("queue")
+    )
     scores_by_item = _scores_for_queue_items(completed_items, required_label_ids)
     reopen_ids = []
     for item in completed_items:

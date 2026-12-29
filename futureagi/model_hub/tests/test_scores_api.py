@@ -1053,10 +1053,10 @@ class TestRemoveFromDefaultQueue:
 
     def _lose_answers(self, item):
         """Somebody takes the item's answers back."""
-        from model_hub.views.scores import _settle_default_queue_item
+        from model_hub.views.scores import _settle_queue_item
 
         Score.no_workspace_objects.filter(queue_item=item).update(deleted=True)
-        _settle_default_queue_item(item.pk)
+        _settle_queue_item(item.pk)
 
     @pytest.mark.parametrize("bulk", [False, True])
     def test_an_answer_saved_while_the_last_one_is_taken_back_has_a_live_item(
@@ -3387,7 +3387,8 @@ class TestScoreValueRules:
         )
         assert resp.status_code == status.HTTP_200_OK, resp.data
         item.refresh_from_db()
-        assert item.status == QueueItemStatus.IN_PROGRESS.value
+        # No answer is left: the item is work to do, as in a default queue.
+        assert item.status == QueueItemStatus.PENDING.value
         assert item.review_status is None
         sibling.refresh_from_db()
         assert sibling.status == QueueItemStatus.COMPLETED.value
@@ -3404,6 +3405,8 @@ class TestScoreValueRules:
         django_capture_on_commit_callbacks,
         requires_review,
     ):
+        from django.utils import timezone
+
         queue = AnnotationQueue.objects.create(
             name="Required Queue",
             organization=organization,
@@ -3434,7 +3437,9 @@ class TestScoreValueRules:
             )
         else:
             QueueItem.objects.filter(pk=item.pk).update(
-                status=QueueItemStatus.COMPLETED.value
+                status=QueueItemStatus.COMPLETED.value,
+                review_status="approved",
+                reviewed_at=timezone.now(),
             )
         score = Score.objects.get(label=star_label, queue_item=item)
         # Also short on the required label, but not the deleted score's item.
@@ -3450,8 +3455,10 @@ class TestScoreValueRules:
             resp = auth_client.delete(f"{SCORE_URL}{score.id}/")
         assert resp.status_code == status.HTTP_200_OK, resp.data
         item.refresh_from_db()
-        assert item.status == QueueItemStatus.IN_PROGRESS.value
+        # No answer is left: the item is work to do, as in a default queue.
+        assert item.status == QueueItemStatus.PENDING.value
         assert item.review_status is None
+        assert item.reviewed_at is None
         sibling.refresh_from_db()
         assert sibling.status == QueueItemStatus.COMPLETED.value
 

@@ -351,20 +351,6 @@ def _safe_auto_complete_queue_items(*args, **kwargs):
         logger.exception("auto_complete_queue_items_failed", args=str(args))
 
 
-def _safe_reopen_queue_item(queue_item: QueueItem) -> None:
-    """Reopen one done or up-for-review item short a required label, on commit."""
-    from model_hub.views.annotation_queues import (
-        _reopen_items_missing_required_labels,
-    )
-
-    try:
-        _reopen_items_missing_required_labels(
-            queue_item.queue, item_ids=[queue_item.id]
-        )
-    except Exception:
-        logger.exception("reopen_queue_item_failed", queue_item_id=str(queue_item.id))
-
-
 def _bulk_scores_result(
     # ``ScoreSerializer(many=True).data``: a ReturnList the stubs type as ReturnDict.
     scores: Any = None,
@@ -493,12 +479,13 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
                 qi.save(update_fields=["status", "updated_at"])
 
 
-def _settle_default_queue_item(queue_item_id):
-    """Bring a default queue's item in line with an answer taken back from it.
+def _settle_queue_item(queue_item_id):
+    """Bring a queue item in line with an answer taken back, by DELETE or a clear.
 
-    An item that only an answer had made goes with its last one, unless somebody
-    was assigned to it, has it open to answer or wrote on it. Any other one is
-    work to do again, as far as its required labels lack an answer now.
+    A default queue's item that only an answer had made goes with its last one,
+    unless somebody was assigned to it, has it open to answer or wrote on it.
+    Any other one is work to do again, as far as its required labels lack an
+    answer now.
     """
     from model_hub.models.annotation_queues import (
         QueueItemNote,
@@ -512,7 +499,7 @@ def _settle_default_queue_item(queue_item_id):
     item = (
         QueueItem.no_workspace_objects.select_for_update(of=("self",), no_key=True)
         .select_related("queue")
-        .filter(pk=queue_item_id, deleted=False, queue__is_default=True)
+        .filter(pk=queue_item_id, deleted=False)
         .first()
     )
     if item is None:
@@ -525,6 +512,7 @@ def _settle_default_queue_item(queue_item_id):
     )
     if (
         not is_answered
+        and item.queue.is_default
         and item.metadata == MADE_BY_ANSWER
         and not is_reserved
         and not _queue_item_has_assignments(item)
@@ -549,15 +537,17 @@ def _settle_default_queue_item(queue_item_id):
     )
     # What was up for review, or reviewed, is not there any more.
     item.review_status = None
-    item.save(update_fields=["status", "review_status", "updated_at"])
-
-
-def _settle_queue_item_after_take_back(queue_item: QueueItem) -> None:
-    """Bring a held item in line with an answer taken back, by DELETE or a clear."""
-    if queue_item.queue.is_default:
-        _settle_default_queue_item(queue_item.pk)
-    else:
-        transaction.on_commit(lambda: _safe_reopen_queue_item(queue_item))
+    item.reviewed_by = None
+    item.reviewed_at = None
+    item.save(
+        update_fields=[
+            "status",
+            "review_status",
+            "reviewed_by",
+            "reviewed_at",
+            "updated_at",
+        ]
+    )
 
 
 def _auto_create_queue_items_for_default_queues(
@@ -1448,7 +1438,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     queue_item=queue_item
                 ).exists()
             ):
-                _settle_default_queue_item(queue_item.pk)
+                _settle_queue_item(queue_item.pk)
 
             # Same rationale as in ``create()``: run side-effects after commit
             # so a failure can't poison the transaction that just wrote the
@@ -1473,7 +1463,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             if cleared_any:
                 # As DELETE: a cleared answer settles after the notes. An item
                 # already worked on keeps its status when nothing is taken back.
-                _settle_queue_item_after_take_back(queue_item)
+                _settle_queue_item(queue_item.pk)
 
         return self._gm.success_response(
             _bulk_scores_result(
@@ -1845,6 +1835,6 @@ class ScoreViewSet(viewsets.ModelViewSet):
             if score.queue_item_id is not None:
                 hold_queue_item(score.queue_item_id)
             score.save(update_fields=["deleted", "deleted_at", "updated_at"])
-            if score.queue_item is not None:
-                _settle_queue_item_after_take_back(score.queue_item)
+            if score.queue_item_id is not None:
+                _settle_queue_item(score.queue_item_id)
         return self._gm.success_response({"deleted": True})
