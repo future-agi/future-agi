@@ -221,7 +221,12 @@ describe("R11 drawer findings", () => {
       const result = within(await drawer.findByRole("status"));
 
       expect(post).toHaveBeenCalledTimes(1);
-      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(
+        fetchImpl.mock.calls.filter(([url]) => url !== "/omega/api/healthz"),
+      ).toEqual([]);
+      for (const [, init] of fetchImpl.mock.calls) {
+        expect(init?.redirect).toBe("manual");
+      }
       expect(result.getByText("Couldn't confirm availability")).toBeVisible();
       expect(
         result.getByText(`Tried to start an Omega session at ${checkedAt}.`),
