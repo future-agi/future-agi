@@ -34,8 +34,13 @@ class CreditNotIssued(Exception):
 
 @dataclass(frozen=True)
 class IssuedCredit:
+    """What stands in the books. For a request that is sent again that is the credit of
+    the first time, whatever the second one asks for."""
+
     record: str
     is_new: bool
+    # The request came before with another amount or end.
+    is_other: bool = False
 
 
 def _reads_the_wallet(sub: OrganizationSubscription) -> bool:
@@ -50,6 +55,23 @@ def _reads_the_wallet(sub: OrganizationSubscription) -> bool:
     ).exists()
 
 
+def _issued(
+    *,
+    asked: tuple[Decimal, datetime],
+    given: tuple[Decimal, datetime | None],
+    reason: str,
+    request_id: str,
+    is_new: bool,
+) -> IssuedCredit:
+    amount_usd, expires_at = given
+    until = f" until {expires_at:%Y-%m-%d}" if expires_at else ""
+    return IssuedCredit(
+        f"${amount_usd:,.2f} credit{until}. Reason: {reason} (request {request_id})",
+        is_new,
+        is_other=not is_new and asked != given,
+    )
+
+
 def issue_credit(
     sub: OrganizationSubscription,
     *,
@@ -59,16 +81,14 @@ def issue_credit(
     request_id: str,
     actor,
 ) -> IssuedCredit:
-    """Give ``amount_usd`` once for each ``request_id`` and company."""
+    """Give ``amount_usd`` once for each ``request_id`` and company. Sent again it gives
+    nothing, and says what was given the first time."""
     if sub.is_marketplace_billed:
         raise CreditNotIssued("not given: its marketplace sends the invoices.")
-    record = (
-        f"${amount_usd:,.2f} credit until {expires_at:%Y-%m-%d}. Reason: {reason} "
-        f"(request {request_id})"
-    )
+    asked = (Decimal(amount_usd), expires_at)
     if _reads_the_wallet(sub):
         try:
-            _entry, is_new = managed_credits.grant(
+            entry, is_new = managed_credits.grant(
                 sub.organization,
                 int(amount_usd * 1_000_000),
                 idempotency_key=f"staff_credit:{request_id}",
@@ -80,7 +100,13 @@ def issue_credit(
             )
         except managed_credits.ManagedCreditError as exc:
             raise CreditNotIssued(f"not given: {exc}") from exc
-        return IssuedCredit(record, is_new)
+        return _issued(
+            asked=asked,
+            given=(Decimal(entry.amount_micros) / 1_000_000, entry.expires_at),
+            reason=entry.note or reason,
+            request_id=request_id,
+            is_new=is_new,
+        )
     if sub.stripe_subscription_id:
         raise CreditNotIssued(
             "not given: Stripe bills this older plan and reads no credit from here. "
@@ -89,7 +115,7 @@ def issue_credit(
         )
     with transaction.atomic():
         Organization.objects.select_for_update(no_key=True).get(pk=sub.organization_id)
-        _credit, is_new = CreditBalance.objects.get_or_create(
+        credit, is_new = CreditBalance.objects.get_or_create(
             organization_id=sub.organization_id,
             issued_by=f"staff:{request_id}",
             defaults={
@@ -100,4 +126,10 @@ def issue_credit(
                 "description": reason,
             },
         )
-    return IssuedCredit(record, is_new)
+    return _issued(
+        asked=asked,
+        given=(Decimal(credit.original_amount), credit.expires_at),
+        reason=credit.description or reason,
+        request_id=request_id,
+        is_new=is_new,
+    )

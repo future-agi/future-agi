@@ -187,7 +187,16 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
                 continue
             if credit.is_new:
                 self.log_change(request, sub, credit.record)
-            issued += 1
+                issued += 1
+            if credit.is_other:
+                self.message_user(
+                    request,
+                    f"{sub.organization.name}: nothing new was given. This request has "
+                    f"given before: {credit.record}. Open this page anew for another "
+                    f"credit.",
+                    messages.WARNING,
+                )
+                continue
             self.message_user(
                 request, f"{sub.organization.name}: {credit.record}", messages.SUCCESS
             )
@@ -603,6 +612,11 @@ def retention_enforcement_available() -> bool:
     return has_ee(RETENTION_ENFORCEMENT_MODULE)
 
 
+# Rows that are notes of the billing service and no right of anybody: the steps of a plan
+# move, with a customer's "no" and what was charged, and what was asked of Stripe.
+BILLING_NOTE_PREFIXES = ("plan_move:", "new_products_item:")
+
+
 class PlanEntitlementAdminForm(forms.ModelForm):
     class Meta:
         model = PlanEntitlement
@@ -611,6 +625,8 @@ class PlanEntitlementAdminForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean() or self.cleaned_data
         feature = (cleaned.get("feature") or "").strip()
+        if feature.startswith(BILLING_NOTE_PREFIXES):
+            raise forms.ValidationError("This is a note of the billing service.")
         if (
             feature.startswith(RETENTION_FEATURE_PREFIX)
             and not retention_enforcement_available()
@@ -694,9 +710,12 @@ class PlanEntitlementAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         # This one is no override: it says whether the organization was there before
         # Pricing V2. Without it a new one would be taken for one of those.
-        return (
+        rows = (
             super().get_queryset(request).exclude(feature="existed_before_pricing_v2")
         )
+        for prefix in BILLING_NOTE_PREFIXES:
+            rows = rows.exclude(feature__startswith=prefix)
+        return rows
 
     @admin.display(description="Type", ordering="organization")
     def entitlement_type(self, obj):
