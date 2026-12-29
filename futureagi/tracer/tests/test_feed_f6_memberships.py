@@ -838,6 +838,46 @@ def test_eval_traces_tab_search_matches_a_trace_id_fragment(
     assert (rows, total) == ([], 0)
 
 
+def test_eval_traces_tab_total_is_the_same_with_a_search_matching_every_member(
+    observe_project, search_store
+):
+    """``total`` counts only members that get a row, with or without a
+    search: a legacy member with no root span and a session with no trace
+    are left out of both, and the pages hold every counted row."""
+    cluster = _eval_cluster(observe_project, "EVAL-SEARCH-TOTAL")
+    now = timezone.now()
+    first, rootless, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    for minutes, tid in enumerate((first, rootless, second)):
+        _create_eval_member(
+            cluster, trace_id=tid, created_at=now - timedelta(minutes=minutes)
+        )
+    _create_eval_member(
+        cluster, trace_session_id=uuid.uuid4(), created_at=now - timedelta(hours=1)
+    )
+    for tid in (first, second):
+        search_store.roots[str(tid)] = _root(tid, attrs={"input.value": "billing"})
+
+    project_id = str(observe_project.id)
+    with patch.object(feed, "_session_rep_trace_map", return_value={}):
+        unsearched_pages = [
+            feed._fetch_trace_rows(
+                cluster.cluster_id, project_id, limit=1, offset=offset
+            )
+            for offset in (0, 1)
+        ]
+        searched, searched_total, exact = feed._fetch_trace_rows(
+            cluster.cluster_id, project_id, limit=50, offset=0, search="-"
+        )
+
+    assert [total for _, total, _ in unsearched_pages] == [2, 2]
+    assert [row.id for rows, _, _ in unsearched_pages for row in rows] == [
+        str(first),
+        str(second),
+    ]
+    assert (searched_total, exact) == (2, True)
+    assert [row.id for row in searched] == [str(first), str(second)]
+
+
 def test_f6_search_matches_a_rootless_trace_by_id_only(omega_issue, search_store):
     report, cluster, _state, _finding = omega_issue
     project_id = str(cluster.project_id)

@@ -3896,7 +3896,7 @@ def _member_page_traces(
     """``(trace_ids, session_by_trace, total)`` for the ``units`` slice of the
     issue's members, newest first: Omega's distinct traces, or legacy/eval
     units (a trace, or a session shown by its latest trace), each trace once.
-    ``total`` counts every unit."""
+    ``total`` counts every unit, whether or not it gets a row."""
     session_by_trace: dict[str, str] = {}
     every_unit = units == slice(None)
     if omega:
@@ -4004,6 +4004,17 @@ def _search_member_traces(
     return matched, True
 
 
+def _member_traces_with_rows(trace_ids: list[str], project_id: str) -> list[str]:
+    """The legacy/eval traces of ``trace_ids``, in order, that get a row
+    (``_resolve_member_traces``), read in batches."""
+    kept: list[str] = []
+    for start in range(0, len(trace_ids), _TRACE_SEARCH_CONFIRM_BATCH):
+        batch = trace_ids[start : start + _TRACE_SEARCH_CONFIRM_BATCH]
+        traces = _resolve_member_traces(batch, project_id)
+        kept.extend(tid for tid in batch if tid in traces)
+    return kept
+
+
 def _fetch_trace_rows(
     cluster_id: str,
     project_id: str,
@@ -4020,6 +4031,8 @@ def _fetch_trace_rows(
     Each row's input is served under the recording gate of the page's traces
     in ``organization`` (``_feed_recording_gate``): in strict mode, with no
     URL at all, where its trace is withheld or ``organization`` is ``None``.
+    The page and ``total`` cover only members that get a row
+    (``_member_traces_and_roots``), with or without a search.
     With ``search``, the page and ``total`` are those of the matching traces
     (``_search_member_traces``) across every member; the search stops one
     match past the page, and ``total`` is then a lower bound
@@ -4033,7 +4046,8 @@ def _fetch_trace_rows(
     )
     omega = _is_omega_group(cluster_id, project_id)
     total_exact = True
-    if not search:
+    if not search and omega:
+        # Every Omega member trace gets a row, so its units are its rows.
         page_trace_ids, session_by_trace, total = _member_page_traces(
             base,
             omega=omega,
@@ -4044,13 +4058,16 @@ def _fetch_trace_rows(
         trace_ids, all_sessions, _ = _member_page_traces(
             base, omega=omega, project_id=project_id, units=slice(None)
         )
-        matches, total_exact = _search_member_traces(
-            trace_ids,
-            search,
-            project_id=project_id,
-            omega=omega,
-            need=offset + limit + 1,
-        )
+        if search:
+            matches, total_exact = _search_member_traces(
+                trace_ids,
+                search,
+                project_id=project_id,
+                omega=omega,
+                need=offset + limit + 1,
+            )
+        else:
+            matches = _member_traces_with_rows(trace_ids, project_id)
         total = len(matches)
         page_trace_ids = matches[offset : offset + limit]
         session_by_trace = {
