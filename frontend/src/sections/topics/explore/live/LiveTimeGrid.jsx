@@ -6,11 +6,20 @@ import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Delta, TopicChip } from "../TopicAttention";
 import { metric, shortDay } from "../exploreModel";
+import { useModelSwitches } from "src/sections/topics/why/modelSwitches";
 import {
   expectedFor,
   useExpectedMarks,
 } from "src/sections/topics/why/releaseMarkers";
-import { settledDays, strongChange, worsened } from "./liveModel";
+import { FEW_ROWS } from "src/sections/topics/why/whyApi";
+import { isTested } from "../measures";
+import {
+  readingsOf,
+  settledDays,
+  shownChange,
+  strongChange,
+  worsened,
+} from "./liveModel";
 
 // Live Topics' Over time view, as the design draws it: one small card per
 // topic in a three-column grid, its measure a day as a line over faint
@@ -24,18 +33,15 @@ import { settledDays, strongChange, worsened } from "./liveModel";
 const W = 100;
 const H = 40;
 
-// A change the server could not tell from noise (`significant` false: too
-// few units on a side, as a previous window before the data starts has) is
-// not called better or worse, and draws no change chip.
-const sampled = (topic) => topic.measure?.significant !== false;
-const showsChange = (topic, measure) =>
-  sampled(topic) && strongChange(topic.measure, measure.unit);
-
-/** worse, better, new or same: how a card is outlined. */
+/**
+ * worse, better, new or same: how a card is outlined. A change the server
+ * could not tell from noise (`significant` false: too few units on a side, as
+ * a previous window before the data starts has), or that nothing tested (a
+ * cost), is not called better or worse.
+ */
 function toneOf(topic, measure) {
-  if (sampled(topic) && worsened(topic.measure, measure)) return "worse";
+  if (worsened(topic.measure, measure)) return "worse";
   if (
-    sampled(topic) &&
     measure?.higher_is_better != null &&
     strongChange(topic.measure, measure.unit)
   )
@@ -91,15 +97,19 @@ const KEY = [
 
 /**
  * The header's line, as the design words it: "1 got worse, 2 new vs
- * previous 7 days. Changes first. Faint bars are sessions a day."
+ * previous 7 days. Changes first. Faint bars are sessions a day." Of a measure
+ * whose changes nothing tests, a cost, it says that instead.
  */
-function timeHeader({ worse, better, fresh, against, units }) {
+function timeHeader({ worse, better, fresh, against, units, tested }) {
   const parts = [
     worse ? `${worse} got worse` : "None got worse",
     better ? `${better} got better` : null,
     fresh ? `${fresh} new` : null,
   ].filter(Boolean);
-  return `${parts.join(", ")} vs ${against}. Changes first. Faint bars are ${units.toLowerCase()} a day.`;
+  const told = tested
+    ? `${parts.join(", ")} vs ${against}. Changes first.`
+    : `Changes vs ${against} are not tested, so they may be chance.`;
+  return `${told} Faint bars are ${units.toLowerCase()} a day.`;
 }
 
 // The server's 14 days of a card: its daily volume (the unsliced trend)
@@ -167,9 +177,20 @@ function gridWindow(topics) {
 /**
  * A day's readout as the topic chart's hover words it: "Dec 11 · Prompt
  * v2.4" (the release only on its own day), the measure that day ("Resolution
- * rate 93%", or "no reading"), and the units that day ("1,770 sessions").
+ * rate 93%", "no reading", or too few for one), and the units that day
+ * ("1,770 sessions").
  */
-function dayReadout({ day, release, value, before, sessions, measure, units }) {
+function dayReadout({
+  day,
+  release,
+  value,
+  before,
+  thin,
+  readings,
+  sessions,
+  measure,
+  units,
+}) {
   const named = release?.expected
     ? `${release.name} (${EXPECTED_WORDS})`
     : release?.name;
@@ -177,9 +198,12 @@ function dayReadout({ day, release, value, before, sessions, measure, units }) {
     .filter(Boolean)
     .join(" · ");
   const label = measure?.label || "Measure";
+  // The sessions below may be many: then it is their readings that are few.
+  const tooFew =
+    readings < sessions ? "too few readings for a rate" : "too few for a rate";
   const reading = Number.isFinite(value)
     ? `${label} ${metric(value, measure?.unit)}`
-    : `${label}: no reading`;
+    : `${label}: ${thin ? tooFew : "no reading"}`;
   // A rate's change against the day before, in points; under half a point
   // it says nothing (charts.js:339).
   const change =
@@ -204,7 +228,19 @@ function dayBefore(delta) {
   return `${sign}${Math.abs(n)} ${Math.abs(n) === 1 ? "pt" : "pts"} vs the day before`;
 }
 
-function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
+// A model that took another's place reached every topic that day: its line is
+// on every card, and the header names it once ("gpt-4o → gpt-5.1 · Dec 16").
+const switchDay = (change) => dayOf(change.t);
+
+function MiniChart({
+  topic,
+  measure,
+  units,
+  tone,
+  range,
+  expected = [],
+  switches = [],
+}) {
   const theme = useTheme();
   const [hover, setHover] = useState(null);
   const unit = measure?.unit;
@@ -213,7 +249,20 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
   const line = new Map(
     (topic.measure_daily ?? []).map((p) => [p.date, p.value]),
   );
-  const values = days.map((day) => line.get(day));
+  // A rate read from only a few of a day's sessions is near 0% or 100%: the
+  // bar says how many sessions there were, and the line leaves the day out, as
+  // the topic's own chart does.
+  const daily = new Map((topic.measure_daily ?? []).map((p) => [p.date, p]));
+  const readings = days.map((day, i) =>
+    readingsOf(daily.get(day), bars[i].value || 0),
+  );
+  const thin = days.map(
+    (day, i) =>
+      unit === "pct" &&
+      Number.isFinite(line.get(day)) &&
+      readings[i] < FEW_ROWS,
+  );
+  const values = days.map((day, i) => (thin[i] ? null : line.get(day)));
   const read = values.filter(Number.isFinite);
   if (days.length < 2) return null;
   const top = Math.max(1, ...bars.map((p) => p.value || 0));
@@ -238,6 +287,8 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
           release,
           value: values[hover],
           before: hover > 0 ? values[hover - 1] : null,
+          thin: thin[hover],
+          readings: readings[hover],
           sessions: bars[hover]?.value,
           measure,
           units,
@@ -292,6 +343,22 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
                 fill={theme.palette.action.selected}
               />
             ))}
+            {switches
+              .map((change) => days.indexOf(switchDay(change)))
+              .filter((i) => i >= 0 && i !== release?.i)
+              .map((i) => (
+                <line
+                  key={i}
+                  x1={x(i)}
+                  x2={x(i)}
+                  y1={0}
+                  y2={H}
+                  stroke={theme.palette.text.disabled}
+                  strokeDasharray="4 2"
+                  vectorEffect="non-scaling-stroke"
+                  data-testid="time-card-switch-line"
+                />
+              ))}
             {release && (
               <line
                 x1={x(release.i)}
@@ -399,6 +466,8 @@ MiniChart.propTypes = {
     .isRequired,
   // The project's changes marked as expected (useExpectedMarks).
   expected: PropTypes.array,
+  // The project's model switches (useModelSwitches).
+  switches: PropTypes.array,
 };
 
 export default function LiveTimeGrid({
@@ -423,6 +492,7 @@ export default function LiveTimeGrid({
   const expected = useExpectedMarks(projectId, gridWindow(topics), {
     enabled: Boolean(projectId) && topics.some((topic) => topic.release),
   });
+  const switches = useModelSwitches(projectId, gridWindow(topics));
   const against = comparison
     ? comparison.charAt(0).toLowerCase() + comparison.slice(1)
     : "the period before";
@@ -442,12 +512,21 @@ export default function LiveTimeGrid({
           sx={{ flex: 1, minWidth: 0 }}
           data-testid="time-grid-header"
         >
-          {timeHeader({ worse, better, fresh, against, units })}
+          {timeHeader({
+            worse,
+            better,
+            fresh,
+            against,
+            units,
+            tested: isTested(null, measure.unit),
+          })}
         </Typography>
         <Stack
           direction="row"
           alignItems="center"
-          gap={1.5}
+          flexWrap="wrap"
+          columnGap={1.5}
+          rowGap={0.5}
           data-testid="time-grid-key"
         >
           {key.map(([tone, label]) => (
@@ -463,6 +542,27 @@ export default function LiveTimeGrid({
               />
               <Typography variant="s3" color="text.secondary">
                 {label}
+              </Typography>
+            </Stack>
+          ))}
+          {switches.map((change) => (
+            <Stack
+              key={change.id}
+              direction="row"
+              alignItems="center"
+              gap={0.5}
+              data-testid="time-grid-switch"
+            >
+              <Box
+                aria-hidden="true"
+                sx={{
+                  height: 10,
+                  borderLeft: "1px dashed",
+                  borderColor: "text.disabled",
+                }}
+              />
+              <Typography variant="s3" color="text.secondary">
+                {`${change.name} · ${shortDay(switchDay(change))}`}
               </Typography>
             </Stack>
           ))}
@@ -518,7 +618,7 @@ export default function LiveTimeGrid({
                   <TopicChip id="new" dense live tip={newSince(topic)} />
                 </Box>
               )}
-              {showsChange(topic, measure) && (
+              {shownChange(topic.measure, measure.unit) && (
                 <Delta
                   reading={topic.measure}
                   measure={measure}
@@ -534,6 +634,7 @@ export default function LiveTimeGrid({
               tone={tone}
               range={range}
               expected={expected}
+              switches={switches}
             />
           </Box>
         ))}

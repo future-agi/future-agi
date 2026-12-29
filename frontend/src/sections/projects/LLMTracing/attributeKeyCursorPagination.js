@@ -1,4 +1,4 @@
-import { accumulateUniqueListContinuations } from "./listCursorPagination";
+import { accumulateUniqueListContinuations } from "src/utils/listCursorPagination";
 import { FILTER_VALUE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 
 // `limit_reached` describes one bounded backend walk, not necessarily the end

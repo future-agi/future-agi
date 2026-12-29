@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
+export const kpisKeyPrefix = ["test-execution-detail", "KPIS"];
+
 /**
  * The one definition of the run-KPIs query: its key, its fetch and how long it
  * stays fresh.
@@ -20,8 +22,8 @@ export const kpisQueryOptions = (
   { includeDebugCounts = true } = {},
 ) => ({
   queryKey: includeDebugCounts
-    ? ["test-execution-detail", "KPIS", executionId]
-    : ["test-execution-detail", "KPIS", executionId, "summary"],
+    ? [...kpisKeyPrefix, executionId]
+    : [...kpisKeyPrefix, executionId, "summary"],
   queryFn: ({ signal } = {}) => {
     const url = endpoints.testExecutions.kpis(executionId);
     const config = {};

@@ -486,7 +486,11 @@ export default function HubBrowsePage() {
   const starterPick = picks.data?.find((pick) => pick.ref === starterRef);
   const drawnAbove = new Set(pickList.map((pick) => pick.ref));
   if (!filtered && starterRef) drawnAbove.add(starterRef);
-  const rest = results.filter((entry) => !drawnAbove.has(entry.ref));
+  // Whoever chose an order reads the whole of it, also what stands above.
+  const ordered = Boolean(params.sort);
+  const rest = ordered
+    ? results
+    : results.filter((entry) => !drawnAbove.has(entry.ref));
   const heroColumns =
     starterEntry || starterPending ? HERO_WITH_TRY : "minmax(0, 1fr)";
   // Until the picks and the entry to try are known, the list and Start here
@@ -497,7 +501,7 @@ export default function HubBrowsePage() {
   const listWaits = picksPending || starterPending;
   let listTitle = "All entries";
   if (filtered) listTitle = "Results";
-  else if (pickList.length) listTitle = "More entries";
+  else if (!ordered && drawnAbove.size) listTitle = "More entries";
 
   // The last answer is never shown as the next one's: the count waits, and
   // the last cards stay, dimmed and marked busy, only while the visitor
@@ -603,7 +607,7 @@ export default function HubBrowsePage() {
   const listHeading = !listWaits && !entries.isError && Boolean(list);
 
   return (
-    <HubFrame documentTitle="Hub" maxWidth={1400} testId="hub-browse">
+    <HubFrame documentTitle="Hub" testId="hub-browse">
       <HubNav />
       <Box
         component="section"
@@ -613,7 +617,6 @@ export default function HubBrowsePage() {
           gap: 2,
           alignItems: "start",
           gridTemplateColumns: "minmax(0, 1fr)",
-          pt: 1,
           [hubPageQuery("(min-width: 960px)")]: {
             gridTemplateColumns: heroColumns,
             columnGap: 4,
@@ -633,7 +636,7 @@ export default function HubBrowsePage() {
           <Typography
             typography="s1_2"
             color="text.secondary"
-            sx={{ mt: 0.75, maxWidth: 640 }}
+            sx={{ mt: 0.75 }}
           >
             {BROWSE_DESCRIPTION}
           </Typography>

@@ -89,7 +89,13 @@ def test_csv_names_the_scenario_and_trial_the_table_shows():
         0
     ]
 
-    assert (exported["scenario"], exported["trial"]) == ("cancel-within-24-hours", "2")
+    assert (exported["scenario"], exported["trial"]) == ("Invoice", "2")
+
+
+def test_csv_escapes_a_formula_in_the_scenario_name():
+    exported = _export([], scenario="=SUM(1,1)", source_scenario_key="refund")[0]
+
+    assert exported["scenario"] == "'=SUM(1,1)"
 
 
 def test_csv_words_the_outcome_and_says_why_with_the_required_evals_that_failed():

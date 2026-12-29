@@ -44,6 +44,8 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.run_outcome import (
     receipt_outcome_expressions,
+    receipt_outcome_with_evals,
+    required_evals_by_job,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
@@ -3487,7 +3489,7 @@ def conversation_runs(
 
     The list's pass_rate comes from the v3 call classifier
     (``run_outcome_summaries``); the detail's per-row ``outcome`` follows the
-    receipt rules (``receipt_outcome_expressions``), so the two can differ.
+    receipt rules (``receipt_outcome_with_evals``), so the two can differ.
 
     The detail lists receipts only. A cancelled call that never sealed has no
     receipt, so it has no row, though ``receipt_outcome_counts`` still counts it
@@ -3575,6 +3577,7 @@ def conversation_runs(
             "scenario__call_execution",
         )
     )
+    required_evals = required_evals_by_job([run]).get(run.id, {})
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
         call_exec = (
@@ -3611,7 +3614,15 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": shown_status,
-                "outcome": receipt.outcome,
+                "outcome": receipt_outcome_with_evals(
+                    outcome=receipt.outcome,
+                    call_status=call_exec.status if call_exec is not None else None,
+                    eval_outputs=(
+                        call_exec.eval_outputs if call_exec is not None else None
+                    ),
+                    required_evals=required_evals,
+                    withheld=withheld,
+                ),
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": shown_body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,

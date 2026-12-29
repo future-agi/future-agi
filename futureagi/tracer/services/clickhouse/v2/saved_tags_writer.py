@@ -36,7 +36,7 @@ import json
 import re
 import threading
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -54,7 +54,8 @@ ENTITY_TRACE = "trace"
 ENTITY_TYPES = (ENTITY_SPAN, ENTITY_TRACE)
 
 # The most tags one span or trace can carry, and the longest tag name. Span and
-# trace tags had no limit before; these caps bound the size of one saved row.
+# trace tags had no limit before, and ingestion still has none, so the caps
+# bound only the names an edit adds; names already stored stay editable.
 MAX_TAGS = 50
 MAX_TAG_NAME = 100
 # The keys a tag object may have; "name" is required.
@@ -137,8 +138,6 @@ def _tag_name(value: Any) -> str:
     # Joiners and whitespace alone show nothing, so such a name is empty too.
     if all(char in _JOINERS or char.isspace() for char in name):
         raise InvalidTagsError("a tag name must not be empty")
-    if len(name) > MAX_TAG_NAME:
-        raise InvalidTagsError(f"a tag name can be at most {MAX_TAG_NAME} characters")
     # Control, format (zero-width, bidi) and lone surrogate characters are
     # refused: Postgres cannot store a NUL, and the others hide or reorder text.
     if _has_hidden_char(name):
@@ -158,21 +157,41 @@ def _check_tag_color(value: Any) -> None:
         )
 
 
-def normalize_tag_items(tags: Any) -> list[str | dict[str, str]]:
+def normalize_tag_items(
+    tags: Any, existing_names: Callable[[], Collection[str]] | None = None
+) -> list[str | dict[str, str]]:
     """The tag list both tag endpoints store; ``InvalidTagsError`` when refused.
 
-    ``tags`` must be a list of at most ``MAX_TAGS`` items. Each item is a tag
-    name (a string) or an object with a ``name`` and an optional ``color`` and
-    no other key. A name is stripped, must not be empty and has at most
-    ``MAX_TAG_NAME`` characters. A color is ``#rgb``, ``#rrggbb`` or a
+    ``tags`` must be a list. Each item is a tag name (a string) or an object
+    with a ``name`` and an optional ``color`` and no other key. A name is
+    stripped and must not be empty. A color is ``#rgb``, ``#rrggbb`` or a
     ``TAG_PALETTE`` value.
+
+    The caps bound only names ``existing_names`` does not return: such a name
+    has at most ``MAX_TAG_NAME`` characters, and a list over ``MAX_TAGS`` items
+    passes only when its names are distinct and all returned.
+    ``existing_names`` gives the names the entity already carries; it is
+    called at most once, and only when a cap would refuse the list.
 
     Items keep their shape: a string stays a string and an object keeps its
     name (stripped) and color as sent.
     """
     if not isinstance(tags, list):
         raise InvalidTagsError("tags must be a list")
-    if len(tags) > MAX_TAGS:
+    stored_once: list[frozenset[str]] = []
+
+    def stored() -> frozenset[str]:
+        if not stored_once:
+            given = existing_names() if existing_names is not None else ()
+            stored_once.append(
+                frozenset(name.strip() for name in given if isinstance(name, str))
+            )
+        return stored_once[0]
+
+    too_many = len(tags) > MAX_TAGS
+    # A list longer than the stored set cannot be all stored names: refuse it
+    # before any item is parsed.
+    if too_many and len(tags) > len(stored()):
         raise InvalidTagsError(f"at most {MAX_TAGS} tags can be saved")
     items: list[str | dict[str, str]] = []
     for item in tags:
@@ -190,6 +209,11 @@ def normalize_tag_items(tags: Any) -> list[str | dict[str, str]]:
             raise InvalidTagsError(
                 "each tag must be a string or a {name, color} object"
             )
+    names = [item if isinstance(item, str) else item["name"] for item in items]
+    if too_many and (len(set(names)) != len(names) or not set(names) <= stored()):
+        raise InvalidTagsError(f"at most {MAX_TAGS} tags can be saved")
+    if any(len(name) > MAX_TAG_NAME and name not in stored() for name in names):
+        raise InvalidTagsError(f"a tag name can be at most {MAX_TAG_NAME} characters")
     return items
 
 

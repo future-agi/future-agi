@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import islice
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from tfc.settings.skill_load_via import (
     ALL_WORKSPACES,
@@ -24,6 +24,7 @@ from tfc.settings.skill_load_via import (
     skill_load_via_denylist_digest,
 )
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
+    VOICE_DURATION_FILTER_EXPRESSION,
     VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS,
     voice_conversation_root_expression,
 )
@@ -44,6 +45,11 @@ from tracer.utils.constants import (
 from tracer.utils.input_output_search import (
     INPUT_OUTPUT_SEARCH_COLUMN,
     validate_input_output_search,
+)
+from tracer.utils.score_filter import (
+    SCORE_ANSWER_KEYS_BY_TYPE,
+    SCORE_FILTER_TYPE,
+    parse_score_filter_value,
 )
 
 
@@ -382,31 +388,45 @@ def resolve_failed_skill_names(
     ]
 
 
-def _scoped_file_versions(project_ids, version_ids):
+def _visible_cohort_versions(
+    project_ids: list[str],
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[Any]]:
+    """Visible (project, workspace) pairs and one cohort queryset per org."""
     from django.db.models import F
 
-    from model_hub.models.skills_hub import HubSkillVersion
+    from model_hub.selectors.skills_hub_v12 import cohort_skill_versions
     from tracer.models.project import Project
 
-    projects = list(
+    rows = list(
         Project.no_workspace_objects.filter(
             id__in=project_ids,
             deleted=False,
             workspace__organization_id=F("organization_id"),
-        ).values_list("id", "workspace_id")
+        ).values_list("id", "workspace_id", "organization_id")
     )
-    versions = (
-        HubSkillVersion.objects.filter(
-            pk__in=version_ids,
-            skill__workspace_id__in={workspace for _, workspace in projects},
-            skill__organization_id=F("skill__workspace__organization_id"),
-            skill__deleted=False,
-            skill__kind="skill",
-        )
-        .select_related("skill")
-        .order_by("id")
+    workspaces_by_org: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for _, workspace, organization in rows:
+        workspaces_by_org.setdefault(organization, set()).add(workspace)
+    projects = [(project, workspace) for project, workspace, _ in rows]
+    return projects, [
+        cohort_skill_versions(organization_id=org, workspace_ids=list(workspaces))
+        for org, workspaces in workspaces_by_org.items()
+    ]
+
+
+def _scoped_file_versions(
+    project_ids: list[str], version_ids: Iterable[str]
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[Any]]:
+    projects, cohorts = _visible_cohort_versions(project_ids)
+    versions = sorted(
+        (
+            version
+            for cohort in cohorts
+            for version in cohort.filter(pk__in=version_ids).select_related("skill")
+        ),
+        key=lambda version: version.id,
     )
-    return projects, list(versions)
+    return projects, versions
 
 
 def skill_file_cohort_labels(project_ids, keys):
@@ -665,27 +685,21 @@ def resolve_skill_cohort_catalog(project_ids: list[str]) -> dict:
     let people find reported identities and mismatched content. Aggregates,
     however, exclude unverified content and cross-workspace claims by default.
     """
-    from django.db.models import F
-
-    from model_hub.models.skills_hub import HubSkillVersion
-    from tracer.models.project import Project
-
-    projects = list(
-        Project.no_workspace_objects.filter(
-            id__in=project_ids,
-            deleted=False,
-            workspace__organization_id=F("organization_id"),
-        ).values_list("id", "workspace_id")
-    )
-    versions = list(
-        HubSkillVersion.objects.filter(
-            skill__workspace_id__in=[workspace for _, workspace in projects],
-            skill__organization_id=F("skill__workspace__organization_id"),
-            skill__deleted=False,
-        ).values_list(
-            "id", "skill_id", "digest", "number", "skill__name", "skill__workspace_id"
-        )[:10001]
-    )
+    projects, cohorts = _visible_cohort_versions(project_ids)
+    versions: list[tuple] = []
+    for cohort in cohorts:
+        versions.extend(
+            cohort.values_list(
+                "id",
+                "skill_id",
+                "digest",
+                "number",
+                "skill__name",
+                "skill__workspace_id",
+            )[: 10001 - len(versions)]
+        )
+        if len(versions) > 10000:
+            break
     if len(versions) > 10000:
         raise _unsupported_filter_shape(
             "Skill cohort catalog is too large for this read"
@@ -982,6 +996,17 @@ def build_literal_text_predicate(
     return f"{function}({haystack}, {needle})"
 
 
+def build_null_test_predicate(expression: str, filter_op: str | None) -> str | None:
+    """``IS NULL`` / ``IS NOT NULL`` for a presence op; None for any other op."""
+
+    normalized_op = normalize_filter_op(filter_op)
+    if normalized_op == "is_null":
+        return f"{expression} IS NULL"
+    if normalized_op == "is_not_null":
+        return f"{expression} IS NOT NULL"
+    return None
+
+
 def build_numeric_filter_predicate(
     expression: str,
     filter_op: str | None,
@@ -997,12 +1022,11 @@ def build_numeric_filter_predicate(
     shapes fail closed instead of emitting malformed ClickHouse SQL.
     """
 
-    normalized_op = normalize_filter_op(filter_op)
-    if normalized_op == "is_null":
-        return f"{expression} IS NULL"
-    if normalized_op == "is_not_null":
-        return f"{expression} IS NOT NULL"
+    null_test = build_null_test_predicate(expression, filter_op)
+    if null_test is not None:
+        return null_test
 
+    normalized_op = normalize_filter_op(filter_op)
     if normalized_op in RANGE_OPS:
         if not isinstance(filter_value, (list, tuple)) or len(filter_value) != 2:
             return "0 = 1"
@@ -1049,17 +1073,97 @@ def thumbs_vote_sql_expr(col: str = "s.value") -> str:
     )
 
 
+def _score_answer_sql(kind: str) -> tuple[str, str]:
+    """The answer in one stored Score value, and whether it holds one, read as
+    the Annotation scores page reads it (``score_analytics.held_answer``) in
+    every shape a writer leaves: ``{"rating": 4}``, ``{"value": "4"}`` and a
+    bare ``4`` are four stars each. A list then holds what the page counted."""
+    keys = "".join(
+        f"JSONHas(s.value, '{key}'), JSONExtractRaw(s.value, '{key}'), "
+        for key in SCORE_ANSWER_KEYS_BY_TYPE[kind]
+    )
+    held = f"if(JSONType(s.value) = 'Object', multiIf({keys}''), s.value)"
+    text = f"if(JSONType({held}) = 'String', JSONExtractString({held}), '')"
+    if kind == "number":
+        number = (
+            f"ifNull(if(JSONType({held}) IN ('Int64', 'UInt64', 'Double'), "
+            f"JSONExtractFloat({held}), toFloat64OrNull(trimBoth({text}))), nan)"
+        )
+        return number, f"isFinite({number})"
+    if kind == "thumbs":
+        # The JSON of a Bool is its word.
+        word = f"if(JSONType({held}) = 'Bool', {held}, lowerUTF8(trimBoth({text})))"
+        vote = (
+            f"transform({word}, ['up', 'true', '1', 'down', 'false', '0'], "
+            "['up', 'up', 'up', 'down', 'down', 'down'], '')"
+        )
+        return vote, f"{vote} != ''"
+    if kind == "text":
+        return text, f"match({text}, '\\\\S')"
+    chosen = (
+        f"arrayFilter(x -> match(x, '\\\\S'), if(JSONType({held}) = 'Array', "
+        "arrayMap(x -> if(JSONType(x) = 'String', JSONExtractString(x), x), "
+        f"JSONExtractArrayRaw({held})), [{text}]))"
+    )
+    return chosen, f"notEmpty({chosen})"
+
+
+def _build_score_parts_predicate(
+    filter_value: Any, *, bind: Callable[[str, Any], str]
+) -> str:
+    """One Score row that meets every part of a ``score`` filter.
+
+    The parts stay in one row predicate: a trace scored 1 by one person and 5
+    by another must not match "scored 1 by the second person". The score's time
+    is compared on the bare ``created_at``, which the table is partitioned by.
+    """
+    parts = parse_score_filter_value(filter_value)
+    conditions = [
+        "("
+        + build_annotation_value_predicate(
+            condition["filter_type"],
+            condition["filter_op"],
+            condition["filter_value"],
+            bind=bind,
+            every_shape=True,
+        )
+        + ")"
+        for condition in parts.get("answer", ())
+    ]
+    for field, sql_op in (("scored_from", ">="), ("scored_to", "<")):
+        if field in parts:
+            instant = parts[field].strftime("%Y-%m-%d %H:%M:%S.%f")
+            conditions.append(
+                f"s.created_at {sql_op} "
+                f"toDateTime64(%({bind('ann_at', instant)})s, 6, 'UTC')"
+            )
+    for field in ("source_type", "score_source"):
+        if field in parts:
+            conditions.append(f"s.{field} = %({bind('ann', parts[field])})s")
+    if "annotator_id" in parts:
+        if parts["annotator_id"] is None:
+            conditions.append("isNull(s.annotator_id)")
+        else:
+            conditions.append(
+                f"s.annotator_id = toUUID(%({bind('ann', parts['annotator_id'])})s)"
+            )
+    return " AND ".join(conditions)
+
+
 def build_annotation_value_predicate(
     filter_type: str,
     filter_op: str | None,
     filter_value: Any,
     *,
     bind: Callable[[str, Any], str],
+    every_shape: bool = False,
 ) -> str:
     """Shared Score value truth; callers retain entity/latest/presence scope.
 
     ``bind`` allocates a code-owned parameter name in the caller's namespace.
     Invalid operands raise ValueError so no caller can silently drop a leaf.
+    ``every_shape`` reads the value as the parts of a ``score`` filter do
+    (``_score_answer_sql``); the other annotation filters keep their reading.
     """
     kind = str(filter_type or "").strip().lower()
     op = normalize_filter_op(filter_op)
@@ -1072,15 +1176,22 @@ def build_annotation_value_predicate(
     def parameter(value: Any, prefix: str = "ann") -> str:
         return f"%({bind(prefix, value)})s"
 
+    if kind == SCORE_FILTER_TYPE:
+        if op != "equals":
+            raise ValueError("unsupported annotation score operation")
+        return _build_score_parts_predicate(filter_value, bind=bind)
+
+    answer = _score_answer_sql(kind) if every_shape else None
+    if answer and op == "is_not_null":
+        return answer[1]
+
     if kind == "number":
-        expression = (
-            "if(JSONHas(s.value, 'rating'), JSONExtractFloat(s.value, 'rating'), "
-            "JSONExtractFloat(s.value, 'value'))"
-        )
         # JSONExtractFloat defaults absent/null/wrong-type payloads to zero.
-        domain = (
+        expression, domain = answer or (
+            "if(JSONHas(s.value, 'rating'), JSONExtractFloat(s.value, 'rating'), "
+            "JSONExtractFloat(s.value, 'value'))",
             "JSONType(s.value, if(JSONHas(s.value, 'rating'), 'rating', 'value')) "
-            "IN ('Int64', 'UInt64', 'Double')"
+            "IN ('Int64', 'UInt64', 'Double')",
         )
 
         def number(value: Any) -> float:
@@ -1145,9 +1256,9 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = thumbs_vote_sql_expr("s.value")
+        vote = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
-        domain = f"{expression} IN ('up', 'down')"
+        expression, domain = answer or (vote, f"{vote} IN ('up', 'down')")
         if kind == "boolean":
             sql_op = "!=" if op in {"not_equals", "not_in"} else "="
             operand = parameter(tokens[0])
@@ -1157,7 +1268,8 @@ def build_annotation_value_predicate(
         return f"{domain} AND {expression} {sql_op} {operand}"
 
     if kind == "text":
-        expression = "JSONExtractString(s.value, 'text')"
+        written = "JSONExtractString(s.value, 'text')"
+        expression, domain = answer or (written, f"{written} != ''")
         if op in _LITERAL_TEXT_MATCH_OPS:
             name = bind("ann", str(filter_value))
             predicate = build_literal_text_predicate(
@@ -1177,7 +1289,7 @@ def build_annotation_value_predicate(
             )
         else:
             raise ValueError("unsupported annotation text operation")
-        return f"{expression} != '' AND {predicate}"
+        return f"{domain} AND {predicate}"
 
     if kind in {"array", "categorical"}:
         if op not in {
@@ -1198,19 +1310,24 @@ def build_annotation_value_predicate(
             "thumbs_up": "up",
             "thumbs_down": "down",
         }
+        chosen, domain = answer or (
+            "JSONExtract(s.value, 'selected', 'Array(String)')",
+            "",
+        )
         conditions = []
         for value in values:
-            condition = f"has(JSONExtract(s.value, 'selected', 'Array(String)'), {parameter(value)})"
+            condition = f"has({chosen}, {parameter(value)})"
             thumb = (
                 legacy_thumbs.get(value.strip().lower())
-                if isinstance(value, str)
+                if isinstance(value, str) and not answer
                 else None
             )
             if thumb is not None:
                 condition = f"({condition} OR {thumbs_vote_sql_expr('s.value')} = {parameter(thumb)})"
             conditions.append(condition)
         combined = "(" + " OR ".join(conditions) + ")"
-        return f"NOT {combined}" if negative else combined
+        matched = f"NOT {combined}" if negative else combined
+        return f"{domain} AND {matched}" if domain else matched
 
     raise ValueError(f"unsupported annotation filter type: {kind!r}")
 
@@ -1391,10 +1508,7 @@ class ClickHouseFilterBuilder:
     VOICE_SYSTEM_METRIC_EXPRS: dict[str, str] = {
         # Duration: truncate to integer seconds to match the API's int()
         # (trace.py duration_seconds), so equals matches the displayed value.
-        "duration": (
-            "if(mapContains(span_attr_num, 'call.duration'), "
-            "toInt64(span_attr_num['call.duration']), null)"
-        ),
+        "duration": VOICE_DURATION_FILTER_EXPRESSION,
         "turn_count": (
             "if(mapContains(span_attr_num, 'call.total_turns'), "
             "round(span_attr_num['call.total_turns']), null)"
@@ -1541,11 +1655,21 @@ class ClickHouseFilterBuilder:
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
     # views do not each rewrite user filters differently.
-    _ENDUSER_STRING_COLUMNS: dict[str, str] = {
+    _ENDUSER_STRING_COLUMNS: dict[
+        str, Literal["user_id", "user_id_type", "user_id_hash"]
+    ] = {
         "user_id": "user_id",
         "user": "user_id",
         "user_id_type": "user_id_type",
+        "user_id_hash": "user_id_hash",
     }
+    # Optional dimension columns (stored as '' or NULL when absent): is_null /
+    # is_not_null test the user's value, not whether the span has an end user.
+    _ENDUSER_OPTIONAL_COLUMNS: frozenset[str] = frozenset({"user_id_hash"})
+
+    @staticmethod
+    def _enduser_column_present(enduser_column: str) -> str:
+        return f"notEmpty(ifNull({enduser_column}, ''))"
 
     # Filter operation -> SQL operator
     OP_MAP: dict[str, str] = {
@@ -2558,6 +2682,7 @@ class ClickHouseFilterBuilder:
         of (skill, version, digest) triples named by ``verified_identities_param``
         when provided. Catalogue matching only applies to successful loads.
         No value obtained from ClickHouse is interpolated back into SQL.
+        Except build_loaded_version_ids' _UUID_TEXT-checked loaded_version_found.
         """
         if not self.project_ids or self.table != "spans":
             raise ValueError("Skill load paging requires project-scoped spans")
@@ -3578,12 +3703,6 @@ class ClickHouseFilterBuilder:
 
         return col_type
 
-    _ENDUSER_STRING_COLUMNS = {
-        "user_id": "user_id",
-        "user": "user_id",
-        "user_id_type": "user_id_type",
-    }
-
     # End-user dimension source for the user/user_id filter subquery. v1 reads
     # the legacy peerdb CDC `tracer_enduser` (id + _peerdb_is_deleted/deleted);
     # ClickHouseFilterBuilderV2 overrides these for the v2 `end_users` RMT.
@@ -3594,6 +3713,62 @@ class ClickHouseFilterBuilder:
     _TRACE_TAGS_TABLE = "tracer_trace"
     _TRACE_TAGS_VERSION = "_peerdb_version"
     _TRACE_TAGS_DELETED = "(_peerdb_is_deleted OR deleted)"
+
+    def _tags_contains_predicate(
+        self,
+        tags_sql: str,
+        values: tuple[tuple[str, object], ...],
+        param_prefix: str,
+    ) -> str:
+        """Build the JSON array membership predicate for tag strings/objects."""
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            _json_array_membership_predicate,
+        )
+
+        predicate, values_params = _json_array_membership_predicate(
+            array_expression=f"JSONExtractArrayRaw({tags_sql})",
+            values=values,
+            operation="contains",
+            index=0,
+        )
+        string_param = "latest_filter_json_0_string"
+        if string_param in values_params and _saved_tags_enabled():
+            # With FI_SAVED_TAGS_ENABLED on, a saved tag is a string or a
+            # ``{"name", "color"}`` object: a string value also matches an
+            # object item by its name, never by its colour.
+            predicate = (
+                f"({predicate}) OR arrayExists(latest_json_item_0 -> "
+                "toString(JSONType(latest_json_item_0)) = 'Object' "
+                "AND JSONExtractString(latest_json_item_0, 'name') "
+                f"IN %({string_param})s, JSONExtractArrayRaw({tags_sql}))"
+            )
+        for name, value in values_params.items():
+            # Share the builder's counter, avoiding collisions with both
+            # other tag leaves and graph structured-attribute parameters.
+            param = self._next_param(param_prefix)
+            self._params[param] = value
+            predicate = predicate.replace(f"%({name})s", f"%({param})s")
+        return predicate
+
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
+        """Match tags stored directly on the span row."""
+        exists = "toString(JSONType(tags)) = 'Array'"
+        predicate = self._tags_contains_predicate("tags", values, "span_tags")
+        return f"(({exists}) AND ({predicate}))"
+
+    def _build_span_own_tags_condition(
+        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    ) -> str:
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            _normalize_json_array_values,
+        )
+
+        if filter_type != "array" or filter_op != "contains":
+            raise ValueError("span tags supports only an array contains filter")
+        _, values = _normalize_json_array_values(
+            {"filter_op": filter_op, "filter_value": filter_value}
+        )
+        return self._span_own_tags_condition(values)
 
     def _build_native_trace_tags_condition(
         self, filter_type: str | None, filter_op: str | None, filter_value: Any
@@ -3607,7 +3782,6 @@ class ClickHouseFilterBuilder:
         """
 
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-            _json_array_membership_predicate,
             _normalize_json_array_values,
         )
 
@@ -3624,29 +3798,7 @@ class ClickHouseFilterBuilder:
             # unlike raw structured-key presence, for which [] is present.
             predicate = f"({exists}) AND notEmpty(JSONExtractArrayRaw({tags}))"
         else:
-            predicate, values_params = _json_array_membership_predicate(
-                array_expression=f"JSONExtractArrayRaw({tags})",
-                values=values,
-                operation="contains",
-                index=0,
-            )
-            string_param = "latest_filter_json_0_string"
-            if string_param in values_params and _saved_tags_enabled():
-                # With FI_SAVED_TAGS_ENABLED on, a saved tag is a string or a
-                # ``{"name", "color"}`` object: a string value also matches an
-                # object item by its name, never by its colour.
-                predicate = (
-                    f"({predicate}) OR arrayExists(latest_json_item_0 -> "
-                    "toString(JSONType(latest_json_item_0)) = 'Object' "
-                    "AND JSONExtractString(latest_json_item_0, 'name') "
-                    f"IN %({string_param})s, JSONExtractArrayRaw({tags}))"
-                )
-            for name, value in values_params.items():
-                # Share the builder's counter, avoiding collisions with both
-                # other tag leaves and graph structured-attribute parameters.
-                param = self._next_param("native_trace_tags")
-                self._params[param] = value
-                predicate = predicate.replace(f"%({name})s", f"%({param})s")
+            predicate = self._tags_contains_predicate(tags, values, "native_trace_tags")
             predicate = (
                 f"NOT ({exists}) OR ({predicate})"
                 if negate_membership
@@ -3759,6 +3911,25 @@ class ClickHouseFilterBuilder:
     ) -> str | None:
         """Resolve an end-user string field (user_id / user_id_type) on the
         curated ``end_users`` RMT, then map to end_user_id on spans."""
+
+        if (
+            filter_op in NO_VALUE_OPS
+            and enduser_column in self._ENDUSER_OPTIONAL_COLUMNS
+        ):
+            present = self._enduser_column_present(enduser_column)
+            dimension_ids = self._enduser_dimension_id_subquery(
+                f"{self._project_scope_predicate()} AND {present}"
+            )
+            outer_op = "NOT IN" if filter_op == "is_null" else "IN"
+            return (
+                f"trace_id {outer_op} ("
+                f"SELECT trace_id FROM {self.table} "
+                f"WHERE end_user_id IN ("
+                f"{dimension_ids}"
+                f") AND _peerdb_is_deleted = 0{self._span_membership_date_filter()}"
+                f"{self._strict_span_project_filter()}"
+                f"{self._candidate_trace_filter()})"
+            )
 
         if filter_op in NO_VALUE_OPS:
             comparison_op = "=" if filter_op == "is_null" else "!="
@@ -3977,6 +4148,10 @@ class ClickHouseFilterBuilder:
             )
             inner = self._build_column_condition(
                 ch_col, filter_type, filter_op, filter_value
+            )
+        elif col_id == "span_tags":
+            inner = self._build_span_own_tags_condition(
+                filter_type, filter_op, filter_value
             )
         else:
             # Unknown system metric — treat as span attribute
@@ -5173,6 +5348,7 @@ class ClickHouseFilterBuilder:
             "text",
             "array",
             "categorical",
+            SCORE_FILTER_TYPE,
         }:
 
             def bind(prefix: str, value: Any) -> str:

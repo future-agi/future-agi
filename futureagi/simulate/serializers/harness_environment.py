@@ -1391,6 +1391,9 @@ class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSeri
     runnable = serializers.BooleanField()
     editable = serializers.BooleanField()
     required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    optional = serializers.BooleanField(
+        help_text="A failing score never fails the call: another evaluation is required and this one is not."
+    )
     pass_threshold = serializers.FloatField(min_value=0, max_value=1)
 
 

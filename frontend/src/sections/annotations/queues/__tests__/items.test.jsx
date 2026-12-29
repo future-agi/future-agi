@@ -156,9 +156,11 @@ describe("SourceBadge", () => {
   it.each([
     ["dataset_row", "Dataset Row"],
     ["trace", "Trace"],
+    ["trace_session", "Session"],
     ["observation_span", "Span"],
     ["prototype_run", "Prototype"],
     ["call_execution", "Simulation"],
+    ["pairwise", "Pairwise"],
   ])("renders %s source as '%s'", (type, label) => {
     render(<SourceBadge sourceType={type} />);
     expect(screen.getByText(label)).toBeInTheDocument();
@@ -483,19 +485,16 @@ describe("QueueItemsTable", () => {
     expect(screen.getByText("No items match your filters")).toBeInTheDocument();
   });
 
-  it("calls onRemove after confirmation when remove button is clicked", async () => {
+  it("asks its opener to remove the row whose remove button is clicked", async () => {
     const user = userEvent.setup();
     const onRemove = vi.fn();
     render(<QueueItemsTable {...tableProps} onRemove={onRemove} />);
 
-    // Click the close/remove icon – opens confirmation dialog
     const removeIcons = screen
       .getAllByTestId("iconify")
       .filter((el) => el.getAttribute("data-icon") === "solar:close-linear");
     await user.click(removeIcons[0].closest("button"));
 
-    // Confirm removal in the dialog
-    await user.click(screen.getByRole("button", { name: /^remove$/i }));
     expect(onRemove).toHaveBeenCalledWith(MOCK_ITEMS[0]);
   });
 
@@ -518,5 +517,89 @@ describe("QueueItemsTable", () => {
     expect(selectionColumn).toHaveAttribute("data-width", "44");
     expect(selectionColumn).toHaveAttribute("data-min-width", "44");
     expect(selectionColumn).toHaveAttribute("data-max-width", "44");
+  });
+
+  it("renders Session badge and session name preview for trace_session items", () => {
+    const sessionItems = [
+      {
+        id: "item-session-named",
+        source_type: "trace_session",
+        source_preview: {
+          type: "trace_session",
+          session_id: "sess-123",
+          name: "Checkout support session",
+          project_id: "proj-1",
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-03T00:00:00Z",
+      },
+      {
+        id: "item-session-fallback",
+        source_type: "trace_session",
+        source_preview: {
+          type: "trace_session",
+          session_id: "sess-456",
+          name: "",
+          project_id: "proj-1",
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-04T00:00:00Z",
+      },
+    ];
+    render(
+      <QueueItemsTable
+        {...tableProps}
+        data={sessionItems}
+        totalCount={sessionItems.length}
+      />,
+    );
+
+    expect(screen.getAllByText("Session")).toHaveLength(2);
+    expect(screen.getByText("Checkout support session")).toBeInTheDocument();
+    expect(screen.getByText("sess-456")).toBeInTheDocument();
+    expect(screen.queryByText("trace_session")).not.toBeInTheDocument();
+  });
+
+  it("renders Pairwise badge and side-by-side preview for pairwise items", () => {
+    const pairwiseItems = [
+      {
+        id: "item-pairwise",
+        source_type: "pairwise",
+        source_preview: {
+          type: "pairwise",
+          source_a: {
+            type: "trace_session",
+            session_id: "sess-a",
+            name: "Session A",
+          },
+          source_b: {
+            type: "trace",
+            name: "Trace B",
+          },
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-05T00:00:00Z",
+      },
+    ];
+    render(
+      <QueueItemsTable
+        {...tableProps}
+        data={pairwiseItems}
+        totalCount={pairwiseItems.length}
+      />,
+    );
+
+    expect(screen.getByText("Pairwise")).toBeInTheDocument();
+    expect(screen.getByText("Session A vs Trace B")).toBeInTheDocument();
+    expect(screen.queryByText("pairwise")).not.toBeInTheDocument();
   });
 });

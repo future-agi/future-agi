@@ -36,6 +36,7 @@ type Config struct {
 	internalBackendKey     string
 	hostedOneKeyActivation bool
 	mcpEnabledSet          bool
+	authEnabledSet         bool
 	// Hosted qualification inputs (qualification.go); operator env only.
 	hostedMCPQualification, hostedToolsQualification, deploymentEnvironment string
 	// internalAPIKey is AGENTCC_INTERNAL_API_KEY as the environment gives it,
@@ -213,13 +214,18 @@ type ManagedConfig struct {
 	ReserveDefaultOutputTokens int `yaml:"reserve_default_output_tokens" json:"reserve_default_output_tokens"`
 	// UnpricedReserveUSD is held for a managed model with no price.
 	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
-	// MaxOverdraftUSD is how far below zero settlement may take a balance.
+	// MaxOverdraftUSD is how far below zero a new hold may take a balance. A
+	// call that has run is charged its full cost, also below that.
 	MaxOverdraftUSD float64 `yaml:"max_overdraft_usd" json:"max_overdraft_usd"`
 	// SpendGuard is the gateway-wide spend guard; an org's own
 	// managed_models.spend_guard can only tighten it (the stricter non-zero
 	// value of each cap wins). DefaultConfig caps it, so one stolen card
 	// cannot run up unbounded managed spend.
 	SpendGuard SpendGuardConfig `yaml:"spend_guard" json:"spend_guard"`
+
+	// StoppedStreams is how a stream on credits that ended before the provider
+	// reported its cost waits for that cost.
+	StoppedStreams StoppedStreamsConfig `yaml:"stopped_streams" json:"stopped_streams"`
 
 	// UpstreamKeyMode chooses the upstream credential for managed traffic:
 	// "shared" (the provider's own key), "per_org" (the org's pushed key; a
@@ -236,6 +242,41 @@ type ManagedConfig struct {
 	// revenue, for landed cost: 2.9% + $0.30 on a $105 top-up
 	// is about 3.19%.
 	ProcessingFeeBps int `yaml:"processing_fee_bps" json:"processing_fee_bps"`
+}
+
+// StoppedStreamsConfig is managed.stopped_streams.
+type StoppedStreamsConfig struct {
+	// CostLookups are the times after the end of the stream at which the gateway asks
+	// the provider for the cost. The last one is the time after which the last lookup
+	// is made. That lookup is later when many streams wait or when the provider asks
+	// for fewer lookups. An empty list charges the stream at once, without the
+	// provider's cost.
+	CostLookups []time.Duration `yaml:"cost_lookups" json:"cost_lookups"`
+	// MaxPending is how many streams may wait, over all replicas. One more is charged
+	// at once.
+	MaxPending int `yaml:"max_pending" json:"max_pending"`
+	// MaxPendingPerOrg is how many streams of one organization may wait.
+	MaxPendingPerOrg int `yaml:"max_pending_per_org" json:"max_pending_per_org"`
+	// MaxLookups is how many costs one replica asks for at the same time.
+	MaxLookups int `yaml:"max_lookups" json:"max_lookups"`
+}
+
+// MaxStoppedStreamWait is the most that the last of CostLookups can be: the stream
+// keeps its credit hold until then.
+const MaxStoppedStreamWait = time.Hour
+
+func (s StoppedStreamsConfig) validate() error {
+	var last time.Duration
+	for _, after := range s.CostLookups {
+		if after <= last || after > MaxStoppedStreamWait {
+			return fmt.Errorf("managed.stopped_streams.cost_lookups must be positive, in rising order and at most %s; got %v", MaxStoppedStreamWait, s.CostLookups)
+		}
+		last = after
+	}
+	if last > 0 && (s.MaxPending < 1 || s.MaxPendingPerOrg < 1 || s.MaxLookups < 1) {
+		return fmt.Errorf("managed.stopped_streams: max_pending, max_pending_per_org and max_lookups must be at least 1; empty cost_lookups to wait for no cost")
+	}
+	return nil
 }
 
 // Managed upstream key modes (ManagedConfig.UpstreamKeyMode).
@@ -470,6 +511,10 @@ type RedisStateConfig struct {
 	Prefix         string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
 	FileTTL        time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
 	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
+	// QuotaURL is the platform backend's Redis (redis:// or rediss://, with its
+	// database), when that is not the one above: usage pauses, free limits and
+	// their counters are written there. Empty reads them from the one above.
+	QuotaURL string `yaml:"quota_url" json:"-"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -1092,9 +1137,11 @@ type ServerConfig struct {
 	// across all data-plane requests; past it the gateway answers 503 with
 	// Retry-After: 1, except to an org inside MaxOrgInFlightBodyBytes, which may
 	// use a quarter more. One body larger than the cap counts as the whole
-	// cap, so it runs when nothing else does. A request waits up to 30 s for room
-	// first. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the
-	// total body-byte gate off, and the per-org one with it unless that is set.
+	// cap, so it runs when nothing else does. Long lists of short entries count for
+	// the memory they take (middleware.RoomForEntries), and a batch counts until it ends
+	// (middleware.BatchRoom). A request waits for room first, for up to half of its
+	// time. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the total
+	// body-byte gate off, and the per-org one with it unless that is set.
 	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
 	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
 	// maxInFlightBodyBytesSet: the file or the environment gave it, also when it
@@ -1111,7 +1158,15 @@ type ServerConfig struct {
 	MaxOrgInFlightBodyBytes int64 `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
 	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
 	maxOrgInFlightBodyBytesSet bool
-	DefaultRequestTimeout      time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	// MaxWaitingBodies is how many large request bodies of model calls wait for
+	// their turn to be decoded, for up to half of their time, and at most half of
+	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
+	// once, so that the checks of the other calls stay fast. The next one gets 503
+	// with Retry-After: 1, or takes the place of an organization that has more
+	// there. Defaults to DefaultMaxWaitingBodies; 0 or less decodes every body at
+	// once. AGENTCC_MAX_WAITING_BODIES overrides it.
+	MaxWaitingBodies      int           `yaml:"max_waiting_bodies" json:"max_waiting_bodies"`
+	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -1166,8 +1221,9 @@ type ProviderConfig struct {
 
 	// APIPathPrefix is the version segment placed between base_url and each
 	// endpoint — "/v1" unless the provider says otherwise. Set it to "" for an
-	// upstream that serves /chat/completions with no version (Perplexity's
-	// Sonar API), or to something else entirely (DeepInfra uses /v1/openai).
+	// upstream that serves /chat/completions with no version, or to something
+	// else entirely (DeepInfra uses /v1/openai). It does not count on
+	// api.perplexity.ai, whose APIs differ in it.
 	//
 	// nil takes the preset's value, or "/v1". A pointer because "" is a
 	// meaningful setting distinct from unset. openai-format providers only.
@@ -1200,6 +1256,12 @@ type ProviderConfig struct {
 	// markup. Any other global provider stays reserved for internal keys.
 	Managed bool `yaml:"managed" json:"managed"`
 
+	// PassUnknownOptions sends the fields of a picture or sound call that the gateway
+	// does not know to this provider as they came, for a proxy or a server of one's own.
+	// Without it such a call carries what the provider's own pages name. The provider's
+	// answer is the answer, also when it refuses such a field.
+	PassUnknownOptions bool `yaml:"pass_unknown_options" json:"pass_unknown_options"`
+
 	// UpstreamFeeBps is what the upstream adds on top of model prices, for
 	// landed cost. Unset means 550 for an openrouter catalog
 	// source and 0 otherwise; read it through EffectiveUpstreamFeeBps.
@@ -1231,6 +1293,13 @@ type ProviderConfig struct {
 	// what the request cost (OpenRouter, Perplexity and xAI at their official
 	// hosts). An org instance built from this entry inherits it.
 	IgnoreProviderCost bool `yaml:"ignore_provider_cost" json:"ignore_provider_cost"`
+
+	// ZDRAttested and DataRegion describe the operator's own contract with
+	// this provider. They judge calls served on the operator's credentials;
+	// an organization's own provider attestations apply only to calls that
+	// use the organization's credentials.
+	ZDRAttested bool   `yaml:"zdr_attested" json:"zdr_attested,omitempty"`
+	DataRegion  string `yaml:"data_region" json:"data_region,omitempty"`
 
 	// AWS Bedrock credentials (per-provider, overrides env vars).
 	AWSAccessKeyID     string `yaml:"aws_access_key_id" json:"-"`
@@ -1860,7 +1929,7 @@ type AlertRuleConfig struct {
 // AlertChannelConfig defines an alert delivery channel.
 type AlertChannelConfig struct {
 	Name    string            `yaml:"name" json:"name"`
-	Type    string            `yaml:"type" json:"type"` // webhook, slack, log
+	Type    string            `yaml:"type" json:"type"` // webhook, slack, teams, log
 	URL     string            `yaml:"url" json:"url,omitempty"`
 	Headers map[string]string `yaml:"headers" json:"headers,omitempty"`
 }
@@ -2084,6 +2153,10 @@ func DefaultRedisPoolSize() int {
 	return max(runtime.GOMAXPROCS(0)*16, 64)
 }
 
+// DefaultMaxWaitingBodies is the default of server.max_waiting_bodies. The
+// room in memory allows fewer of the larger ones.
+const DefaultMaxWaitingBodies = 512
+
 func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
@@ -2095,15 +2168,109 @@ func DefaultMaxInFlight() int {
 // of a flood of refused connections, and five times its body for a chat request
 // in progress. Five times the limit and the quarter that organizations may use
 // past it leave a tenth of the rest free. caches is the memory the response
-// caches may fill. It stops at maxDefaultInFlightBodyBytes. 0, no gate, without
-// such a limit.
+// caches may fill. The answers get their part first, see allAnswerBytes. It stops at
+// maxDefaultInFlightBodyBytes. 0, no gate, without such a limit.
 func DefaultMaxInFlightBodyBytes(caches int64) int64 {
-	limit := debug.SetMemoryLimit(-1)
-	if limit == math.MaxInt64 {
+	free, ok := freeMemory(caches)
+	if !ok {
 		return 0
 	}
-	return min(max((limit-(240<<20)-caches)/7, 16<<20), maxDefaultInFlightBodyBytes)
+	return min(max((free-allAnswerBytes(free))/memoryPerBodyByte, 16<<20), maxDefaultInFlightBodyBytes)
 }
+
+// freeMemory is what the Go memory limit leaves for requests, ok is false without one.
+func freeMemory(caches int64) (free int64, ok bool) {
+	limit := debug.SetMemoryLimit(-1)
+	return limit - idleMemory - caches, limit != math.MaxInt64
+}
+
+// answerBytes is a fifth of free for the large answers, and enough for one whole answer of
+// the largest size beside others.
+func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
+
+// smallAnswerBytes is a tenth of free, beside answerBytes: small is for answers that are
+// not large, and begun for what has arrived of the large ones before they get their place.
+func smallAnswerBytes(free int64) (small, begun int64) {
+	free = max(free, 0)
+	return free / 35, free / 14
+}
+
+// allAnswerBytes is answerBytes, and a quarter of it more for the smallest answers, which
+// are not counted, and smallAnswerBytes.
+func allAnswerBytes(free int64) int64 {
+	small, begun := smallAnswerBytes(free)
+	return answerBytes(free)/4*5 + small + begun
+}
+
+// AnswerBytes is the memory that the answers of models may take together while the
+// gateway reads them, works on them and sends them, 0 for no limit. bodies is the memory
+// that the default budget for request bodies stands for, of which they may borrow.
+func (c *Config) AnswerBytes() (own, bodies int64) {
+	caches := c.Cache.memoryBytes()
+	free, ok := freeMemory(caches)
+	if !ok {
+		return 0, 0
+	}
+	return answerBytes(free), DefaultMaxInFlightBodyBytes(caches) * 5
+}
+
+// SmallAnswerBytes is the memory that AnswerBytes leaves out, see smallAnswerBytes.
+func (c *Config) SmallAnswerBytes() (small, begun int64) {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0, 0
+	}
+	return smallAnswerBytes(free)
+}
+
+// HeldStreamBytes is what the streams that are held for a check may take together before
+// the gateway packs more of them, 0 for no limit. With a quarter of what is free, as
+// measured, streams of the usual length are not packed, and many long ones fit at once.
+func (c *Config) HeldStreamBytes() int64 {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0
+	}
+	return max(free/4, 16<<20)
+}
+
+// What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each
+// byte of its limit.
+const (
+	idleMemory        = 240 << 20
+	memoryPerBodyByte = 7
+)
+
+// BatchResultsBytes is what the results that batches keep in memory may use on top of
+// what they borrow from the request bodies: the memory that no other limit plans for, and
+// never less than least. most is the limit of both: a quarter of what requests and results
+// share beside the answers of models stays free for calls. whole is the limit of one batch
+// that is alone with its results: what fits beside its running calls, and never more than
+// nine tenths of the limit. All are 0 without a Go memory limit: then nothing limits the
+// results.
+func (c *Config) BatchResultsBytes() (room, least, most, whole int64) {
+	caches := c.Cache.memoryBytes()
+	free, ok := freeMemory(caches)
+	if !ok {
+		return 0, 0, 0, 0
+	}
+	limit := free + idleMemory
+	whole = min(limit-besideResults, limit/10*9)
+	least = max(debug.SetMemoryLimit(-1)/32, 24<<20)
+	free -= allAnswerBytes(free)
+	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4, whole
+}
+
+// besideResults is what a gateway needs beside the results of one large batch, as
+// measured.
+const besideResults = 185 << 20
+
+// maxBatchResults: a gateway that keeps more than this for an hour needs Redis.
+const maxBatchResults = 2 << 30
+
+// roomForBatchResults is the room for results when the other limits leave rest of the
+// Go memory limit.
+func roomForBatchResults(rest, least int64) int64 { return min(max(rest, least), maxBatchResults) }
 
 // maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not
 // the memory decides how many large bodies end in time, and more of them at once
@@ -2180,6 +2347,19 @@ func (s ServerConfig) MaxInFlightCeiling() int {
 	return s.MaxInFlight + s.MaxInFlight/2
 }
 
+// MaxBatchItemsInFlight is how many items of batches run at once: half of MaxInFlight,
+// and of one organization half of a MaxInFlightPerOrg that is set, but at least one.
+// 0 is no limit.
+func (s ServerConfig) MaxBatchItemsInFlight() (all, ofOrg int) {
+	if s.MaxInFlight <= 0 {
+		return 0, 0
+	}
+	if s.MaxInFlightPerOrg > 0 {
+		ofOrg = max(s.EffectiveMaxInFlightPerOrg()/2, 1)
+	}
+	return max(s.MaxInFlight/2, 1), ofOrg
+}
+
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
 // request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
 // when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
@@ -2218,6 +2398,7 @@ func loadDefaults() *Config {
 			MaxInFlight:             DefaultMaxInFlight(),
 			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes(0),
 			MaxOrgInFlightBodyBytes: defaultOrgBodyBytes(DefaultMaxInFlightBodyBytes(0)),
+			MaxWaitingBodies:        DefaultMaxWaitingBodies,
 			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2259,6 +2440,13 @@ func loadDefaults() *Config {
 			AccountMissingRetryAfter:   30 * time.Second,
 			ProcessingFeeBps:           320,
 			SpendGuard:                 DefaultSpendGuard(),
+			StoppedStreams: StoppedStreamsConfig{
+				CostLookups: []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+					time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
+				MaxPending:       2000,
+				MaxPendingPerOrg: 500,
+				MaxLookups:       16,
+			},
 		},
 		Catalog: CatalogConfig{
 			HistorySize:      50,
@@ -2380,6 +2568,14 @@ func Load(path string) (*Config, error) {
 	}
 
 	loadFromEnv(cfg)
+	if !cfg.authEnabledSet {
+		cfg.Auth.Enabled = true
+		if !cfg.IsHosted() {
+			slog.Warn(
+				"authentication enabled by default; configure auth.keys or control_plane, or set auth.enabled=false (AGENTCC_AUTH_ENABLED=false) to disable",
+			)
+		}
+	}
 	// Choose the implicit self-hosted default only after effective keys resolve.
 	if !cfg.IsHosted() {
 		keys := cfg.MCP.StateKeys[:0]
@@ -2491,6 +2687,9 @@ func loadFromFile(cfg *Config, path string) error {
 			MaxInFlightBodyBytes    *int64 `yaml:"max_in_flight_body_bytes"`
 			MaxOrgInFlightBodyBytes *int64 `yaml:"max_org_in_flight_body_bytes"`
 		} `yaml:"server"`
+		Auth struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"auth"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"mcp"`
@@ -2498,6 +2697,7 @@ func loadFromFile(cfg *Config, path string) error {
 	if err := yaml.Unmarshal([]byte(expanded), &presence); err != nil {
 		return err
 	}
+	cfg.authEnabledSet = presence.Auth.Enabled != nil
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
 	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
 	cfg.Server.maxInFlightBodyBytesSet = presence.Server.MaxInFlightBodyBytes != nil
@@ -2783,6 +2983,7 @@ func loadFromEnv(cfg *Config) {
 	if envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes) {
 		cfg.Server.maxOrgInFlightBodyBytesSet = true
 	}
+	envInt("AGENTCC_MAX_WAITING_BODIES", &cfg.Server.MaxWaitingBodies)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2862,6 +3063,7 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_AUTH_ENABLED"); v != "" {
 		if enabled, err := strconv.ParseBool(v); err == nil {
 			cfg.Auth.Enabled = enabled
+			cfg.authEnabledSet = true
 		} else {
 			slog.Warn("ignoring environment variable: not true or false",
 				"env", "AGENTCC_AUTH_ENABLED", "value", v)
@@ -2870,6 +3072,7 @@ func loadFromEnv(cfg *Config) {
 	cfg.internalAPIKey, cfg.internalAPIKeySet = os.LookupEnv(EnvInternalAPIKey)
 	if v := cfg.internalAPIKey; v != "" {
 		cfg.Auth.Enabled = true
+		cfg.authEnabledSet = true
 		// Seed as an "internal" key: byok (the keystore's default type) is barred
 		// from the global, FutureAGI-credentialed providers, so a mistyped seed
 		// authenticates and then 403s the backend's own LLM route.
@@ -2908,6 +3111,9 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_QUOTA_REDIS_URL")); v != "" {
+		cfg.Redis.QuotaURL = v
+	}
 	envDuration("AGENTCC_REDIS_FILE_TTL", &cfg.Redis.FileTTL)
 	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
 		switch strings.ToLower(v) {
@@ -3245,6 +3451,9 @@ func (c *Config) validateV2Keys() error {
 	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 || c.Managed.DefaultMaxOutputTokens < 0 ||
 		c.Managed.UnpricedReserveUSD < 0 || c.Managed.MaxOverdraftUSD < 0 || c.Managed.ProcessingFeeBps < 0 {
 		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, default_max_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
+	}
+	if err := c.Managed.StoppedStreams.validate(); err != nil {
+		return err
 	}
 	if sg := c.Managed.SpendGuard; !(sg.MaxUSDPerMinute >= 0) || !(sg.MaxUSDPerHour >= 0) || !(sg.AlertUSDPerHour >= 0) || !(sg.NewOrgDailyCapUSD >= 0) {
 		return fmt.Errorf("managed.spend_guard: max_usd_per_minute, max_usd_per_hour, alert_usd_per_hour and new_org_daily_cap_usd must be nonnegative and not NaN (0 is no cap)")
@@ -3960,6 +4169,12 @@ func (c *ProviderConfig) EndpointURL(path string) string {
 // config — the registry builds probe URLs before any provider exists.
 func JoinEndpoint(baseURL, prefix, path string) string {
 	base := strings.TrimRight(baseURL, "/")
+	if onPerplexity(base) {
+		prefix = DefaultAPIPathPrefix
+		if path == "/v1/chat/completions" {
+			base, prefix = strings.TrimSuffix(base, DefaultAPIPathPrefix), ""
+		}
+	}
 	path = trimDefaultPrefix(path)
 	if prefix == "" {
 		return base + path
@@ -3968,6 +4183,26 @@ func JoinEndpoint(baseURL, prefix, path string) string {
 		return base + path
 	}
 	return base + prefix + path
+}
+
+// onPerplexity reports whether baseURL is the root of Perplexity's own host,
+// with or without /v1; under a path of its own there, the prefix counts. Chat
+// completions have no version segment at the root: POST /chat/completions, the
+// same as POST /v1/sonar (its pages on the OpenAI SDK and on the move from
+// Sonar, read on 25 December 2026). The host answers 404 at
+// /v1/chat/completions, and at /responses, /models and /embeddings without the
+// segment. No api_path_prefix is right for both, so none counts there.
+func onPerplexity(baseURL string) bool {
+	const host = "api.perplexity.ai"
+	if !strings.Contains(strings.ToLower(baseURL), host) {
+		return false
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") != host {
+		return false
+	}
+	path := strings.TrimRight(u.Path, "/")
+	return path == "" || path == DefaultAPIPathPrefix
 }
 
 // trimDefaultPrefix removes the "/v1" the call sites hardcode, but only when it

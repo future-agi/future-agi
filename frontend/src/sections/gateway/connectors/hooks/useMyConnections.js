@@ -15,6 +15,7 @@ import {
   authorizeTarget,
   openSignIn,
   serverStartTarget,
+  signInHosts,
 } from "../connect-flow";
 
 // The reader's own accounts on the organization's per-person MCP servers
@@ -194,7 +195,7 @@ export function useStartConnect(scope, serverId) {
     };
   }, [currentOrganizationId, scope, viewerId]);
   const start = useCallback(
-    async (connection, binding, { mode, beforeNavigate } = {}) => {
+    async (connection, binding, { mode, beforeNavigate, mayLeave } = {}) => {
       const id = connection?.server_id;
       const key = startFlightKey(currentOrganizationId, viewerId, id);
       if (scope === null || flight.current || flights.has(key)) return;
@@ -234,6 +235,10 @@ export function useStartConnect(scope, serverId) {
             "authorize_url_refused",
             "The server's sign-in page cannot be opened from this console.",
           );
+        }
+        if (mayLeave) {
+          const leaves = await mayLeave(signInHosts(next));
+          if (!leaves || flight.current !== request) return;
         }
         beforeNavigate?.();
         openSignIn(next);

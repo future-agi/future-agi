@@ -3,7 +3,9 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import structlog
-from django.db.models import QuerySet
+from django.conf import settings
+from django.db.models import Max, QuerySet
+from rest_framework.exceptions import ValidationError
 
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition
@@ -13,6 +15,7 @@ from simulate.models.scenarios import Scenarios
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.services.harness_agent_versions import environment_owned
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import linked_agents
 from simulate.utils.session_comparison import (
     merge_span_attrs,
     parse_voice_span_transcripts,
@@ -31,12 +34,46 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 
+# Fewer transcripts only means fewer intents: the fan-out spreads no_of_rows
+# across however many intents there are.
+MAX_REPLAY_TRANSCRIPTS = 50
+MAX_REPLAY_TRANSCRIPT_CHARS = 20_000
+# A session select-all resolves to at most the bulk-selection maximum.
+MAX_REPLAY_SELECT_ALL_SESSIONS: int = getattr(
+    settings, "BULK_SELECTION_MAX_CAP", 10_000
+)
+_REPLAY_SELECT_ALL_WALL_MS: int = getattr(
+    settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000
+)
+
+
+def _session_alias_map(
+    replay_type: str,
+    ids: list[str] | None = None,
+    select_all: bool = False,
+) -> dict[str, str]:
+    """``{raw session id -> the stored id it belongs to}`` through the session
+    remap, for a replay of picked sessions; empty otherwise.
+
+    A PG trace keeps the session id it was ingested with, so a consolidated
+    session's traces can sit under several ids while the selection stores one.
+    """
+    stored = [str(i) for i in ids or [] if i]
+    if replay_type != "session" or select_all or not stored:
+        return {}
+    from tracer.services.clickhouse.v2 import get_reader
+
+    with get_reader() as reader:
+        askers, aliases = reader.resolve_ids("trace_session_id_remap", stored)
+    return {raw: askers[survivor][0] for raw, survivor in aliases.items()}
+
 
 def _build_trace_query(
     project_id: str,
     replay_type: str,
     ids: Optional[list[str]] = None,
     select_all: bool = False,
+    aliases: dict[str, str] | None = None,
 ) -> QuerySet:
     """
     Build base Trace queryset based on replay parameters.
@@ -46,6 +83,8 @@ def _build_trace_query(
         replay_type: "session" or "trace"
         ids: List of session/trace IDs (depending on replay_type)
         select_all: If True, fetch all for the replay_type
+        aliases: ``_session_alias_map`` of a session replay, when the caller
+            already has it; resolved here otherwise. Its raw ids are read too.
 
     Returns:
         Trace queryset
@@ -56,7 +95,9 @@ def _build_trace_query(
         if select_all:
             query = base_query.filter(session_id__isnull=False)
             return query
-        return base_query.filter(session_id__in=ids or [])
+        if aliases is None:
+            aliases = _session_alias_map(replay_type, ids, select_all)
+        return base_query.filter(session_id__in=[*(ids or []), *aliases])
     elif replay_type == "trace":
         if select_all:
             return base_query
@@ -106,46 +147,50 @@ def get_system_prompt(
 
 def _resolve_agent_definition_for_project(
     project: Project,
-) -> Optional[AgentDefinition]:
+    refuse_managed: bool = False,
+) -> tuple[AgentDefinition | None, bool]:
+    """The agent replay uses for ``project``, and whether replay may update it.
+
+    The agent ``linked_agents`` ranks first wins (the same one the project list
+    shows); a prior replay session's agent is used only when nothing is linked.
+    Replay only updates an agent it reached the way it did before production
+    links were honoured: a live provider link with no other agent ever attached
+    to a replay session of the project. Production-only links, and links that
+    displace another replay agent, are reused unchanged. Sessions already
+    pointing at the linked agent are ignored, so attaching it does not flip the
+    answer between create and generate-scenario.
+
+    An agent an environment manages is never updated from here: where replay
+    would otherwise update it, the answer is False, and with ``refuse_managed``
+    it is refused with 409 managed_by_environment instead.
     """
-    Get agent definition from existing replay sessions or observability provider for this project.
-
-    First checks if an agent definition was linked by a prior replay session.
-    Falls back to the agent definition linked via the project's observability provider.
-
-    Args:
-        project: The Project instance
-
-    Returns:
-        AgentDefinition if found, None otherwise
-    """
-
-    replay_session = (
-        ReplaySession.objects.filter(
-            project=project,
-            agent_definition__isnull=False,
-            agent_definition__deleted=False,
-        )
-        .select_related("agent_definition")
-        .first()
+    replay_sessions = ReplaySession.objects.filter(
+        project=project,
+        agent_definition__isnull=False,
+        agent_definition__deleted=False,
     )
-
-    if replay_session:
-        return replay_session.agent_definition
-
-    # Fallback: check if an agent definition exists via the project's observability provider
-    agent_def_from_provider = (
-        AgentDefinition.objects.filter(
-            observability_provider__project=project,
-            observability_provider__deleted=False,
-            observability_provider__project__deleted=False,
-            deleted=False,
-        )
-        .order_by("-created_at")
-        .first()
-    )
-
-    return agent_def_from_provider
+    linked = linked_agents(project.id, project.organization_id).first()
+    agent: AgentDefinition | None
+    if linked is not None:
+        if not getattr(linked, "live_provider_link", False):
+            return linked, False
+        agent = linked
+        may_update = not replay_sessions.exclude(agent_definition_id=linked.pk).exists()
+    else:
+        replay_session = replay_sessions.select_related("agent_definition").first()
+        agent = replay_session.agent_definition if replay_session else None
+        may_update = agent is not None
+    if may_update and agent is not None and environment_owned(agent.pk):
+        # An environment made this agent and decides its versions; a change from
+        # here would rewrite it outside that environment.
+        if refuse_managed:
+            raise HostedHarnessError(
+                "managed_by_environment",
+                "An environment manages this agent; change it from there",
+                status_code=409,
+            )
+        may_update = False
+    return agent, may_update
 
 
 def _get_next_replay_scenario_version(
@@ -195,7 +240,7 @@ def get_agent_suggestions(
     date_suffix = now.strftime("%d_%m_%y")
     agent_name = f"{project.name}_replay_agent_{date_suffix}"
 
-    agent_def = _resolve_agent_definition_for_project(project)
+    agent_def, may_update = _resolve_agent_definition_for_project(project)
     version_num = _get_next_replay_scenario_version(project, agent_def)
     scenario_name = f"{project.name}_replay_{date_suffix}_v{version_num}"
 
@@ -212,6 +257,10 @@ def get_agent_suggestions(
                 "agent_type": agent_def.agent_type,
                 "scenario_name": scenario_name,
                 "version_name": version_name,
+                # False when replay will not update the agent: the name and
+                # description sent back are ignored, and an agent an
+                # environment manages is refused at generate-scenario.
+                "agent_editable": may_update,
             },
             agent_def,
         )
@@ -227,24 +276,17 @@ def get_agent_suggestions(
 
         # The voice system prompt lives on the external provider (Vapi/Retell)
         # and is reachable via assistant_id on the AgentDefinition — don't
-        # duplicate it into agent_description. Reuse the existing project
-        # agent definition's description if one exists; otherwise leave blank.
-        agent_description = ""
-        agent_def_from_project = AgentDefinition.objects.filter(
-            observability_provider__project=project,
-        ).first()
-        if agent_def_from_project:
-            agent_description = agent_def_from_project.description or ""
-
+        # duplicate it into agent_description.
         return (
             False,
             {
                 "agent_name": agent_name,
-                "agent_description": agent_description,
+                "agent_description": "",
                 "agent_type": "voice",
                 "scenario_name": scenario_name,
                 "version_name": None,
                 "original_voice_config": original_config,
+                "agent_editable": True,
             },
             None,
         )
@@ -259,9 +301,68 @@ def get_agent_suggestions(
             "agent_type": "text",
             "scenario_name": scenario_name,
             "version_name": None,
+            "agent_editable": True,
         },
         None,
     )
+
+
+def resolve_replay_session_ids(
+    project: Project,
+    filters: list[dict],
+    exclude_ids: list[str],
+    user,
+) -> list[str]:
+    """The sessions a select-all replays: what the grid's filter matches in
+    ``project`` now, minus the rows left out. A selection that is empty, over
+    the cap or not fully readable is refused."""
+    from model_hub.services.bulk_selection import (
+        BulkSelectionAmbiguousIdentity,
+        BulkSelectionReadIncomplete,
+        resolve_filtered_session_ids,
+    )
+    from tracer.services.clickhouse.read_budget import (
+        ReadDeadline,
+        ReadDeadlineExceeded,
+    )
+
+    try:
+        found = resolve_filtered_session_ids(
+            project_id=project.id,
+            filters=filters,
+            exclude_ids=exclude_ids,
+            organization=project.organization,
+            # The project is already scope-checked by the request serializer.
+            workspace=None,
+            cap=MAX_REPLAY_SELECT_ALL_SESSIONS,
+            user=user,
+            deadline=ReadDeadline.start(_REPLAY_SELECT_ALL_WALL_MS),
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+    except (
+        BulkSelectionReadIncomplete,
+        BulkSelectionAmbiguousIdentity,
+        ReadDeadlineExceeded,
+    ) as exc:
+        logger.warning(
+            "replay_select_all_resolve_incomplete",
+            project_id=str(project.id),
+            error=type(exc).__name__,
+        )
+        raise ValidationError(
+            "The selection could not be read completely. Narrow the filters or "
+            "the time range and try again."
+        ) from exc
+
+    if found.truncated:
+        raise ValidationError(
+            f"A replay takes up to {MAX_REPLAY_SELECT_ALL_SESSIONS:,} sessions. "
+            "Narrow the filters."
+        )
+    if not found.ids:
+        raise ValidationError("No sessions match this selection.")
+    return [str(one) for one in found.ids]
 
 
 def _update_agent_definition(
@@ -272,17 +373,9 @@ def _update_agent_definition(
     voice_config: dict | None = None,
 ) -> None:
     """Update agent definition fields if any have changed.
-    Creates a new version only when something actually changed. An agent an
-    environment manages is refused with 409 managed_by_environment.
+    Creates a new version only when something actually changed. Callers only
+    pass an agent ``_resolve_agent_definition_for_project`` allowed to update.
     """
-    # An environment made this agent and decides its versions; a change from here
-    # would rewrite it outside that environment.
-    if environment_owned(agent_def.pk):
-        raise HostedHarnessError(
-            "managed_by_environment",
-            "An environment manages this agent; change it from there",
-            status_code=409,
-        )
     desired = {
         "agent_name": agent_name,
         "description": agent_description,
@@ -327,7 +420,11 @@ def get_or_create_agent_definition(
     """
     is_voice = original_voice_config and agent_type == AgentTypeChoices.VOICE
 
-    existing = _resolve_agent_definition_for_project(project)
+    existing, may_update = _resolve_agent_definition_for_project(
+        project, refuse_managed=True
+    )
+    if existing and not may_update:
+        return existing
     if existing:
         _update_agent_definition(
             agent_def=existing,
@@ -356,11 +453,6 @@ def get_or_create_agent_definition(
             inbound=original_voice_config.get("inbound", True),
             model=original_voice_config.get("model", ""),
         )
-        obs_agent = AgentDefinition.objects.filter(
-            observability_provider__project=project,
-        ).first()
-        if obs_agent and obs_agent.api_key:
-            create_kwargs["api_key"] = obs_agent.api_key
 
     agent_def = AgentDefinition.objects.create(**create_kwargs)
     # create_version() calls create_snapshot() internally, which reads
@@ -407,11 +499,50 @@ def link_agent_to_replay_session(
     )
 
 
+def _newest(
+    trace_query: QuerySet,
+    unit: str,
+    limit: int,
+    aliases: dict[str, str] | None = None,
+) -> QuerySet:
+    if unit == "session" and aliases:
+        # Rank each session once, across every id its traces carry.
+        per_id = (
+            trace_query.values("session_id")
+            .annotate(last=Max("created_at"))
+            .order_by()
+            .values_list("session_id", "last")
+        )
+        rows = [(str(sid), last) for sid, last in per_id]
+        newest: dict[str, datetime] = {}
+        for raw, last in rows:
+            key = aliases.get(raw, raw)
+            newest[key] = max(last, newest.get(key, last))
+        kept = set(sorted(newest, key=newest.__getitem__, reverse=True)[:limit])
+        return trace_query.filter(
+            session_id__in=[raw for raw, _ in rows if aliases.get(raw, raw) in kept]
+        )
+    if unit == "session":
+        keep = list(
+            trace_query.values("session_id")
+            .annotate(last=Max("created_at"))
+            .order_by("-last")
+            .values_list("session_id", flat=True)[:limit]
+        )
+        return trace_query.filter(session_id__in=keep)
+    keep = list(
+        trace_query.order_by("-created_at").values_list("id", flat=True)[:limit]
+    )
+    return trace_query.filter(id__in=keep)
+
+
 def get_transcripts(
     project_id: str,
     replay_type: str,
     ids: Optional[list[str]] = None,
     select_all: bool = False,
+    limit: int | None = None,
+    aliases: dict[str, str] | None = None,
 ) -> Optional[dict[str, dict]]:
     """
     Get transcripts from sessions or traces as a dictionary keyed by session/trace ID.
@@ -421,6 +552,8 @@ def get_transcripts(
         replay_type: "session" or "trace"
         ids: List of session/trace IDs (depending on replay_type)
         select_all: If True, fetch all for the replay_type
+        limit: Optional cap on the number of newest sessions/traces to include
+        aliases: ``_session_alias_map`` of the replay, when the caller has it
 
     Returns:
         Dictionary with session/trace IDs as keys:
@@ -432,10 +565,19 @@ def get_transcripts(
         }
         Returns None if no traces found.
     """
-    trace_query = _build_trace_query(project_id, replay_type, ids, select_all)
+    if aliases is None:
+        aliases = _session_alias_map(replay_type, ids, select_all)
+    trace_query = _build_trace_query(
+        project_id, replay_type, ids, select_all, aliases=aliases
+    )
 
     # Check if these are voice traces (have conversation-type spans)
     is_voice = _is_voice_trace_query(trace_query)
+    if limit is not None:
+        unit = "trace" if is_voice else replay_type
+        trace_query = _newest(
+            trace_query, unit, min(limit, MAX_REPLAY_TRANSCRIPTS), aliases
+        )
 
     if is_voice:
         # Load conversation spans once and extract both recordings and transcripts
@@ -452,7 +594,7 @@ def get_transcripts(
         # Fallback to text transcripts if no recordings found
         transcripts_map = _extract_transcripts_from_spans(voice_spans)
     elif replay_type == "session":
-        transcripts_map = _get_transcripts_from_session_query(trace_query)
+        transcripts_map = _get_transcripts_from_session_query(trace_query, aliases)
     elif replay_type == "trace":
         transcripts_map = _get_transcripts_from_trace_query(trace_query)
     else:
@@ -462,10 +604,15 @@ def get_transcripts(
         logger.warning("No transcripts found for project", project_id=project_id)
         return None
 
+    from simulate.temporal.activities.xl import _bound_eval_transcript
+
     return {
         id_key: {
             "replay_type": replay_type,
-            "transcript": json.dumps(transcript),
+            "transcript": _bound_eval_transcript(
+                json.dumps(transcript),
+                max_chars=MAX_REPLAY_TRANSCRIPT_CHARS,
+            ),
         }
         for id_key, transcript in transcripts_map.items()
     }
@@ -566,13 +713,17 @@ def _chspan_to_legacy_dict(span) -> dict:
     }
 
 
-def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list[dict]]:
+def _get_transcripts_from_session_query(
+    trace_query: QuerySet, aliases: dict[str, str] | None = None
+) -> dict[str, list[dict]]:
     """
     Get transcripts from a session-filtered trace queryset, ordered by root span start time.
 
     Returns:
-        Dictionary with session IDs as keys and transcript lists as values.
+        Dictionary with session IDs as keys (a raw id in ``aliases`` under the
+        stored id it maps to) and transcript lists as values.
     """
+    aliases = aliases or {}
     # Replaces the prior cross-store Subquery+OuterRef pattern with a
     # 2-step PG-then-CH join, unlocked by wave-3 reader extension
     # ``CHSpanReader.per_trace_root_span_start_times`` (commit 93c5c415f).
@@ -652,6 +803,7 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
 
     for trace in traces:
         session_id = str(trace["session_id"])
+        session_id = aliases.get(session_id, session_id)
         trace_input = trace["input"]
         if str(trace["id"]) in simulator_trace_ids:
             trace_input = parse_trace_input_for_graph_chat_scenario(trace_input)
@@ -982,6 +1134,16 @@ def create_scenario(
     )
 
     return scenario
+
+
+def fail_replay_scenario(scenario: Scenarios, error: BaseException) -> None:
+    """Mark a still-processing replay scenario as failed with a reason."""
+    from simulate.services.scenario_failure import apply_failure_reason
+
+    apply_failure_reason(scenario, error)
+    Scenarios.objects.filter(id=scenario.id, status=StatusType.PROCESSING.value).update(
+        status=StatusType.FAILED.value, metadata=scenario.metadata
+    )
 
 
 def parse_trace_input_for_graph_chat_scenario(trace_input: list[dict]) -> dict | None:

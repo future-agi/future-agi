@@ -14479,7 +14479,7 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
     pv2_mod.load_catalog = lambda: retired_cat
     pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
     consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
-    consumer_mod._org_uses_v2_first = lambda _org_id: True
+    consumer_mod.org_uses_v2_first = lambda _org_id: True
     billing_pkg = types.ModuleType("ee.cloud.billing")
     billing_pkg.pricing_v2 = pv2_mod
     billing_pkg.consumer = consumer_mod
@@ -14509,6 +14509,7 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
             },
             "call_metadata": {
                 voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True,
+                "system_engine_cost_micros": 50_000_000,
                 "caller_note": "ok",
             },
         },
@@ -14521,6 +14522,7 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
     assert voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY not in (
         call.call_metadata or {}
     )
+    assert "system_engine_cost_micros" not in (call.call_metadata or {})
     assert (call.call_metadata or {}).get("caller_note") == "ok"
     assert voice_billing.has_verified_system_engine_costs(call.call_metadata) is False
     assert voice_billing.native_voice_call_provider_cost_usd(call) == Decimal(

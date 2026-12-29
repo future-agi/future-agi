@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -23,6 +24,7 @@ from agentcc.services.key_replacement import CHANGED_CODE, REFUSED_CODE
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 
 KEYS = "/agentcc/api-keys/"
 OLD_ID = "key_old0001"
@@ -59,6 +61,7 @@ class Gateway:
 
     def __init__(self):
         self.made = []
+        self.changed = []
         self.revoked = []
         self.meanwhile = lambda: None
 
@@ -74,6 +77,7 @@ class Gateway:
         }
 
     def update_key(self, key_id, **settings):
+        self.changed.append(settings)
         self.meanwhile()
 
     def revoke_key(self, key_id):
@@ -130,6 +134,16 @@ def client_of(organization):
     yield make
     for client in clients:
         client.stop_workspace_injection()
+
+
+@pytest.fixture
+def admin_without_workspace(client_of, organization, workspace):
+    """A signed-in organization Admin whose requests resolve no workspace."""
+    _, admin = client_of("admin", workspace)
+    with patch.object(
+        APIKeyAuthentication, "_get_user_default_workspace", return_value=None
+    ):
+        yield sign_in(admin, organization=organization)
 
 
 @pytest.fixture
@@ -230,6 +244,131 @@ def test_a_replacement_stays_with_its_person_and_its_workspace(
     assert response.status_code == 201, response.json()
     new_key = _new_key()
     assert (new_key.user_id, new_key.workspace_id) == (user.pk, None)
+
+
+def _set_scope(key, tagged, workspace):
+    """Make ``key`` one of ``workspace``, by its own tag or only by that of its
+    project, or one of the whole organization."""
+    AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(
+        workspace=workspace if tagged == "the key" else None
+    )
+    AgentccProject.no_workspace_objects.filter(pk=key.project_id).update(
+        workspace=workspace if tagged == "its project" else None
+    )
+    key.refresh_from_db()
+
+
+@pytest.mark.parametrize(
+    "given", [{}, {"project_id": None}], ids=["project kept", "project taken away"]
+)
+@pytest.mark.parametrize("old_key_ends", [True, False], ids=["ends", "stays"])
+@pytest.mark.parametrize("tagged", ["the key", "its project", "neither"])
+def test_only_a_replacement_of_an_organization_wide_key_is_organization_wide(
+    gateway, client_of, organization, user, old_key, tagged, old_key_ends, given
+):
+    # Not the default workspace, so that no default can stand in for it.
+    active = Workspace.objects.create(
+        name="Second workspace", organization=organization, created_by=user
+    )
+    _set_scope(old_key, tagged, active)
+    client, _ = client_of("admin", active)
+
+    response = _replace(client, old_key, revoke_rotated_key=old_key_ends, **given)
+
+    assert response.status_code == 201, response.json()
+    organization_wide = tagged == "neither" and old_key_ends
+    new_key = _new_key()
+    assert new_key.workspace_id == (None if organization_wide else active.id)
+    assert new_key.project_id == (None if given else old_key.project_id)
+    # The gateway is told the same workspace as the row has.
+    sent = gateway.made[0]["metadata"]
+    assert sent.get("workspace_id") == (None if organization_wide else str(active.id))
+
+
+def test_an_organization_wide_key_is_replaced_without_a_workspace(
+    gateway, admin_without_workspace, workspace, user, old_key
+):
+    _set_scope(old_key, "neither", workspace)
+
+    response = _replace(admin_without_workspace, old_key)
+
+    assert response.status_code == 201, response.json()
+    new_key = _new_key()
+    assert (new_key.user_id, new_key.workspace_id) == (user.pk, None)
+    assert new_key.project_id == old_key.project_id
+    assert "workspace_id" not in gateway.made[0]["metadata"]
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.REVOKED
+
+
+def test_a_replacement_gets_a_project_of_a_workspace_only_from_there(
+    gateway, client_of, admin_without_workspace, organization, workspace, old_key
+):
+    _set_scope(old_key, "neither", workspace)
+    project = AgentccProject.no_workspace_objects.create(
+        organization=organization, workspace=workspace, name="checkout"
+    )
+
+    refused = _replace(admin_without_workspace, old_key, project_id=str(project.id))
+
+    assert refused.status_code == 403, refused.json()
+    assert refused.json()["code"] == "personal_key_workspace_required"
+    assert gateway.made == []
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.ACTIVE
+
+    client, _ = client_of("admin", workspace)
+    response = _replace(client, old_key, project_id=str(project.id))
+    assert response.status_code == 201, response.json()
+    new_key = _new_key()
+    assert (new_key.workspace_id, new_key.project_id) == (workspace.id, project.id)
+    assert gateway.made[0]["metadata"]["workspace_id"] == str(workspace.id)
+
+
+@pytest.mark.parametrize("tagged", ["the key", "its project"])
+def test_a_key_of_a_workspace_is_replaced_only_from_there(
+    gateway, client_of, admin_without_workspace, workspace, old_key, tagged
+):
+    _set_scope(old_key, tagged, workspace)
+
+    refused = _replace(admin_without_workspace, old_key)
+
+    assert refused.status_code == 403, refused.json()
+    assert "belongs to a workspace" in refused.json()["message"]
+    assert gateway.made == []
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.ACTIVE
+
+    client, _ = client_of("admin", workspace)
+    response = _replace(client, old_key)
+    assert response.status_code == 201, response.json()
+    new_key = _new_key()
+    assert (new_key.workspace_id, new_key.project_id) == (
+        workspace.id,
+        old_key.project_id,
+    )
+
+
+def test_a_key_made_beside_one_that_stays_needs_a_workspace(
+    gateway, client_of, admin_without_workspace, workspace, old_key
+):
+    _set_scope(old_key, "neither", workspace)
+
+    refused = _replace(admin_without_workspace, old_key, revoke_rotated_key=False)
+
+    assert refused.status_code == 403, refused.json()
+    assert refused.json()["code"] == "personal_key_workspace_required"
+    assert gateway.made == []
+
+    client, _ = client_of("admin", workspace)
+    response = _replace(client, old_key, revoke_rotated_key=False)
+    assert response.status_code == 201, response.json()
+    # Its settings come from the old key, its workspace from the request.
+    new_key = _new_key()
+    assert new_key.allowed_models == ["gpt-4o-mini"]
+    assert new_key.workspace_id == workspace.id
+    old_key.refresh_from_db()
+    assert (old_key.status, old_key.workspace_id) == (AgentccAPIKey.ACTIVE, None)
 
 
 @pytest.mark.parametrize("old_key_ends", [True, False], ids=["ends", "stays"])
@@ -433,3 +572,186 @@ def test_a_change_to_a_key_that_was_replaced_meanwhile_is_refused(
     assert response.status_code == 400, response.json()
     old_key.refresh_from_db()
     assert old_key.metadata["auth_allowed_ips"] == ["203.0.113.0/24"]
+
+
+def _held(**limits):
+    return {**limits, "rate_limits_enforced": ",".join(limits)}
+
+
+HELD = _held(rate_limit_rpm="2", rate_limit_tpm="500")
+
+
+def _limits(metadata):
+    return {name: value for name, value in metadata.items() if name.startswith("rate_")}
+
+
+def _set_limits(key, metadata):
+    kept = {k: v for k, v in key.metadata.items() if not k.startswith("rate_")}
+    AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(
+        metadata={**kept, **metadata}
+    )
+    key.refresh_from_db()
+
+
+def _edit(client, key, **metadata):
+    return client.patch(f"{KEYS}{key.pk}/", {"metadata": metadata}, format="json")
+
+
+@pytest.mark.parametrize(
+    "given, limits",
+    [
+        ({"rate_limit_rpm": 2}, _held(rate_limit_rpm="2")),
+        ({"rate_limit_rpm": 2, "rate_limit_tpm": 500}, HELD),
+        ({"rate_limit_rpm": 10**30}, _held(rate_limit_rpm="1000000000")),
+        # A note of the caller's own, as before. Only the platform says what holds.
+        ({"metadata": {"rate_limit_rpm": "2"}}, {"rate_limit_rpm": "2"}),
+        ({"metadata": _held(rate_limit_rpm="many")}, {"rate_limit_rpm": "many"}),
+        (
+            {"rate_limit_rpm": 2, "metadata": _held(rate_limit_tpm="9")},
+            {**_held(rate_limit_rpm="2"), "rate_limit_tpm": "9"},
+        ),
+        ({}, {}),
+    ],
+)
+def test_the_gateway_is_told_which_limits_hold_a_new_key(
+    gateway, client_of, workspace, given, limits
+):
+    client, _ = client_of("member", workspace)
+    response = client.post(KEYS, {"name": "kiosk-app", **given}, format="json")
+    assert response.status_code == 201, response.json()
+    assert _limits(gateway.made[0]["metadata"]) == limits
+    assert _limits(_new_key().metadata) == limits
+
+
+def test_a_replacement_is_held_to_what_held_the_old_key(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    _set_limits(old_key, HELD)
+    assert _replace(client, old_key).status_code == 201
+    assert _limits(gateway.made[0]["metadata"]) == HELD
+
+
+def test_a_note_of_an_old_key_does_not_hold_the_new_one(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    assert _replace(client, old_key, rate_limit_tpm=900).status_code == 201
+    assert _limits(gateway.made[0]["metadata"]) == {
+        "rate_limit_rpm": "2",
+        "rate_limit_tpm": "900",
+        "rate_limits_enforced": "rate_limit_tpm",
+    }
+
+
+@pytest.mark.parametrize("given", [{"rate_limit_rpm": 9}, {"rate_limit_rpm": None}])
+def test_a_member_does_not_lift_a_limit_by_a_replacement(
+    gateway, client_of, workspace, old_key, given
+):
+    client, person = client_of("member", workspace)
+    _set_limits(old_key, HELD)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    assert _replace(client, old_key, **given).status_code == 403
+    assert gateway.made == []
+
+
+@pytest.mark.parametrize(
+    "role, metadata, status, limits",
+    [
+        ("member", {"env": "test"}, 200, HELD),
+        ("member", {"rate_limit_rpm": "2"}, 200, HELD),
+        ("member", {"rate_limit_rpm": "9"}, 403, HELD),
+        ("admin", {"rate_limit_rpm": "9"}, 200, {**HELD, "rate_limit_rpm": "9"}),
+        ("admin", {"rate_limit_rpm": "0"}, 200, {**HELD, "rate_limit_rpm": "0"}),
+        ("admin", {"rate_limit_rpm": 0}, 200, {**HELD, "rate_limit_rpm": "0"}),
+        ("admin", {"rate_limit_rpm": " 07"}, 200, {**HELD, "rate_limit_rpm": "7"}),
+        ("admin", {"rate_limit_rpm": "many"}, 400, HELD),
+        ("admin", {"rate_limit_rpm": -5}, 400, HELD),
+        ("admin", {"rate_limit_rpm": None}, 400, HELD),
+        ("admin", {"rate_limit_rpm": "\u0665"}, 400, HELD),
+        ("admin", {"rate_limit_rpm": 1_000_000_001}, 400, HELD),
+        ("admin", {"rate_limits_enforced": ""}, 200, HELD),
+    ],
+)
+def test_an_edit_keeps_or_changes_a_limit_that_holds(
+    gateway, client_of, workspace, old_key, role, metadata, status, limits
+):
+    client, person = client_of(role, workspace)
+    _set_limits(old_key, HELD)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    response = _edit(client, old_key, **metadata)
+    assert response.status_code == status, response.json()
+    old_key.refresh_from_db()
+    assert _limits(old_key.metadata) == limits
+
+
+# A row can hold the number 0: a limit that was taken off, not a key without one.
+@pytest.mark.parametrize("none", [0, "0"])
+def test_a_limit_that_was_taken_off_can_be_set_again(
+    gateway, client_of, workspace, old_key, none
+):
+    client, _ = client_of("admin", workspace)
+    _set_limits(old_key, _held(rate_limit_rpm=none))
+    assert _edit(client, old_key, env="test").status_code == 200
+    assert _edit(client, old_key, rate_limit_rpm=3).status_code == 200
+    old_key.refresh_from_db()
+    assert _limits(old_key.metadata) == _held(rate_limit_rpm="3")
+    assert _limits(gateway.changed[-1]["metadata"]) == _held(rate_limit_rpm="3")
+
+
+@pytest.mark.parametrize(
+    "role, stored, given, status, limits",
+    [
+        # A key that is held to one limit can get the other one.
+        ("admin", _held(rate_limit_rpm="2"), "5", 200, "both"),
+        ("member", _held(rate_limit_rpm="2"), "5", 403, "stored"),
+        ("admin", _held(rate_limit_rpm="2"), "many", 400, "stored"),
+        # One that is held to none has notes, whatever the caller says of them.
+        ("admin", {}, "5", 200, "note"),
+        ("admin", {"rate_limit_tpm": "9"}, "5", 200, "note"),
+        # A note beside a limit stays one for as long as nobody changes it.
+        (
+            "member",
+            {**_held(rate_limit_rpm="2"), "rate_limit_tpm": "5"},
+            "5",
+            200,
+            "stored",
+        ),
+    ],
+)
+def test_an_edit_gives_a_limit_only_to_a_key_that_has_one(
+    gateway, client_of, workspace, old_key, role, stored, given, status, limits
+):
+    client, person = client_of(role, workspace)
+    _set_limits(old_key, stored)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    response = _edit(
+        client, old_key, rate_limit_tpm=given, rate_limits_enforced="rate_limit_tpm"
+    )
+    assert response.status_code == status, response.json()
+    old_key.refresh_from_db()
+    assert (
+        _limits(old_key.metadata)
+        == {
+            "both": _held(rate_limit_rpm="2", rate_limit_tpm="5"),
+            "note": {"rate_limit_tpm": "5"},
+            "stored": stored,
+        }[limits]
+    )
+
+
+@pytest.mark.parametrize("sent", [{}, {"rate_limit_rpm": "2"}])
+def test_an_edit_does_not_undo_a_limit_that_changes_meanwhile(
+    gateway, client_of, workspace, old_key, sent
+):
+    client, person = client_of("member", workspace)
+    _set_limits(old_key, _held(rate_limit_rpm="2"))
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    stricter = _held(rate_limit_rpm="1", rate_limit_tpm="50")
+    gateway.meanwhile = lambda: _set_limits(old_key, stricter)
+    assert _edit(client, old_key, env="test", **sent).status_code == 200
+    old_key.refresh_from_db()
+    assert old_key.metadata["env"] == "test"
+    assert _limits(old_key.metadata) == stricter
+    # The gateway merges what it is sent: it keeps the new limit too.
+    assert _limits(gateway.changed[0]["metadata"]) == {}

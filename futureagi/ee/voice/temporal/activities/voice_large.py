@@ -1356,27 +1356,27 @@ async def fetch_and_persist_call_result(
 
             from simulate.services.scoring_status import locked_call_metadata_update
             from simulate.services.voice_billing import (
-                SYSTEM_ENGINE_COSTS_METADATA_KEY,
+                clear_system_engine_costs,
+                mark_system_engine_costs,
             )
 
-            if wrote_cost_columns and not use_customer_account:
+            if costs is not None and wrote_cost_columns and not use_customer_account:
 
                 def _mark_system_engine_costs(meta: dict[str, Any]) -> None:
-                    meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+                    mark_system_engine_costs(
+                        meta,
+                        stt=costs.stt,
+                        llm=costs.llm,
+                        tts=costs.tts,
+                        total=costs.total,
+                    )
 
                 await sync_to_async(locked_call_metadata_update)(
                     input.call_id, _mark_system_engine_costs
                 )
             else:
-
-                def _clear_system_engine_costs(meta: dict[str, Any]) -> bool:
-                    if SYSTEM_ENGINE_COSTS_METADATA_KEY not in meta:
-                        return False
-                    meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
-                    return True
-
                 await sync_to_async(locked_call_metadata_update)(
-                    input.call_id, _clear_system_engine_costs
+                    input.call_id, clear_system_engine_costs
                 )
 
             heartbeater.details = (

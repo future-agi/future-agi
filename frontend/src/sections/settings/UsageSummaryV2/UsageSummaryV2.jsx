@@ -44,13 +44,36 @@ import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import ContractPriceNote from "../BillingV2/ContractPriceNote";
 import PendingCancelNotice from "../BillingV2/PendingCancelNotice";
 import CreditBalance from "./CreditBalance";
+import MonthlyCreditsLeft from "./MonthlyCreditsLeft";
+import KeptDataNotMeasured from "./KeptDataNotMeasured";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
 import LoadingValue from "./LoadingValue";
 import UpdatedAgo from "./UpdatedAgo";
+import PrepaidUsagePanel from "./PrepaidUsagePanel";
+import StatementFamilies from "./StatementFamilies";
+import StatementTotals from "./StatementTotals";
+import {
+  STATEMENT_FAMILIES,
+  buildStatement,
+  inAllowanceOrder,
+  isPrepaidDimension,
+  readsInFamilies,
+  sharedAllowanceFor,
+} from "./statement-families";
+import {
+  formatTierRate,
+  formatUsage,
+  formatUsageNumber,
+  getSingularUnit,
+  isDiscreteUnit,
+  normalizeUsageValue,
+  readableTierRange,
+} from "./usage-format";
 
 // ── Config ────────────────────────────────────────────────────────────────
 
@@ -353,85 +376,6 @@ const dimensionColor = (theme, config) =>
   config.colorIndex === undefined
     ? undefined
     : seriesColor(theme, config.colorIndex);
-
-function readableTierRange(range, unit) {
-  return String(range ?? "")
-    .split(" ")
-    .map((word) => (word === unit ? formatUsageUnit(unit) : word))
-    .join(" ");
-}
-
-function getSingularUnit(unit) {
-  if (!unit) return "unit";
-  return formatUsageUnit(unit, 1) || "unit";
-}
-
-function formatTierRate(rateStr) {
-  if (rateStr == null) return "$0";
-  const num = parseFloat(String(rateStr).replace(/[^0-9.-]/g, ""));
-  if (!Number.isFinite(num) || num === 0) return "$0";
-  return fCurrency(num, true);
-}
-
-const DISCRETE_UNITS = new Set([
-  "event",
-  "events",
-  "request",
-  "requests",
-  "hit",
-  "hits",
-  "token",
-  "tokens",
-  "call",
-  "calls",
-  "run",
-  "runs",
-  "check",
-  "checks",
-  "trace",
-  "traces",
-  "credit",
-  "credits",
-]);
-
-function isDiscreteUnit(unit) {
-  return DISCRETE_UNITS.has(
-    String(unit || "")
-      .trim()
-      .toLowerCase(),
-  );
-}
-
-function normalizeUsageValue(value, unit) {
-  const numericValue = Number(value || 0);
-  if (!Number.isFinite(numericValue)) return 0;
-  return isDiscreteUnit(unit) ? Math.round(numericValue) : numericValue;
-}
-
-function formatUsageNumber(value, unit, { exact = false } = {}) {
-  const normalizedValue = normalizeUsageValue(value, unit);
-  if (normalizedValue === 0) return "0";
-
-  if (exact) {
-    return normalizedValue.toLocaleString(undefined, {
-      maximumFractionDigits: isDiscreteUnit(unit) ? 0 : 4,
-    });
-  }
-
-  if (normalizedValue >= 1e9) return `${(normalizedValue / 1e9).toFixed(1)}B`;
-  if (normalizedValue >= 1e6) return `${(normalizedValue / 1e6).toFixed(1)}M`;
-  if (normalizedValue >= 1e3) return `${(normalizedValue / 1e3).toFixed(1)}K`;
-  if (Number.isInteger(normalizedValue))
-    return normalizedValue.toLocaleString();
-  return normalizedValue.toFixed(1);
-}
-
-function formatUsage(value, unit, options) {
-  const normalizedValue = normalizeUsageValue(value, unit);
-  const formattedNumber = formatUsageNumber(value, unit, options);
-  const label = formatUsageUnit(unit, normalizedValue);
-  return label ? `${formattedNumber} ${label}` : formattedNumber;
-}
 
 function parseTierRate(rate) {
   const rateText = String(rate || "")
@@ -1156,6 +1100,7 @@ export default function UsageSummaryV2({ credits = null }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState(null);
   const [rangeChanged, setRangeChanged] = useState(false);
+  const [showUnused, setShowUnused] = useState(false);
 
   const periodParams = useMemo(() => getPeriodRange(timeRange), [timeRange]);
   const periodMonthCount = useMemo(
@@ -1267,17 +1212,39 @@ export default function UsageSummaryV2({ credits = null }) {
 
   const freeTierSavings = useMemo(() => {
     if (!overview?.dimensions) return 0;
-    return overview.dimensions.reduce((sum, dim) => {
+    const sharedLeft = new Map();
+    return inAllowanceOrder(overview.dimensions).reduce((sum, dim) => {
       const paidTierRate = getFirstPaidTierRate(dim.tier_breakdown);
       if (!paidTierRate) return sum;
 
-      const freeUsed = Math.min(
-        dim.current_usage || 0,
-        getPeriodAllowance(dim.free_allowance, periodMonthCount),
+      const allowance = getPeriodAllowance(
+        dim.free_allowance,
+        periodMonthCount,
       );
+      const shared = sharedAllowanceFor(dim.key);
+      const free = shared ? sharedLeft.get(shared.id) ?? allowance : allowance;
+      const freeUsed = Math.min(dim.current_usage || 0, free);
+      if (shared) sharedLeft.set(shared.id, free - freeUsed);
       return freeUsed > 0 ? sum + freeUsed * paidTierRate : sum;
     }, 0);
   }, [overview, periodMonthCount]);
+
+  // An older plan keeps its own few meters and their limits, one by one.
+  const inFamilies = readsInFamilies(overview);
+  const statement = useMemo(
+    () => buildStatement(inFamilies ? overview?.dimensions : []),
+    [inFamilies, overview?.dimensions],
+  );
+  const activeFamilies = statement.families.filter(
+    (family) =>
+      ["eligible", "passthrough"].includes(family.settlement) &&
+      family.listed.length > 0,
+  ).length;
+  const detailDimensions = inFamilies
+    ? statement.families
+        .filter((family) => family.settlement !== "prepaid")
+        .flatMap((family) => (showUnused ? family.meters : family.listed))
+    : displayDimensions;
 
   const activeDimensions = useMemo(
     () =>
@@ -1360,11 +1327,17 @@ export default function UsageSummaryV2({ credits = null }) {
   const planAndAddonFeeTotal = Number(
     overview?.platform_fee ?? addonFeesUsd ?? 0,
   );
+  // The server's fee holds the contract price too, which has a line of its own.
+  const contractPriceUsd = Number(
+    overview.custom_contract?.price_in_total_usd ?? 0,
+  );
+  const platformFeeUsd = Number(overview.platform_fee ?? 0) - contractPriceUsd;
   const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
 
   return (
     <Box>
       {notices}
+      <KeptDataNotMeasured months={overview.kept_data_not_measured} />
 
       {/* ── Hero Section ── */}
       <Stack
@@ -1469,7 +1442,8 @@ export default function UsageSummaryV2({ credits = null }) {
                 </LoadingValue>
               </Typography>
             )}
-          {overview?.platform_fee > 0 && (
+          <ContractPriceNote contract={overview.custom_contract} mt={0.5} />
+          {platformFeeUsd > 0 && (
             <Typography
               variant="caption"
               color="text.disabled"
@@ -1478,7 +1452,7 @@ export default function UsageSummaryV2({ credits = null }) {
             >
               Includes{" "}
               <LoadingValue loading={loading}>
-                {fCurrency(overview.platform_fee)}
+                {fCurrency(platformFeeUsd)}
               </LoadingValue>{" "}
               platform fee
             </Typography>
@@ -1498,6 +1472,7 @@ export default function UsageSummaryV2({ credits = null }) {
               add-on fees
             </Typography>
           )}
+          <MonthlyCreditsLeft credits={overview.scoped_credits} />
           <CreditBalance summary={credits} />
         </Box>
       </Stack>
@@ -1598,9 +1573,11 @@ export default function UsageSummaryV2({ credits = null }) {
             value: (
               <LoadingValue
                 loading={loading}
-              >{`${activeDimensions}`}</LoadingValue>
+              >{`${inFamilies ? activeFamilies : activeDimensions}`}</LoadingValue>
             ),
-            hint: `of ${displayDimensions.length} available`,
+            hint: inFamilies
+              ? `of ${STATEMENT_FAMILIES.length - 1} billed families`
+              : `of ${displayDimensions.length} available`,
             tooltip: "Products with usage this billing period",
           },
           {
@@ -1617,28 +1594,41 @@ export default function UsageSummaryV2({ credits = null }) {
       />
 
       {/* ── Products Section ── */}
-      <Stack
-        direction="row"
-        justifyContent="space-between"
-        alignItems="center"
-        mb={1.5}
-      >
-        <Typography variant="h6" fontWeight={600}>
-          Products
-        </Typography>
-        <GaugeLegend />
-      </Stack>
+      {!inFamilies && (
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="center"
+          mb={1.5}
+        >
+          <Typography variant="h6" fontWeight={600}>
+            Products
+          </Typography>
+          <GaugeLegend />
+        </Stack>
+      )}
 
       <Stack spacing={2}>
-        {displayDimensions.map((dim) => (
-          <DimensionCard
-            key={dim.key}
-            dim={dim}
-            periodCaption={getPeriodCaption(timeRange)}
+        {inFamilies ? (
+          <StatementFamilies
+            overview={overview}
+            statement={statement}
             periodMonthCount={periodMonthCount}
+            showUnused={showUnused}
+            onShowUnusedChange={setShowUnused}
             loading={loading}
           />
-        ))}
+        ) : (
+          displayDimensions.map((dim) => (
+            <DimensionCard
+              key={dim.key}
+              dim={dim}
+              periodCaption={getPeriodCaption(timeRange)}
+              periodMonthCount={periodMonthCount}
+              loading={loading}
+            />
+          ))
+        )}
         {showPlanAndAddonFeesRow && (
           <Section
             variant="panel"
@@ -1657,6 +1647,9 @@ export default function UsageSummaryV2({ credits = null }) {
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   {[
+                    contractPriceUsd > 0
+                      ? `Contract price ${fCurrency(contractPriceUsd)}`
+                      : null,
                     overview?.plan_minimum_usd > 0
                       ? `Plan minimum ${fCurrency(overview.plan_minimum_usd)}${
                           overview?.plan_minimum_prorated ? " (prorated)" : ""
@@ -1697,10 +1690,28 @@ export default function UsageSummaryV2({ credits = null }) {
             </Stack>
           </Section>
         )}
+        {inFamilies && (
+          <>
+            <StatementTotals
+              overview={overview}
+              oneMonth={periodMonthCount === 1}
+              loading={loading}
+            />
+            <PrepaidUsagePanel
+              wallet={credits}
+              month={timeRange === "current" ? periodParams.period : null}
+              meter={overview.dimensions?.find((dim) =>
+                isPrepaidDimension(dim.key),
+              )}
+              showEmpty={showUnused}
+              loading={loading}
+            />
+          </>
+        )}
       </Stack>
 
       {/* Empty state */}
-      {displayDimensions.length === 0 && (
+      {!inFamilies && displayDimensions.length === 0 && (
         <Section variant="panel" sx={{ p: 0 }}>
           <EmptyState
             icon="solar:pie-chart-2-linear"
@@ -1715,9 +1726,9 @@ export default function UsageSummaryV2({ credits = null }) {
       <SimulationRunLimitCard />
 
       {/* ── Dimension Detail (chart + workspace breakdown) ── */}
-      {displayDimensions.length > 0 && (
+      {detailDimensions.length > 0 && (
         <DimensionDetail
-          dimensions={displayDimensions}
+          dimensions={detailDimensions}
           period={periodParams.period}
           periodEnd={periodParams.period_end}
           loading={loading}

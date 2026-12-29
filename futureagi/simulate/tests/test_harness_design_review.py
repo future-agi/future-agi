@@ -142,6 +142,25 @@ class TestProposal:
         assert {tool["source"] for tool in proposal["tools"]} == {"agent_code"}
         assert len(proposal["use_cases"]) == 3
 
+    @pytest.mark.parametrize(
+        ("table", "columns"),
+        [
+            (
+                {"fields": {"id": "TEXT", "state": "JSONB"}, "primary_key": ["id"]},
+                ["id", "state"],
+            ),
+            (
+                {"id": "TEXT", "offers": {"coupon": "INTEGER"}, "status": ["open"]},
+                ["id", "offers", "status"],
+            ),
+            ({"type": "object"}, []),
+        ],
+    )
+    def test_it_lists_the_declared_columns_of_a_table(self, table, columns):
+        proposal = build_proposal({"data_schema": {"orders": table}}, 1)
+
+        assert proposal["tables"][0]["columns"] == columns
+
     @pytest.mark.parametrize("kind", ["provider", "phone", "livekit"])
     def test_a_hosted_agents_tools_come_from_its_settings(self, kind):
         proposal = build_proposal(CONTRACT, 6, source_kind=kind)

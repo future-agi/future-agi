@@ -41,9 +41,6 @@ func (s *Server) ServedPriceTableName(rc *models.RequestContext) string {
 	if rc == nil {
 		return ""
 	}
-	if rc.ServedPriceTable != nil {
-		return *rc.ServedPriceTable
-	}
 	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
 		return providers.PriceTableName(p)
 	}
@@ -87,12 +84,16 @@ func extractOrgID(r *http.Request, h *Handlers) string {
 func noteRouteDrops(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) {
 	var drops []string
 	rc.ChatRoute = ""
+	var leftOut []string
+	if sent := rc.Sent.Get(); sent != nil {
+		req, leftOut = sent.Request, sent.LeftOut
+	}
 	if p, ok := provider.(interface {
 		ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
 	}); ok {
 		rc.ChatRoute, drops = p.ChatRouteDrops(req)
 	}
-	joined := rc.SetRouteDrops(models.RouteNotes(req, drops))
+	joined := rc.SetRouteDrops(append(slices.Clone(leftOut), models.RouteNotes(req, drops)...))
 	if w == nil {
 		return
 	}
@@ -187,7 +188,7 @@ func (h *Handlers) resolvePinnedQueuedOrgProvider(ctx context.Context, rc *model
 		if cur == nil {
 			return nil, "", models.ErrUnauthorized("Invalid or missing API key")
 		}
-		if len(cur.AllowedProviders) > 0 && !slices.Contains(cur.AllowedProviders, pinned) {
+		if len(cur.AllowedProviders) > 0 && !cur.CanAccessProvider(pinned) {
 			return nil, "", errKeyNoAllowedProvider()
 		}
 	}
@@ -229,9 +230,9 @@ func (h *Handlers) dispatchChat(ctx context.Context, w http.ResponseWriter, rc *
 	if refusal := h.scheduledDispatchRefusal(ctx, rc); refusal != nil {
 		return routing.RejectDispatch(refusal)
 	}
-	noteRouteDrops(w, rc, p, rc.Request)
 	markScheduledDispatch(ctx)
-	resp, err := p.ChatCompletion(ctx, rc.Request)
+	resp, err := h.sendChat(ctx, rc, p, rc.Request, p.ChatCompletion)
+	noteRouteDrops(w, rc, p, rc.Request)
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
 			recordScheduledToolRefusal(ctx, err)

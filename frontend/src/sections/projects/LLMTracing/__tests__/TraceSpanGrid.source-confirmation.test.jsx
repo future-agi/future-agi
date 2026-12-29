@@ -28,6 +28,7 @@ const {
     setTraceDetailDrawerOpen: vi.fn(),
     setSpanDetailDrawerOpen: vi.fn(),
     setVisibleTraces: vi.fn(),
+    setVisibleSpanTraces: vi.fn(),
   },
 }));
 
@@ -352,6 +353,7 @@ const expectNothingPublished = ({ kind, params, props }) => {
   expect(props.pendingCustomColumnsRef.current).toEqual([CUSTOM_COLUMN]);
   expect(totalsWrites(KINDS[kind].storeSetState)).toEqual([]);
   expect(drawerStore.setVisibleTraces).not.toHaveBeenCalled();
+  expect(drawerStore.setVisibleSpanTraces).not.toHaveBeenCalled();
 };
 
 describe("trace/span list read before the project source is confirmed", () => {
@@ -365,6 +367,7 @@ describe("trace/span list read before the project source is confirmed", () => {
     traceGridSetState.mockReset();
     spanGridSetState.mockReset();
     drawerStore.setVisibleTraces.mockClear();
+    drawerStore.setVisibleSpanTraces.mockClear();
     window.localStorage.clear();
     storageWrites = vi.spyOn(Storage.prototype, "setItem");
     consoleError = vi.spyOn(console, "error");

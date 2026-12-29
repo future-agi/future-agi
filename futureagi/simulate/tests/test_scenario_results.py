@@ -1071,9 +1071,8 @@ def test_a_trial_that_never_finished_in_an_ended_run_is_not_scored_anywhere(
     assert (header["scenarios_running"], header["flaky"]) == (0, 2)
     listed = _listed(auth_client, run_a, 2)
     assert (listed["scenarios_running"], listed["scenarios_flaky"]) == (0, 2)
-    exported = [
-        row for row in _export(auth_client, run_a) if row["scenario"] == KEYS[0]
-    ]
+    trials = {str(call.id) for call in _key_calls(run_a, KEYS[0])}
+    exported = [row for row in _export(auth_client, run_a) if row["call_id"] in trials]
     assert {row["scenario_result"] for row in exported} == {"flaky"}
     if status == TestExecution.ExecutionStatus.COMPLETED:
         # Compare takes only completed runs.
@@ -1096,9 +1095,8 @@ def test_a_trial_still_running_in_a_live_run_keeps_its_scenario_running(
         status=TestExecution.ExecutionStatus.RUNNING
     )
     assert _scenario_rows(auth_client, run_a)[KEYS[0]]["result"] == "running"
-    exported = [
-        row for row in _export(auth_client, run_a) if row["scenario"] == KEYS[0]
-    ]
+    trials = {str(call.id) for call in _key_calls(run_a, KEYS[0])}
+    exported = [row for row in _export(auth_client, run_a) if row["call_id"] in trials]
     assert {row["scenario_result"] for row in exported} == {"running"}
 
 
@@ -1128,11 +1126,12 @@ def test_export_reads_each_trial_s_scenario_over_the_whole_run(
         **body,
     )
     # One row per matching trial, never one per scenario.
-    assert sorted(row["call_id"] for row in exported) == sorted(
-        one["id"] for one in calls["results"]
-    )
+    shown = {one["id"]: one for one in calls["results"]}
+    assert sorted(row["call_id"] for row in exported) == sorted(shown)
     for row in exported:
-        scenario = table[row["scenario"]]
+        call = shown[row["call_id"]]
+        assert row["scenario"] == call["scenario"]
+        scenario = table[call["source_scenario_key"]]
         assert (
             row["scenario_result"],
             int(row["trials_passed"]),

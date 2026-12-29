@@ -18,6 +18,7 @@ export const DEFAULT_ALERT_METRIC = "error_count";
 export const ALERT_CHANNEL_TYPE_OPTIONS = [
   { value: "webhook", label: "Webhook" },
   { value: "slack", label: "Slack" },
+  { value: "teams", label: "Microsoft Teams" },
   { value: "log", label: "Log Only" },
 ];
 

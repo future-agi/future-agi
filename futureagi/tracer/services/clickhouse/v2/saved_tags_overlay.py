@@ -83,9 +83,10 @@ def _is_tag_item(item: Any) -> bool:
     """A structural check of one stored tag: a non-empty string, or a dict with
     a non-empty string ``name``, an optional string ``color`` and no other key.
 
-    The writer's ``normalize_tag_items`` already enforced the full rules (name
-    length, colour format, count) when the row was stored, so a reader only
-    guards against a value it cannot show, and does not repeat that validation."""
+    The writer's ``normalize_tag_items`` already checked the row when it was
+    stored. Its count cap bounds only the names an edit added, so a stored row
+    can hold more than ``MAX_TAGS`` items. A reader only guards against a value
+    it cannot show."""
     if isinstance(item, str):
         return bool(item)
     if not isinstance(item, dict) or not set(item) <= TAG_OBJECT_KEYS:

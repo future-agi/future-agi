@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/testutil/allocated"
 )
 
 func TestCopilotUpstream_ExchangeCacheSingleflightAndRetryOn401(t *testing.T) {
@@ -191,6 +193,40 @@ func TestCopilotUpstream_StreamAndModelsReadFallback(t *testing.T) {
 	}
 	if got.String() != "hi" {
 		t.Fatalf("streamed text = %q, want hi", got.String())
+	}
+}
+
+// The same as TestLargeRequestIsEncodedOnceForItsProvider in internal/providers.
+func TestCopilotUpstream_LargeRequestIsEncodedOnce(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	t.Cleanup(func() { allowInsecureLoopbackForTest.Store(false) })
+
+	const size = 1 << 20
+	received := int64(0)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusBadRequest) // the answer does not matter
+	}))
+	defer upstream.Close()
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token":      "copilot-tok",
+			"expires_at": time.Now().Add(30 * time.Minute).Unix(),
+			"endpoints":  map[string]any{"api": upstream.URL},
+		})
+	}))
+	defer tokenSrv.Close()
+
+	p := NewCopilotUpstreamProvider("gho_test_token", []string{"read:user"}, tokenSrv.URL, "", tokenSrv.Client())
+	req := &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{
+		{Role: "user", Content: json.RawMessage(`"` + strings.Repeat("a", size) + `"`)},
+	}}
+	got := allocated.PerByte(size, func() { p.ChatCompletion(context.Background(), req) })
+	if received < size {
+		t.Fatalf("the provider got %d bytes, want the whole request", received)
+	}
+	if got > 3.5 {
+		t.Errorf("%.2f bytes allocated for each byte of the request, want at most 3.5", got)
 	}
 }
 

@@ -79,6 +79,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from evaluations.constants import AGENT_EVALUATOR_TYPE_ID, FUTUREAGI_EVAL_TYPES
+from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.constants import (
     CREATE_KB_SDK_CODE,
     MAX_KB_SIZE,
@@ -253,6 +254,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
@@ -279,6 +281,7 @@ from model_hub.services.derived_variable_service import (
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
+from model_hub.services.knowledge_base_scope import with_indexed_content
 from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
@@ -395,6 +398,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
     download_json_from_s3,
+    emit_kb_storage_usage,
     get_compare_local_dir,
     get_compare_metadata_path,
     is_own_storage_url,
@@ -405,6 +409,7 @@ from tfc.utils.storage import (
     upload_file_to_s3,
     upload_image_to_s3,
 )
+from tracer.services.topics.loop import rows_to_come
 from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 try:
@@ -3845,6 +3850,10 @@ class GetDatasetTableView(APIView):
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
+                # Only while the rows of a dataset built from Insights come in.
+                expected_rows = rows_to_come(dataset)
+                if expected_rows is not None:
+                    response_data["metadata"]["expected_rows"] = expected_rows
                 # Exact reads must perform no external I/O while their
                 # repeatable-read transaction is open. These cache-backed
                 # advisory fields are irrelevant to the GT importer.
@@ -4814,8 +4823,10 @@ class GetColumnDetailView(APIView):
                             "id": str(column.id),
                             "name": column.name,
                             "data_type": column.data_type,
+                            **({"role": role} if role else {}),
                         }
                         for column in columns
+                        for role in [column_role(dataset, column)]
                     ]
             elif exp_dataset:
                 try:
@@ -6108,6 +6119,7 @@ class AddDataRowsView(APIView):
                             bucket_name="fi-customer-data-dev",
                             object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
                             org_id=dataset.organization_id,
+                            newly_counted=True,
                         )
                         value_infos: dict[str, Any] = {}
                         column_metadata = {"audio_duration_seconds": duration}
@@ -6972,6 +6984,7 @@ class UpdateCellValueView(APIView):
                             ),
                             org_id=dataset_org_id
                             or getattr(cell.dataset, "organization_id", None),
+                            newly_counted=True,
                         )
                         value_infos = (
                             json.loads(cell.value_infos) if cell.value_infos else {}
@@ -8008,6 +8021,10 @@ class DatatypeConverter:
                 ),
                 org_id=getattr(cell.dataset, "organization_id", None)
                 or self._resolve_organization_id(),
+                newly_counted=True,
+                usage_event_id=activity_event_id(
+                    scheduled_activity(), "audio_conversion", getattr(cell, "id", None)
+                ),
             )
             return audio_url, {}
         except Exception as e:
@@ -14140,17 +14157,22 @@ class SingleRowEvaluationView(APIView):
 def _run_dataset_evaluation_row(metric_id, row_id, runner_args):
     """Keep initialization and all mutable runner state inside one row's future.
 
+    ``usage_scope`` of the arguments is the scheduled activity that evaluates each
+    metric for each row once. This thread does not see it.
+
     Returns True when the usage limiter declined the row.
     """
     close_old_connections()
     try:
         row_args = dict(runner_args)
+        usage_scope = row_args.pop("usage_scope", None)
         row_args["source_configs"] = copy.deepcopy(row_args.get("source_configs") or {})
         # The task owns the metric lifecycle. A queued row must not reset a
         # stopped metric to RUNNING when its worker eventually starts.
         runner = EvaluationRunner(
             user_eval_metric_id=metric_id, update_metric_status=False, **row_args
         )
+        runner.usage_scope = usage_scope
         return runner.run_evaluation_for_row(row_id)
     finally:
         close_old_connections()
@@ -14281,6 +14303,7 @@ def run_evaluation_task(evaluation_data):
         # Rows of each metric the usage limiter declined.
         declined_counts: defaultdict[str, int] = defaultdict(int)
         reporting_inputs: dict[str, tuple[Any, Any]] = {}
+        usage_scope = scheduled_activity()
         with ThreadPoolExecutor(max_workers=5) as executor:
             for metric_id in metric_ids:
                 metric = metric_map.get(str(metric_id))
@@ -14397,6 +14420,7 @@ def run_evaluation_task(evaluation_data):
                             "version_number", version.version_number
                         )
                     runner_args["source_configs"] = runner_source_configs
+                    runner_args["usage_scope"] = usage_scope
 
                     for row_id in row_ids:
                         future = executor.submit(
@@ -17727,6 +17751,7 @@ class CreateKnowledgeBaseView(APIView):
         files = list(files)
         created_files = []
         file_metadata = {}
+        file_sizes = []
         uploads = []
 
         # A request-owned pool cannot be inherited in a broken state when an
@@ -17748,14 +17773,15 @@ class CreateKnowledgeBaseView(APIView):
                 )
 
                 file_obj.seek(0)
+                file_bytes = file_obj.read()
+                file_sizes.append(len(file_bytes))
                 uploads.append(
                     executor.submit(
                         self._upload_file_to_s3_background,
-                        file_obj.read(),
+                        file_bytes,
                         file_name,
                         str(kb_id),
                         str(file_instance.id),
-                        org_id,
                     )
                 )
 
@@ -17778,14 +17804,20 @@ class CreateKnowledgeBaseView(APIView):
                     raise
                 Files.objects.filter(id=file_id).update(uploaded_url=uploaded_url)
 
+        # Counted when the rows commit: a request that fails keeps no file.
+        if org_id:
+            for file_id, size in zip(created_files, file_sizes, strict=True):
+                transaction.on_commit(
+                    partial(emit_kb_storage_usage, org_id, kb_id, file_id, size),
+                    robust=True,
+                )
+
         return {
             "files": created_files,
             "file_metadata": file_metadata,
         }
 
-    def _upload_file_to_s3_background(
-        self, file_bytes, file_name, kb_id, file_id, org_id=None
-    ):
+    def _upload_file_to_s3_background(self, file_bytes, file_name, kb_id, file_id):
         from tfc.utils.storage import upload_file_to_s3
 
         uploaded_url = upload_file_to_s3(
@@ -17793,7 +17825,6 @@ class CreateKnowledgeBaseView(APIView):
             file_name=file_name,
             kb_id=kb_id,
             file_id=file_id,
-            org_id=org_id,
         )
         logger.info(f"Background S3 upload completed for file {file_id}")
         return uploaded_url
@@ -18531,7 +18562,10 @@ class ListKnowledgeBaseDetailsView(APIView):
             if search:
                 kbs = kbs.filter(name__icontains=search)
 
-            if status:
+            if status == "indexed":
+                # Usable for synthetic data: at least one file is indexed.
+                kbs = list(with_indexed_content(kbs).values("id", "name"))  # type: ignore[assignment]  # its rows, as below
+            elif status:
                 kbs = list(
                     kbs.filter(status=StatusType.COMPLETED.value).values("id", "name")
                 )

@@ -603,6 +603,7 @@ class CallExecution(BaseModel):
         "eval_only_prior_status",
         "eval_only_staged_at",
         "system_engine_costs_verified",
+        "system_engine_cost_micros",
         ENDED_REASON_SOURCE_KEY,
     )
 

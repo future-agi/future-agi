@@ -1,3 +1,5 @@
+export const MAX_ENV_SEARCH_LENGTH = 255;
+
 // The My Environments filters, as the list keeps them, and the arguments
 // listHarnessEnvironments takes for them. Every filter is single-value and
 // server-side; a filter left on "All" is an empty string and isn't sent.

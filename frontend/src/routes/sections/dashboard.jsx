@@ -355,6 +355,9 @@ const ObserverWrapper = lazyWithRetry(
 const TraceFullPage = lazyWithRetry(
   () => import("src/pages/dashboard/observe/TraceFullPage"),
 );
+const SessionFullPage = lazyWithRetry(
+  () => import("src/pages/dashboard/observe/SessionFullPage"),
+);
 const VoiceFullPage = lazyWithRetry(
   () => import("src/pages/dashboard/observe/VoiceFullPage"),
 );
@@ -369,6 +372,9 @@ const InsightsView = lazyWithRetry(
 );
 const ScoreAnalyticsView = lazyWithRetry(
   () => import("src/sections/projects/ScoreAnalytics/ScoreAnalyticsView"),
+);
+const DownloadsView = lazyWithRetry(
+  () => import("src/sections/projects/Downloads/DownloadsView"),
 );
 const AskPage = lazyWithRetry(
   () => import("src/sections/projects/LLMTracing/InstantEval/page/AskPage"),
@@ -1598,6 +1604,10 @@ export const dashboardRoutes = (
       element: <TraceFullPage />,
     },
     {
+      path: "observe/:observeId/session/:sessionId",
+      element: <SessionFullPage />,
+    },
+    {
       path: "observe/:observeId/voice/:callId",
       element: <VoiceFullPage />,
     },
@@ -1625,6 +1635,10 @@ export const dashboardRoutes = (
         {
           path: "score-analytics",
           element: <ScoreAnalyticsView />,
+        },
+        {
+          path: "downloads",
+          element: <DownloadsView />,
         },
         {
           path: "llm-tracing",

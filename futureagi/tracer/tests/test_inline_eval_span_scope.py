@@ -390,6 +390,40 @@ class TestNewEvalSpanCheck:
         assert config.eval_template_id == sdk_template.id
         assert result.trace_id == trace.id
 
+    @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+    def test_fail_verdict_is_a_completed_run_not_an_error(
+        self, auth_client, sdk_template, own_span, is_async
+    ):
+        from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+        fail_result = {**EVAL_RESULT, "failure": True, "value": "Failed"}
+        with (
+            patch("sdk.utils.evaluations._run_eval", return_value=fail_result),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+            patch("tfc.temporal.evaluations.start_evaluation_workflow"),
+            patch("tfc.temporal.evaluations.activities.close_old_connections"),
+        ):
+            response = _post_trace_eval(
+                auth_client, sdk_template, own_span.id, is_async=is_async
+            )
+            assert response.status_code == status.HTTP_200_OK, response.json()
+            if is_async:
+                [entry] = response.json()["result"]
+                [queued] = entry["evaluations"]
+                _run_single_evaluation_sync(queued["eval_id"])
+
+        evaluation = Evaluation.no_workspace_objects.get(
+            trace_data__span_id=own_span.id
+        )
+        assert evaluation.status == StatusChoices.COMPLETED
+        assert evaluation.error_message is None
+
+        _run_worker()
+
+        result = EvalLogger.objects.get(observation_span_id=own_span.id)
+        assert result.error is False
+        assert result.output_bool is False
+
     def test_member_from_another_org_acts_for_the_request_organization(
         self,
         auth_client,

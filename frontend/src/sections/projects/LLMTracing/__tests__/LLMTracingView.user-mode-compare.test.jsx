@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
 import LLMTracingView from "../LLMTracingView";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
@@ -18,6 +19,7 @@ import { getTraceGridRowId } from "../traceGridRowId";
 
 const harness = vi.hoisted(() => ({
   emptyFilters: [],
+  navigate: vi.fn(),
   observeHeader: {
     activeViewConfig: null,
     registerGetViewConfig: vi.fn(),
@@ -27,9 +29,12 @@ const harness = vi.hoisted(() => ({
   llmTracingState: {},
   params: { userId: "user-1" },
   selectedTraceRowIds: [],
+  traceSelectAll: false,
+  addDatasetProps: [],
   urlParams: new Map(),
   urlListeners: new Set(),
   toolbarProps: [],
+  navigate: vi.fn(),
   projectDetail: { source: "observe" },
   replayState: {
     openReplaySessionDrawer: {},
@@ -51,7 +56,7 @@ vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => harness.navigate,
   useParams: () => harness.params,
 }));
 
@@ -125,6 +130,7 @@ vi.mock("../states", async () => {
   };
   const subscribe = () => () => {};
   let cachedRowIds = null;
+  let cachedSelectAll = false;
   let cachedSnapshot = {
     toggledNodes: [],
     selectAll: false,
@@ -133,11 +139,15 @@ vi.mock("../states", async () => {
     totalRowCountIsLowerBound: false,
   };
   const getTraceSnapshot = () => {
-    if (cachedRowIds !== harness.selectedTraceRowIds) {
+    if (
+      cachedRowIds !== harness.selectedTraceRowIds ||
+      cachedSelectAll !== harness.traceSelectAll
+    ) {
       cachedRowIds = harness.selectedTraceRowIds;
+      cachedSelectAll = harness.traceSelectAll;
       cachedSnapshot = {
         toggledNodes: harness.selectedTraceRowIds,
-        selectAll: false,
+        selectAll: harness.traceSelectAll,
         totalRowCount: harness.selectedTraceRowIds.length,
         totalRowCountLowerBound: harness.selectedTraceRowIds.length,
         totalRowCountIsLowerBound: false,
@@ -302,7 +312,14 @@ vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
   default: () => null,
 }));
 vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.addDatasetProps.push(props);
+    return null;
+  },
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/components/traceDetailDrawer/AnnotateDrawer", () => ({
   default: () => null,
@@ -368,6 +385,8 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
     harness.params = { userId: "user-1" };
     harness.urlParams.clear();
     harness.toolbarProps = [];
+    harness.traceSelectAll = false;
+    harness.addDatasetProps = [];
     harness.selectedTraceRowIds = [
       getTraceGridRowId(
         { project_id: "proj-alpha", trace_id: "trace-shared" },
@@ -418,6 +437,63 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
 
   afterEach(() => {
     harness.selectedTraceRowIds = [];
+    harness.traceSelectAll = false;
+  });
+
+  const renderUserMode = () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={createTheme()}>
+          <React.Suspense fallback={null}>
+            <LLMTracingView mode="user" userIdForUserMode="user-1" />
+          </React.Suspense>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+  };
+
+  it("refuses Move to dataset for a header select-all on the user page", async () => {
+    harness.traceSelectAll = true;
+    harness.selectedTraceRowIds = [];
+    renderUserMode();
+
+    await waitFor(() => {
+      expect(harness.toolbarProps.length).toBeGreaterThan(0);
+      expect(harness.addDatasetProps.length).toBeGreaterThan(0);
+    });
+    act(() => {
+      harness.toolbarProps.at(-1).onBulkAction("dataset");
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Select-all across projects can't be added to a dataset. Pick specific items.",
+      { variant: "info" },
+    );
+    expect(harness.addDatasetProps.at(-1).actionToDataset).toBe(false);
+  });
+
+  it("opens Move to dataset for picked rows on the user page", async () => {
+    renderUserMode();
+
+    await waitFor(() => {
+      expect(harness.toolbarProps.length).toBeGreaterThan(0);
+      expect(harness.addDatasetProps.length).toBeGreaterThan(0);
+    });
+    act(() => {
+      harness.toolbarProps.at(-1).onBulkAction("dataset");
+    });
+
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Select-all across projects can't be added to a dataset. Pick specific items.",
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(harness.addDatasetProps.at(-1).actionToDataset).toBe(true),
+    );
+    expect(harness.addDatasetProps.at(-1).selectAll).toBe(false);
   });
 
   it("preserves distinct (project_id, trace_id) pairs when comparing same trace_id across projects with observeId === null", async () => {
@@ -479,6 +555,110 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
           "Alpha Project Trace",
         ),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("Add evaluators", () => {
+    const storedDrafts = new Map();
+    const testStorage = {
+      clear: () => storedDrafts.clear(),
+      getItem: (key) => storedDrafts.get(key) ?? null,
+      setItem: (key, value) => storedDrafts.set(key, String(value)),
+    };
+    const renderUserMode = () =>
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <ThemeProvider theme={createTheme()}>
+            <React.Suspense fallback={null}>
+              <LLMTracingView mode="user" userIdForUserMode="user-1" />
+            </React.Suspense>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+    const applyExtraFilters = async (filters) => {
+      await waitFor(() =>
+        expect(harness.toolbarProps.length).toBeGreaterThan(0),
+      );
+      act(() => {
+        harness.toolbarProps.at(-1).onApplyExtraFilters(filters);
+      });
+    };
+    const openAddEvals = async () => {
+      await waitFor(() =>
+        expect(harness.toolbarProps.length).toBeGreaterThan(0),
+      );
+      act(() => {
+        harness.toolbarProps.at(-1).onAddEvals();
+      });
+      const url = harness.navigate.mock.calls.at(-1)[0];
+      const params = new URLSearchParams(url.split("?")[1]);
+      const draft = JSON.parse(
+        testStorage.getItem(`task-draft-${params.get("draft")}`),
+      );
+      return { url, params, values: draft.values };
+    };
+    const projectRow = (op, value) => ({
+      column_id: "project_id",
+      filter_config: {
+        col_type: "SYSTEM_METRIC",
+        filter_type: "text",
+        filter_op: op,
+        filter_value: value,
+      },
+    });
+
+    beforeEach(() => {
+      harness.selectedTraceRowIds = [];
+      testStorage.clear();
+      vi.stubGlobal("localStorage", testStorage);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("scopes the draft to the user and never writes project=null", async () => {
+      renderUserMode();
+      const { url, params, values } = await openAddEvals();
+
+      expect(url).not.toContain("null");
+      expect(params.has("project")).toBe(false);
+      expect(values.project).toBe("");
+      expect(values.filters).toEqual([
+        expect.objectContaining({
+          propertyId: "user_id",
+          fieldCategory: "system",
+          filterConfig: expect.objectContaining({
+            filterOp: "equals",
+            filterValue: "user-1",
+          }),
+        }),
+      ]);
+    });
+
+    it("fills the project from a single Project filter and drops that row", async () => {
+      renderUserMode();
+      await applyExtraFilters([projectRow("equals", "proj-alpha")]);
+      const { params, values } = await openAddEvals();
+
+      expect(params.get("project")).toBe("proj-alpha");
+      expect(values.project).toBe("proj-alpha");
+      expect(values.filters.map((f) => f.propertyId)).toEqual(["user_id"]);
+    });
+
+    it("keeps a negative Project filter and leaves the project empty", async () => {
+      renderUserMode();
+      await applyExtraFilters([projectRow("not_equals", "proj-alpha")]);
+      const { params, values } = await openAddEvals();
+
+      expect(params.has("project")).toBe(false);
+      expect(values.project).toBe("");
+      expect(values.filters.map((f) => f.propertyId)).toEqual([
+        "user_id",
+        "project_id",
+      ]);
+      expect(values.filters[1].filterConfig.filterOp).toBe("not_equals");
     });
   });
 
@@ -578,5 +758,60 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
         .onSaveAsNewView,
     ).toBe("function");
     projectView.unmount();
+  });
+
+  it("keeps date window query params when switching Group-by to Sessions in user mode", async () => {
+    const sessionWindow = JSON.stringify({
+      dateFilter: ["2026-11-02 00:00:00", "2026-11-09 23:59:59"],
+      dateOption: "7D",
+    });
+    const traceWindow = JSON.stringify({
+      dateFilter: ["2026-11-01 00:00:00", "2026-11-08 23:59:59"],
+      dateOption: "7D",
+    });
+    const spanWindow = JSON.stringify({
+      dateFilter: ["2026-10-20 00:00:00", "2026-10-27 23:59:59"],
+      dateOption: "Custom",
+    });
+    const current = new URLSearchParams({
+      userTab: "traces",
+      selectedTab: "spans",
+      sessionDateFilter: sessionWindow,
+      primaryTraceDateFilter: traceWindow,
+      primarySpanDateFilter: spanWindow,
+    });
+    window.history.replaceState({}, "", `/dashboard/users/user-1?${current}`);
+    harness.navigate.mockReset();
+
+    try {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider theme={createTheme()}>
+            <LLMTracingView mode="user" userIdForUserMode="user-1" />
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() =>
+        expect(harness.toolbarProps.length).toBeGreaterThan(0),
+      );
+      act(() => {
+        harness.toolbarProps.at(-1).onGroupByChange("sessions");
+      });
+
+      expect(harness.navigate).toHaveBeenCalledTimes(1);
+      const dest = harness.navigate.mock.calls[0][0];
+      expect(dest.pathname).toBe("/dashboard/users/user-1");
+      const next = new URLSearchParams(dest.search);
+      expect(next.get("userTab")).toBe("sessions");
+      expect(next.get("sessionDateFilter")).toBe(sessionWindow);
+      expect(next.get("primaryTraceDateFilter")).toBe(traceWindow);
+      expect(next.get("primarySpanDateFilter")).toBe(spanWindow);
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
   });
 });

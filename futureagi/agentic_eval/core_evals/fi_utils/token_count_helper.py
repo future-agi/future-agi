@@ -1,6 +1,7 @@
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -205,6 +206,45 @@ def optional_usage_count(value: object) -> int | None:
         return None
 
 
+def _reported_count(value: object) -> int | float | None:
+    """``value`` as a token count, or None when it is not one."""
+    if isinstance(value, str):
+        return optional_usage_count(value)
+    if isinstance(value, Decimal):
+        value = float(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def billable_count(value: object) -> int | float:
+    """A reported token count that cost arithmetic can use: 0 unless it is a
+    positive, finite number."""
+    return _reported_count(value) or 0
+
+
+def cached_prompt_tokens(usage: Any) -> int:
+    """The cache-read input tokens in ``usage``, a mapping or an object, under
+    whichever name the provider or LiteLLM gave them.
+
+    ``cached_input_tokens``, when it is a count (0 included), wins. Callers
+    cap the result at their prompt count.
+    """
+
+    def field(source: Any, name: str) -> Any:
+        if isinstance(source, Mapping):
+            return source.get(name)
+        return getattr(source, name, None)
+
+    own = _reported_count(field(usage, "cached_input_tokens"))
+    if own is not None:
+        return int(own)
+    return int(
+        billable_count(field(usage, "cache_read_input_tokens"))
+        or billable_count(field(field(usage, "prompt_tokens_details"), "cached_tokens"))
+    )
+
+
 def optional_audio_seconds(value: object) -> float | None:
     """Parse a reported non-negative audio duration in seconds."""
     if not isinstance(value, (int, str, float)) or isinstance(value, bool):
@@ -308,6 +348,32 @@ def usage_cost(
         known_total_cost(cost, **log_fields),
         {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
     )
+
+
+def combined_usage_cost(
+    costs: Iterable[tuple[str, Mapping[str, Any] | None]], **log_fields: Any
+) -> tuple[float, dict[str, str]]:
+    """``usage_cost`` for one event that bills several model objects, each given
+    with the name of the part of the work it did.
+
+    ``pricing_source: "unknown"`` makes older plans count 0 for the whole event,
+    so it is set only when no part has a known cost. Next to a known cost, the
+    parts without a price are logged and named in ``unpriced_parts``.
+    """
+    known = 0.0
+    unknown: dict[str, Mapping[str, Any]] = {}
+    for part, cost in costs:
+        if cost is not None and cost_is_unknown(cost):
+            unknown.setdefault(part, cost)
+        else:
+            known += known_total_cost(cost, part=part, **log_fields)
+    if not unknown:
+        return known, {}
+    if known <= 0:
+        return usage_cost(next(iter(unknown.values())), **log_fields)
+    parts = ",".join(sorted(unknown))
+    logger.warning("usage_cost_part_unknown", unpriced_parts=parts, **log_fields)
+    return known, {"unpriced_parts": parts}
 
 
 def calculate_total_cost(
@@ -458,11 +524,9 @@ def calculate_total_cost(
         else:
             # Provider usage includes cache reads in prompt_tokens. Price that subset at
             # the model's cache-read rate when the catalog declares one.
-            prompt_tokens = token_usage.get("prompt_tokens") or 0
-            completion_tokens = token_usage.get("completion_tokens") or 0
-            cached_input_tokens = min(
-                max(token_usage.get("cached_input_tokens") or 0, 0), prompt_tokens
-            )
+            prompt_tokens = billable_count(token_usage.get("prompt_tokens"))
+            completion_tokens = billable_count(token_usage.get("completion_tokens"))
+            cached_input_tokens = min(cached_prompt_tokens(token_usage), prompt_tokens)
             if cached_input_rate is None:
                 prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
             else:

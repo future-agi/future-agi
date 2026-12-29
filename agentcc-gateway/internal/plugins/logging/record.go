@@ -117,6 +117,9 @@ type TraceRecord struct {
 	GuardrailTriggered bool `json:"guardrail_triggered"`
 	ShortCircuited     bool `json:"short_circuited"`
 	Timeout            bool `json:"timeout"`
+	SettlesRequest     bool `json:"settles_request,omitempty"`
+	SettlesPending     bool `json:"settles_pending,omitempty"`
+	CostPending        bool `json:"cost_pending,omitempty"`
 
 	// Pipeline timings.
 	Timings map[string]int64 `json:"timings,omitempty"` // stage name → microseconds
@@ -159,6 +162,15 @@ func answerUsage(rc *models.RequestContext) *models.Usage {
 	return rc.UsageForAccounting()
 }
 
+// stateKey names the record among the buffered ones: a request and its late
+// cost have one request ID.
+func (r *TraceRecord) stateKey() string {
+	if r.SettlesRequest {
+		return r.RequestID + "/settles"
+	}
+	return r.RequestID
+}
+
 // buildRecord constructs a TraceRecord from a RequestContext.
 func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) TraceRecord {
 	rec := TraceRecord{
@@ -182,6 +194,9 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		GuardrailTriggered: rc.Flags.GuardrailTriggered || rc.Flags.GuardrailMonitored,
 		ShortCircuited:     rc.Flags.ShortCircuited,
 		Timeout:            rc.Flags.Timeout,
+		SettlesRequest:     rc.Flags.SettlesRequest,
+		SettlesPending:     rc.Flags.SettlesPending,
+		CostPending:        rc.Billing.WaitsForCost,
 	}
 
 	// Auth context from metadata.
@@ -194,7 +209,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.FinishReason = rc.Response.Choices[0].FinishReason
 		rec.NativeFinishReason = rc.Response.Choices[0].NativeFinishReason
 	}
-	if u := answerUsage(rc); u != nil {
+	if u := answerUsage(rc); u != nil && !rec.CostPending {
 		rec.PromptTokens = u.PromptTokens
 		rec.CachedPromptTokens = u.CachedTokens()
 		rec.CompletionTokens = u.CompletionTokens
@@ -204,10 +219,16 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.ResolvedModel = rc.Model
 	}
 
+	// A late cost has the start time of its request, whose own record has the
+	// latency: the time until the cost was known is nobody's latency.
+	if rec.SettlesRequest {
+		rec.LatencyMs = 0
+	}
+
 	// Determine status code from errors. The record reaches the request log,
 	// the trace record and the request.trace line.
 	if len(rc.Errors) > 0 {
-		lastErr := rc.Errors[len(rc.Errors)-1]
+		lastErr := routing.BudgetHopError(rc, rc.Errors[len(rc.Errors)-1])
 		rec.ErrorSource = errorSource(rc, lastErr)
 		var apiErr *models.APIError
 		if errors.As(lastErr, &apiErr) {
@@ -395,9 +416,10 @@ func redactMessage(m models.Message, r *privacy.Redactor, mode string) models.Me
 		for i := range m.ToolCalls {
 			m.ToolCalls[i].ID = r.RedactForMode(m.ToolCalls[i].ID, mode)
 		}
-		for _, call := range m.FunctionCalls() {
+		for i, call := range m.FunctionCalls() {
+			custom := i < len(m.ToolCalls) && m.ToolCalls[i].IsCustom()
 			call.Name = r.RedactForMode(call.Name, mode)
-			call.Arguments = redactToolArguments(call.Arguments, r, mode)
+			call.Arguments = redactToolArguments(call.Arguments, custom, r, mode)
 		}
 	}
 	return m

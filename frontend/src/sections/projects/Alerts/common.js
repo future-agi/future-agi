@@ -10,7 +10,13 @@ import { apiFilterHasValue } from "src/sections/annotations/queues/utils/filter-
 
 // Helper function to format y-axis values with proper precision
 const formatYAxisValue = (value, money = false) => {
-  if (money) return formatExactMoney(value, { prefix: "" });
+  if (money)
+    return formatExactMoney(
+      typeof value === "number" && Number.isFinite(value)
+        ? Number(value.toPrecision(12))
+        : value,
+      { prefix: "" },
+    );
   if (value == null) return "0.00";
 
   const absValue = Math.abs(value);
@@ -215,7 +221,7 @@ export const alertTypes = [
     category: "Metric alerts",
     options: [
       { label: "Evaluation Metrics", value: "evaluation_metrics" },
-      { label: "Feedback score", value: "annotation_score" },
+      { label: "Feedback score", value: "annotation_score", unsupported: true },
       { label: "Token usage", value: "token_usage" },
       { label: "Daily tokens spent", value: "daily_tokens_spent" },
       { label: "Monthly tokens spent", value: "monthly_tokens_spent" },
@@ -240,10 +246,6 @@ export const scoreSourceOptions = [
   { label: "Automatic", value: "auto" },
   { label: "Imported", value: "imported" },
 ];
-
-// The source filter a feedback score alert saves, from the form's value.
-export const scoreSourceFilter = (scoreSource) =>
-  scoreSource && scoreSource !== "all" ? { score_source: scoreSource } : {};
 
 export const intervalOptions = [
   { label: "5 minute interval", value: 5 },
@@ -628,58 +630,9 @@ const PERCENTAGE_CHANGE_DIRECTION = {
   less_than: "lower",
 };
 
-// A percentage alert saved before the update keeps its earlier rule until a
-// threshold changes: it fires past its average plus or minus stddev x
-// (1 + p/100). A server without threshold_rule judges every alert by the
-// current rule.
-export const usesEarlierRule = (alert) =>
-  (alert?.thresholdRule ?? alert?.threshold_rule) === "earlier" &&
-  (alert?.thresholdType ?? alert?.threshold_type) === "percentage_change";
-
-export const EARLIER_RULE_ROW_TEXT = "Uses the rule it was saved with";
-
-const EARLIER_RULE_SIDE = {
+const THRESHOLD_SIDE = {
   greater_than: "above",
   less_than: "below",
-};
-
-// The earlier rule's band in standard deviations: 400 reads 5, 50 reads 1.5.
-const earlierRuleDeviations = (percent) =>
-  Number(((100 + Number(percent)) / 100).toFixed(6));
-
-// History window in minutes, as the create form offers it: 60 reads "hour",
-// 10080 reads "7 days".
-const formatHistoryWindow = (minutes) => {
-  const value = Number(minutes);
-  if (!Number.isFinite(value) || value <= 0) return "";
-  const [count, unit] =
-    value % (24 * 60) === 0
-      ? [value / (24 * 60), "day"]
-      : value % 60 === 0
-        ? [value / 60, "hour"]
-        : [value, "minute"];
-  return count === 1 ? unit : `${count} ${unit}s`;
-};
-
-// One calm line for an alert that keeps its earlier rule: why, and what the
-// current rule would be for its critical percentage.
-export const earlierRuleNote = (alert) => {
-  if (!usesEarlierRule(alert)) return "";
-  const reason =
-    "Saved before the update, so this alert keeps its earlier rule. Change a threshold and save to switch to the current rule";
-  const critical =
-    alert?.criticalThresholdValue ?? alert?.critical_threshold_value;
-  const criticalLabel =
-    alert?.criticalThresholdLabel ?? alert?.critical_threshold_label;
-  // A critical level saved as infinity or not-a-number has words, not a
-  // percentage to quote.
-  if (critical == null && criticalLabel) return `${reason}.`;
-  const percent =
-    critical ?? alert?.warningThresholdValue ?? alert?.warning_threshold_value;
-  const operator = alert?.thresholdOperator ?? alert?.threshold_operator;
-  const direction = PERCENTAGE_CHANGE_DIRECTION[operator];
-  if (percent == null || !direction) return `${reason}.`;
-  return `${reason}: more than ${percent}% ${direction} than the previous period.`;
 };
 
 // The name of an alert chart's line. For service provider error rate it says
@@ -701,8 +654,8 @@ export const providerThresholdHelp = ({
   earlier,
 }) => {
   if (metricType !== "service_provider_error_rates") return undefined;
-  // A saved percentage row on the earlier rule scales a band of standard
-  // deviations (the note above the fields says so); name only the share.
+  // A saved row on the earlier rule is on the share with no errors; name only
+  // the share.
   if (earlier) {
     return thresholdType === "percentage_change"
       ? "Share of providers with no errors"
@@ -740,13 +693,13 @@ export const formatConditionText = (condition) => {
   const value = condition.value ?? "";
 
   // A level saved as infinity or not-a-number shows its words where the number
-  // would be. No percentage or standard deviations can be worked out from
-  // words, so every rule and threshold type reads this plain form.
+  // would be. No percentage can be worked out from words, so every rule and
+  // threshold type reads this plain form.
   if (condition.valueLabel) {
     return `If ${metric} ${operator} ${condition.valueLabel}`;
   }
 
-  const side = EARLIER_RULE_SIDE[condition.thresholdOperator];
+  const side = THRESHOLD_SIDE[condition.thresholdOperator];
   // Service provider error rate now measures the share of providers that had
   // an error; say so beside the number. A row still on the earlier rule reads
   // its own metric name, the share with no errors.
@@ -760,14 +713,6 @@ export const formatConditionText = (condition) => {
     return condition.thresholdType === "percentage_change"
       ? `If the share of providers with errors is more than ${value}% ${providerDirection} compared to previous period`
       : `If the share of providers with errors is ${side} ${value}`;
-  }
-  if (usesEarlierRule(condition) && side) {
-    const deviations = earlierRuleDeviations(value);
-    const unit =
-      deviations === 1 ? "standard deviation" : "standard deviations";
-    const history = formatHistoryWindow(condition.autoThresholdTimeWindow);
-    const over = history ? ` over the last ${history}` : "";
-    return `If ${metric} is more than ${deviations} ${unit} ${side} its average${over}`;
   }
 
   const direction = PERCENTAGE_CHANGE_DIRECTION[condition.thresholdOperator];
@@ -882,6 +827,23 @@ const conditionMetricName = (alertObj) =>
 const conditionValue = (value, label) =>
   value == null && label ? { value, valueLabel: label } : { value };
 
+// Where an alert's notifications go, from the details response's flags.
+export function alertNotificationAction(alertObj) {
+  const targets = [
+    alertObj?.slackConfigured && "Slack",
+    alertObj?.webhookConfigured && "the webhook",
+    alertObj?.pagerdutyConfigured && "PagerDuty",
+    alertObj?.dynatraceConfigured && "Dynatrace",
+    alertObj?.notificationEmails?.length > 0 && "these emails",
+  ].filter(Boolean);
+  if (!targets.length) return "No notification channel is set";
+  const list =
+    targets.length === 1
+      ? targets[0]
+      : `${targets.slice(0, -1).join(", ")} and ${targets.at(-1)}`;
+  return `Then send a notification to ${list}`;
+}
+
 export function transformAlertToConditions(alertObj) {
   if (!alertObj || typeof alertObj !== "object") return [];
 
@@ -899,6 +861,7 @@ export function transformAlertToConditions(alertObj) {
     "=";
 
   const conditions = [];
+  const action = alertNotificationAction(alertObj);
   const rule = {
     metric: metricName,
     operator,
@@ -918,7 +881,7 @@ export function transformAlertToConditions(alertObj) {
       id: 1,
       condition: { ...rule, ...critical },
       description: "A critical issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -931,7 +894,7 @@ export function transformAlertToConditions(alertObj) {
       id: 2,
       condition: { ...rule, ...warning },
       description: "A warning issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -1171,6 +1134,38 @@ export function transformSimpleLineChart(apiData) {
   };
 }
 
+const finiteThresholdNumbers = (thresholds) => {
+  if (!Array.isArray(thresholds)) return [];
+  const numbers = [];
+  for (const item of thresholds) {
+    const candidates =
+      item && typeof item === "object" ? [item.value, item.y2] : [item];
+    for (const candidate of candidates) {
+      if (candidate === null || candidate === undefined || candidate === "") {
+        continue;
+      }
+      const parsed = Number(candidate);
+      if (Number.isFinite(parsed)) numbers.push(parsed);
+    }
+  }
+  return numbers;
+};
+
+export function computeStaticChartBounds(values, thresholdValues = []) {
+  const finiteData = (values || [])
+    .filter((v) => v !== null && v !== undefined && v !== "")
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v));
+  const finiteThresholds = finiteThresholdNumbers(thresholdValues);
+  const all = [...finiteData, ...finiteThresholds];
+  const rawMax = all.length ? Math.max(...all, 100) : 100;
+  const rawMin = all.length ? Math.min(...all) : 0;
+  return {
+    min: Math.max(0, Math.floor(rawMin * 0.9)),
+    max: Math.ceil(rawMax * 1.1),
+  };
+}
+
 export function getSimpleLineChartConfig(
   apiData,
   customOptions = {},
@@ -1181,16 +1176,26 @@ export function getSimpleLineChartConfig(
   const lineColor = theme ? seriesColor(theme, 0) : undefined;
   const { lineData, metadata } = transformed;
 
-  // Determine Y-axis range based on data: the top padded by 10% and rounded
-  // up, the bottom never negative. A share is drawn on its whole 0 to 1 scale
-  // instead: rounding up would run its ticks to 2 above about 0.91, under a
-  // title that says 0 to 1, and would put the top at 0 for a share that stays
-  // at 0. A threshold band reaching past 1 is cut off at the top of the plot.
+  // Determine Y-axis range from data and any static threshold annotations so
+  // Critical/Warning levels above or below the data remain visible. A share is
+  // drawn on its whole 0 to 1 scale instead: rounding up would run its ticks
+  // to 2 above about 0.91, under a title that says 0 to 1, and would put the
+  // top at 0 for a share that stays at 0. A threshold band reaching past 1 is
+  // cut off at the top of the plot.
   const isShare = alertChartUnit(customOptions) === SHARE_AXIS_TITLE;
-  const yAxisMax = isShare ? 1 : Math.ceil(metadata.maxValue * 1.1);
+  const thresholdBounds = finiteThresholdNumbers(customOptions?.thresholds);
+  const dataMax = Math.ceil(metadata.maxValue * 1.1);
+  const dataMin = Math.max(0, Math.floor(metadata.minValue * 0.9));
+  const yAxisMax = isShare
+    ? 1
+    : thresholdBounds.length
+      ? Math.max(dataMax, ...thresholdBounds)
+      : dataMax;
   const yAxisMin = isShare
     ? 0
-    : Math.max(0, Math.floor(metadata.minValue * 0.9));
+    : thresholdBounds.length
+      ? Math.max(0, Math.min(dataMin, ...thresholdBounds))
+      : dataMin;
 
   const series = [
     {
@@ -1300,9 +1305,15 @@ export function getSimpleLineChartConfig(
   return { series, options, metadata };
 }
 
+const SPACE_DATE_TIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/;
+
 const toEpochMs = (value) => {
   if (value == null || value === "") return null;
-  const ms = new Date(value).getTime();
+  const normalized =
+    typeof value === "string"
+      ? value.trim().replace(SPACE_DATE_TIME, "$1T$2")
+      : value;
+  const ms = new Date(normalized).getTime();
   return Number.isFinite(ms) ? ms : null;
 };
 
@@ -1333,9 +1344,9 @@ const MINUTE_MS = 60 * 1000;
 // inside the selected range.
 //
 // Every value is the instant the server means, the clock the chart's points
-// are drawn on. A point without an offset is UTC. A preset range sends
-// offset-less local text, which the server reads as UTC, and a custom range
-// sends instants with a Z. Rounding the read time up to the whole minute
+// are drawn on. A point without an offset is UTC. A preset range is
+// offset-less local text and a custom range is an instant with a Z; both are
+// read as the instants the request sends. Rounding the read time up to the whole minute
 // keeps the axis end, and so the chart options, the same across polls that
 // bring no new data.
 export function getAlertChartXAxisRange(
@@ -1353,8 +1364,8 @@ export function getAlertChartXAxisRange(
   }
   if (lastPoint === null) return {};
 
-  const rangeStart = toUtcEpochMs(dateRange?.[0]);
-  const rangeEnd = toUtcEpochMs(dateRange?.[1]);
+  const rangeStart = toEpochMs(dateRange?.[0]);
+  const rangeEnd = toEpochMs(dateRange?.[1]);
   let end = lastPoint;
 
   const read = toEpochMs(readAt);

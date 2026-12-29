@@ -34,7 +34,7 @@ import {
   resetReplaySessionsStore,
   resetSessionsGridStore,
 } from "./SessionsView/ReplaySessions/store";
-import { resetTraceGridStore } from "./LLMTracing/states";
+import { resetTraceGridStore, useLLMTracingStore } from "./LLMTracing/states";
 import { resetTabStore } from "./LLMTracing/tabStore";
 import { withLiveGridApi } from "src/utils/gridApi";
 import { startObserveTabTimer } from "./LLMTracing/observeActionTimers";
@@ -51,6 +51,7 @@ const TAB_TO_ROUTE = {
   users: { route: "users", params: {} },
   query: { route: "query", params: {} },
   "score-analytics": { route: "score-analytics", params: {} },
+  downloads: { route: "downloads", params: {} },
   insights: { route: "insights", params: {} },
 };
 
@@ -140,6 +141,8 @@ const ObservePage = React.memo(() => {
       setActiveTab("query");
     } else if (currentRouteSegment === "score-analytics") {
       setActiveTab("score-analytics");
+    } else if (currentRouteSegment === "downloads") {
+      setActiveTab("downloads");
     } else if (currentRouteSegment === "sessions") {
       setActiveTab("sessions");
     } else if (currentRouteSegment === "users") {
@@ -386,7 +389,12 @@ const ObservePage = React.memo(() => {
       resetReplaySessionsStore();
       resetSessionsGridStore();
       resetTraceGridStore();
+      const tracing = useLLMTracingStore.getState();
+      tracing.resetStates();
+      tracing.initUrlState_traceDetailDrawerOpen();
+      tracing.initUrlState_spanDetailDrawerOpen();
       resetTabStore();
+      setActiveViewConfig(null);
       withLiveGridApi(headerConfig?.gridApi, (api) => api.deselectAll?.());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

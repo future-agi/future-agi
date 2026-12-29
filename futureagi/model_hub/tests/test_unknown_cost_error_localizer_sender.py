@@ -9,12 +9,14 @@ bill 0, keep the amount in ``raw_cost_usd`` and add ``pricing_source:
 """
 
 import sys
+from contextlib import nullcontext
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from agentic_eval.core_evals.fi_utils import token_count_helper
+from evaluations.tests.activity_usage_support import in_activity
 
 pytestmark = pytest.mark.django_db
 
@@ -42,7 +44,13 @@ def events(monkeypatch):
         "ee.usage.schemas.event_types",
         BillingEventType=SimpleNamespace(ERROR_LOCALIZER="error_localizer"),
     )
-    stub_module("ee.usage.schemas.events", UsageEvent=dict)
+    from ee.usage.schemas.events import stable_evaluation_event_id
+
+    stub_module(
+        "ee.usage.schemas.events",
+        UsageEvent=dict,
+        stable_evaluation_event_id=stable_evaluation_event_id,
+    )
     stub_module("ee.usage.services.emitter", emit=seen.append)
     stub_module(
         "ee.usage.services.config",
@@ -63,6 +71,13 @@ def events(monkeypatch):
 def _run(localizer, events):
     """Run the sender on a task whose localizer is ``localizer``; give the one
     usage event it emitted."""
+    _localize(localizer)
+    (event,) = events
+    return event
+
+
+def _localize(localizer, source=None, **patched):
+    """``patched`` replaces names of the module that the task runs in."""
     from model_hub.models.error_localizer_model import ErrorLocalizerStatus
     from model_hub.tasks.user_evaluation import process_single_error_localization
     from tfc.constants.api_calls import APICallStatusChoices
@@ -87,6 +102,7 @@ def _run(localizer, events):
     task.eval_explanation = "Test failed"
     task.rule_prompt = "Test rule"
     task.metadata = {}
+    task.source = source
     api_log = MagicMock(status=APICallStatusChoices.PROCESSING.value)
     localizer.localize_errors = lambda: SimpleNamespace(
         analysis={"input": [{"rank": "1", "text": "x"}]}, selected_key="input"
@@ -97,7 +113,8 @@ def _run(localizer, events):
         patch(f"{TASK}.Workspace"),
         patch(f"{TASK}.ErrorLocalizerTask") as task_model,
         patch(f"{TASK}.close_old_connections"),
-        patch(f"{TASK}.refund_cost_for_api_call"),
+        patch(f"{TASK}.refund_cost_for_api_call") as refund,
+        patch.multiple(TASK, **patched) if patched else nullcontext(),
     ):
         task_model.objects.get.return_value = task
         run = getattr(
@@ -106,8 +123,7 @@ def _run(localizer, events):
             process_single_error_localization,
         )
         run("task-123")
-    (event,) = events
-    return event
+    return refund
 
 
 def _localizer(**attrs):
@@ -156,3 +172,36 @@ def test_a_localizer_with_no_cost_is_a_cost_of_zero_and_not_flagged(events, loca
     event = _run(localizer, events)
     assert event["amount"] == 0
     assert "pricing_source" not in event["properties"]
+
+
+@pytest.mark.parametrize("source", ["DATASET", "OBSERVE", "PLAYGROUND"])
+def test_a_result_that_could_not_be_saved_is_refunded_and_not_billed(events, source):
+    from model_hub.models.error_localizer_model import ErrorLocalizerSource
+
+    gone = MagicMock()
+    gone.objects.get.side_effect = RuntimeError("no such row")
+    gone.objects.using.return_value.get.side_effect = RuntimeError("no such row")
+    gone.DoesNotExist = LookupError
+
+    refund = _localize(
+        _localizer(cost=dict(PRICED)),
+        source=getattr(ErrorLocalizerSource, source),
+        Cell=gone,
+        EvalLogger=gone,
+        APICallLog=gone,
+    )
+
+    refund.assert_called_once()
+    assert events == []
+
+
+def test_a_second_try_of_a_localization_is_the_same_usage(events):
+    localizer = _localizer(cost=dict(PRICED))
+
+    in_activity(lambda: _localize(localizer))
+    in_activity(lambda: _localize(localizer), attempt=2)
+    first, second = (event["event_id"] for event in events)
+    assert first == second
+
+    _localize(localizer)
+    assert "event_id" not in events[-1]

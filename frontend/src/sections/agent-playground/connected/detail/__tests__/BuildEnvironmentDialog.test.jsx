@@ -9,6 +9,8 @@ import {
   within,
 } from "src/utils/test-utils";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { topicWaits } from "src/sections/simulate/environments/workspace/__tests__/topicWaits";
+import { readReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 
 const mockNavigate = vi.fn();
@@ -32,6 +34,7 @@ const versionsPage = {
   isFetching: false,
   fetchNextPage: vi.fn(),
   refetch: vi.fn(),
+  asked: null,
 };
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -45,23 +48,26 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
-  useAgentDefinitionVersions: () => ({
-    data: {
-      pages: [
-        {
-          results: versionsPage.results ?? [
-            ...defaultVersions,
-            ...pickedVersions.current,
-          ],
-        },
-      ],
-    },
-    hasNextPage: versionsPage.hasNextPage,
-    isFetching: versionsPage.isFetching,
-    isFetchingNextPage: false,
-    fetchNextPage: versionsPage.fetchNextPage,
-    refetch: versionsPage.refetch,
-  }),
+  useAgentDefinitionVersions: (options) => {
+    versionsPage.asked = options;
+    return {
+      data: {
+        pages: [
+          {
+            results: versionsPage.results ?? [
+              ...defaultVersions,
+              ...pickedVersions.current,
+            ],
+          },
+        ],
+      },
+      hasNextPage: versionsPage.hasNextPage,
+      isFetching: versionsPage.isFetching,
+      isFetchingNextPage: false,
+      fetchNextPage: versionsPage.fetchNextPage,
+      refetch: versionsPage.refetch,
+    };
+  },
 }));
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -532,9 +538,12 @@ describe("BuildEnvironmentDialog", () => {
       { target: { value: "Check refund eligibility." } },
     );
     expect(screen.getByText("Select Knowledge Base")).toBeInTheDocument();
+    topicWaits();
     fireEvent.click(buildButton());
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    // The page it opens leads back to the topic that waits for it.
+    expect(readReturnToTopic()?.environmentId).toBe("job-9");
     const [payload, key] = mockCreateJob.mock.calls[0];
     expect(payload.test_focus).toBe("Check refund eligibility.");
     expect(payload.runtime).toBeUndefined();
@@ -1655,6 +1664,17 @@ describe("BuildEnvironmentDialog", () => {
     });
   });
 
+  it("reads the versions anew where another page read one as being checked", () => {
+    // It may have passed on the way here, and the event that said so is gone.
+    renderDialog();
+    const cached = (status) => ({
+      state: { data: { pages: [{ results: [{ preflight_status: status }] }] } },
+    });
+    const { refetchOnMount } = versionsPage.asked;
+    expect(refetchOnMount(cached("pending"))).toBe("always");
+    expect(refetchOnMount(cached("passed"))).toBe(true);
+  });
+
   it("disables Build environment with a reading explanation when the agent is still being read", async () => {
     versionsPage.results = [
       {
@@ -1790,5 +1810,38 @@ describe("BuildEnvironmentDialog", () => {
         "Pick a version whose prompt is within 65,536 characters",
       );
     });
+  });
+
+  it("invalidates both Agent Tab and My Environments caches after creating a build", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockResolvedValueOnce({ job: { job_id: "job-new-1" } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const keys = [
+      ["agents", "detail", "a1"],
+      ["agents", "environments", "a1"],
+      ["agents", "connected"],
+      ["agent-definition-versions", "a1"],
+      ["simulate-environments", "list", { page: 1, limit: 25 }],
+    ];
+    keys.forEach((key) => client.setQueryData(key, { cached: true }));
+
+    render(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(buildButton());
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith(
+        expect.stringContaining("job-new-1"),
+      ),
+    );
+    keys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+    );
   });
 });

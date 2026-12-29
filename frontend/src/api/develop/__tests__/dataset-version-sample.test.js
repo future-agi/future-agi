@@ -87,6 +87,7 @@ describe("saved experiment samples", () => {
         },
       ],
       total: 1,
+      expected: null,
       datasetName: "Dataset",
     });
   });

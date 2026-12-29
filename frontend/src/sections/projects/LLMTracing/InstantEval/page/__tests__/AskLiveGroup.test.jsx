@@ -536,6 +536,36 @@ describe("the rail's Always on group", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [{ counts_sampled: true, counts_row_limit: 10000 }, "42+"],
+    [{ counts_sampled: false, counts_row_limit: 10000 }, "42"],
+    [{}, "42"],
+  ])(
+    "marks a count read from the newest entries only with a + (%j)",
+    async (countsWindow, shown) => {
+      http.get.mockImplementation((url, { params } = {}) =>
+        Promise.resolve(
+          isList(url)
+            ? ok({ table: [task()], metadata: { total_rows: 1 } })
+            : ok({
+                success_count: 42,
+                eval_task_id: params.eval_task_id,
+                ...countsWindow,
+              }),
+        ),
+      );
+      renderRail();
+      const group = await screen.findByRole("region", { name: "Always on" });
+      const badge = await within(group).findByText(`Live · ${shown} answered`);
+      fireEvent.mouseOver(badge);
+      expect(
+        await screen.findByText(
+          `Answers every new session as it arrives · ${shown} since Dec 1. Saved as an eval in Evals › Instant eval.`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("words the group's tooltip in the project's unit", async () => {
     serve([[task()]]);
     renderRail();

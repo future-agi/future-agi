@@ -201,4 +201,23 @@ describe("TaskListView resume action", () => {
     }
     expect(axiosPostMock).not.toHaveBeenCalled();
   });
+
+  it("offers no Pause or Resume on a dataset task", async () => {
+    const datasetFilters = { source_type: "dataset", dataset_id: "ds-1" };
+    axiosGetMock.mockResolvedValue(
+      taskPage(
+        ["failed", "paused", "running"].map((status) => ({
+          ...task(`dataset-${status}`, status),
+          filters_applied: datasetFilters,
+        })),
+      ),
+    );
+
+    renderTaskList();
+
+    for (const status of ["failed", "paused", "running"]) {
+      const row = await screen.findByTestId(`row-dataset-${status}`);
+      expect(row.querySelectorAll("button")).toHaveLength(0);
+    }
+  });
 });

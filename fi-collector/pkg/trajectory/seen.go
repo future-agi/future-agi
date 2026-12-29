@@ -95,7 +95,7 @@ func (it Item) ToRow(now time.Time) map[string]any {
 //
 //	ReuseOther  hit in g or g-1 by another committer or by "*": credited, not written
 //	ReuseSelf   hit in g or g-1 by the same committer: billed as new, not written
-//	            (so a re-poll of the same trace bills the same amount in either order)
+//	            (so the same request sent again bills the same amount in either order)
 //	Refresh     hit only in g-2 or g-3: a fresh copy is written and credited;
 //	            a same-committer hit whose value carries "|r" is classed Refresh again
 //	            (credited, not rewritten), so a re-poll of a refresh bills the same
@@ -184,7 +184,7 @@ const (
 	seenLogInterval    = 30 * time.Second
 	seenScanCount      = 1000
 	seenLocalEpoch     = "local"
-	seenProbeProjectID = "__probe__"
+	seenProbeProjectID = "00000000-0000-0000-0000-000000000000"
 	seenContractVer    = 2
 )
 
@@ -603,16 +603,51 @@ func SeenKey(projectID, storeEpoch, scopeID string, gen int64) string {
 	return seenKey(projectID, storeEpoch, scopeID, gen, 12*time.Hour)
 }
 
+// canonicalProjectUUID validates and normalizes a 36-character hyphenated UUID
+// (8-4-4-4-12 lowercase hex). Non-UUID strings (including empty strings,
+// unhyphenated hex, or colon-delimited values) are rejected.
+func canonicalProjectUUID(id string) (string, bool) {
+	if len(id) != 36 {
+		return "", false
+	}
+	if id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+		return "", false
+	}
+	upper := false
+	for i := 0; i < 36; i++ {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		c := id[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f':
+		case c >= 'A' && c <= 'F':
+			upper = true
+		default:
+			return "", false
+		}
+	}
+	if !upper {
+		return id, true
+	}
+	return strings.ToLower(id), true
+}
+
 // seenKey includes the generation length in the namespace. A numeric generation
 // is not portable across collectors configured with different reuse windows.
+// Returns "" if projectID is not a canonical UUID.
 func seenKey(projectID, storeEpoch, scopeID string, gen int64, r time.Duration) string {
+	canonical, ok := canonicalProjectUUID(projectID)
+	if !ok {
+		return ""
+	}
 	// Preserve the established namespace for the default generation length;
 	// non-default configurations get an explicit length component so their
 	// numeric generations cannot alias.
 	if r == 12*time.Hour {
-		return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
+		return seenKeyPrefix + canonical + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
 	}
-	return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":r" + strconv.FormatInt(int64(r/time.Second), 10) + ":" + strconv.FormatInt(gen, 10)
+	return seenKeyPrefix + canonical + ":" + storeEpoch + ":" + scopeID + ":r" + strconv.FormatInt(int64(r/time.Second), 10) + ":" + strconv.FormatInt(gen, 10)
 }
 
 func seenExpireAt(gen int64, r time.Duration) time.Time {
@@ -806,6 +841,13 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 	s.mu.Lock()
 	for i, it := range items {
 		d := &res.Decisions[i]
+		canonical, validPID := canonicalProjectUUID(it.ProjectID)
+		if !validPID {
+			d.Item = it
+			d.Class, d.Write = SeenNew, true
+			continue
+		}
+		it.ProjectID = canonical
 		d.Item = it
 		k := it.Key()
 		if _, dup := inSlice[k]; dup {
@@ -843,7 +885,8 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		misses = append(misses, i)
 	}
 	for _, i := range misses {
-		fence[items[i].ProjectID] = s.projFence[items[i].ProjectID]
+		pid, _ := canonicalProjectUUID(items[i].ProjectID)
+		fence[pid] = s.projFence[pid]
 	}
 	s.mu.Unlock()
 	if len(misses) == 0 {
@@ -855,7 +898,8 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 	order := make([]scopeKey, 0)
 	for _, i := range misses {
 		it := items[i]
-		sk := scopeKey{it.ProjectID, it.ScopeID}
+		pid, _ := canonicalProjectUUID(it.ProjectID)
+		sk := scopeKey{pid, it.ScopeID}
 		if _, ok := groups[sk]; !ok {
 			order = append(order, sk)
 		}
@@ -941,7 +985,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			if !hit {
 				// Redis had no state: a denied local entry may classify the
 				// item, but it is never promoted without fresh admission.
-				if elem, ent := s.liveEntryLocked(items[i].Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
+				if elem, ent := s.liveEntryLocked(d.Item.Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
 					s.touchLocked(elem)
 					if ent.gen >= gens[gi]-1 {
 						d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
@@ -954,7 +998,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			d.Class, d.Write = classifySeen(caller, recent, older)
 			if hit {
 				// Warm the LRU with the generation the hit was committed in, never now.
-				s.mergeLocked(items[i].Key(), newestGen, newestVal, epoch, true)
+				s.mergeLocked(d.Item.Key(), newestGen, newestVal, epoch, true)
 			}
 		}
 	}
@@ -972,6 +1016,12 @@ func CheckWithinRequest(items []Item, committer string) SeenCheck {
 	res := SeenCheck{Decisions: make([]SeenDecision, len(items)), committer: c}
 	seen := make(map[ItemKey]struct{}, len(items))
 	for i, it := range items {
+		canonical, validPID := canonicalProjectUUID(it.ProjectID)
+		if !validPID {
+			res.Decisions[i] = SeenDecision{Item: it, Class: SeenNew, Write: true}
+			continue
+		}
+		it.ProjectID = canonical
 		k := it.Key()
 		if _, dup := seen[k]; dup {
 			res.Decisions[i] = SeenDecision{Item: it, Class: SeenDuplicate}
@@ -1035,6 +1085,11 @@ func (s *SeenStore) commit(ctx context.Context, cs []seenCommit, at time.Time) {
 			// Never credited to a later request: record nothing.
 			continue
 		}
+		canonical, validPID := canonicalProjectUUID(c.item.ProjectID)
+		if !validPID {
+			continue
+		}
+		c.item.ProjectID = canonical
 		k := c.item.Key()
 		if _, dup := seenInCall[k]; dup {
 			continue
@@ -1205,15 +1260,19 @@ func (s *SeenStore) logRateLimited(kind string, level slog.Level, msg string, ar
 // check reads them again. Erasure must also remove those keys
 // (EraseProjectSeenKeys).
 func (s *SeenStore) InvalidateProject(projectID string) int {
-	if s == nil || projectID == "" {
+	if s == nil {
+		return 0
+	}
+	canonical, ok := canonicalProjectUUID(projectID)
+	if !ok {
 		return 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := s.projCount[projectID]
-	delete(s.projCount, projectID)
-	s.projEpoch[projectID]++
-	s.projFence[projectID]++
+	n := s.projCount[canonical]
+	delete(s.projCount, canonical)
+	s.projEpoch[canonical]++
+	s.projFence[canonical]++
 	return n
 }
 
@@ -1340,7 +1399,11 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 	groups := make(map[scopeKey][]string)
 	order := make([]scopeKey, 0)
 	for _, it := range items {
-		sk := scopeKey{it.ProjectID, it.ScopeID}
+		canonical, validPID := canonicalProjectUUID(it.ProjectID)
+		if !validPID {
+			continue
+		}
+		sk := scopeKey{canonical, it.ScopeID}
 		if _, ok := groups[sk]; !ok {
 			order = append(order, sk)
 		}

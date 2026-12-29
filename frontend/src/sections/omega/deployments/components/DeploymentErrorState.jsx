@@ -4,7 +4,13 @@ import PropTypes from "prop-types";
 import Button from "@mui/material/Button";
 import { useLocation } from "react-router-dom";
 
-import { OMEGA_STATE, isSignInUnconfirmed } from "src/sections/omega/shared";
+import {
+  OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+  isSignInUnconfirmed,
+} from "src/sections/omega/shared";
 import { defaultMessage } from "src/sections/omega/shared/omegaStates";
 import { paths } from "src/routes/paths";
 
@@ -82,6 +88,15 @@ export function errorCopy(
   error,
   { notFoundTitle = "Deployment not found", canManage = false } = {},
 ) {
+  if (error?.signInExpired) {
+    return {
+      icon: "lock",
+      title: SIGN_IN_EXPIRED_TITLE,
+      description: SIGN_IN_EXPIRED_DESCRIPTION,
+      reload: true,
+      reloadLabel: SIGN_IN_EXPIRED_ACTION,
+    };
+  }
   const state = error?.state;
   const code = error?.code;
   const message = error?.message || null;
@@ -140,7 +155,7 @@ export function errorCopy(
   if (state === OMEGA_STATE.REFUSED && code === "role_forbidden") {
     return {
       icon: "lock",
-      title: "Only workspace owners and admins can do this",
+      title: "Only owners and admins of the organization can do this",
       description: message,
     };
   }
@@ -242,7 +257,7 @@ export default function DeploymentErrorState({
             color="inherit"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {copy.reloadLabel || "Reload"}
           </Button>
         ) : copy.retry && onRetry ? (
           <Button

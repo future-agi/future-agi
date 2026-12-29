@@ -6,6 +6,9 @@ import { useGetExecutions } from "src/api/agent-playground/agent-playground";
 import ExecutionsList from "./ExecutionsList";
 import ExecutionDetailView from "./ExecutionDetailView";
 import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
+import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
+import useLoadError from "../hooks/useLoadError";
 
 export default function Executions() {
   const { agentId } = useParams();
@@ -15,8 +18,19 @@ export default function Executions() {
 function AgentExecutions({ agentId }) {
   const [chosenExecutionId, setChosenExecutionId] = useState(null);
 
-  const { data, isLoading, isFetchingNextPage, fetchNextPage, hasNextPage } =
-    useGetExecutions(agentId);
+  const executionsQuery = useGetExecutions(agentId, {
+    meta: { errorHandled: true },
+  });
+  const {
+    data,
+    isLoading,
+    refetch,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+    hasNextPage,
+  } = executionsQuery;
+  const load = useLoadError(executionsQuery);
 
   const executions = useMemo(
     () =>
@@ -32,6 +46,18 @@ function AgentExecutions({ agentId }) {
   );
 
   const selectedExecutionId = chosenExecutionId ?? executions[0]?.id;
+
+  if (load.failed) {
+    return (
+      <ErrorState
+        role="alert"
+        title="Couldn't load executions"
+        detail={getInlineLoadErrorMessage(load.error, "Try again in a moment.")}
+        onRetry={() => refetch()}
+        retrying={load.retrying}
+      />
+    );
+  }
 
   if (isLoading) {
     return (
@@ -88,6 +114,7 @@ function AgentExecutions({ agentId }) {
           isFetchingNextPage={isFetchingNextPage}
           fetchNextPage={fetchNextPage}
           hasNextPage={hasNextPage}
+          hasNextPageError={isFetchNextPageError}
         />
       </Box>
       <Divider orientation="vertical" />

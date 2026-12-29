@@ -763,6 +763,67 @@ describe("MultiTrackAudioPlayer — end of playback", () => {
     await user.click(button);
     expect(setTime).not.toHaveBeenCalled();
   });
+
+  it("ignores plays a pause cut short on every track", async () => {
+    const user = userEvent.setup();
+    const unhandled = vi.fn();
+    let plays = 0;
+    const elementPrototype = window.HTMLMediaElement.prototype;
+    const realPlay = elementPrototype.play;
+    elementPrototype.play = () => {
+      plays += 1;
+      return Promise.reject(
+        Object.assign(
+          new Error("The play() request was interrupted by a call to pause."),
+          { name: "AbortError" },
+        ),
+      );
+    };
+    globalThis.process.on("unhandledRejection", unhandled);
+    try {
+      renderPlayer();
+      act(() => latest().succeed());
+      const multitrack = latest();
+      multitrack.play = () =>
+        multitrack.tracks.forEach(({ options }) => {
+          options.media.play();
+        });
+      const button = await screen.findByRole("button", { name: /play-pause/i });
+      await waitFor(() => expect(button).toBeEnabled());
+
+      await user.click(button);
+      await user.click(button);
+      await user.click(button);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(plays).toBe(2 * medias.length);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      elementPrototype.play = realPlay;
+      globalThis.process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("ignores AbortError on owned media play and rethrows other play errors", async () => {
+    const abortError = Object.assign(
+      new Error("The play() request was interrupted by a call to pause."),
+      { name: "AbortError" },
+    );
+    const otherError = Object.assign(new Error("Playback blocked"), {
+      name: "NotAllowedError",
+    });
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockRejectedValueOnce(abortError)
+      .mockRejectedValueOnce(otherError);
+    try {
+      renderPlayer();
+      await expect(medias[0].play()).resolves.toBeUndefined();
+      await expect(medias[0].play()).rejects.toBe(otherError);
+    } finally {
+      playSpy.mockRestore();
+    }
+  });
 });
 
 describe("MultiTrackAudioPlayer — dark mode waveform colors", () => {

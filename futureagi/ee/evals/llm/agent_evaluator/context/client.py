@@ -50,6 +50,35 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 
+_CONTINUATION_USER_MESSAGE = "Continue."
+
+
+def _ensure_provider_safe_turn_order(messages: list) -> list:
+    """Keep judge messages safe for strict turn-order providers such as Vertex/Gemini.
+
+    Sends any non-leading ``role="system"`` message (e.g. a hint appended after
+    ``role="tool"`` results) as a ``role="user"`` turn in the same place, so the
+    prompt prefix the provider caches does not change, and ensures requests do not
+    end on a non-tool-call ``role="assistant"`` turn.
+    """
+    normalized: list = []
+    in_prefix = True
+    for msg in messages:
+        is_system = isinstance(msg, dict) and msg.get("role") == "system"
+        in_prefix = in_prefix and is_system
+        normalized.append(
+            {**msg, "role": "user"} if is_system and not in_prefix else msg
+        )
+
+    last = normalized[-1] if normalized else None
+    if (
+        isinstance(last, dict)
+        and last.get("role") == "assistant"
+        and not last.get("tool_calls")
+    ):
+        normalized.append({"role": "user", "content": _CONTINUATION_USER_MESSAGE})
+    return normalized
+
 
 def content_would_be_cut(content: object) -> TypeGuard[str]:
     """Whether Layer 1 cuts a message with this content: a string over the cap.
@@ -135,6 +164,7 @@ class EvalLLMClient(FalconLLMClient):
         from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
 
         messages = sanitize_judge_messages(messages)
+        messages = _ensure_provider_safe_turn_order(messages)
         # Closing this wrapper closes the parent stream at once, in the task
         # that opened it, instead of leaving it to the loop's finalizer.
         async with aclosing(super().stream_completion(messages, tools)) as stream:

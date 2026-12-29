@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,12 +44,16 @@ const (
 // pendingUsage captures a deduplicated request's billing inputs at accept
 // time. It rides with the request's rows to the drain.
 type pendingUsage struct {
-	kind       usageKind
-	orgID      string
-	traceCount int
-	spanCount  int
-	rawBytes   int64
-	dedupKey   string
+	kind  usageKind
+	orgID string
+	// workspaceID is the workspace of the key that sent the request.
+	workspaceID string
+	traceCount  int
+	spanCount   int
+	rawBytes    int64
+	dedupKey    string
+	// traceKey bills the trace apart from its spans (traceKeyFor), or "".
+	traceKey   string
 	report     trajectory.UsageReport
 	acceptedAt time.Time
 	// modeUnknown: the billing mode could not be read; billed raw.
@@ -57,19 +64,44 @@ type pendingUsage struct {
 	items []trajectory.Item
 }
 
-// billingKeyFor is the request's usage event key: its single trace id in hex,
-// or "" for a request with several traces (random event id). It is computed
-// before conversion so items can be classified for it; the event uses the
-// same string.
-func billingKeyFor(traces ptrace.Traces) string {
-	return billingKeyOf(distinctTraceIDs(traces))
+// billingKeyFor is the request's org-scoped usage event key, or "" for a
+// request with several traces (random event id). ids are its distinct trace
+// ids. The event, the classification of its items and its billed claim all use
+// this string; it is built before and after conversion, which changes neither
+// trace nor span ids.
+//
+// A single-trace key is the trace id and a digest of the request's span ids:
+// an exporter sends a long trace in several chunks, and each is its own usage,
+// while the same chunk sent again (an OTLP retry) keeps its key.
+//
+// A call the platform pulls from a voice provider keeps the trace id alone. It
+// is always the whole trace, sent again on later polls, and calls billed under
+// that key must not be billed again under another one.
+func billingKeyFor(ctx context.Context, traces ptrace.Traces, ids [][16]byte) string {
+	if len(ids) != 1 {
+		return ""
+	}
+	key := hex.EncodeToString(ids[0][:])
+	resolved := auth.FromContext(ctx)
+	if resolved == nil || resolved.KeyType != auth.KeyTypePlatformEmit {
+		key += ":" + spanIDsDigest(traces)
+	}
+	if resolved == nil {
+		return key
+	}
+	return orgScopedBillingKey(resolved.OrgID, key)
 }
 
-func billingKeyOf(ids [][16]byte) string {
-	if len(ids) == 1 {
-		return hex.EncodeToString(ids[0][:])
+// spanIDsDigest identifies the request's spans whatever order they are in.
+func spanIDsDigest(traces ptrace.Traces) string {
+	ids := make([][8]byte, 0, traces.SpanCount())
+	forEachSpan(traces, func(sp ptrace.Span) { ids = append(ids, sp.SpanID()) })
+	slices.SortFunc(ids, func(a, b [8]byte) int { return bytes.Compare(a[:], b[:]) })
+	h := sha256.New()
+	for i := range ids {
+		h.Write(ids[i][:])
 	}
-	return ""
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // orgScopedBillingKey scopes a single-trace billing key to its organisation so
@@ -85,6 +117,18 @@ func orgScopedBillingKey(orgID, traceKey string) string {
 	return orgID + ":" + traceKey
 }
 
+// traceKeyFor is the key a trace itself is billed under, for an org that pays
+// for traces and spans: the same in each of its chunks, so that the trace counts
+// once. It is "" when the request's own key counts its traces: with several
+// traces, and for a call pulled from a voice provider.
+func traceKeyFor(ctx context.Context, ids [][16]byte) string {
+	resolved := auth.FromContext(ctx)
+	if len(ids) != 1 || resolved == nil || resolved.KeyType == auth.KeyTypePlatformEmit {
+		return ""
+	}
+	return orgScopedBillingKey(resolved.OrgID, hex.EncodeToString(ids[0][:]))
+}
+
 // buildPendingUsage measures the request as dev does: raw bytes are the OTLP
 // protobuf size of the converted (normalized) traces and ids its distinct
 // trace ids. dedupKey is the usage event key (for a deduplicated request,
@@ -97,14 +141,16 @@ func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, re
 	rawBytes := int64((&ptrace.ProtoMarshaler{}).TracesSize(traces))
 	report.RawBytes = rawBytes
 	return &pendingUsage{
-		kind:       usageDeferred,
-		orgID:      result.OrgID,
-		traceCount: len(ids),
-		spanCount:  traces.SpanCount(),
-		rawBytes:   rawBytes,
-		dedupKey:   dedupKey,
-		report:     report,
-		acceptedAt: time.Now().UTC(),
+		kind:        usageDeferred,
+		orgID:       result.OrgID,
+		workspaceID: result.WorkspaceID,
+		traceCount:  len(ids),
+		traceKey:    traceKeyFor(ctx, ids),
+		spanCount:   traces.SpanCount(),
+		rawBytes:    rawBytes,
+		dedupKey:    dedupKey,
+		report:      report,
+		acceptedAt:  time.Now().UTC(),
 	}
 }
 
@@ -174,27 +220,27 @@ type trajectoryResult struct {
 // deduplicated (dev's EmitIngestion, byte for byte) and every deduplicated
 // request of an events-mode org (also EmitIngestion: traces + spans).
 //
-// Ordering (open before enabling): chunks of one trace share an event_id,
-// and the consumer keeps one event per event_id. The two paths that write
-// those events are not ordered with each other:
+// Ordering (open before enabling): a chunk sent again carries the event_id of
+// the first time, and the consumer keeps one event per event_id. The two
+// paths that write those events are not ordered with each other:
 //   - a request that was not deduplicated queues its claimed event
 //     (EmitIngestionClaimed) on the buffered usage worker at accept, in FIFO
 //     order with the other queued usage; when the queue is full or the
 //     worker is closing it is written synchronously at accept instead, so it
-//     can reach the stream ahead of events queued before it, including an
-//     earlier chunk of the same trace;
+//     can reach the stream ahead of events queued before it, including the
+//     same chunk's earlier event;
 //   - a deduplicated storage-mode request is emitted after its drain, by a
 //     usage job (EmitStorageBatch, its own MULTI/EXEC), independent of that
 //     queue.
 //
 // Each event sets its claim in the same MULTI/EXEC as its XADD, so the
 // transaction that executes first holds the claim and its event is the one
-// kept. Either order is possible: a deduplicated chunk accepted first can be
-// overtaken by a later chunk that was not deduplicated (its drain has not
-// finished), and a chunk that was not deduplicated and was accepted first
-// can be overtaken by a later deduplicated chunk (the worker queue has a
-// backlog). The kept amount is then not always the first-accepted chunk's,
-// as on dev. Whichever event wins, only the deduplicated chunk that holds
+// kept. Either order is possible: a deduplicated request accepted first can be
+// overtaken by its retry that was not deduplicated (its drain has not
+// finished), and a request that was not deduplicated and was accepted first
+// can be overtaken by its deduplicated retry (the worker queue has a
+// backlog). The kept amount is then not always the first-accepted request's,
+// as on dev. Whichever event wins, only the deduplicated request that holds
 // the claim has its items credited as billed.
 func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport, u *pendingUsage) {
 	if u == nil {
@@ -202,39 +248,70 @@ func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, rep
 		return
 	}
 	if u.kind == usageRequestTime {
-		s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+		s.emitIngestion(u, nil)
 	}
+}
+
+// emitIngestion emits the request's event with its workspace, claimed when
+// claim is set. An emitter that cannot name a workspace gets the event without.
+//
+// An org that pays for traces and spans gets the trace of a single-trace
+// request in an event of its own, under the trace's key: the spans of each
+// chunk count, and the trace once.
+func (s *Server) emitIngestion(u *pendingUsage, claim *auth.BilledClaim) {
+	if u.traceKey != "" && s.paysForTracesAndSpans(u.orgID) {
+		trace, spans := *u, *u
+		trace.spanCount, trace.rawBytes, trace.dedupKey, trace.traceKey = 0, 0, u.traceKey, ""
+		spans.traceCount, spans.traceKey = 0, ""
+		s.emitIngestion(&spans, claim)
+		s.emitIngestion(&trace, nil)
+		return
+	}
+	if we, ok := s.usage.(WorkspaceUsageEmitter); ok {
+		owner := auth.UsageOwner{OrgID: u.orgID, WorkspaceID: u.workspaceID}
+		if claim != nil {
+			we.EmitIngestionClaimedFor(owner, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
+			return
+		}
+		we.EmitIngestionFor(owner, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+		return
+	}
+	if ce, ok := s.usage.(ClaimingUsageEmitter); ok && claim != nil {
+		ce.EmitIngestionClaimed(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
+		return
+	}
+	s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+}
+
+// paysForTracesAndSpans is whether the org is known to be in events mode.
+func (s *Server) paysForTracesAndSpans(orgID string) bool {
+	r, ok := s.usage.(BillingModeResolver)
+	if !ok {
+		return false
+	}
+	mode, known := r.ResolveTracingBillingMode(orgID)
+	return known && mode != "storage"
 }
 
 // emitUsageWithReport emits dev's legacy EmitIngestion for a request none of
 // whose spans was deduplicated. While the trajectory store is active and the
 // request belongs to a deduplicated project, its single-trace event_id is
-// also claimed (devPathClaim), so that a later export chunk of the same
-// trace, which carries the same event_id, is known to be a duplicate.
+// also claimed (devPathClaim), so that the same chunk sent again, which
+// carries the same event_id, is known to be a duplicate.
 func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) {
 	ids := distinctTraceIDs(traces)
-	dedupKey := billingKeyOf(ids)
-	if resolved := auth.FromContext(ctx); resolved != nil {
-		dedupKey = orgScopedBillingKey(resolved.OrgID, dedupKey)
-	}
-	u := s.buildPendingUsage(ctx, traces, report, ids, dedupKey)
+	u := s.buildPendingUsage(ctx, traces, report, ids, billingKeyFor(ctx, traces, ids))
 	if u == nil {
 		return
 	}
-	if claim := s.devPathClaim(traces, u.dedupKey); claim != nil {
-		if ce, ok := s.usage.(ClaimingUsageEmitter); ok {
-			ce.EmitIngestionClaimed(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
-			return
-		}
-	}
-	s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+	s.emitIngestion(u, s.devPathClaim(traces, u.dedupKey))
 }
 
 // devPathClaim returns the billed claim for a request that was not
 // deduplicated, or nil: only while the store is active, for a single-trace
 // key and for a request with a span of a dedup-enabled project. It does not
 // depend on the seen store's Redis budget or seen_redis: a claim that is
-// skipped would let a later chunk of the trace look first. Dormant traffic
+// skipped would let the same chunk sent again look first. Dormant traffic
 // never gets here past Active.
 func (s *Server) devPathClaim(traces ptrace.Traces, dedupKey string) *auth.BilledClaim {
 	if !s.trajCfg.Active() || dedupKey == "" {
@@ -297,6 +374,7 @@ func storageProperties(u *pendingUsage, fallback, billDeduped, forceRaw bool) au
 		ItemMetaBytes:     report.ItemMetaBytes,
 		PromotedCopyBytes: report.PromotedCopyBytes,
 		ProjectIDs:        append([]string{}, report.ProjectIDs...),
+		WorkspaceID:       u.workspaceID,
 	}
 }
 
@@ -363,19 +441,25 @@ func countDistinctTraces(traces ptrace.Traces) int {
 func distinctTraceIDs(traces ptrace.Traces) [][16]byte {
 	seen := make(map[[16]byte]struct{})
 	var ids [][16]byte
+	forEachSpan(traces, func(sp ptrace.Span) {
+		id := sp.TraceID()
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	})
+	return ids
+}
+
+func forEachSpan(traces ptrace.Traces, f func(ptrace.Span)) {
 	rss := traces.ResourceSpans()
 	for i := 0; i < rss.Len(); i++ {
 		sss := rss.At(i).ScopeSpans()
 		for j := 0; j < sss.Len(); j++ {
 			spans := sss.At(j).Spans()
 			for k := 0; k < spans.Len(); k++ {
-				id := spans.At(k).TraceID()
-				if _, ok := seen[id]; !ok {
-					seen[id] = struct{}{}
-					ids = append(ids, id)
-				}
+				f(spans.At(k))
 			}
 		}
 	}
-	return ids
 }

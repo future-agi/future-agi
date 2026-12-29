@@ -13,6 +13,8 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useVoiceCallDetail } from "src/sections/agents/helper";
 import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
+import { safePlay } from "src/utils/safePlay";
 
 // Marker pin tokens (status roles index theme.palette.status).
 const FAIL_COLOR = "status.danger.solid";
@@ -221,7 +223,7 @@ function useAudioPlayer({
       setPlaying(false);
     } else {
       onActiveChange?.();
-      audio.play();
+      safePlay(audio);
       setPlaying(true);
     }
   };
@@ -468,7 +470,12 @@ function toTranscriptLines(detail) {
 }
 
 function useVoiceCallData(traceId, projectId) {
-  const { data: detail, isLoading } = useVoiceCallDetail(traceId, {
+  const {
+    data: detail,
+    isLoading,
+    isError,
+    refetch,
+  } = useVoiceCallDetail(traceId, {
     enabled: !!traceId,
     projectId,
   });
@@ -480,6 +487,9 @@ function useVoiceCallData(traceId, projectId) {
     null;
   return {
     isLoading,
+    // A failed background refetch keeps showing the cached call.
+    isError: isError && !detail,
+    refetch,
     lines,
     recordingUrl,
     duration: detail?.duration_seconds ?? null,
@@ -531,6 +541,12 @@ function CallColumn({
         <Stack alignItems="center" sx={{ py: 3 }}>
           <CircularProgress size={18} />
         </Stack>
+      ) : call.isError ? (
+        <ErrorState
+          title="Couldn't load this call"
+          onRetry={() => call.refetch()}
+          sx={{ py: 2 }}
+        />
       ) : (
         <>
           {call.recordingUrl ? (
@@ -611,22 +627,43 @@ export default function VoiceEvalPanel({
     );
   }
 
+  const judgeCard = judgeReason && (
+    <JudgeReasonCard reason={judgeReason} score={judgeScore} />
+  );
+
+  if (failCall.isError) {
+    return (
+      <Stack gap={1.25}>
+        <ErrorState
+          title="Couldn't load the call details"
+          detail="The call recording and transcript could not be loaded."
+          onRetry={() => failCall.refetch()}
+          sx={{ py: 4 }}
+        />
+        {judgeCard}
+      </Stack>
+    );
+  }
+
   if (!failCall.lines.length && !failCall.recordingUrl) {
     return (
-      <Stack
-        alignItems="center"
-        justifyContent="center"
-        gap={0.5}
-        sx={{ py: 5 }}
-      >
-        <Iconify
-          icon="solar:end-call-linear"
-          width={18}
-          sx={{ color: "text.disabled" }}
-        />
-        <Typography fontSize="11px" color="text.secondary">
-          No voice evidence found for this call.
-        </Typography>
+      <Stack gap={1.25}>
+        <Stack
+          alignItems="center"
+          justifyContent="center"
+          gap={0.5}
+          sx={{ py: 5 }}
+        >
+          <Iconify
+            icon="solar:end-call-linear"
+            width={18}
+            sx={{ color: "text.disabled" }}
+          />
+          <Typography fontSize="11px" color="text.secondary">
+            No voice evidence found for this call.
+          </Typography>
+        </Stack>
+        {judgeCard}
       </Stack>
     );
   }
@@ -707,9 +744,7 @@ export default function VoiceEvalPanel({
         </Box>
       )}
 
-      {judgeReason && (
-        <JudgeReasonCard reason={judgeReason} score={judgeScore} />
-      )}
+      {judgeCard}
     </Stack>
   );
 }

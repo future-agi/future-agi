@@ -25,14 +25,6 @@ vi.mock("src/api/simulate-environments/environments", () => ({
   useEnvironmentRunTest: vi.fn(),
   useRemoveAppliedEvaluation: vi.fn(),
 }));
-// The edit form, the confirm and the re-run itself belong to the run page
-// (`useRunEvalActions`, tested on its own); this drawer only asks for them.
-vi.mock("src/api/simulate-environments/runEvals", () => ({
-  runResultsKey: (id) => ["simulation-run-results-v3", id],
-  runAnalyticsKey: (id) => ["simulation-run-analytics-v3", id],
-  callDetailKeyPrefix: ["simulation-call-detail-v3"],
-  compareRunsKeyPrefix: ["harness-run-compare"],
-}));
 
 const CONFIGS = [
   {
@@ -97,7 +89,6 @@ const setup = (props = {}) => {
         open
         env={{ id: "env-1" }}
         runTestId="rt1"
-        executionId="ex1"
         canRun
         onClose={onClose}
         onAddEvaluations={onAddEvaluations}
@@ -339,8 +330,8 @@ describe("AllEvaluationsDrawer", () => {
     ).toBeDisabled();
   });
 
-  it("removes any eval, including one the harness reports, and refreshes the run's table, analytics and call details", async () => {
-    removeMutate.mockImplementation((_v, o) => o.onSuccess());
+  it("removes any eval, including one the harness reports, and leaves the refresh to the remove hook", async () => {
+    removeMutate.mockImplementation((_v, o) => o?.onSuccess?.());
     const { client } = setup();
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
@@ -367,19 +358,7 @@ describe("AllEvaluationsDrawer", () => {
       { id: "env-1", evalConfigId: "c1" },
       expect.any(Object),
     );
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["simulation-run-results-v3", "ex1"],
-    });
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["simulation-run-analytics-v3", "ex1"],
-    });
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["harness-run-compare"],
-    });
-    // A call drawer reopened within its stale window must not list it.
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["simulation-call-detail-v3"],
-    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Remove refund_issued_claim" }),

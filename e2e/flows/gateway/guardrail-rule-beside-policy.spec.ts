@@ -12,6 +12,8 @@ const CONFIG_ROUTE = '/dashboard/gateway/guardrails/configuration';
 const POLICIES = '/agentcc/guardrail-policies/';
 const CONFIGS = '/agentcc/org-configs/';
 const UPDATE_GUARDRAIL_PATH = '/update-guardrail/';
+// AgentccGatewayViewSet.update_config, where the Configuration tab saves.
+const UPDATE_CONFIG_PATH = '/update-config/';
 const UI_READY = 60_000;
 const PARTNER_RULE = 'lakera-guard';
 const PARTNER_LABEL = 'Lakera Guard';
@@ -257,7 +259,7 @@ test('GW-E2E-031: editing a guardrail rule beside a policy checks list preserves
       await toggle.check();
 
       const saved = page.waitForResponse(
-        (res) => res.url().endsWith(CONFIGS) && res.request().method() === 'POST',
+        (res) => res.url().includes(UPDATE_CONFIG_PATH) && res.request().method() === 'POST',
         { timeout: UI_READY },
       );
       await page.getByRole('button', { name: 'Save and activate', exact: true }).click();

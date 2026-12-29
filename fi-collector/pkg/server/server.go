@@ -1688,11 +1688,7 @@ func (s *Server) billingKey(ctx context.Context, traces ptrace.Traces) string {
 	if !s.trajCfg.Active() {
 		return ""
 	}
-	key := billingKeyFor(traces)
-	if resolved := auth.FromContext(ctx); resolved != nil {
-		return orgScopedBillingKey(resolved.OrgID, key)
-	}
-	return key
+	return billingKeyFor(ctx, traces, distinctTraceIDs(traces))
 }
 
 // commitTrajectory writes the drain's new trajectory_items before the spans

@@ -83,8 +83,11 @@ const STARTUP_CONTRACT = {
   recent_invoices: [],
 };
 
+// The stored balance is still whole; the usage of December takes a part of it.
 const STARTUP_SCOPED_CREDITS = {
-  total_remaining_usd: 842.5,
+  month: "2026-12",
+  left_in_month_usd: 842.5,
+  total_remaining_usd: 1000.0,
   total_monthly_usd: 1000.0,
   grants: [
     {
@@ -96,7 +99,9 @@ const STARTUP_SCOPED_CREDITS = {
         "Evaluate — Evals & LLM Judges",
       ],
       monthly_amount_usd: 1000.0,
-      remaining_balance_usd: 842.5,
+      remaining_balance_usd: 1000.0,
+      used_in_month_usd: 157.5,
+      left_in_month_usd: 842.5,
       rollover_unused: false,
       months_granted: 1,
       total_months: 12,
@@ -178,6 +183,11 @@ describe("CustomContractAndCreditsCard", () => {
     expect(
       within(card).getByText("Month 1 of 12 · Resets Jan 1"),
     ).toBeInTheDocument();
+    expect(within(card).getByText("left for December")).toBeInTheDocument();
+    expect(within(card).getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "84",
+    );
     expect(within(card).getByText("Observe")).toBeInTheDocument();
     expect(within(card).getByText("Evaluate")).toBeInTheDocument();
     expect(
@@ -185,6 +195,111 @@ describe("CustomContractAndCreditsCard", () => {
         /Automatically covers eligible product usage first/i,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("says that credits are used up and no longer cover the products", () => {
+    const [grant] = STARTUP_SCOPED_CREDITS.grants;
+    render(
+      <CustomContractAndCreditsCard
+        customContract={STARTUP_CONTRACT}
+        scopedCredits={{
+          ...STARTUP_SCOPED_CREDITS,
+          left_in_month_usd: 0,
+          grants: [{ ...grant, used_in_month_usd: 1000, left_in_month_usd: 0 }],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("$0.00 / $1,000.00")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "0",
+    );
+    expect(
+      screen.getByText(
+        "Used up for December. More use of these products is not covered by these credits.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says that new credits inside the month still count for its bill", () => {
+    const [grant] = STARTUP_SCOPED_CREDITS.grants;
+    render(
+      <CustomContractAndCreditsCard
+        customContract={STARTUP_CONTRACT}
+        scopedCredits={{
+          ...STARTUP_SCOPED_CREDITS,
+          month: "2027-01",
+          left_in_month_usd: 0,
+          grants: [
+            {
+              ...grant,
+              left_in_month_usd: 0,
+              next_refill_at: "2027-01-25T09:00:00+00:00",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Month 1 of 12 · Resets Jan 25, still for the bill of January",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Used up for now. New credits come on Jan 25."),
+    ).toBeInTheDocument();
+  });
+
+  it.each([false, true])(
+    "does not say how much is left when the server does not (compact: %s)",
+    (compact) => {
+      const { month: _, ...stored } = STARTUP_SCOPED_CREDITS;
+      render(
+        <CustomContractAndCreditsCard
+          customContract={STARTUP_CONTRACT}
+          scopedCredits={stored}
+          compact={compact}
+        />,
+      );
+
+      expect(screen.getByText("each month")).toBeInTheDocument();
+      expect(screen.queryByText(/ left for|842/)).toBeNull();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      const link = screen.queryByRole("link", {
+        name: "See what is left this month",
+      });
+      if (compact)
+        expect(link).toHaveAttribute("href", "/dashboard/settings/billing");
+      else expect(link).toBeNull();
+    },
+  );
+
+  it("adds up what is left of two grants, and names the contract once", () => {
+    const [grant] = STARTUP_SCOPED_CREDITS.grants;
+    render(
+      <CustomContractAndCreditsCard
+        customContract={STARTUP_CONTRACT}
+        scopedCredits={{
+          ...STARTUP_SCOPED_CREDITS,
+          left_in_month_usd: 942.5,
+          total_monthly_usd: 1100,
+          grants: [
+            grant,
+            {
+              id: 2,
+              name: "Sandboxes",
+              monthly_amount_usd: 100,
+              remaining_balance_usd: 100,
+              left_in_month_usd: 100,
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Total: $942.50 / $1,100.00")).toBeInTheDocument();
+    expect(screen.getAllByText("Startup Plan")).toHaveLength(1);
   });
 
   it("renders Enterprise Custom quarterly Direct Bank Transfer, wire instructions, invoice, and custom limits", async () => {
@@ -253,7 +368,7 @@ describe("CustomContractAndCreditsCard", () => {
       expect(limits).toHaveTextContent("Contract spend cap");
       expect(limits).not.toHaveTextContent(/hard/i);
       expect(limits).toHaveTextContent(
-        "Don't rely on it to pause usage. To stop at an amount, save a Monthly Spend Limit on the Billing page.",
+        "When monthly usage reaches this contract cap, metered usage pauses automatically and organization Owners and Admins are notified by email.",
       );
     },
   );
@@ -317,7 +432,8 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
               billing_interval: "monthly",
               security_pack_enabled: false,
               custom_contract: STARTUP_CONTRACT,
-              scoped_credits: STARTUP_SCOPED_CREDITS,
+              // This reply knows nothing of the usage of the month.
+              scoped_credits: { ...STARTUP_SCOPED_CREDITS, month: undefined },
             },
           },
         });
@@ -333,7 +449,8 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
         name: "You are on the Startup Plan",
       }),
     ).toBeInTheDocument();
-    expect(within(banner).getByText("$842.50 / $1,000.00")).toBeInTheDocument();
+    expect(within(banner).getByText("$1,000.00")).toBeInTheDocument();
+    expect(within(banner).getByText("each month")).toBeInTheDocument();
 
     // Plan tiers and self-serve add-ons remain active!
     expect(screen.getByTestId("pricing-tiers")).toBeInTheDocument();
@@ -472,7 +589,8 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
           ],
         }}
         scopedCredits={{
-          total_remaining_usd: 987.654321,
+          month: "2026-12",
+          left_in_month_usd: 987.654321,
           total_monthly_usd: 1000,
           grants: [
             {
@@ -480,7 +598,7 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
               name: "Startup Plan Monthly Credits",
               eligible_categories: ["observe", "gateway_mcp", "deployments"],
               monthly_amount_usd: 1000,
-              remaining_balance_usd: 987.654321,
+              left_in_month_usd: 987.654321,
             },
           ],
         }}
@@ -617,5 +735,79 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
       screen.queryByTestId("pricing-custom-contract-banner"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/Initech Enterprise/)).not.toBeInTheDocument();
+  });
+
+  it("renders canonical bank_transfer payment rail and non-monthly grant cadences cleanly", () => {
+    render(
+      <CustomContractAndCreditsCard
+        customContract={{
+          active: true,
+          plan_key: "enterprise",
+          plan_display_name: "Enterprise Custom",
+          status: "active",
+          billing_cadence: "annual",
+          billing_cycle_months: 12,
+          contract_price_usd: 48000,
+          payment_rail: "bank_transfer",
+          wire_instructions:
+            "Bank: Example Bank\nRouting: 123456789\nMemo: ORG-42",
+          recent_invoices: [
+            {
+              invoice_number: "CTR-ORG42-20270101",
+              amount_usd: 48000,
+              status: "pending_transfer",
+              payment_rail: "bank_transfer",
+              bank_transfer_reference: "WIRE-2027-01",
+              period_start: "2027-01-01",
+              period_end: "2027-12-31",
+            },
+          ],
+        }}
+        scopedCredits={{
+          grants: [
+            {
+              id: 101,
+              name: "Quarterly Observe Credits",
+              grant_cadence: "quarterly",
+              grant_amount_usd: 3000,
+              monthly_amount_usd: 3000,
+              remaining_balance_usd: 3000,
+              eligible_categories: ["observe"],
+            },
+            {
+              id: 102,
+              name: "Annual Platform Upfront Credits",
+              grant_cadence: "one_time",
+              grant_amount_usd: 15000,
+              monthly_amount_usd: 15000,
+              remaining_balance_usd: 15000,
+              eligible_categories: ["all"],
+            },
+          ],
+        }}
+      />,
+    );
+
+    const card = screen.getByTestId("billing-custom-contract-card");
+    expect(
+      within(card).getByText(
+        "Billed annually (every 12 months) · Bank Transfer",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("bank-transfer-section")).toHaveTextContent(
+      "Bank Transfer (ACH / Wire)",
+    );
+    expect(screen.getByTestId("wire-instructions-block")).toHaveTextContent(
+      "Routing: 123456789",
+    );
+    expect(screen.getByTestId("scoped-credit-grant-101")).toHaveTextContent(
+      "each quarter",
+    );
+    expect(screen.getByTestId("scoped-credit-grant-102")).toHaveTextContent(
+      "upfront",
+    );
+    expect(
+      screen.getByTestId("custom-contract-invoices-table"),
+    ).toHaveTextContent("Pending Transfer");
   });
 });

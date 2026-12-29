@@ -22,15 +22,22 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
-from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
-)
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
+from evaluations.engine.billing import (
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
+)
+from evaluations.usage_step import (
+    UsageStep,
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
 )
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
@@ -2509,14 +2516,9 @@ def _eval_config_output(custom_eval_config, eval_template=None):
 
 def _is_code_eval_template(template) -> bool:
     """Return True when ``template`` is a custom/system code evaluator."""
-    if template is None:
-        return False
-    if getattr(template, "eval_type", None) == "code":
-        return True
-    cfg = getattr(template, "config", None)
-    if isinstance(cfg, dict):
-        return str(cfg.get("eval_type_id") or "").strip() == "CustomCodeEval"
-    return False
+    from sdk.utils.helpers import template_runs_code
+
+    return template_runs_code(template)
 
 
 def _tracer_eval_api_call_type(
@@ -2615,13 +2617,15 @@ def _emit_eval_billing(
     api_call_log_row,
     feedback_id=None,
     model=None,
+    target_id=None,
 ):
     """Emit a UsageEvent for the new billing pipeline after a successful eval.
 
     Centralizes the dual-write block used by span/trace/session eval paths.
     Silently no-ops when ee billing modules are unavailable or on any error.
     ``model`` is the model the run resolved (a pinned version's, when it has
-    one); without it the config's model is used.
+    one); without it the config's model is used. ``target_id`` is the span, trace or
+    session that was evaluated.
     """
     if model is None:
         model = getattr(custom_eval_config, "model", None)
@@ -2645,22 +2649,34 @@ def _emit_eval_billing(
             return {}
 
     try:
+        event_id = activity_event_id(
+            scheduled_activity(),
+            "tracer_eval",
+            target_type,
+            target_id,
+            getattr(custom_eval_config, "id", None),
+            feedback_id or "",
+        )
+        # Each try of the activity logs a row of its own, so the row identifies
+        # the run only where no activity does.
         if _emit_jev_usage(
             getattr(result, "evaluator", None),
             org_id=org_id,
-            run_id=(
+            run_id=event_id
+            or (
                 str(api_call_log_row.log_id) if api_call_log_row else str(uuid.uuid4())
             ),
         ):
             return
         billing_config = BillingConfig.get()
         _cost_dict = result.cost or {}
-        _llm_cost = known_total_cost(
+        _own_key = paid_with_own_key(getattr(result, "evaluator", None))
+        _llm_cost, _cost_unknown = eval_llm_cost(
             _cost_dict,
+            getattr(result, "evaluator", None),
             source="tracer" if not feedback_id else "feedback",
             model=model or "",
         )
-        _cost_unknown = cost_is_unknown(_cost_dict)
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
@@ -2704,6 +2720,8 @@ def _emit_eval_billing(
         _props["raw_cost_usd"] = str(_actual_cost)
         if _cost_unknown:
             _props["pricing_source"] = "unknown"
+        if _own_key:
+            _props.update(OWN_KEY_EVENT_PROPERTIES)
 
         emit(
             UsageEvent(
@@ -2716,10 +2734,33 @@ def _emit_eval_billing(
                 ),
                 amount=credits,
                 properties=_props,
+                **usage_event_id_kwargs(event_id),
             )
         )
     except Exception:
         pass  # Metering failure must not break eval
+
+
+def _composite_usage_step(
+    target_type: str, target_id, custom_eval_config, feedback_id=None
+) -> UsageStep | None:
+    """The step a composite on a span, trace or session evaluates. Its children
+    key their usage events to it, so a retry of the activity bills a child that
+    had already finished once. None outside an activity: nothing runs that again.
+    """
+    scheduled = scheduled_activity()
+    if scheduled is None:
+        return None
+    return {
+        "evaluated": (target_type, target_id),
+        "run": scheduled,
+        "evaluator": (
+            "tracer_composite",
+            custom_eval_config.id,
+            custom_eval_config.eval_template_id,
+            feedback_id or "",
+        ),
+    }
 
 
 def _log_failure_class(event: str, error: BaseException) -> None:
@@ -2976,6 +3017,12 @@ def _execute_composite_on_span(
             model=custom_eval_config.model,
             source="tracer_composite",
             agent_context_evidence=task_context_digest_enabled(),
+            usage_step=_composite_usage_step(
+                EvalTargetType.SPAN.value,
+                observation_span_id,
+                custom_eval_config,
+                feedback_id,
+            ),
         )
 
         value = (
@@ -3108,6 +3155,12 @@ def _execute_composite_on_trace(
             },
             source="tracer_composite",
             agent_context_evidence=task_context_digest_enabled(),
+            usage_step=_composite_usage_step(
+                EvalTargetType.TRACE.value,
+                trace.id,
+                custom_eval_config,
+                feedback_id,
+            ),
         )
 
         value = (
@@ -3241,6 +3294,12 @@ def _execute_composite_on_session(
             session_context={"session_id": str(trace_session.id)},
             source="tracer_composite",
             agent_context_evidence=task_context_digest_enabled(),
+            usage_step=_composite_usage_step(
+                EvalTargetType.SESSION.value,
+                trace_session.id,
+                custom_eval_config,
+                feedback_id,
+            ),
         )
 
         value = (
@@ -3565,6 +3624,7 @@ def _execute_evaluation(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=observation_span_id,
         )
 
         # Parse metadata
@@ -6109,6 +6169,7 @@ def _execute_evaluation_for_trace(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace.id,
         )
 
         metadata = result.metadata
@@ -6407,6 +6468,7 @@ def _execute_evaluation_for_session(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace_session.id,
         )
 
         metadata = result.metadata

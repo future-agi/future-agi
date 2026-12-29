@@ -47,6 +47,7 @@ const creditPayment = {
 };
 
 let older;
+let olderInvoices;
 let unread;
 
 function mockInvoices(invoices) {
@@ -54,7 +55,12 @@ function mockInvoices(invoices) {
     url === "/usage/v2/invoices/"
       ? Promise.resolve({
           data: {
-            result: { invoices, older_payments_left_out: older, ...unread },
+            result: {
+              invoices,
+              older_payments_left_out: older,
+              older_invoices_left_out: olderInvoices,
+              ...unread,
+            },
           },
         })
       : Promise.resolve({ data: { result: { plan: "team", line_items: [] } } }),
@@ -72,6 +78,7 @@ describe("the receipt of a payment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     older = undefined;
+    olderInvoices = undefined;
     unread = undefined;
   });
 
@@ -130,14 +137,25 @@ describe("the receipt of a payment", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the payment as the credit ledger and its download do", async () => {
+    await renderInvoices({ ...creditPayment, payment_id: "pi_1" });
+    expect(screen.queryByText(/pi_1/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Paid"));
+    expect(await screen.findByText("Payment ID pi_1")).toBeInTheDocument();
+  });
+
   it.each([
     [{ receipt_url: null }, 1],
     [{}, 0],
     [{ kind: undefined, receipt_url: null }, 0],
-  ])("says when a payment for credits has no receipt: %j", async (more, said) => {
-    await renderInvoices({ ...creditPayment, ...more });
-    expect(screen.queryAllByText("No receipt available")).toHaveLength(said);
-  });
+  ])(
+    "says when a payment for credits has no receipt: %j",
+    async (more, said) => {
+      await renderInvoices({ ...creditPayment, ...more });
+      expect(screen.queryAllByText("No receipt available")).toHaveLength(said);
+    },
+  );
 
   it.each([
     [0, "Dispute raised"],
@@ -163,6 +181,35 @@ describe("the receipt of a payment", () => {
     expect(
       screen.getByText(/Only the most recent payments are listed/),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    [undefined, /Only the most recent invoices are listed\. Ask support/],
+    [true, /Only the most recent invoices and payments are listed\. Ask/],
+  ])(
+    "says when older invoices are not in the list, payments: %s",
+    async (payments, text) => {
+      await renderInvoices(planInvoice);
+      expect(screen.queryByText(/Only the most recent/)).toBeNull();
+      cleanup();
+
+      olderInvoices = true;
+      older = payments;
+      await renderInvoices(planInvoice);
+      expect(screen.getAllByText(/Only the most recent/)).toHaveLength(1);
+      expect(screen.getByText(text)).toBeInTheDocument();
+    },
+  );
+
+  it("does not say that there are no invoices when only older ones exist", async () => {
+    olderInvoices = true;
+    mockInvoices([]);
+    render(<BillingPageV2 />);
+
+    expect(
+      await screen.findByText(/Only the most recent invoices are listed/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No invoices yet")).toBeNull();
   });
 
   it("says that payments are missing when every invoice is there", async () => {

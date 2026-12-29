@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { answerBuildQuestionSecret, useWorkspaceChat } from "../workspaceChat";
+import { getBuilderMode } from "src/sections/simulate/environments/buildEnvironment/console/builderModeBus";
 import {
   clearScenarioSelection,
+  getScenarioSelection,
   publishScenarioSelection,
 } from "src/sections/simulate/environments/buildEnvironment/console/scenarioSelectionBus";
 
@@ -30,6 +32,12 @@ import axios from "src/utils/axios";
 import { nudgesKey } from "../versions";
 
 const ENV = { id: "job-1", name: "Support triage" };
+const HARNESS_CHAT = {
+  source: "harness",
+  getBuilderMode,
+  getScenarioSelection,
+  clearScenarioSelection,
+};
 
 const conversationWith = (over = {}) => ({
   conversation_id: "c1",
@@ -61,7 +69,7 @@ const renderChat = (conversation, opts = {}) => {
   getHarnessJob.mockResolvedValue(jobWith(conversation));
   const { client, Wrapper } = wrapper();
   client.setQueryData(["harness-job", "job-1"], jobWith(conversation));
-  const view = renderHook(() => useWorkspaceChat(ENV, { source: "harness" }), {
+  const view = renderHook(() => useWorkspaceChat(ENV, HARNESS_CHAT), {
     wrapper: Wrapper,
   });
   return { ...view, client, ...opts };
@@ -769,7 +777,7 @@ describe("useWorkspaceChat (real)", () => {
     );
 
     const { result, rerender } = renderHook(
-      ({ env }) => useWorkspaceChat(env, { source: "harness" }),
+      ({ env }) => useWorkspaceChat(env, HARNESS_CHAT),
       { wrapper: Wrapper, initialProps: { env: { id: "job-1", name: "A" } } },
     );
 
@@ -910,7 +918,7 @@ describe("useWorkspaceChat nudges", () => {
     client.setQueryData(["harness-job", "job-1"], jobWith(conversation));
     const spy = vi.spyOn(client, "invalidateQueries");
     const view = renderHook(
-      (props) => useWorkspaceChat(props.env, { source: "harness" }),
+      (props) => useWorkspaceChat(props.env, HARNESS_CHAT),
       { wrapper: Wrapper, initialProps: { env } },
     );
     return { ...view, client, spy };

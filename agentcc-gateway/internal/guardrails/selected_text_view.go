@@ -71,8 +71,8 @@ func checkInput(rc *models.RequestContext, withResponse bool) *CheckInput {
 func selectedCheckInput(rc *models.RequestContext, withResponse bool) *CheckInput {
 	input := checkInput(rc, withResponse)
 	input.InspectionOnly = rc.GuardrailInspectionOnly || rc.GuardrailRequest != nil || rc.Request == nil || (withResponse && rc.GuardrailResponse != nil)
-	if rc.SelectedGuardrailRequest != nil {
-		input.Request = rc.SelectedGuardrailRequest
+	if rc.SelectedGuardrailRequest() != nil {
+		input.Request = rc.SelectedGuardrailRequest()
 		input.InspectionOnly = true
 	} else if rc.GuardrailRequest != nil {
 		// Match inspectionPayload's projection precedence, not the legacy
@@ -90,14 +90,14 @@ func selectedCheckInput(rc *models.RequestContext, withResponse bool) *CheckInpu
 // their working projection. Those rewrites never change the native wire body.
 // Copy even an explicit selected view: its parameters may alias the legacy view.
 // Rebind existing completeness evidence to the owned copy, but never create it
-// for an incomplete, stale or unsupported payload.
+// for an incomplete, stale or unsupported payload, nor for a key without a policy.
 func preserveSelectedProjection(rc *models.RequestContext, stage Stage) {
 	input := selectedCheckInput(rc, stage == StagePost)
 	if !input.InspectionOnly {
 		return
 	}
 	payload := inspectionPayload(rc, stage)
-	complete := rc.Inspection.IsComplete(inspectionStage(stage), payload)
+	complete := !rc.KeyHasNoPolicy() && rc.Inspection.IsComplete(inspectionStage(stage), payload)
 	snapshot := &CheckInput{}
 	if stage == StagePost {
 		snapshot.Response = input.Response
@@ -116,7 +116,7 @@ func preserveSelectedProjection(rc *models.RequestContext, stage Stage) {
 	if stage == StagePost {
 		rc.SelectedGuardrailResponse = owned.Response
 	} else {
-		rc.SelectedGuardrailRequest = owned.Request
+		rc.SetSelectedGuardrailRequest(owned.Request)
 	}
 	if complete {
 		rc.Inspection.Complete(inspectionStage(stage), inspectionPayload(rc, stage))

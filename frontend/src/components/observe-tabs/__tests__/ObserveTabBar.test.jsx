@@ -8,6 +8,7 @@ import {
   within,
   cleanup,
 } from "src/utils/test-utils";
+import { rulesOf } from "src/utils/__tests__/styleRules";
 import React from "react";
 import { Route, Routes } from "react-router-dom";
 import ObserveTabBar from "../ObserveTabBar";
@@ -16,6 +17,10 @@ import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeader
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
+import {
+  commandScore,
+  useCommandStore,
+} from "src/sections/common/CommandPalette/commandRegistry";
 
 // Creating a view needs edit rights on Observe projects in this workspace.
 const workspace = vi.hoisted(() => ({
@@ -117,6 +122,46 @@ const typeAndSubmit = async (name) => {
   const saveBtn = screen.getByRole("button", { name: /save|create/i });
   fireEvent.click(saveBtn);
 };
+
+describe("ObserveTabBar — Annotation scores", () => {
+  const command = () =>
+    (
+      useCommandStore.getState().sources["observe-annotation-scores"] ?? []
+    ).find((entry) => entry.id === "go.annotation-scores");
+
+  it("is found in the search of commands, by its earlier name too", () => {
+    const onTabChange = vi.fn();
+    const { unmount } = renderWithCtx({ onTabChange, projectName: "Shop" });
+    expect(command()).toMatchObject({
+      label: "Go to Annotation scores",
+      hint: "Shop",
+    });
+    for (const words of ["annotation scores", "score analytics", "feedback"])
+      expect(commandScore(command(), words)).toBeGreaterThan(0);
+    command().run();
+    expect(onTabChange).toHaveBeenCalledWith("score-analytics");
+    unmount();
+    expect(command()).toBeUndefined();
+  });
+
+  it("is not offered where the project has no such tab", () => {
+    renderWithCtx({ projectSource: "simulator" });
+    expect(command()).toBeUndefined();
+  });
+
+  it("brings the open tab into view", () => {
+    const seen = [];
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      seen.push(this.getAttribute("aria-label"));
+    };
+    try {
+      renderWithCtx({ activeTab: "score-analytics" });
+      expect(seen).toEqual(["Annotation scores"]);
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+});
 
 describe("ObserveTabBar — Query integration", () => {
   beforeEach(() => {
@@ -538,7 +583,7 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     setTopicsTabOverride(true);
     renderWithCtx({ projectName: "Support bot" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for Support bot: Topics, Ask and Reports · Press T",
+      "Opens the Insights hub for Support bot: Topics, Ask and Insights tabs · Press T",
     );
   });
 
@@ -547,16 +592,16 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     setTopicsTabOverride(true);
     renderWithCtx();
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for this project: Topics, Ask and Reports · Press T",
+      "Opens the Insights hub for this project: Topics, Ask and Insights tabs · Press T",
     );
   });
 
-  it("names Topics, Ask and Reports, with the T hint, for a voice project", async () => {
+  it("names Topics, Ask and Insights, with the T hint, for a voice project", async () => {
     setInsightsHubOverride(true);
     setTopicsTabOverride(true);
     renderWithCtx({ projectSource: "simulator", projectName: "Concierge" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for Concierge: Topics, Ask and Reports · Press T",
+      "Opens the Insights hub for Concierge: Topics, Ask and Insights tabs · Press T",
     );
   });
 
@@ -566,7 +611,7 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     capabilities.denied = new Set(["insights"]);
     renderWithCtx({ projectName: "Support bot" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Enterprise feature · Opens Insights for Support bot: Topics, Ask and Reports · Press T",
+      "Enterprise feature · Opens the Insights hub for Support bot: Topics, Ask and Insights tabs · Press T",
     );
   });
 
@@ -765,6 +810,49 @@ describe("typingInto, the guard of the tab shortcuts", () => {
   });
 });
 
+describe("ObserveTabBar — more views than fit", () => {
+  const views = ["Refunds", "Slow turns", "High cost"].map((name, i) => ({
+    id: `v${i}`,
+    name,
+    tab_type: "traces",
+  }));
+  // jsdom has no layout: the views' strip is 100px wide, its tabs `width`.
+  const tabsAre = (width) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(100);
+    vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(width);
+  };
+  beforeEach(() => {
+    mockSavedViewsList = views;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    mockSavedViewsList = [];
+  });
+
+  it("lists every view where their tabs don't fit, and opens the chosen one", async () => {
+    tabsAre(300);
+    const onTabChange = vi.fn();
+    renderWithCtx({ activeTab: "view-v0", onTabChange });
+
+    fireEvent.click(screen.getByRole("button", { name: "All 3 views" }));
+    const menu = await screen.findByRole("menu", { name: "Views" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Refunds",
+      "Slow turns",
+      "High cost",
+    ]);
+    fireEvent.click(items[2]);
+    expect(onTabChange).toHaveBeenLastCalledWith("view-v2");
+  });
+
+  it("shows no list where the tabs fit", () => {
+    tabsAre(100);
+    renderWithCtx();
+    expect(screen.queryByRole("button", { name: "All 3 views" })).toBeNull();
+  });
+});
+
 describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
   it("wraps the toolbar row instead of painting the selection bar over fixed tabs", () => {
     const { container } = renderWithCtx({ activeTab: "traces" });
@@ -782,6 +870,17 @@ describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
     expect(window.getComputedStyle(toolbarGroup).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(toolbarGroup).marginLeft).toBe("auto");
     expect(window.getComputedStyle(slot).flexWrap).toBe("wrap");
+  });
+
+  it("gives the toolbar the room the tabs leave, or a whole line of its own", () => {
+    const { container } = renderWithCtx({ activeTab: "traces" });
+    // jsdom has no layout: the grow factor of the generated rule.
+    const grow = (selector) =>
+      parseInt(rulesOf(container.querySelector(selector)).base.flex, 10);
+    expect(grow("[data-observe-toolbar-group]")).toBeGreaterThan(
+      grow("[data-observe-tabs-group]"),
+    );
+    expect(grow("#observe-toolbar-slot")).toBe(1);
   });
 });
 

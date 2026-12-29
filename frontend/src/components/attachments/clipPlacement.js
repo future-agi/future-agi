@@ -1,6 +1,8 @@
-import { occurrenceFromUri, referenceSchema, uuid } from "./contract";
+import { groupByPosition } from "./attachmentPlacement";
+import { occurrenceFromUri, uuid } from "./contract";
 
-// The span attribute the SDK writes its attachment references into.
+// The attribute an SDK names its attachment references in. A stored span that
+// carries it shows it as plain text; placement never reads it.
 const carrier = "fi.attachment.refs";
 const uriLike = (s) => typeof s === "string" && /^\s*fi-attachment/i.test(s);
 
@@ -43,17 +45,17 @@ export function reservedClipValue(path, value) {
 /**
  * Where each projected audio clip of a span plays inline.
  *
- * Only audio the span's authorized projection lists can be placed, and never
- * the whole-call recording. A clip is placed, at most once, at:
- *   1. the attribute path whose value names its occurrence URI; else
- *   2. its slot in the reference carrier, when the carrier is a valid list
- *      and that entry matches the projected reference field for field.
- * A turn recording placed nowhere goes to `fallback`. Any other audio with
- * no explicit destination stays unplaced and is listed with the span's
+ * The clips and their placement come from the span's authorized projection
+ * (`items`): only audio it lists can be placed, and never the whole-call
+ * recording. Attributes hold content, not placement: a clip plays, at most
+ * once, beside the attribute whose value names its occurrence URI. A turn
+ * recording no attribute names goes to `fallback`, in the position order the
+ * span's attachment list uses; those without a position keep the projection's
+ * order. Any other audio stays unplaced and is listed with the span's
  * attachments.
  *
  * Returns `paths` (JSON-encoded attribute path -> clips), `placed` (every
- * occurrence id taken here), `fallback`, and the carrier refs when valid.
+ * occurrence id taken here) and `fallback`.
  */
 export function clipPlacement(attributes, items) {
   const audio = new Map(
@@ -67,7 +69,6 @@ export function clipPlacement(attributes, items) {
   );
   const paths = new Map();
   const placed = new Set();
-  const fallback = [];
   function place(path, id) {
     if (!audio.has(id) || placed.has(id)) return;
     const k = JSON.stringify(path);
@@ -86,29 +87,14 @@ export function clipPlacement(attributes, items) {
     else if (value && typeof value === "object")
       for (const [k, v] of Object.entries(value)) visit(v, [...path, k]);
   }
-  // Named URIs win, so they are placed before the carrier is read.
   for (const [key, val] of Object.entries(attributes))
     if (key !== carrier) visit(val, [key]);
-  const refs = decoded(attributes[carrier]);
-  const encoded = attributes[carrier];
-  const validRefs =
-    Array.isArray(refs) &&
-    refs.length <= 64 &&
-    new TextEncoder().encode(
-      typeof encoded === "string" ? encoded : JSON.stringify(refs),
-    ).length <= 16384 &&
-    refs.every((ref) => referenceSchema.safeParse(ref).success) &&
-    new Set(refs.map((ref) => ref.occurrence_id)).size === refs.length;
-  if (validRefs)
-    for (const [i, ref] of refs.entries()) {
-      const actual = audio.get(ref.occurrence_id)?.reference;
-      if (actual && Object.entries(ref).every(([k, v]) => actual[k] === v))
-        place([carrier, String(i)], ref.occurrence_id);
-    }
-  for (const [id, item] of audio)
-    if (!placed.has(id) && item.reference.purpose === "turn_recording") {
-      fallback.push(item);
-      placed.add(id);
-    }
-  return { paths, placed, fallback, refs: validRefs ? refs : null };
+  const turns = [...audio.values()].filter(
+    ({ reference }) =>
+      reference.purpose === "turn_recording" &&
+      !placed.has(reference.occurrence_id),
+  );
+  const fallback = groupByPosition(turns).flatMap((group) => group.items);
+  for (const { reference } of fallback) placed.add(reference.occurrence_id);
+  return { paths, placed, fallback };
 }

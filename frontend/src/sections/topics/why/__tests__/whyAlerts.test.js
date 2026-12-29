@@ -29,6 +29,7 @@ import {
   topicMonitorFor,
 } from "../whyAlerts";
 import { explanation } from "./whyFixtures";
+import sameCondition from "../../../../../../api_contracts/topics/alert-same-condition-cases.json";
 
 const EVAL_ID = "7d9f3c1e-0000-4000-8000-000000000001";
 
@@ -752,6 +753,10 @@ describe("topic alerts", () => {
     expect(topicMonitorFor(exp)).toBeNull();
   });
 
+  it("watches no topic that is no longer in the project", () => {
+    expect(topicMonitorFor({ ...topic(), topic_gone: true })).toBeNull();
+  });
+
   it("watches a repeat of a drop as a drop of half as many points, at most 10", () => {
     expect(repeatPoints(-31)).toBe(REPEAT_POINTS_MAX);
     expect(repeatPoints(-6)).toBe(3);
@@ -872,10 +877,48 @@ describe("topic alerts", () => {
       topic_id: TOPIC_ID.toUpperCase(),
       lens: "want",
       kind: "measure_drop_points",
+      measure: "resolution_rate",
     };
     const other = { ...mine, id: "a2", kind: "measure_below" };
     expect(sameTopicAlert(plan, [other, mine])).toBe(mine);
     expect(sameTopicAlert(plan, [other])).toBeNull();
     expect(sameTopicAlert(plan, undefined)).toBeNull();
   });
+
+  it("treats the same condition on another measure as a new alert", () => {
+    const plan = alertPlan(topic(), { now: NOW });
+    const elsewhere = {
+      id: "a3",
+      name: "Topic · Refund status · satisfied share drops 5 points",
+      topic_id: TOPIC_ID,
+      lens: "want",
+      kind: "measure_drop_points",
+      measure: "satisfied_share",
+    };
+    expect(sameTopicAlert(plan, [elsewhere])).toBeNull();
+  });
+
+  // The backend's save_alert test reads the same cases.
+  it.each(sameCondition.cases.map((c) => [c.name, c]))(
+    "updates the saved alert as the backend does: %s",
+    (_name, { saved, save, updates }) => {
+      const alert = {
+        id: "saved",
+        topic_id: saved.topic ? TOPIC_ID : null,
+        lens: saved.lens,
+        kind: saved.kind,
+        measure: saved.measure,
+      };
+      const plan = {
+        monitor: {
+          type: MONITOR_TYPE.TOPIC,
+          topicId: TOPIC_ID,
+          lens: save.lens,
+          measure: save.measure,
+        },
+        condition: save.kind,
+      };
+      expect(sameTopicAlert(plan, [alert])).toBe(updates ? alert : null);
+    },
+  );
 });

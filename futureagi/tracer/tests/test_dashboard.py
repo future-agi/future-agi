@@ -13,6 +13,7 @@ Covers:
 import hashlib
 import inspect
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -371,7 +372,7 @@ def test_dashboard_full_window_read_keeps_all_independent_finite_limits():
 
 @pytest.mark.unit
 def test_dashboard_worker_has_one_deadline_for_every_exact_source():
-    source = inspect.getsource(DashboardWidgetViewSet._execute_ch_query_config)
+    source = inspect.getsource(DashboardWidgetViewSet._execute_ch_query_config_inner)
 
     assert (
         _DASHBOARD_EXACT_QUERY_TIMEOUT_MS
@@ -7994,6 +7995,86 @@ class TestDashboardQueryBuilderFilters:
         assert "cost" in sql
         assert any("val" in k for k in params)
 
+    @staticmethod
+    def _ttft_config(aggregation="avg", metric_filters=None):
+        return {
+            "project_ids": ["p1"],
+            "granularity": "day",
+            "time_range": {"preset": "7D"},
+            "metrics": [
+                {
+                    "id": "time_to_first_token",
+                    "name": "time_to_first_token",
+                    "type": "system_metric",
+                    "aggregation": aggregation,
+                    "filters": metric_filters or [],
+                }
+            ],
+        }
+
+    @pytest.mark.parametrize(
+        "builder_cls, num_map, str_map",
+        [
+            (DashboardQueryBuilder, "span_attr_num", "span_attr_str"),
+            (DashboardQueryBuilderV2, "attrs_number", "attrs_string"),
+        ],
+    )
+    def test_ttft_metric_skips_spans_without_ttft_and_reads_seconds_as_ms(
+        self, builder_cls, num_map, str_map
+    ):
+        sql, _, _ = builder_cls(self._ttft_config()).build_all_queries()[0]
+
+        assert f"mapContains({num_map}, 'gen_ai.server.time_to_first_token')" in sql
+        assert f"{str_map}['traceai.timing.server_ttft.unit'] = 's'" in sql
+        assert f"{num_map}['gen_ai.server.time_to_first_token'] * 1000" in sql
+
+    @pytest.mark.parametrize(
+        "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+    )
+    def test_ttft_count_counts_only_spans_with_ttft(self, builder_cls):
+        sql, _, _ = builder_cls(self._ttft_config("count")).build_all_queries()[0]
+
+        assert "isNotNull(if(mapContains(" in sql
+        assert "parent_span_id IS NULL OR parent_span_id = ''" not in sql
+
+    @pytest.mark.parametrize(
+        "operator, null_test", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    def test_ttft_presence_filter_tests_null_not_empty_string(
+        self, operator, null_test
+    ):
+        config = self._ttft_config(
+            metric_filters=[
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "time_to_first_token",
+                    "operator": operator,
+                }
+            ]
+        )
+        sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+
+        assert f", null) {null_test}" in sql
+        assert ", null) != ''" not in sql
+        assert ", null) = ''" not in sql
+
+    def test_ttft_negated_range_filter_leaves_spans_without_ttft_out(self):
+        config = self._ttft_config(
+            metric_filters=[
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "time_to_first_token",
+                    "operator": "not_between",
+                    "value": [0, 500],
+                }
+            ]
+        )
+        sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+
+        # NULL NOT BETWEEN a AND b is NULL, so a span without TTFT stays out.
+        assert ", null) NOT BETWEEN %(" in sql
+        assert "ifNull(if(mapContains(" not in sql
+
     def test_custom_attr_key_is_bound_as_data(self):
         config = {
             "project_ids": ["p1"],
@@ -8387,6 +8468,63 @@ class TestDashboardQueryExecution:
             format="json",
         )
         assert response.status_code == 200
+
+    @pytest.mark.django_db
+    def test_query_action_custom_range_has_no_bucket_at_exclusive_end(
+        self, auth_client, observe_project
+    ):
+        """A range ending on a day boundary charts only the days before it."""
+        analytics = MagicMock()
+        analytics.execute_ch_query.return_value = SimpleNamespace(
+            data=[{"time_bucket": datetime(2026, 12, 15, tzinfo=UTC), "value": 12.0}],
+            columns=["time_bucket", "value"],
+        )
+
+        with (
+            patch(
+                "tracer.views.dashboard.V2AnalyticsQueryService",
+                return_value=analytics,
+            ),
+            patch(
+                "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+                return_value=None,
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/dashboard/query/",
+                {
+                    "project_ids": [str(observe_project.id)],
+                    "granularity": "day",
+                    "time_range": {
+                        "custom_start": "2026-12-15T00:00:00Z",
+                        "custom_end": "2026-12-22T00:00:00Z",
+                    },
+                    "metrics": [
+                        {
+                            "id": "latency",
+                            "name": "latency",
+                            "type": "system_metric",
+                            "aggregation": "avg",
+                            "source": "traces",
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["query_complete"] is True
+        [metric] = result["metrics"]
+        assert metric["series"]
+        for series in metric["series"]:
+            points = series["data"]
+            assert len(points) == 7
+            assert points[0]["timestamp"] == "2026-12-15T00:00:00+00:00"
+            assert points[0]["value"] == 12.0
+            assert all(
+                point["timestamp"] != "2026-12-22T00:00:00+00:00" for point in points
+            )
 
     def test_query_action_simulation_query_defect_fails_closed(
         self,
@@ -10443,16 +10581,59 @@ class TestQueryBuilderEdgeCases:
         start = datetime(2025, 1, 1, 0, 0, 0)
         end = datetime(2025, 1, 1, 1, 0, 0)
         buckets = _generate_time_buckets(start, end, "minute")
-        # 0:00 through 1:00 inclusive = 61 buckets
-        assert len(buckets) == 61
+        # 0:00 through 0:59, end exclusive = 60 buckets
+        assert len(buckets) == 60
+        assert buckets[-1] == "2025-01-01T00:59:00"
 
     def test_very_large_time_range_buckets(self):
         """Verify 12M with minute granularity produces output (potentially large but bounded)."""
         start = datetime(2024, 1, 1, 0, 0, 0)
         end = datetime(2024, 1, 2, 0, 0, 0)  # 1 day at minute granularity
         buckets = _generate_time_buckets(start, end, "minute")
-        # 1440 minutes in a day + 1 for inclusive end
-        assert len(buckets) == 1441
+        # 1440 minutes in a day, end exclusive
+        assert len(buckets) == 1440
+
+    def test_day_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 12, 15, tzinfo=UTC)
+        end = datetime(2026, 12, 22, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "day")
+        assert len(buckets) == 7
+        assert buckets[0] == "2026-12-15T00:00:00+00:00"
+        assert buckets[-1] == "2026-12-21T00:00:00+00:00"
+        assert end.isoformat() not in buckets
+
+    def test_hour_buckets_keep_partial_last_bucket(self):
+        start = datetime(2026, 12, 15, 8, 0, tzinfo=UTC)
+        end = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "hour")
+        assert buckets[-1] == "2026-12-15T10:00:00+00:00"
+
+    def test_week_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 12, 14, tzinfo=UTC)
+        end = datetime(2026, 12, 28, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "week")
+        assert len(buckets) == 2
+        assert end.isoformat() not in buckets
+
+    def test_month_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 4, 1, tzinfo=UTC)
+        assert len(_generate_time_buckets(start, end, "month")) == 3
+
+    def test_year_buckets_exclude_boundary_end(self):
+        start = datetime(2025, 1, 1, tzinfo=UTC)
+        end = datetime(2027, 1, 1, tzinfo=UTC)
+        assert len(_generate_time_buckets(start, end, "year")) == 2
+
+    def test_empty_boundary_window_has_no_buckets(self):
+        moment = datetime(2026, 12, 15, tzinfo=UTC)
+        assert _generate_time_buckets(moment, moment, "day") == []
+
+    def test_empty_unaligned_window_has_floored_bucket(self):
+        moment = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
+        assert _generate_time_buckets(moment, moment, "hour") == [
+            "2026-12-15T10:00:00+00:00"
+        ]
 
     def test_preset_ranges_all_valid(self):
         """Verify all PRESET_RANGES produce valid (start, end) tuples."""
@@ -12080,6 +12261,47 @@ class TestDashboardV2RewriteRouting:
         assert isinstance(params["_ann_span_filter_0_value"], str)
 
     @pytest.mark.parametrize(
+        "operator, null_test", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    @pytest.mark.parametrize(
+        "metric_name, expression_marker",
+        [
+            (
+                "time_to_first_token",
+                "mapContains(s.attrs_number, 'gen_ai.server.time_to_first_token')",
+            ),
+            ("agent_talk_percentage", "isFinite("),
+        ],
+    )
+    def test_annotation_null_absent_presence_filter_tests_null(
+        self, metric_name, expression_marker, operator, null_test
+    ):
+        label_id = "44444444-4444-4444-4444-444444444444"
+        metric = {
+            "id": label_id,
+            "name": "quality",
+            "type": "annotation_metric",
+            "label_id": label_id,
+            "output_type": "text",
+            "aggregation": "count",
+            "filters": [
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": metric_name,
+                    "operator": operator,
+                }
+            ],
+        }
+
+        sql, _, _ = DashboardQueryBuilderV2(
+            _single_metric_config(metric)
+        ).build_all_queries()[0]
+
+        assert expression_marker in sql
+        assert f", null) {null_test}" in sql
+        assert ", null) != ''" not in sql
+
+    @pytest.mark.parametrize(
         "builder_cls,trace_project",
         [
             (DashboardQueryBuilder, "dictGet('trace_dict', 'project_id', a.trace_id)"),
@@ -13362,6 +13584,61 @@ class TestWidgetDuplicate:
             == 2
         )
 
+    @pytest.mark.django_db
+    def test_duplicate_copies_description_and_shifts_following_widgets(
+        self, auth_client, dashboard, dashboard_widget, user
+    ):
+        dashboard_widget.name = "Widget A"
+        dashboard_widget.description = "explains A"
+        dashboard_widget.position = 0
+        dashboard_widget.save(update_fields=["name", "description", "position"])
+        widget_b = DashboardWidget.objects.create(
+            dashboard=dashboard,
+            name="Widget B",
+            description="explains B",
+            position=1,
+            width=6,
+            height=4,
+            query_config={},
+            chart_config={},
+            created_by=user,
+        )
+
+        url = (
+            f"/tracer/dashboard/{dashboard.id}/widgets/{dashboard_widget.id}/duplicate/"
+        )
+        response = auth_client.post(url, {}, format="json")
+        assert response.status_code == 200, response.content
+        copy = response.json()["result"]
+        assert copy["name"] == "Widget A (Copy)"
+        assert copy["description"] == "explains A"
+        assert copy["position"] == 1
+
+        widget_b.refresh_from_db()
+        assert widget_b.position == 2
+        ordered_names = list(
+            DashboardWidget.objects.filter(
+                dashboard=dashboard, deleted=False
+            ).values_list("name", flat=True)
+        )
+        assert ordered_names == ["Widget A", "Widget A (Copy)", "Widget B"]
+
+    @pytest.mark.django_db
+    def test_duplicate_truncates_long_name_to_fit_suffix(
+        self, auth_client, dashboard, dashboard_widget
+    ):
+        dashboard_widget.name = "a" * 255
+        dashboard_widget.save(update_fields=["name"])
+
+        url = (
+            f"/tracer/dashboard/{dashboard.id}/widgets/{dashboard_widget.id}/duplicate/"
+        )
+        response = auth_client.post(url, {}, format="json")
+        assert response.status_code == 200, response.content
+        copy = response.json()["result"]
+        assert len(copy["name"]) == 255
+        assert copy["name"] == f"{'a' * (255 - len(' (Copy)'))} (Copy)"
+
 
 class TestDashboardWorkspaceIsolation:
     """A dashboard in another workspace must be invisible (404) to this workspace."""
@@ -14493,6 +14770,181 @@ class TestDashboardQueryValidation:
         )
         assert response.status_code == 400
         mock_analytics_cls.return_value.execute_ch_query.assert_not_called()
+
+    @pytest.mark.django_db
+    def test_materialize_scope_drops_soft_deleted_project(
+        self, organization, workspace
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+        from tracer.views.dashboard import _materialize_dashboard_query_scope
+
+        live = Project.objects.create(
+            name="Live Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        deleted = Project.objects.create(
+            name="Deleted Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
+
+        scoped = _materialize_dashboard_query_scope(
+            {
+                "project_ids": [str(live.id), str(deleted.id)],
+                "metrics": [{"id": "latency", "type": "system_metric"}],
+            },
+            workspace=workspace,
+            trace_metrics=[{"source": "traces"}],
+            dataset_metrics=[],
+        )
+        assert scoped["project_ids"] == [str(live.id)]
+
+    @pytest.mark.django_db
+    def test_materialize_scope_all_requested_deleted_is_empty(
+        self, organization, workspace
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+        from tracer.views.dashboard import _materialize_dashboard_query_scope
+
+        Project.objects.create(
+            name="Unrequested Live Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        deleted = Project.objects.create(
+            name="Only Deleted Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
+
+        scoped = _materialize_dashboard_query_scope(
+            {
+                "project_ids": [str(deleted.id)],
+                "metrics": [{"id": "latency", "type": "system_metric"}],
+            },
+            workspace=workspace,
+            trace_metrics=[{"source": "traces"}],
+            dataset_metrics=[],
+        )
+        assert scoped["project_ids"] == []
+
+    @pytest.mark.django_db
+    def test_materialize_scope_rejects_deleted_project_from_other_workspace(
+        self, organization, workspace, user
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+        from tracer.views.dashboard import (
+            DashboardQueryScopeError,
+            _materialize_dashboard_query_scope,
+        )
+
+        live = Project.objects.create(
+            name="Live Here",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        other_ws = Workspace.objects.create(
+            name="Other Deleted WS",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+        other_deleted = Project.objects.create(
+            name="Deleted Elsewhere",
+            organization=organization,
+            workspace=other_ws,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=other_deleted.id), "observe"
+        )
+
+        with pytest.raises(DashboardQueryScopeError):
+            _materialize_dashboard_query_scope(
+                {
+                    "project_ids": [str(live.id), str(other_deleted.id)],
+                    "metrics": [{"id": "latency", "type": "system_metric"}],
+                },
+                workspace=workspace,
+                trace_metrics=[{"source": "traces"}],
+                dataset_metrics=[],
+            )
+
+    @pytest.mark.django_db
+    @patch("tracer.views.dashboard.V2AnalyticsQueryService")
+    def test_query_with_soft_deleted_project_returns_200_for_live_projects(
+        self, mock_analytics_cls, auth_client, organization, workspace
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+
+        live = Project.objects.create(
+            name="Live API Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        deleted = Project.objects.create(
+            name="Deleted API Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
+        mock_service = MagicMock()
+        mock_result = MagicMock()
+        mock_result.data = []
+        mock_service.execute_ch_query.return_value = mock_result
+        mock_analytics_cls.return_value = mock_service
+
+        response = auth_client.post(
+            "/tracer/dashboard/query/",
+            {
+                "project_ids": [str(live.id), str(deleted.id)],
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [
+                    {
+                        "id": "latency",
+                        "name": "latency",
+                        "type": "system_metric",
+                        "aggregation": "avg",
+                        "source": "traces",
+                    }
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == 200
 
     @pytest.mark.django_db
     @patch("tracer.views.dashboard.AnalyticsQueryService")
@@ -15868,3 +16320,245 @@ class TestDashboardResolveWorkspace:
         )
         assert response.status_code == 404
         assert "workspace_id" not in response.content.decode()
+
+
+_NUMERIC_PRESENCE_COLUMNS = [
+    ("latency", "latency_ms"),
+    ("error_rate", "CASE WHEN status='ERROR' THEN 1.0 ELSE 0.0 END"),
+    ("tokens", "total_tokens"),
+    ("total_tokens", "total_tokens"),
+    ("input_tokens", "prompt_tokens"),
+    ("prompt_tokens", "prompt_tokens"),
+    ("output_tokens", "completion_tokens"),
+    ("completion_tokens", "completion_tokens"),
+    ("cost", "cost"),
+]
+# TTFT_FILTER_EXPRESSION: NULL when the span carries no time to first token.
+_TTFT_PRESENCE_RE = (
+    r"if\(mapContains\((?:s\.)?(?:span_attr_num|attrs_number), "
+    r"'gen_ai\.server\.time_to_first_token'\), .*, null\) IS "
+)
+
+
+def _presence_filter(name, operator):
+    return {
+        "metric_type": "system_metric",
+        "metric_name": name,
+        "operator": operator,
+        "value": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+)
+class TestNumericSystemMetricPresenceFilters:
+    @staticmethod
+    def _trace_sql(builder_cls, filter_item, placement="global"):
+        metric = {
+            "name": "trace_count",
+            "type": "system_metric",
+            "aggregation": "count",
+        }
+        config = _single_metric_config(metric)
+        if placement == "global":
+            config["filters"] = [filter_item]
+        else:
+            metric["filters"] = [filter_item]
+        sql, _ = builder_cls(config).build_metric_query(metric)
+        return sql
+
+    @staticmethod
+    def _eval_sql(builder_cls, filter_item):
+        metric = {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "aggregation": "count",
+        }
+        config = _single_metric_config(metric)
+        config["filters"] = [filter_item]
+        sql, _ = builder_cls(config).build_metric_query(metric)
+        return sql
+
+    @pytest.mark.parametrize("placement", ["global", "per-metric"])
+    @pytest.mark.parametrize(
+        "operator,suffix", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    @pytest.mark.parametrize("name,column", _NUMERIC_PRESENCE_COLUMNS)
+    def test_trace_numeric_presence_uses_null_test(
+        self, builder_cls, name, column, operator, suffix, placement
+    ):
+        sql = self._trace_sql(builder_cls, _presence_filter(name, operator), placement)
+
+        assert f"{column} {suffix}" in sql
+        assert f"{column} != ''" not in sql
+        assert f"{column} = ''" not in sql
+
+    def test_trace_time_to_first_token_presence_uses_the_filter_expression(
+        self, builder_cls
+    ):
+        set_sql = self._trace_sql(
+            builder_cls, _presence_filter("time_to_first_token", "is_set")
+        )
+        unset_sql = self._trace_sql(
+            builder_cls, _presence_filter("time_to_first_token", "is_not_set")
+        )
+
+        assert re.search(_TTFT_PRESENCE_RE + "NOT NULL", set_sql)
+        assert re.search(_TTFT_PRESENCE_RE + "NULL", unset_sql)
+        assert "time_to_first_token'] != ''" not in set_sql
+        assert "time_to_first_token'] = ''" not in unset_sql
+
+    def test_trace_string_presence_keeps_string_templates(self, builder_cls):
+        model_sql = self._trace_sql(builder_cls, _presence_filter("model", "is_set"))
+        env_sql = self._trace_sql(
+            builder_cls, _presence_filter("environment", "is_set")
+        )
+
+        assert "model != ''" in model_sql
+        assert "model IS NOT NULL" not in model_sql
+        assert "!= 'default')" in env_sql
+
+    @pytest.mark.parametrize(
+        "operator,suffix",
+        [
+            ("is_set", "IS NOT NULL"),
+            ("is_not_null", "IS NOT NULL"),
+            ("is_not_set", "IS NULL"),
+            ("is_null", "IS NULL"),
+        ],
+    )
+    def test_eval_widget_applies_numeric_presence_on_matched_spans(
+        self, builder_cls, operator, suffix
+    ):
+        sql = self._eval_sql(builder_cls, _presence_filter("latency", operator))
+
+        assert f"s.latency_ms {suffix}" in sql
+        assert "ifNull(s.span_matched, 0) = 1" in sql
+
+    def test_eval_widget_presence_on_ttft_string_and_environment(self, builder_cls):
+        ttft_sql = self._eval_sql(
+            builder_cls, _presence_filter("time_to_first_token", "is_not_set")
+        )
+        model_sql = self._eval_sql(builder_cls, _presence_filter("model", "is_set"))
+        env_sql = self._eval_sql(builder_cls, _presence_filter("environment", "is_set"))
+        qualified_ttft = _TTFT_PRESENCE_RE.replace(r"(?:s\.)?", r"s\.")
+
+        assert re.search(qualified_ttft + "NULL", ttft_sql)
+        assert "s.model != ''" in model_sql
+        assert "!= 'default')" in env_sql
+        for sql in (ttft_sql, model_sql, env_sql):
+            assert "ifNull(s.span_matched, 0) = 1" in sql
+
+    @pytest.mark.parametrize(
+        "operator,suffix", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    def test_annotation_widget_numeric_presence_uses_null_test(
+        self, builder_cls, operator, suffix
+    ):
+        sql = self._annotation_sql(builder_cls, _presence_filter("latency", operator))
+
+        assert f"s.latency_ms {suffix}" in sql
+        assert "s.latency_ms != ''" not in sql
+        assert "s.latency_ms = ''" not in sql
+
+    @staticmethod
+    def _annotation_sql(builder_cls, filter_item):
+        label_id = "44444444-4444-4444-4444-444444444444"
+        config = _single_metric_config(
+            {
+                "id": label_id,
+                "name": "quality",
+                "type": "annotation_metric",
+                "label_id": label_id,
+                "output_type": "text",
+                "aggregation": "count",
+            }
+        )
+        config["filters"] = [filter_item]
+        sql, _, _ = builder_cls(config).build_all_queries()[0]
+        return sql
+
+
+# Span 1 has both values, span 2 neither (TTFT key missing), span 3 holds 0 for
+# both: a stored 0 is set, a missing map key is not.
+_PRESENCE_SPAN_ROWS = (
+    "SELECT 1 AS id, toNullable(toInt32(120)) AS latency_ms, "
+    "map('gen_ai.server.time_to_first_token', 42.0) AS span_attr_num, "
+    "map('x', '') AS span_attr_str "
+    "UNION ALL SELECT 2, CAST(NULL AS Nullable(Int32)), map('x', 1.0), map('x', '') "
+    "UNION ALL SELECT 3, toNullable(toInt32(0)), "
+    "map('gen_ai.server.time_to_first_token', 0.0), map('x', '')"
+)
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1, 3]), ("is_not_set", [2])]
+)
+@pytest.mark.parametrize(
+    "name,column",
+    [("latency", "latency_ms"), ("time_to_first_token", "time_to_first_token")],
+)
+def test_numeric_presence_selects_the_right_spans_in_clickhouse(
+    name, column, operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    filter_item = _presence_filter(name, operator)
+    metric = {"name": "trace_count", "type": "system_metric", "aggregation": "count"}
+    config = _single_metric_config(metric)
+    config["filters"] = [filter_item]
+    builder = DashboardQueryBuilder(config)
+    clauses, _ = builder._build_where_clauses("spans", "start_time", [], {})
+    trace_predicate = next(clause for clause in clauses if column in clause)
+    # The eval and annotation widgets compile the same predicate on alias s.
+    span_predicate = builder._system_metric_presence_predicate(
+        name,
+        builder._system_metric_expression(name, alias="s"),
+        operator,
+        is_string=False,
+    )
+    sinks = TestNumericSystemMetricPresenceFilters
+    assert span_predicate in sinks._eval_sql(DashboardQueryBuilder, filter_item)
+    assert span_predicate in sinks._annotation_sql(DashboardQueryBuilder, filter_item)
+
+    with _ch_test_native_client() as client:
+        for predicate in (trace_predicate, span_predicate):
+            rows = client.execute(
+                f"SELECT id FROM ({_PRESENCE_SPAN_ROWS}) AS s "
+                f"WHERE {predicate} ORDER BY id"
+            )
+            assert [row[0] for row in rows] == expected_ids, predicate
+
+
+# CH25 spans types (v2/schema/002_spans_v2.sql): latency_ms Int32 DEFAULT 0 and
+# cost Float64 DEFAULT 0. Span 2 is a span with no value, stored as the default.
+_CH25_PRESENCE_SPAN_ROWS = (
+    "SELECT 1 AS id, toInt32(120) AS latency_ms, toFloat64(1.5) AS cost "
+    "UNION ALL SELECT 2, toInt32(0), toFloat64(0)"
+)
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1, 2]), ("is_not_set", [])]
+)
+@pytest.mark.parametrize("name,column", [("latency", "latency_ms"), ("cost", "cost")])
+def test_numeric_presence_is_constant_on_ch25_span_columns(
+    name, column, operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    metric = {"name": "trace_count", "type": "system_metric", "aggregation": "count"}
+    config = _single_metric_config(metric)
+    config["filters"] = [_presence_filter(name, operator)]
+    builder = DashboardQueryBuilderV2(config)
+    clauses, _ = builder._build_where_clauses("spans", "start_time", [], {})
+    predicate = next(clause for clause in clauses if clause.startswith(column))
+
+    with _ch_test_native_client() as client:
+        rows = client.execute(
+            f"SELECT id FROM ({_CH25_PRESENCE_SPAN_ROWS}) AS s "
+            f"WHERE {predicate} ORDER BY id"
+        )
+
+    assert [row[0] for row in rows] == expected_ids, predicate

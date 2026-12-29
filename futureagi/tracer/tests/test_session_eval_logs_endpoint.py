@@ -20,6 +20,7 @@ Pin four things:
      ``total`` reflects the unpaginated count.
 """
 
+import threading
 import uuid
 
 import pytest
@@ -34,7 +35,9 @@ from tracer.models.observation_span import (
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.tests._ch_seed import (
+    seed_ch_eval_loggers,
     seed_ch_eval_loggers_v2,
+    truncate_ch_eval_logger,
     truncate_ch_eval_logger_v2,
 )
 
@@ -301,6 +304,38 @@ class TestSessionEvalLogsShape:
         assert item["reason"] == "boom"
         assert item["detail"]["error_message"] == "boom"
 
+    def test_a_choice_stored_only_in_its_list_is_the_result(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        """An eval whose choices have no scores writes its answer nowhere else."""
+        from tracer.utils.eval import _dual_write_eval_value
+
+        session = _make_session(observe_project, name="Choices")
+        answers = {}
+        for value in (["No"], ["Late", "Rude"]):
+            stored = {}
+            _dual_write_eval_value(value, "choices", stored)
+            assert stored == {"output_str_list": value}
+            row = _make_session_eval(
+                session, custom_eval_config, output_bool=None, **stored
+            )
+            answers[str(row.id)] = row
+        failed = _make_session_eval(
+            session,
+            custom_eval_config,
+            output_bool=None,
+            output_str_list=["No"],
+            error=True,
+        )
+
+        _seed(*answers.values(), failed)
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        items = {item["id"]: item for item in _result(response)["items"]}
+        assert sorted(items[one]["result"] for one in answers) == ["Late, Rude", "No"]
+        assert all(items[one]["score"] is None for one in answers)
+        assert all(items[one]["status"] == "success" for one in answers)
+        assert items[str(failed.id)]["result"] == "Error"
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -364,3 +399,367 @@ class TestSessionEvalLogsPagination:
         response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
         assert response.status_code == status.HTTP_200_OK
         assert _result(response)["page_size"] == 25
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSessionEvalLogsLifecycle:
+    """Lifecycle status and skipped_reason propagation for session eval logs."""
+
+    def test_skipped_row_reports_skipped_with_reason(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="SkipSession")
+            row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="skipped",
+                skipped_reason="Weekly spend limit reached",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            seed_ch_eval_loggers([row])
+
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 1
+            item = result["items"][0]
+            assert item["status"] == "skipped"
+            assert item["eval_status"] == "skipped"
+            assert item["skipped_reason"] == "Weekly spend limit reached"
+            assert item["reason"] == "Weekly spend limit reached"
+            assert item["score"] is None
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_pending_and_running_rows_are_not_success(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="InFlightSession")
+            pending_row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="pending",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            running_row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="running",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            seed_ch_eval_loggers([pending_row, running_row])
+
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 2
+            by_id = {item["id"]: item for item in result["items"]}
+            assert by_id[str(pending_row.id)]["eval_status"] == "pending"
+            assert by_id[str(pending_row.id)]["status"] == "pending"
+            assert by_id[str(running_row.id)]["eval_status"] == "running"
+            assert by_id[str(running_row.id)]["status"] == "running"
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_completed_row_unchanged(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="DoneSession")
+            row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="completed",
+                output_bool=True,
+                eval_explanation="Looks good",
+            )
+            seed_ch_eval_loggers([row])
+
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 1
+            item = result["items"][0]
+            assert item["status"] == "success"
+            assert item["result"] == "Passed"
+            assert item["eval_status"] is None
+            assert item["skipped_reason"] is None
+            assert item["created_at"].endswith("Z")
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_v2_table_rows_stay_completed(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        session = _make_session(observe_project, name="V2Session")
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=True,
+                eval_explanation="v2 ok",
+            )
+        )
+
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        assert response.status_code == status.HTTP_200_OK
+        result = _result(response)
+        assert result["total"] == 1
+        item = result["items"][0]
+        assert item["status"] == "success"
+        assert item["eval_status"] is None
+        assert item["skipped_reason"] is None
+        assert item["created_at"].endswith("Z")
+
+    def test_answer_stored_as_a_plain_list_is_read(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        """Some choices evals store their answer in ``output_str_list`` alone."""
+        session = _make_session(observe_project)
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=None,
+                output_str_list=["Refund", "Billing"],
+            )
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        [item] = _result(response)["items"]
+        assert (item["result"], item["score"]) == ("Refund, Billing", None)
+        assert item["asked"] is None
+
+    def test_answer_to_an_instant_eval_question_says_so(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        question = "Did the agent say it was done while the tool said pending?"
+        custom_eval_config.config = {
+            "instant_eval": {"question": question, "problem_answer": "Yes"}
+        }
+        custom_eval_config.save(update_fields=["config"])
+        session = _make_session(observe_project)
+        output = '{"score": 1.0, "choice": "Yes"}'
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=None,
+                output_str=output,
+                output_str_list=["Yes"],
+            )
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        [item] = _result(response)["items"]
+        assert item["asked"] == {"question": question, "problem_answer": "Yes"}
+        assert item["detail"]["output_str"] == output
+
+    def test_eval_logs_created_at_is_utc_iso_for_naive_and_aware_datetimes(
+        self, auth_client, observe_project, custom_eval_config, monkeypatch
+    ):
+        from datetime import UTC, datetime, timedelta, timezone
+        from types import SimpleNamespace
+
+        from tracer.utils.helper import format_datetime_to_iso
+
+        # Verify helper handles naive UTC, aware UTC, aware non-UTC, and None.
+        naive_dt = datetime(2026, 12, 27, 10, 15, 30, 123456)
+        aware_utc = datetime(2026, 12, 27, 10, 15, 30, 123456, tzinfo=UTC)
+        aware_plus_5 = datetime(
+            2026, 12, 27, 15, 15, 30, 123456, tzinfo=timezone(timedelta(hours=5))
+        )
+        assert format_datetime_to_iso(naive_dt) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_utc) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_plus_5) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(None) is None
+
+        session = _make_session(observe_project, name="TzSession")
+        fake_rows = [
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "legacy naive utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": naive_dt,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "v2 aware utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": aware_utc,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "missing timestamp",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": None,
+            },
+        ]
+
+        class _FakeAnalytics:
+            def execute_ch_query(self, query, params, **kwargs):
+                if "count()" in query:
+                    return SimpleNamespace(data=[{"cnt": len(fake_rows)}])
+                return SimpleNamespace(data=fake_rows)
+
+        monkeypatch.setattr(
+            "tracer.views.trace_session.V2AnalyticsQueryService",
+            lambda: _FakeAnalytics(),
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        assert response.status_code == status.HTTP_200_OK
+        items = _result(response)["items"]
+        assert [item["created_at"] for item in items] == [
+            "2026-12-27T10:15:30.123456Z",
+            "2026-12-27T10:15:30.123456Z",
+            "",
+        ]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSessionEvalCountInTheWords:
+    """The first page of a session's words says how many results this endpoint
+    lists, so that a reader asks for them only to read them."""
+
+    def _words(self, auth_client, session, **params):
+        response = auth_client.post(
+            f"/tracer/trace-session/{session.id}/query/",
+            {"page_number": 0, "page_size": 10, "navigation": "none", **params},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        return _result(response)["session_metadata"]
+
+    def test_the_words_and_the_list_say_the_same_number(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        session = _make_session(observe_project, name="S1")
+        other = _make_session(observe_project, name="S2")
+        deleted = _make_session_eval(session, custom_eval_config)
+        EvalLogger.objects.filter(id=deleted.id).update(deleted=True)
+        deleted.refresh_from_db()
+        _seed(
+            _make_session_eval(session, custom_eval_config),
+            _make_session_eval(session, custom_eval_config),
+            _make_session_eval(other, custom_eval_config),
+            deleted,
+        )
+        listed = _result(
+            auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        )
+        assert listed["total"] == 2
+        assert self._words(auth_client, session)["total_evals"] == 2
+        assert self._words(auth_client, other)["total_evals"] == 1
+
+    @pytest.mark.parametrize(
+        "params", [{"page_number": 1}, {"navigation": "list"}, {"navigation": "only"}]
+    )
+    def test_nobody_else_is_told_or_waits_for_it(
+        self, auth_client, trace_session, params, monkeypatch
+    ):
+        counted = []
+        monkeypatch.setattr(
+            "tracer.views.trace_session._count_session_evals",
+            lambda *args, **limits: counted.append((args, limits)),
+        )
+        assert "total_evals" not in self._words(auth_client, trace_session, **params)
+        assert counted == []
+
+    def test_the_words_come_without_a_number_that_could_not_be_read(
+        self, auth_client, trace_session, monkeypatch
+    ):
+        tried = []
+
+        def count(*args, **limits):
+            tried.append((args, limits))
+            raise RuntimeError("the eval table can't be read")
+
+        monkeypatch.setattr("tracer.views.trace_session._count_session_evals", count)
+        metadata = self._words(auth_client, trace_session)
+        assert len(tried) == 1
+        assert metadata["session_id"] == str(trace_session.id)
+        assert metadata["total_evals"] is None
+
+    def test_clickhouse_itself_ends_a_count_that_takes_too_long(
+        self, auth_client, trace_session, monkeypatch
+    ):
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
+
+        execute = V2AnalyticsQueryService.execute_ch_query
+        ended = threading.Event()
+
+        def slow(self, query, params=None, *args, **kwargs):
+            if "eval_scan" not in query or "count()" not in query:
+                return execute(self, query, params, *args, **kwargs)
+            assert 0 < kwargs["server_execution_cap_ms"] <= 1_000
+            # Hours of work: only the end the server puts to it is an end.
+            query = "SELECT sum(sipHash64(number)) AS cnt FROM numbers(1000000000000)"
+            try:
+                return execute(self, query, {}, *args, **kwargs)
+            except ReadDeadlineExceeded:
+                ended.set()
+                raise
+
+        monkeypatch.setattr(V2AnalyticsQueryService, "execute_ch_query", slow)
+        metadata = self._words(auth_client, trace_session)
+        assert metadata["session_id"] == str(trace_session.id)
+        assert metadata["total_evals"] is None
+        assert ended.wait(10)

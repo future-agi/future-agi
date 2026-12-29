@@ -40,6 +40,7 @@ import {
   useTestMCPTool,
 } from "../hooks/useMCPConfig";
 import { isMCPRuntimeOff } from "../hooks/mcpRuntimeState";
+import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import { useConnectorCatalog } from "../../connectors/hooks/useConnectorCatalog";
 import { ownAppRoutes } from "../../connectors/hooks/useOwnOAuthApp";
 import { connectableApps } from "../../connectors/catalog-model";
@@ -280,6 +281,7 @@ const PlaygroundRunner = ({
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const { canEdit } = useGatewayAdmin();
+  const { explorer: callLog } = useMCPToolCallFeatures(gatewayId);
   const { currentOrganizationId } = useOrganization();
   const [returnApp] = useState(() =>
     readConnectorReturn(
@@ -935,8 +937,10 @@ const PlaygroundRunner = ({
                 >
                   {resultCopied ? "Copied JSON" : "Copy result JSON"}
                 </Button>
-                {!NOT_SENT_CODES.has(result.error?.code) && (
-                  <PageLink to={`${paths.dashboard.gateway.mcp}?tab=calls`}>
+                {callLog && !NOT_SENT_CODES.has(result.error?.code) && (
+                  <PageLink
+                    to={`${paths.dashboard.gateway.mcp}?tab=calls&sub=log`}
+                  >
                     View in Tool calls
                   </PageLink>
                 )}

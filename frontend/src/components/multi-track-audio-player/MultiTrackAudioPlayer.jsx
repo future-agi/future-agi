@@ -11,6 +11,7 @@ import MultiTrack from "wavesurfer-multitrack";
 import PropTypes from "prop-types";
 import { alpha, useTheme } from "@mui/material/styles";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
+import { safePlay } from "src/utils/safePlay";
 import { darkenColor } from "src/utils/utils";
 import AudioDownloadButton from "src/sections/test-detail/AudioDownloadButton";
 import RecordingFailure from "./RecordingFailure";
@@ -120,6 +121,10 @@ const MultiTrackAudioPlayer = ({
     const medias = playable.map(() => {
       const media = new Audio();
       media.preload = "metadata";
+      if (typeof media.play === "function") {
+        const nativePlay = media.play.bind(media);
+        media.play = () => safePlay({ play: nativePlay });
+      }
       return media;
     });
     mediasRef.current = medias;

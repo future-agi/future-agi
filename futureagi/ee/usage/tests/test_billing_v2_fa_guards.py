@@ -690,7 +690,7 @@ def test_native_voice_v2_admission_hard_stops_zero_wallet_developer_org(monkeypa
         ),
     )
     pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
-    pv2_mod.load_catalog = lambda: retired_cat
+    pv2_mod.load_catalog = lambda _path=None: retired_cat
     pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
 
     admission_calls: list[tuple[str, float]] = []
@@ -806,6 +806,7 @@ async def test_voice_cost_activity_emits_model_credits_for_v2_native_voice_call(
     monkeypatch.setattr(voice_large, "close_old_connections", lambda: None)
     monkeypatch.setattr(test_executor, "claim_voice_call_charge", lambda _c: True)
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "org_uses_v2_first", lambda _org_id: True)
 
     retired_cat = SimpleNamespace(
         usage_rates={

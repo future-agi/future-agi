@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   useRef,
@@ -52,9 +53,12 @@ import {
 import DeleteViewDialog from "./DeleteViewDialog";
 import ShareViewDialog from "./ShareViewDialog";
 import FixedTab from "./FixedTab";
+import { BAR, hideInNarrowBar } from "./tabBarStyles";
 import CustomViewTab from "./CustomViewTab";
+import OverflowButton from "./OverflowButton";
 import { insideOverlay, typingInto } from "./shortcutGuards";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
+import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
 import {
   useCreateSavedView,
   getOwnViewNames,
@@ -66,6 +70,7 @@ import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
 import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
+  HUB_TAB_LABELS,
   HUB_TABS,
   defaultHubTab,
   hubPath,
@@ -86,8 +91,13 @@ const FIXED_TABS = [
   { key: "query", label: "Query", icon: "solar:database-linear" },
   {
     key: "score-analytics",
-    label: "Score Analytics",
-    icon: "solar:chart-2-linear",
+    label: "Annotation scores",
+    icon: "solar:star-linear",
+  },
+  {
+    key: "downloads",
+    label: "Downloads",
+    icon: "solar:download-minimalistic-linear",
   },
   // Letter shortcut so the digit shortcuts of saved views don't shift.
   // Insights is Enterprise: without it the tab is marked and opens its gate.
@@ -143,12 +153,7 @@ SortableViewTab.propTypes = {
 // The shortcuts' guards (typing, an open overlay) live in shortcutGuards.js,
 // shared with the Insights hub, which answers the same keys.
 
-const HUB_TAB_LABELS = {
-  [HUB_TABS.TOPICS]: "Topics",
-  [HUB_TABS.ASK]: "Ask",
-  [HUB_TABS.REPORTS]: "Reports",
-};
-// "Topics, Ask and Reports"
+// "Topics, Ask and Insights"
 const listHubTabs = (tabs) => {
   const labels = tabs.map((tab) => HUB_TAB_LABELS[tab]);
   return labels.length > 1
@@ -199,21 +204,21 @@ const ObserveTabBar = ({
   const hubLinkLocked =
     hubLinkTab === HUB_TABS.ASK ? instantEvalDenied : insightsDenied;
   // With Topics on too, its tooltip names the project and the hub's tabs
-  // (Topics, Ask and Reports, voice projects included), and T opens Topics.
+  // (Topics, Ask and Insights, voice projects included), and T opens Topics.
   const hubTabs = hubTabsFor(projectSource, topicsTabEnabled);
   const topicsShortcut =
     insightsHubEnabled && hubTabs.includes(HUB_TABS.TOPICS);
   const hubLinkHint = topicsTabEnabled
-    ? `Opens Insights for ${projectName || "this project"}: ${listHubTabs(
-        hubTabs,
-      )}${topicsShortcut ? " · Press T" : ""}`
+    ? `Opens the Insights hub for ${
+        projectName || "this project"
+      }: ${listHubTabs(hubTabs)} tabs${topicsShortcut ? " · Press T" : ""}`
     : "Open in Insights hub";
   const { user } = useAuthContext();
   const { canEdit } = useObserveProjectPermissions();
   const showCreateView =
     canEdit &&
     canSaveView &&
-    !["insights", "query", "score-analytics"].includes(activeTab);
+    !["insights", "query", "score-analytics", "downloads"].includes(activeTab);
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
     (v) => v.tab_type !== "imagine",
@@ -392,6 +397,60 @@ const ObserveTabBar = ({
     [customViews, projectId, reorderViews, savedViewsData?.tab_order?.revision],
   );
 
+  // The search of commands finds this project's scores by what people call
+  // them, and by the tab's earlier name.
+  const hasScores = visibleFixedTabs.some((t) => t.key === "score-analytics");
+  useRegisterCommands(
+    "observe-annotation-scores",
+    hasScores
+      ? [
+          {
+            id: "go.annotation-scores",
+            group: "Go to",
+            label: "Go to Annotation scores",
+            hint: projectName || undefined,
+            keywords: [
+              "score analytics",
+              "scores",
+              "feedback",
+              "ratings",
+              "thumbs",
+              "stars",
+              "reviewers",
+            ],
+            icon: "solar:star-linear",
+            requiresLiveRegistration: true,
+            run: () => onTabChange("score-analytics"),
+          },
+        ]
+      : [],
+    [hasScores, projectName],
+  );
+
+  // On a phone the fixed tabs scroll sideways, and many views do anywhere:
+  // the open one is in view.
+  const tabsRef = useRef(null);
+  useEffect(() => {
+    tabsRef.current
+      ?.querySelector('[role="tab"][aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeTab, visibleFixedTabs, allCustomTabs]);
+
+  // Where the views' tabs don't all fit, a list names them.
+  const viewTabsRef = useRef(null);
+  const [viewsOverflow, setViewsOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const strip = viewTabsRef.current;
+    if (!strip) return undefined;
+    const measure = () =>
+      setViewsOverflow(strip.scrollWidth > strip.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [allCustomTabs]);
+
   // -----------------------------------------------------------------------
   // Keyboard shortcuts (1-9)
   // -----------------------------------------------------------------------
@@ -519,10 +578,13 @@ const ObserveTabBar = ({
         minHeight: 36,
         columnGap: 1,
         rowGap: 0.75,
+        containerType: "inline-size",
+        containerName: BAR,
       }}
     >
       {/* ── Left: Tabs ── */}
       <Box
+        ref={tabsRef}
         data-observe-tabs-group
         role="tablist"
         aria-label="Observe views"
@@ -632,7 +694,11 @@ const ObserveTabBar = ({
                 }}
               >
                 {/* The Insights hub's icon in the sidebar. */}
-                <Iconify icon="solar:chart-2-linear" width={14} />
+                <Iconify
+                  icon="solar:chart-2-linear"
+                  width={14}
+                  sx={hideInNarrowBar}
+                />
                 <Typography
                   component="span"
                   variant="s1"
@@ -668,11 +734,13 @@ const ObserveTabBar = ({
 
         {/* Custom view tabs — horizontally scrollable, sortable via DnD */}
         <Box
+          ref={viewTabsRef}
           sx={{
             display: "flex",
             alignItems: "center",
             gap: "4px",
-            flex: 1,
+            // As wide as its views, so "+" stands right after the last tab.
+            flex: "0 1 auto",
             minWidth: 0,
             overflowX: "auto",
             overflowY: "hidden",
@@ -731,6 +799,14 @@ const ObserveTabBar = ({
           </Button>
         )}
 
+        {viewsOverflow && (
+          <OverflowButton
+            views={allCustomTabs}
+            activeKey={activeTab}
+            onSelect={onTabChange}
+          />
+        )}
+
         {/* Create view button — pinned after scrollable area. Insights, Query and
             pages without a list (canSaveView false) have no list config to
             save as a view. */}
@@ -780,7 +856,9 @@ const ObserveTabBar = ({
           alignItems: "center",
           flexWrap: "wrap",
           gap: 1,
-          flexShrink: 0,
+          // The room the tabs leave, or a line of its own, goes to the toolbar:
+          // its search grows and its actions stand at the end.
+          flex: "999 0 auto",
           ml: "auto",
           maxWidth: "100%",
         }}
@@ -793,6 +871,7 @@ const ObserveTabBar = ({
             alignItems: "center",
             flexWrap: "wrap",
             gap: 1,
+            flex: "1 1 auto",
             maxWidth: "100%",
           }}
         />

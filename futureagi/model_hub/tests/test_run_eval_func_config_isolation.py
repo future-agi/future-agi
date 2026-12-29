@@ -329,8 +329,8 @@ def test_a_run_is_logged_by_the_model_it_is_configured_with(
     template, organization, workspace, fake_evaluator, monkeypatch
 ):
     """The caller names a Jev model and the run setting an ordinary one, on a
-    code evaluator, which is handed no model: the run is logged under the
-    ordinary label."""
+    code evaluator, which is handed no model: the run is logged as the code
+    check that it is billed as, and not as Jev."""
     template.config = {
         "eval_type_id": "CustomCodeEval",
         "code": "def evaluate(**kwargs):\n    return True\n",
@@ -356,4 +356,4 @@ def test_a_run_is_logged_by_the_model_it_is_configured_with(
         workspace=workspace,
     )
 
-    assert seen == ["turing_large_evaluator"]
+    assert seen == ["code_evaluator"]

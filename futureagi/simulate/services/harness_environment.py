@@ -54,6 +54,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STAGE_CANCELLING,
     STATUS_APPLYING_SOURCES,
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
@@ -107,6 +108,7 @@ from simulate.selectors.runs import (
 )
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.browser_sites import needs_browser, needs_computer
+from simulate.services.harness_design_contract import column_type, declared_columns
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
@@ -132,6 +134,7 @@ logger = structlog.get_logger(__name__)
 _TERMINAL_FAILED = frozenset(
     {HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED}
 )
+_TERMINAL_STATES = _TERMINAL_FAILED | {HostedHarnessJob.State.COMPLETED}
 
 # A run that is winding down, or being cancelled, is still a run from the
 # outside; reporting it as "building" would say the environment is not ready.
@@ -863,6 +866,8 @@ def row_stage_for(
     from simulate.services.harness_design_review import READING, stored_review
     from simulate.services.harness_source_preview import source_review_stage
 
+    if job.cancel_requested_at is not None and job.state not in _TERMINAL_STATES:
+        return STAGE_CANCELLING
     if (stored_review(job) or {}).get("status") == READING:
         return job.current_stage
     review = _resolved_source_review(job, source_review)
@@ -2848,6 +2853,10 @@ def _scenarios(
     targets: list[FaultTarget] | None,
     actor_cast: list[ActorRecord],
 ) -> list[dict[str, Any]]:
+    from simulate.selectors.live_run_status import (
+        is_machine_scenario_name,
+        resolve_call_scenario_name,
+    )
     from simulate.services.harness_actor_labels import resolved_scenario_actors
     from simulate.services.harness_tool_reach import door_problem
 
@@ -2870,11 +2879,38 @@ def _scenarios(
     goals = _catalogue_index(catalogue)
     scenarios: list[dict[str, Any]] = []
     for reg in registrations:
-        platform_name = getattr(reg.scenario, "name", "") or ""
+        scenario = reg.scenario
+        platform_name = getattr(scenario, "name", "") or ""
         doc = (
             exact.get(str(reg.scenario_key or ""))
             or by_key.get(registration_key(reg.scenario_key))
             or {}
+        )
+        raw_doc_name = doc.get("name")
+        doc_name = raw_doc_name.strip() if isinstance(raw_doc_name, str) else ""
+        reg_name = reg.name.strip()
+        source_name = (
+            next(
+                (
+                    candidate
+                    for candidate in (doc_name, reg_name)
+                    if candidate and not is_machine_scenario_name(candidate)
+                ),
+                None,
+            )
+            or doc_name
+            or reg_name
+            or None
+        )
+        scenario_name = resolve_call_scenario_name(
+            source_scenario_name=source_name,
+            call_scenario_name=platform_name or None,
+            call_scenario_type=getattr(scenario, "scenario_type", None),
+            call_scenario_dataset_id=getattr(scenario, "dataset_id", None),
+            has_harness_source=True,
+            scenario_key=reg.scenario_key,
+            suite_doc=doc or None,
+            scenario_metadata=getattr(scenario, "metadata", None),
         )
         cells = rows.get(str(reg.dataset_row_id), {}) if reg.dataset_row_id else {}
         fixture = doc.get("fixture")
@@ -2884,12 +2920,12 @@ def _scenarios(
             {
                 "scenario_key": reg.scenario_key,
                 "scenario_id": str(reg.scenario_id),
-                "name": platform_name or doc.get("name") or reg.scenario_key,
-                "instruction": getattr(reg.scenario, "prompt", None)
+                "name": scenario_name,
+                "instruction": getattr(scenario, "prompt", None)
                 or doc.get("instruction")
                 or "",
                 "use_case": doc.get("use_case")
-                or getattr(reg.scenario, "use_case", None)
+                or getattr(scenario, "use_case", None)
                 or None,
                 "branch": doc.get("branch") or None,
                 "tests": doc.get("tests") or None,
@@ -2970,7 +3006,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     row is still listed, never dropped, so it can be seen and removed.
     """
     from simulate.services.eval_config_edit import is_harness_managed
-    from simulate.services.harness_eval_suggestions import eval_requirement
+    from simulate.services.harness_eval_suggestions import eval_requirement, is_required
     from simulate.services.harness_evals import (
         _required_keys,
         eval_entry,
@@ -2978,6 +3014,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
         recordings_kept,
         selected_eval_configs,
     )
+    from simulate.services.run_results_v3_scoring import judged_by_required_evals
 
     run_test = job.run_test if job.run_test_id else None
     if run_test is None:
@@ -2987,6 +3024,9 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     configs = selected_eval_configs(run_test, mapping_only=True)
     labels = _scenario_column_labels(run_test, configs)
+    by_required = judged_by_required_evals(
+        [str(config.id) for config in configs if is_required(config)]
+    )
     for config in configs:
         # `eval_template` is a non-nullable FK joined by `select_related`, so
         # this is never `None` regardless of the template's own soft-delete
@@ -3029,6 +3069,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 "runnable": keeps_recordings or not reads_recording(config.mapping),
                 "editable": not is_harness_managed(config),
                 **eval_requirement(config),
+                "optional": by_required and not is_required(config),
             }
         )
     return rows
@@ -3470,6 +3511,31 @@ def _world_section(
     }
 
 
+_COLUMN_NOTES = frozenset(
+    {
+        "type",
+        "title",
+        "description",
+        "items",
+        "enum",
+        "default",
+        "nullable",
+        "required",
+        "unique",
+        "primary_key",
+        "references",
+    }
+)
+
+
+def _field_type(declaration: object) -> str:
+    kind = column_type(declaration)
+    if kind:
+        return kind
+    nested = isinstance(declaration, dict) and set(declaration) - _COLUMN_NOTES
+    return "object" if nested else "unknown"
+
+
 def _world_tables(
     stores: Any, contract: dict[str, Any], rules: ActorRules
 ) -> list[WorldTable]:
@@ -3490,21 +3556,19 @@ def _world_tables(
             name = str(table.get("name") or "") if isinstance(table, dict) else ""
             if not name or harness_table(name, rules):
                 continue
-            fields = schema.get(name)
+            columns = declared_columns(schema.get(name))
+            if not columns and isinstance(table.get("columns"), list):
+                columns = declared_columns({"columns": table["columns"]})
             rows = table.get("rows")
             tables.append(
                 {
                     "name": name,
                     "rows": rows if isinstance(rows, int) else 0,
                     "note": note or None,
-                    "fields": (
-                        [
-                            {"name": str(field), "type": str(kind)}
-                            for field, kind in fields.items()
-                        ]
-                        if isinstance(fields, dict)
-                        else []
-                    ),
+                    "fields": [
+                        {"name": column, "type": _field_type(declaration)}
+                        for column, declaration in columns.items()
+                    ],
                 }
             )
     return tables

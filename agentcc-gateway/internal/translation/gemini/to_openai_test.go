@@ -632,3 +632,65 @@ func TestRequestToCanonical_FunctionCallIDsAreDeterministic(t *testing.T) {
 			req1.Messages[2].ToolCallID, req1.Messages[3].ToolCallID, calls[0].ID, calls[1].ID)
 	}
 }
+
+// A chat of Google's SDKs sends back each event of a stream as a content of its own. The
+// provider gets one message for an answer, and the turns alternate also after an answer
+// that was empty or blank. A call whose result an older SDK has dropped gets a short one.
+func TestAStreamedAnswerIsOneMessageOfTheHistory(t *testing.T) {
+	const (
+		user  = `{"role":"user","parts":[{"text":"%"}]}`
+		piece = `{"role":"model","parts":[{"text":"%"}]}`
+		call  = `{"role":"model","parts":[{"functionCall":{"id":"c1","name":"look","args":{"n":1}}}]}`
+		reply = `{"role":"user","parts":[{"functionResponse":{"id":"c1","name":"look","response":{"ok":true}}}]}`
+		calls = `{"role":"model","parts":[{"functionCall":{"id":"c1","name":"look","args":{}}},{"functionCall":{"id":"c2","name":"find","args":{}}}]}`
+	)
+	say := func(form, text string) string { return strings.Replace(form, "%", text, 1) }
+	for _, tc := range []struct {
+		name     string
+		contents []string
+		want     string // role and content of each message, calls in brackets
+	}{
+		{"an answer in pieces", []string{say(user, "one"), say(piece, "Hel"), say(piece, "lo"), say(piece, ""), say(user, "two")}, "user:one assistant:Hello user:two"},
+		{"text and a call", []string{say(user, "one"), say(piece, "I look."), call, reply, say(piece, "Done"), say(piece, ""), say(user, "two")},
+			"user:one assistant:I look.[look] tool:{\"ok\":true} assistant:Done user:two"},
+		{"an empty answer", []string{say(user, "one"), say(piece, ""), say(user, "two")}, "user:one assistant:(empty answer) user:two"},
+		{"an empty answer after a call", []string{say(user, "one"), call, reply, say(piece, ""), say(user, "two")},
+			"user:one assistant:[look] tool:{\"ok\":true} assistant:(empty answer) user:two"},
+		{"a blank answer", []string{say(user, "one"), say(piece, " "), say(piece, ""), say(user, "two")}, "user:one assistant:(empty answer) user:two"},
+		{"a blank text before a call", []string{say(user, "one"), say(piece, `\n\n`), call, reply, say(piece, "Done"), say(user, "two")},
+			"user:one assistant:[look] tool:{\"ok\":true} assistant:Done user:two"},
+		{"blank pieces in a text", []string{say(user, "one"), say(piece, "  a"), say(piece, `\n\n`), say(piece, "b"), say(piece, " "), say(user, "two")}, "user:one assistant:  a\n\nb  user:two"},
+		{"a blank content at the end, as before", []string{say(user, "one"), say(piece, " ")}, "user:one assistant: "},
+		{"a call without a result", []string{say(user, "one"), call, say(user, "two"), say(piece, "Done"), say(user, "three")},
+			"user:one assistant:[look] tool:(no result) assistant:(empty answer) user:two assistant:Done user:three"},
+		{"two calls without results", []string{say(user, "one"), say(piece, "I look."), calls, say(user, "two")},
+			"user:one assistant:I look.[look][find] tool:(no result) tool:(no result) assistant:(empty answer) user:two"},
+		{"two calls, one result", []string{say(user, "one"), calls, reply}, "user:one assistant:[look][find] tool:{\"ok\":true} tool:(no result)"},
+		{"two calls, one result with a text of the user", []string{say(user, "one"), calls, strings.Replace(reply, `}}}]`, `}}},{"text":"two"}]`, 1)},
+			"user:one assistant:[look][find] tool:{\"ok\":true} tool:(no result) user:two"},
+		{"a result that comes later, as before", []string{say(user, "one"), call, say(user, "two"), say(piece, "Yes?"), reply},
+			"user:one assistant:[look] user:two assistant:Yes? tool:{\"ok\":true}"},
+		{"a call at the end, as before", []string{say(user, "one"), call}, "user:one assistant:[look]"},
+		{"an empty content at the end, as before", []string{say(user, "one"), say(piece, "")}, "user:one"},
+		{"two contents of the user, as before", []string{say(user, "one"), say(user, "two")}, "user:one user:two"},
+		{"a content without parts, as before", []string{say(user, "one"), `{"role":"model"}`, say(user, "two")}, "user:one user:two"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _, err := translator().RequestToCanonical([]byte(`{"contents":[` + strings.Join(tc.contents, ",") + `]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range req.Messages {
+				said := m.Role + ":" + contentStr(t, m.Content)
+				for _, c := range m.ToolCalls {
+					said += "[" + c.Function.Name + "]"
+				}
+				got = append(got, said)
+			}
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("got  %s\nwant %s", strings.Join(got, " "), tc.want)
+			}
+		})
+	}
+}

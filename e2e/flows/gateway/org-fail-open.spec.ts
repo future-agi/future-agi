@@ -10,6 +10,8 @@ import { provisionActor } from '../../lib/provisioning';
 const RULES_ROUTE = '/dashboard/gateway/guardrails/configuration';
 // agentcc/urls.py and AgentccOrgConfigViewSet.active/create.
 const CONFIGS = '/agentcc/org-configs/';
+// AgentccGatewayViewSet.update_config, where the Configuration tab saves.
+const UPDATE_CONFIG = /\/agentcc\/gateways\/[^/]+\/update-config\/$/;
 // The stack's generated gateway admin token (bin/e2e), as in GW-E2E-002.
 const ADMIN_TOKEN = E2E.gatewayAdminToken;
 // A Future AGI check with a template and keys of its own whose evaluation call
@@ -130,7 +132,7 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
       data: { model: `${provider}/gpt-4o-mini`, messages: [{ role: 'user', content: name }] },
     });
     const save = async () => {
-      const saved = page.waitForResponse(res => res.url().endsWith(CONFIGS) && res.request().method() === 'POST', { timeout: UI_READY });
+      const saved = page.waitForResponse(res => UPDATE_CONFIG.test(new URL(res.url()).pathname) && res.request().method() === 'POST', { timeout: UI_READY });
       await page.getByRole('button', { name: 'Save and activate', exact: true }).click();
       expect((await saved).status()).toBe(200);
       await page.reload();

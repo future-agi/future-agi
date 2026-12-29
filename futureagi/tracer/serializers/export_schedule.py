@@ -1,6 +1,7 @@
 import ipaddress
 import json
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from rest_framework import serializers
 
@@ -303,12 +304,13 @@ class ExportScheduleWriteSerializer(ExportOptionsSerializer):
         except ValueError as exc:
             raise serializers.ValidationError({"filters": str(exc)}) from None
         validated = validate_export_query(row_type, options, project_id)
-        validate_export_fields(
-            attrs.get("fields", instance.fields if instance else []),
-            row_type,
-            project_id,
-            validated,
-        )
+        if instance is None or {"fields", "filters", "row_type"} & attrs.keys():
+            validate_export_fields(
+                attrs.get("fields", instance.fields if instance else []),
+                row_type,
+                project_id,
+                validated,
+            )
         # Reserve one canonical filter for the immutable job time window.
         if len(validated["filters"]) >= FILTER_LIST_MAX_ITEMS:
             raise serializers.ValidationError(
@@ -404,6 +406,16 @@ class ExportConnectionResultSerializer(serializers.Serializer):
 
 class ExportScheduleReadSerializer(serializers.ModelSerializer):
     destination = ExportDestinationReadSerializer(read_only=True)
+    last_status = serializers.SerializerMethodField()
+
+    def get_last_status(self, schedule) -> str | None:
+        """The newest run's status; never its error text."""
+        statuses: dict[UUID, str] | None = self.context.get("last_statuses")
+        if statuses is not None:
+            return statuses.get(schedule.id)
+        from tracer.services.export_schedule import last_run_status
+
+        return last_run_status(schedule.id)
 
     class Meta:
         model = ExportSchedule
@@ -418,6 +430,7 @@ class ExportScheduleReadSerializer(serializers.ModelSerializer):
             "destination",
             "interval",
             "last_run_at",
+            "last_status",
             "enabled",
             "created_at",
             "updated_at",

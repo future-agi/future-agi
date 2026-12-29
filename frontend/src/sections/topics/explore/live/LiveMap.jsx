@@ -39,6 +39,7 @@ export default function LiveMap({
   onExample,
   onBack,
   lens: grouping,
+  others = "",
   slots,
   onSettings,
   canWrite,
@@ -110,7 +111,7 @@ export default function LiveMap({
   // topics of its own.
   const overview = useLiveRead(
     "overview",
-    { ...scope, lens, sort: "sessions", with_why: onWhy ? 1 : 0 },
+    { ...scope, lens, sort: "sessions", with_why: Boolean(onWhy) },
     !basic && lens !== "did" && Boolean(scope.measure),
   );
   const readings = useMemo(() => {
@@ -196,7 +197,13 @@ export default function LiveMap({
     );
   }
   const drawn = held ?? { model, shown };
-  const caption = held ? null : meta?.caption;
+  // The page knows which grouping its other views are on; the server's own
+  // line can't name it.
+  const mapOnly =
+    lens === "did" && others
+      ? `What the AI did is on the map only. The other views stay on ${others}.`
+      : null;
+  const caption = held ? null : mapOnly ?? meta?.caption;
   return (
     <Stack gap={1.5}>
       {(caption || meta?.filter_note || held) && (
@@ -258,6 +265,8 @@ LiveMap.propTypes = {
   onCounts: PropTypes.func,
   // "did": the map-only What the AI did, picked from Group by on the map.
   lens: PropTypes.string,
+  // The grouping of the page's other views, by name.
+  others: PropTypes.string,
   // The hub's toolbar row ({lead, end}): the map's controls go there.
   slots: PropTypes.object,
   onSettings: PropTypes.func,

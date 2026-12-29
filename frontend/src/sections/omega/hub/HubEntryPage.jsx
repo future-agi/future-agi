@@ -38,7 +38,12 @@ import InstallsStat from "./components/InstallsStat";
 import KeysPanel from "./components/KeysPanel";
 import { UnrankedNotice, YankedNotice } from "./components/Notices";
 import PublisherCard from "./components/PublisherCard";
-import ReadmeView, { isRemoteSrc, splitReadme } from "./components/ReadmeView";
+import ReadmeView, {
+  asksForCli,
+  isRemoteSrc,
+  pinReadmeCommands,
+  splitReadme,
+} from "./components/ReadmeView";
 import RemixBlock from "./components/RemixBlock";
 import ReportDialog from "./components/ReportDialog";
 import RestoreButton from "./components/RestoreButton";
@@ -52,7 +57,6 @@ const TABS = ["card", "files", "versions"];
 // with (EntryHeader), and the reading width of the README text.
 const SIDE = 340;
 const PROSE = 760;
-const PAGE_WIDTH = 1400;
 const COLUMNS = { xs: "minmax(0, 1fr)", lg: `minmax(0, 1fr) ${SIDE}px` };
 // One stack of cards, each the whole width of its column: the side column
 // beside the main one, or each part of it on a narrow page.
@@ -260,6 +264,21 @@ export default function HubEntryPage() {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const [reporting, setReporting] = useState(search.get("report") === "1");
+  // The restore of a removed entry: the private note, and why the last one was
+  // refused. Kept here, because the form is drawn anew after a refusal.
+  const ref = `${publisher}/${name}`;
+  const [restoring, setRestoring] = useState({
+    of: ref,
+    note: "",
+    refused: "",
+  });
+  const { note, refused } =
+    restoring.of === ref ? restoring : { note: "", refused: "" };
+  const keepRestoring = (part) =>
+    setRestoring((old) => ({
+      ...(old.of === ref ? old : { of: ref, note: "", refused: "" }),
+      ...part,
+    }));
   const entry = useHubEntry(publisher, name);
   const me = useHubMe();
   const data = entry.data;
@@ -281,11 +300,13 @@ export default function HubEntryPage() {
   const version = wanted && wanted !== latest ? pinned.data : data?.latest;
 
   // A moved entry: the browser follows the 301, so the answer names another
-  // reference; a client that does not follow gets {movedTo}.
+  // reference; a client that does not follow gets {movedTo}. The answer for a
+  // removed entry names it too.
+  const named = data?.ref || entry.error?.tombstone?.ref;
   const movedTo =
     entry.error?.movedTo ||
     data?.movedTo ||
-    (data?.ref && data.ref !== `${publisher}/${name}` ? data.ref : null);
+    (named && named !== ref ? named : null);
   useEffect(() => {
     if (!movedTo) return;
     const next = splitRef(movedTo);
@@ -298,11 +319,7 @@ export default function HubEntryPage() {
 
   if (entry.isLoading || movedTo) {
     return (
-      <HubFrame
-        documentTitle={`${publisher}/${name}`}
-        maxWidth={PAGE_WIDTH}
-        nav={<HubNav />}
-      >
+      <HubFrame documentTitle={`${publisher}/${name}`} nav={<HubNav />}>
         <EntrySkeleton narrow={narrow} />
       </HubFrame>
     );
@@ -324,6 +341,13 @@ export default function HubEntryPage() {
             forPublisher={
               entry.error.tombstone.category === "publisher's request"
             }
+            removedAt={entry.error.tombstone.at || undefined}
+            blockedVersions={entry.error.tombstone.blockedVersions}
+            allBlocked={entry.error.tombstone.allBlocked}
+            note={note}
+            onNote={(text) => keepRestoring({ note: text })}
+            refused={refused}
+            onRefused={(text) => keepRestoring({ refused: text })}
           />
         )}
       </HubFrame>
@@ -378,9 +402,14 @@ export default function HubEntryPage() {
     `${hubApiUrl(hubApi.versionBundle(publisher, name, number))}?source=web`;
   const downloadHref = version ? bundleHref(version.version) : null;
   const readme = splitReadme(withoutTitleHeading(version?.readme, data.title));
-  const readmeCommands = commands
-    ? { ...commands, names: [name, data.name, manifest.id].filter(Boolean) }
-    : null;
+  const names = [name, data.name, manifest.id].filter(Boolean);
+  const start = version?.start?.run;
+  const readmeCommands =
+    commands || start ? { ...(commands || { start }), names } : null;
+  // Until the command line is released, some of the README's lines work only
+  // in a checkout of Omega. The page names no command line before that.
+  const needsCheckout =
+    !commands && asksForCli(pinReadmeCommands(readme.rest, readmeCommands));
   const query = search.toString();
   const setTab = (next) =>
     navigate(
@@ -426,7 +455,7 @@ export default function HubEntryPage() {
           compact
           title={
             pinned.error?.status === 410
-              ? "This version was removed"
+              ? `Version ${wanted} is not on offer`
               : pinned.error?.status === 404
                 ? "This version isn't available"
                 : `Version ${wanted} did not load`
@@ -488,6 +517,16 @@ export default function HubEntryPage() {
   } else if (readme.rest) {
     panel = (
       <Box sx={{ maxWidth: PROSE }}>
+        {needsCheckout && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="hub-readme-needs-checkout"
+            sx={{ mb: 1.5 }}
+          >
+            Some commands in this README work only inside a checkout of Omega.
+          </Typography>
+        )}
         <ReadmeView
           markdown={readme.rest}
           resolveImage={resolveImage}
@@ -666,13 +705,9 @@ export default function HubEntryPage() {
   );
 
   return (
-    <HubFrame
-      documentTitle={data.ref}
-      testId="hub-entry"
-      maxWidth={PAGE_WIDTH}
-      nav={<HubNav />}
-    >
+    <HubFrame documentTitle={data.ref} testId="hub-entry" nav={<HubNav />}>
       <EntryHeader
+        key={data.ref}
         entry={data}
         version={version}
         signedIn={signedIn}

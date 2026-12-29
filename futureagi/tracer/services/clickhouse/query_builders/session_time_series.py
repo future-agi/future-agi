@@ -217,20 +217,24 @@ class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
         self,
         rows: list[tuple],
         columns: list[str],
+        *,
+        gaps: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
         """Post-process ClickHouse rows into the standard response dict.
 
         Returns the same keys as TimeSeriesQueryBuilder (latency, tokens,
-        cost, traffic, error_rate, etc.) plus session-specific keys.
+        cost, traffic, error_rate, etc.) plus session-specific keys. With
+        ``gaps`` an average has no value where a bucket holds no session.
         """
         assert self.start_date is not None and self.end_date is not None
+        of_nothing = None if gaps else 0
 
         def _get(r, key, idx, default=0):
             if isinstance(r, dict):
                 return r.get(key, default)
             return r[idx] if len(r) > idx else default
 
-        def _build(key_or_idx, val_keys=None):
+        def _build(key_or_idx, val_keys=None, fill=0):
             """Helper to build a time-series for a given column."""
             if val_keys is None:
                 val_keys = ["value"]
@@ -245,21 +249,22 @@ class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
                 start_date=self.start_date,
                 end_date=self.end_date,
                 value_keys=val_keys,
+                fill=fill,
             )
 
         # Standard trace-compatible metrics
-        latency_data = _build("avg_latency", ["value", "latency"])
+        latency_data = _build("avg_latency", ["value", "latency"], of_nothing)
         tokens_data = _build("total_tokens", ["value", "tokens"])
-        cost_data = _build("avg_cost", ["value", "cost"])
+        cost_data = _build("avg_cost", ["value", "cost"], of_nothing)
         traffic_data = _build("traffic_count", ["traffic"])
         prompt_tokens_data = _build("prompt_tokens", ["value"])
         completion_tokens_data = _build("completion_tokens", ["value"])
-        error_rate_data = _build("error_rate", ["value"])
+        error_rate_data = _build("error_rate", ["value"], of_nothing)
 
         # Session-specific metrics
         session_count_data = _build("session_count", ["value"])
-        avg_duration_data = _build("avg_duration", ["value"])
-        avg_traces_data = _build("avg_traces_per_session", ["value"])
+        avg_duration_data = _build("avg_duration", ["value"], of_nothing)
+        avg_traces_data = _build("avg_traces_per_session", ["value"], of_nothing)
         total_cost_sum_data = _build("total_cost_sum", ["value"])
 
         return {
@@ -317,6 +322,37 @@ _ROLLUP_METRIC_PLAN: dict[str, tuple[str, str, str]] = {
         "avg_latency",
     ),
 }
+
+
+def rollup_scan_window(
+    filters: list[dict[str, Any]],
+) -> tuple[datetime, datetime] | None:
+    """Return the hour-aligned ``(rollup_scan_start, rollup_scan_end)`` window.
+
+    Returns ``None`` when ``start_date >= end_date`` (the empty window the
+    rollup skips) or when the aligned bounds are empty.
+    """
+    start_date, end_date = BaseQueryBuilder.parse_time_range(
+        filters,
+        strict=True,
+    )
+    if start_date is None or end_date is None or start_date >= end_date:
+        return None
+    scan_start = start_date.replace(
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    scan_end = end_date.replace(
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    if scan_end < end_date:
+        scan_end += timedelta(hours=1)
+    if scan_start >= scan_end:
+        return None
+    return scan_start, scan_end
 
 
 class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
@@ -377,24 +413,31 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
             raise ValueError(
                 "session rollup graphs accept only positive datetime filters"
             )
-        self.start_date, self.end_date = self.parse_time_range(
+        start_date, end_date = self.parse_time_range(
             self.filters,
             strict=True,
         )
-        self.params["start_date"] = self.start_date
-        self.params["end_date"] = self.end_date
-        rollup_scan_start = self.start_date.replace(
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        rollup_scan_end = self.end_date.replace(
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        if rollup_scan_end < self.end_date:
-            rollup_scan_end += timedelta(hours=1)
+        if start_date is None or end_date is None:
+            raise ValueError("session rollup graphs require an explicit time window")
+        self.start_date, self.end_date = start_date, end_date
+        self.params["start_date"] = start_date
+        self.params["end_date"] = end_date
+        window = rollup_scan_window(self.filters)
+        if window is not None:
+            rollup_scan_start, rollup_scan_end = window
+        else:
+            rollup_scan_start = start_date.replace(
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            rollup_scan_end = end_date.replace(
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            if rollup_scan_end < end_date:
+                rollup_scan_end += timedelta(hours=1)
         self.params["rollup_scan_start"] = rollup_scan_start
         self.params["rollup_scan_end"] = rollup_scan_end
         if self.excluded_session_ids:

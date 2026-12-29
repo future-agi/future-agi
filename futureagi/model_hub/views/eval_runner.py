@@ -26,10 +26,6 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
-from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
-)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -38,11 +34,22 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.billing import (  # noqa: E402
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    is_code_check,
+    paid_with_own_key,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from evaluations.usage_step import log_unreadable_step
+from evaluations.usage_step import (
+    activity_event_id,
+    log_unreadable_step,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -1129,6 +1136,11 @@ class EvaluationRunner:
     # that measures that message before sending turns them off.
     examples_from_feedback = True
     actor_user_id: str | uuid.UUID | None = None
+    # The scheduled activity that evaluates the rows, and the column that gets the
+    # results. The rows run in threads that do not see the activity, so whoever
+    # starts them sets it. Without it a cell's usage event has no id of its own.
+    usage_scope: tuple[str, str] | None = None
+    usage_column_id: str | uuid.UUID = ""
 
     def __init__(
         self,
@@ -1817,6 +1829,20 @@ class EvaluationRunner:
             input_type[key] = detect_input_type(value)
         return input_type
 
+    def _cell_usage_event_id(self, row) -> str | None:
+        """The id of the usage event of ``row``'s cell. None unless the task that
+        evaluates the rows is known: see ``usage_scope``."""
+        if self.usage_scope is None:
+            return None
+        return activity_event_id(
+            self.usage_scope,
+            "cell_eval",
+            self.user_eval_metric_id,
+            self.replace_column_id or "",
+            self.usage_column_id,
+            row.id,
+        )
+
     def _emit_cell_usage(self, eval_instance, api_call_log_row, row):
         """Bill one evaluated cell. Billing never fails the cell, but a lost
         charge is logged."""
@@ -1844,8 +1870,10 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(
+            own_key = paid_with_own_key(eval_instance)
+            llm_cost, cost_unknown = eval_llm_cost(
                 eval_cost,
+                eval_instance,
                 model=getattr(self.user_eval_metric, "model", None),
                 eval_id=(
                     str(self.user_eval_metric.id)
@@ -1879,18 +1907,14 @@ class EvaluationRunner:
                 "eval_cost_breakdown",
                 eval_id=str(self.user_eval_metric.id),
                 model=self.user_eval_metric.model,
-                llm_cost=llm_cost,
+                llm_cost=eval_cost.get("total_cost") if own_key else llm_cost,
                 per_run_fee=per_run_fee,
                 actual_cost=actual_cost,
                 fallback_calculated_cost=_fallback_cost,
+                **(OWN_KEY_EVENT_PROPERTIES if own_key else {}),
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
-            credits = (
-                billing_config.calculate_ai_credits(actual_cost)
-                if billing_config
-                else 0
-            )
             emit_org_id = str(
                 self.organization_id
                 or (
@@ -1905,7 +1929,7 @@ class EvaluationRunner:
             except ImportError:
                 BillingEventType = None
 
-            _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
+            _is_code_eval = is_code_check(self.eval_template, eval_instance)
             column_model = self.user_eval_metric.model
             eval_event_type = (
                 BillingEventType.CODE_EVALUATOR.value
@@ -1943,7 +1967,9 @@ class EvaluationRunner:
                 if not _emit_jev_usage(
                     eval_instance,
                     org_id=emit_org_id,
-                    run_id=(
+                    # The cell's own id: a retry of the task logs the call anew.
+                    run_id=self._cell_usage_event_id(row)
+                    or (
                         str(api_call_log_row.log_id)
                         if api_call_log_row is not None
                         else f"{self.replace_column_id}:{row.id}"
@@ -1959,19 +1985,25 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
+                        # Every plan counts the evaluation of a row as one run.
+                        "unit": "check" if _is_code_eval else "run",
+                        "count_is_runs": True,
                         **token_usage_properties(_token_usage),
                     }
-                    # The amount charged is recorded either way (the per-run fee
+                    # The model cost is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
-                    if cost_is_unknown(eval_cost):
+                    if cost_unknown:
                         event_props["pricing_source"] = "unknown"
+                    if own_key:
+                        event_props.update(OWN_KEY_EVENT_PROPERTIES)
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=credits,
+                            amount=1,
                             properties=event_props,
+                            **usage_event_id_kwargs(self._cell_usage_event_id(row)),
                         )
                     )
         except Exception:
@@ -4203,6 +4235,8 @@ class EvaluationRunner:
 
         # Rows the usage limiter declined; the row threads add to it.
         self._usage_declined_row_ids: set[str] = set()
+        self.usage_scope = scheduled_activity()
+        self.usage_column_id = column.id
 
         # Increase max_workers for more parallelism
         success = 0

@@ -10,7 +10,10 @@ from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
 )
+from tracer.services.clickhouse.query_builders.base import _parse_dt
+from tracer.utils.monitor import get_baseline_bucket_seconds
 from tracer.utils.monitor_graphs import (
+    _evaluator_percentage_band,
     _get_frequency_seconds,
     _get_graph_bucket_seconds,
     get_graph_data,
@@ -235,6 +238,40 @@ def test_additive_static_and_percentage_graph_queries_use_alert_window_bucket():
     )
 
 
+@pytest.mark.parametrize("alert_frequency", [5, 45, 120])
+@pytest.mark.parametrize("metric_type", ADDITIVE_METRICS)
+def test_additive_baseline_bucket_matches_graph_point(metric_type, alert_frequency):
+    """The percentage band's baseline bucket is one graph point (one alert
+    window), so a steady series sits on the baseline mean."""
+    monitor = _make_monitor(
+        alert_frequency=alert_frequency,
+        metric_type=metric_type,
+        threshold_type=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE,
+    )
+    assert get_baseline_bucket_seconds(monitor) == _get_frequency_seconds(monitor)
+
+    builder = MagicMock()
+    builder.build_historical_stats_query.return_value = ("SELECT 1", {})
+    analytics = MagicMock()
+    analytics.execute_ch_query.return_value = SimpleNamespace(
+        data=[{"mean": 5.0, "stddev": 0.0}]
+    )
+    deadline = MagicMock()
+    deadline.remaining_ms.return_value = 1000
+    band = _evaluator_percentage_band(
+        monitor,
+        builder,
+        analytics,
+        datetime(2026, 8, 8, tzinfo=UTC),
+        timedelta(days=1),
+        deadline,
+    )
+
+    assert band == (5.0, 0.0)
+    kwargs = builder.build_historical_stats_query.call_args.kwargs
+    assert kwargs["bucket_seconds"] == alert_frequency * 60
+
+
 @pytest.mark.parametrize(
     "start,end",
     [
@@ -410,3 +447,62 @@ def test_non_additive_graph_rows_unchanged():
         {"timestamp": raw_rows[0]["timestamp"].isoformat(), "value": 12.5},
         {"timestamp": raw_rows[1]["timestamp"].isoformat(), "value": 18.0},
     ]
+
+
+def test_parse_dt_normalizes_utc_iso_with_milliseconds_to_naive_utc():
+    expected = datetime(2026, 12, 23, 8, 0, 0)
+    assert _parse_dt("2026-12-23T08:00:00.000Z") == expected
+    assert _parse_dt(datetime(2026, 12, 23, 8, 0, 0, tzinfo=UTC)) == expected
+
+
+@pytest.mark.django_db
+def test_monitor_graph_views_parse_utc_iso_bounds_as_aware_utc(
+    auth_client,
+    observe_project,
+):
+    from tracer.models.monitor import UserAlertMonitor
+
+    monitor = UserAlertMonitor.objects.create(
+        name="UTC ISO Bounds Monitor",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        project=observe_project,
+        metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+        threshold_type=ThresholdCalculationMethodChoices.STATIC,
+        threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
+        critical_threshold_value=10.0,
+        alert_frequency=60,
+    )
+    start_iso = "2026-12-23T08:00:00.000Z"
+    end_iso = "2026-12-24T08:00:00.000Z"
+    expected_start = datetime(2026, 12, 23, 8, 0, 0, tzinfo=UTC)
+    expected_end = datetime(2026, 12, 24, 8, 0, 0, tzinfo=UTC)
+
+    with patch("tracer.views.monitor.get_graph_data", return_value=[]) as mock_graph:
+        resp = auth_client.get(
+            f"/tracer/user-alerts/{monitor.id}/graph/",
+            {"start_date": start_iso, "end_date": end_iso, "bucket_seconds": 900},
+        )
+        assert resp.status_code == 200, resp.data
+        kwargs = mock_graph.call_args.kwargs
+        assert kwargs["time_window_start"] == expected_start
+        assert kwargs["time_window_end"] == expected_end
+
+        mock_graph.reset_mock()
+        preview = auth_client.post(
+            f"/tracer/user-alerts/preview-graph/"
+            f"?start_date={start_iso}&end_date={end_iso}&bucket_seconds=900",
+            {
+                "project": str(observe_project.id),
+                "metric_type": MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+                "threshold_type": ThresholdCalculationMethodChoices.STATIC,
+                "threshold_operator": ComparisonOperatorChoices.GREATER_THAN,
+                "critical_threshold_value": 10.0,
+                "alert_frequency": 60,
+            },
+            format="json",
+        )
+        assert preview.status_code == 200, preview.data
+        p_kwargs = mock_graph.call_args.kwargs
+        assert p_kwargs["time_window_start"] == expected_start
+        assert p_kwargs["time_window_end"] == expected_end

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -28,6 +29,7 @@ from model_hub.models.choices import AnnotatorRole, DataTypeChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.annotation_queues import (
     AddPairsSerializer,
+    AutomationRuleEvaluateResultSerializer,
     AutomationRuleSerializer,
     PairwiseResultsQuerySerializer,
     SubmitPairwiseSerializer,
@@ -462,3 +464,92 @@ class TestAutomationDestinationsActionsAndPairwiseE2E:
             side_effect=ImportError("no ee"),
         ):
             assert automation_rule_entitlement_check(rule) is None
+
+    def test_project_rule_already_on_can_be_edited_over_the_plan_limit(self):
+        org, ws, user, project = _setup_tenant()
+        rule = AutomationRule.no_workspace_objects.create(
+            organization=org,
+            project=project,
+            name="Enabled rule",
+            destination="add_tags",
+            source_type="trace",
+            action_config={"tags": ["needs-review"]},
+            conditions={"filter": []},
+            enabled=True,
+            created_by=user,
+        )
+
+        with patch(
+            "ee.usage.services.entitlements.Entitlements.can_create",
+            return_value=SimpleNamespace(allowed=False, reason="Plan limit reached"),
+        ):
+            resp = _api_call(
+                "patch",
+                f"/model-hub/projects/{project.pk}/automation-rules/{rule.pk}/",
+                user=user,
+                org=org,
+                ws=ws,
+                data={"name": "Renamed rule", "enabled": True},
+            )
+
+        assert resp.status_code == 200, resp.data
+        rule.refresh_from_db()
+        assert rule.name == "Renamed rule"
+
+
+@pytest.mark.django_db
+class TestEvaluateActionRuleOutcome:
+    def _evaluate(self, *, delivered, action_config=None):
+        org, ws, user, project = _setup_tenant()
+        rule = AutomationRule.no_workspace_objects.create(
+            name="Webhook rule",
+            organization=org,
+            project=project,
+            destination="webhook",
+            source_type="trace",
+            webhook_url="https://hooks.example.com/events",
+            webhook_secret=automation_actions.encrypt_secret("a-strong-secret-1234"),
+            action_config=action_config or {},
+            sampling_rate=100,
+            conditions={"scope": {"project_id": str(project.pk)}},
+            created_by=user,
+        )
+        selection = SimpleNamespace(ids=["t1", "t2", "t3"], total_matching=3)
+        target = "model_hub.services.automation_actions"
+        with (
+            patch(
+                "model_hub.services.automation_destinations.select_unreceipted",
+                return_value=selection,
+            ),
+            patch(f"{target}.load_source_summaries", return_value={}),
+            patch(f"{target}._used_capacity", return_value=0),
+            patch(f"{target}._record_attempt", return_value=None),
+            patch(f"{target}._receipt", return_value=None),
+            patch(f"{target}.deliver", return_value=delivered),
+        ):
+            return automation_actions.evaluate_action_rule(rule, user)
+
+    def test_all_deliveries_failed_is_partial(self):
+        result = self._evaluate(delivered=False)
+        assert result["failed"] == 3
+        assert result["added"] == 0
+        assert result["outcome"] == "partial"
+        assert "error" not in result
+        data = AutomationRuleEvaluateResultSerializer(result).data
+        assert data["failed"] == 3
+        assert data["outcome"] == "partial"
+
+    def test_rate_limited_deferred_is_partial(self):
+        result = self._evaluate(
+            delivered=True, action_config={"rate_limit_per_hour": 1}
+        )
+        assert result["added"] == 1
+        assert result["deferred"] == 2
+        assert result["outcome"] == "partial"
+
+    def test_all_delivered_is_complete(self):
+        result = self._evaluate(delivered=True)
+        assert result["added"] == 3
+        assert result["failed"] == 0
+        assert "deferred" not in result
+        assert result["outcome"] == "complete"

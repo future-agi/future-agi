@@ -161,15 +161,6 @@ export const createEditOptimizerSchema = z.discriminatedUnion("optimiserType", [
   }),
 ]);
 
-export const KeyOptimizerMapping = {
-  random_search: "Random Search",
-  protegi: "ProTeGi",
-  bayesian: "Bayesian Search",
-  metaprompt: "Meta-Prompt",
-  promptwizard: "PromptWizard",
-  gepa: "GEPA",
-};
-
 export const OptimizerConfigurationMapping = {
   random_search: {
     taskDescription: "",

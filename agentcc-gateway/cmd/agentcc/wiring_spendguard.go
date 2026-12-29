@@ -39,7 +39,12 @@ func initSpendGuard(d *wiringDeps) error {
 		return fmt.Errorf("spend guard alert egress dialer: %w", err)
 	}
 	m := d.cfg.Managed
-	guard := spendguard.NewGuard(redisstate.NewSpendGuardStore(d.redis, ""), m.SpendGuard)
+	store := redisstate.NewSpendGuardStore(d.redis, "")
+	if d.cfg.Redis.QuotaURL != "" {
+		// The platform's spend pauses are where its other usage pauses are.
+		store.ReadSpendPauseWith(d.quota.SpendPaused)
+	}
+	guard := spendguard.NewGuard(store, m.SpendGuard)
 	d.spendGuard = guard
 	// The same managed.* values the credits plugin holds with (initCredits).
 	est := &spendguard.Estimator{Settings: creditsplugin.Settings{
@@ -118,6 +123,8 @@ func anomalyChannels(global config.AlertingConfig, tenants *tenant.Store, orgEgr
 				add(ch.Name, alertpkg.NewWebhookChannel(ch.URL, ch.Headers))
 			case "slack":
 				add(ch.Name, alertpkg.NewSlackChannel(ch.URL))
+			case "teams":
+				add(ch.Name, alertpkg.NewTeamsChannel(ch.URL))
 			case "log":
 				add(ch.Name, &alertpkg.LogChannel{})
 			default:
@@ -143,6 +150,8 @@ func anomalyChannels(global config.AlertingConfig, tenants *tenant.Store, orgEgr
 			add(name, alertpkg.NewWebhookChannelWithClient(client, ch.URL, ch.Headers))
 		case "slack":
 			add(name, alertpkg.NewSlackChannelWithClient(client, ch.URL))
+		case "teams":
+			add(name, alertpkg.NewTeamsChannelWithClient(client, ch.URL))
 		case "log":
 			add(name, &alertpkg.LogChannel{})
 		default:

@@ -9,6 +9,7 @@ const navMock = vi.hoisted(() => ({
   clusterId: "E-001",
   listCalls: [],
   total: 230,
+  tracesTabMounts: 0,
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -64,7 +65,16 @@ vi.mock("../components/ErrorMetadataPanel", () => ({
   LinearTeamPicker: () => null,
 }));
 vi.mock("../components/OverviewTab", () => ({ default: () => null }));
-vi.mock("../components/TracesTab", () => ({ default: () => null }));
+vi.mock("../components/TracesTab", async () => {
+  const { useEffect } = await import("react");
+  const TracesTabStub = () => {
+    useEffect(() => {
+      navMock.tracesTabMounts += 1;
+    }, []);
+    return null;
+  };
+  return { default: TracesTabStub };
+});
 vi.mock("../components/TrendsTab", () => ({ default: () => null }));
 vi.mock("../components/ClusterHeadlineCard", () => ({ default: () => null }));
 vi.mock("../components/AnalyzeTab", () => ({ default: () => null }));
@@ -83,7 +93,11 @@ describe("ErrorFeedDetailView pagination window and total count", () => {
   beforeEach(() => {
     navMock.listCalls = [];
     navMock.total = 230;
-    useErrorFeedStore.setState({ page: 0, pageSize: 25 });
+    useErrorFeedStore.setState({
+      page: 0,
+      pageSize: 25,
+      activeTab: "overview",
+    });
   });
 
   it("centers the 200-item navigation window around the list offset", () => {
@@ -106,5 +120,21 @@ describe("ErrorFeedDetailView pagination window and total count", () => {
     expect(screen.getByLabelText("Previous issue")).not.toBeDisabled();
     expect(screen.getByLabelText("Next issue")).not.toBeDisabled();
     expect(navMock.listCalls.at(-1)?.offset).toBe(125);
+  });
+
+  it("remounts the Traces tab only when the issue changes", () => {
+    navMock.clusterId = "E-001";
+    navMock.tracesTabMounts = 0;
+    useErrorFeedStore.setState({ activeTab: "traces" });
+
+    const { rerender } = render(<ErrorFeedDetailView />);
+    expect(navMock.tracesTabMounts).toBe(1);
+
+    rerender(<ErrorFeedDetailView />);
+    expect(navMock.tracesTabMounts).toBe(1);
+
+    navMock.clusterId = "E-002";
+    rerender(<ErrorFeedDetailView />);
+    expect(navMock.tracesTabMounts).toBe(2);
   });
 });

@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
 	"sync"
@@ -46,21 +47,43 @@ func (p *Plugin) orgHoldTTL(ctx context.Context) time.Duration {
 // holds nothing (amount 0): a later attempt can cost more, or have a limit for
 // its own model there (HoldAttempt).
 type orgHold struct {
-	counter  *orgBudgetCounter
-	orgID    string
-	level    string
-	key      string
-	period   string
-	limit    float64 // 0: the level limits single models only
-	perModel map[string]float64
-	model    string // bookedModel of the attempt it is for
-	amount   int64  // micro-dollars
-	id       string // of the hold in the shared ledger
+	counter         *orgBudgetCounter
+	orgID           string
+	level           string
+	counted         string // the counter in the shared ledger; level names the budget
+	key             string
+	period          string
+	limit           float64 // 0: the level limits single models only
+	perModel        map[string]float64
+	isProvider      func(string) bool
+	customProviders []string
+	legacyAliases   []string
+	id              string // of the hold in the shared ledger
+
+	heldAs         // what it counts for
+	before *heldAs // set while the shared ledger has not settled a move from it to heldAs
+	owed   bool    // the shared ledger has not answered the hold's last change (owedHolds)
+}
+
+// heldAs is what a hold counts for: an amount in micro-dollars and the model it
+// is booked under (bookedModel).
+type heldAs struct {
+	amount int64
+	model  string
+}
+
+// settled is what the hold is once nothing about it is open: heldAs, or what it
+// was before a move that is not settled.
+func (h *orgHold) settled() heldAs {
+	if h.before != nil {
+		return *h.before
+	}
+	return h.heldAs
 }
 
 // modelLimit is the level's limit for the model the hold is booked under, or 0.
 func (h *orgHold) modelLimit() float64 {
-	limit, _ := perModelLimit(h.perModel, h.model)
+	limit, _ := perModelLimit(h.perModel, h.model, h.isProvider)
 	return max(limit, 0)
 }
 
@@ -70,32 +93,50 @@ func (h *orgHold) bookedModel(rc *models.RequestContext) string {
 	if len(h.perModel) == 0 {
 		return ""
 	}
-	return bookedModel(rc, h.perModel)
+	return bookedModel(rc, h.perModel, h.isProvider)
 }
 
-// place makes amount, booked under model, what the hold counts for in this
-// replica's counter.
-func (h *orgHold) place(amount int64, model string) {
+// place makes to what the hold counts for in this replica's counter.
+func (h *orgHold) place(to heldAs) { h.count(to, nil) }
+
+// move is place while the shared ledger has not settled the change: until then
+// it may have the hold as it was or as it is to be, so the model it was booked
+// under keeps its share too. to is never less than what the hold counts for.
+func (h *orgHold) move(to heldAs) {
+	before := h.settled()
+	h.count(to, &before)
+}
+
+func (h *orgHold) count(to heldAs, before *heldAs) {
 	bc := h.counter
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
-	if h.amount > 0 {
-		bc.heldSpend = max(bc.heldSpend-h.amount, 0)
-		if h.model != "" && bc.modelHeld != nil {
-			if bc.modelHeld[h.model] -= h.amount; bc.modelHeld[h.model] <= 0 {
-				delete(bc.modelHeld, h.model)
-			}
-		}
+	h.tally(-1)
+	h.heldAs, h.before = to, before
+	h.tally(1)
+}
+
+// tally adds the hold to its counter, or with sign -1 takes it out. Caller must
+// hold h.counter.mu.
+func (h *orgHold) tally(sign int64) {
+	bc := h.counter
+	bc.heldSpend = max(bc.heldSpend+sign*h.amount, 0)
+	bc.addModelHeld(h.model, sign*h.amount)
+	if h.before != nil && h.before.model != h.model {
+		bc.addModelHeld(h.before.model, sign*h.before.amount)
 	}
-	h.amount, h.model = amount, model
-	if amount > 0 {
-		bc.heldSpend += amount
-		if model != "" {
-			if bc.modelHeld == nil {
-				bc.modelHeld = make(map[string]int64)
-			}
-			bc.modelHeld[model] += amount
-		}
+}
+
+// addModelHeld adds amount to what is held for model. Caller must hold bc.mu.
+func (bc *orgBudgetCounter) addModelHeld(model string, amount int64) {
+	if model == "" || amount == 0 {
+		return
+	}
+	if bc.modelHeld == nil {
+		bc.modelHeld = make(map[string]int64)
+	}
+	if bc.modelHeld[model] += amount; bc.modelHeld[model] <= 0 {
+		delete(bc.modelHeld, model)
 	}
 }
 
@@ -105,11 +146,13 @@ type orgBudgetReservation struct {
 	durable budgetpkg.GlobalBudgetHoldBackend
 	admit   bool // budgets.admission_estimate
 	expires time.Time
+	owes    *owedHolds
 
-	mu       sync.Mutex // guards what follows; taken after reserveMu
+	mu       sync.Mutex // guards what follows and the holds; taken before reserveMu
 	released bool
 	holds    []*orgHold
-	amount   int64  // the most any attempt of the call was held for
+	amount   int64  // the most any attempt of the call was held for, but for one with no price
+	quoted   int64  // the most an attempt with an estimate was held for
 	provider string // the attempt it was last held for
 	model    string
 	estimate CallEstimate // of that attempt alone
@@ -126,17 +169,57 @@ func (r *orgBudgetReservation) Release() {
 	}
 	r.released = true
 	for _, h := range r.holds {
-		model := h.model
-		h.place(0, model)
-		if r.durable != nil && h.id != "" {
-			r.durable.ReleaseHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id)
+		h.place(heldAs{model: h.model})
+		h.owed = !r.tellShared(h, h.heldAs)
+	}
+	r.owes.add(r)
+}
+
+// tellShared makes to what h holds in the shared ledger, without a check, and
+// reports whether the ledger answered. Caller must hold r.mu.
+func (r *orgBudgetReservation) tellShared(h *orgHold, to heldAs) bool {
+	if r.durable == nil || h.id == "" {
+		return true
+	}
+	if to.amount <= 0 {
+		return r.durable.ReleaseHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, to.model, h.id)
+	}
+	_, _, ok := r.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, to.model, h.id, float64(to.amount)/1e6, 0, 0, time.Until(r.expires), true)
+	return ok
+}
+
+// settleOwed tells the shared ledger again what it has not answered, and returns
+// the first hold it still does not answer for. Caller must hold r.mu.
+func (r *orgBudgetReservation) settleOwed() *orgHold {
+	var silent *orgHold
+	for _, h := range r.holds {
+		if !h.owed {
+			continue
+		}
+		to := h.settled()
+		if r.tellShared(h, to) {
+			h.owed = false
+			h.place(to)
+		} else if silent == nil {
+			silent = h
 		}
 	}
+	return silent
+}
+
+// keepShared leaves the holds in the shared ledger to the call's settlement (Book).
+func (r *orgBudgetReservation) keepShared() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.durable = nil
 }
 
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 	if v, ok := p.orgHolds.LoadAndDelete(rc); ok {
 		if res, ok := v.(*orgBudgetReservation); ok {
+			if rc.Billing.WaitsForCost {
+				res.keepShared()
+			}
 			res.Release()
 		}
 	}
@@ -144,20 +227,58 @@ func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 
 // unpricedSpend is what a call whose answer has no price is booked at: the
 // estimate of the attempt that answered, which is the last one held, as
-// attempts run one after another. It is unpricedCost for a call with no
-// estimate (a default hold is a guess), with no blocking level, or whose answer
-// has no token usage, as after a failure; and for one served on Future AGI
-// credits, which charge nothing for it.
+// attempts run one after another. With no estimate it is the most that a
+// blocking level holds a call with no price at (unpricedHold), or a hard
+// budget would let such calls through without end. It is 0 with no blocking
+// level, for an answer with no token usage, as after a failure, and for one
+// served on Future AGI credits, which charge nothing for it. It is a budget's
+// own figure: no log or report shows it as the call's cost.
 func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
-	if v, ok := p.orgHolds.Load(rc); ok && chatAccountingUsage(rc) != nil && !servedOnCredits(rc) {
-		res := v.(*orgBudgetReservation)
-		res.mu.Lock()
-		defer res.mu.Unlock()
-		if res.estimate.State == Estimated {
-			return res.estimate.USD
-		}
+	v, ok := p.orgHolds.Load(rc)
+	if !ok || chatAccountingUsage(rc) == nil || servedOnCredits(rc) {
+		return 0
 	}
-	return unpricedCost(rc.Provider)
+	res := v.(*orgBudgetReservation)
+	res.mu.Lock()
+	defer res.mu.Unlock()
+	if res.estimate.State == Estimated {
+		return res.estimate.USD
+	}
+	var booked int64
+	for _, h := range res.holds {
+		amount := h.settled().amount
+		if res.estimate.State == Unestimated { // it holds the default, which is a guess
+			amount = unpricedHold(h.counter, h.limit, res.quoted)
+		}
+		booked = max(booked, amount)
+	}
+	return float64(booked) / 1e6
+}
+
+// unpricedHold is what a blocking level with limit holds a call with no price
+// at, and what such a call is booked at, in micro-dollars: what the attempts
+// before it were quoted, or the most that one call of the level has cost since
+// the gateway began to count, if that is more; the whole limit when neither is
+// known. Nobody can say what the call costs, so a hard budget stops soon rather
+// than never. A new period keeps what is known, or its first such call would
+// close the budget for every other. A level that limits single models only
+// holds it at nothing.
+func unpricedHold(bc *orgBudgetCounter, limit float64, quoted int64) int64 {
+	if limit <= 0 {
+		return 0
+	}
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	if amount := max(quoted, bc.largest); amount > 0 {
+		return amount
+	}
+	return models.SpendMicros(limit)
+}
+
+// unpricedOnOwnKey reports whether e is that of a call with no price that the
+// org pays for itself: one on Future AGI credits costs it nothing.
+func unpricedOnOwnKey(rc *models.RequestContext, e CallEstimate) bool {
+	return e.State == Unpriced && rc.Metadata["billing_mode"] != models.BillingModeManaged
 }
 
 // servedOnCredits reports whether the attempt that answered rc was paid with
@@ -169,7 +290,7 @@ func servedOnCredits(rc *models.RequestContext) bool {
 	for _, a := range rc.AttemptsSnapshot() {
 		if a.Outcome == models.OutcomeSuccess {
 			paid, answered = a.CredentialType, true
-		} else if !answered && a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen {
+		} else if !answered && !a.NeverSent() {
 			paid = a.CredentialType
 		}
 	}
@@ -188,6 +309,8 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	}
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
+	bc.doubts = budgetpkg.Doubts{}
+	bc.warnedThresholds = nil
 	bc.periodStart = start
 }
 
@@ -226,16 +349,16 @@ func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
 // holdAmount is what a call holds of a blocking limit while it is in flight, in
 // micro-dollars: its estimate, or the default when the call has a price but nothing to
 // estimate its cost from. It is never the limit itself, which would let one
-// such call at a time through.
-func (p *Plugin) holdAmount(provider string, e CallEstimate) int64 {
-	usd := p.defaultHold
+// such call at a time through. A call with no price holds nothing here: what it
+// holds is each level's own (unpricedHold).
+func (p *Plugin) holdAmount(e CallEstimate) int64 {
 	switch e.State {
 	case Estimated:
-		usd = e.USD
+		return models.SpendMicros(e.USD)
 	case Unpriced:
-		usd = unpricedCost(provider)
+		return 0
 	}
-	return models.SpendMicros(usd)
+	return models.SpendMicros(p.defaultHold)
 }
 
 // holdVerdict is a blocking limit's answer to a call.
@@ -282,23 +405,54 @@ func holdsFullRefusal(rc *models.RequestContext, level, key, period string, limi
 }
 
 // placeOrgHolds holds what rc, estimated at e, costs at the blocking levels checked in
-// checkOrgHierarchicalBudgets, in this replica and in the shared ledger. When
-// another replica's holds leave no room it returns the refusal and holds
-// nothing. Caller must hold hc.reserveMu.
-func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, holds []*orgHold, e CallEstimate, admit bool, now time.Time) *models.APIError {
-	if len(holds) == 0 {
-		return nil
+// checkOrgHierarchicalBudgets, in this replica alone (shareOrgHolds does the
+// rest). Caller must hold hc.reserveMu.
+func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, holds []*orgHold, e CallEstimate, admit bool) *orgBudgetReservation {
+	uniform, unpriced := p.holdAmount(e), unpricedOnOwnKey(rc, e)
+	res := &orgBudgetReservation{admit: admit, expires: time.Now().Add(p.orgHoldTTL(ctx)), owes: &p.owedHolds,
+		holds: holds, amount: uniform, provider: rc.Provider, model: e.Model, estimate: e}
+	if e.State == Estimated {
+		res.quoted = uniform
 	}
-	amount := p.holdAmount(rc.Provider, e)
-	res := &orgBudgetReservation{admit: admit, expires: time.Now().Add(p.orgHoldTTL(ctx)),
-		holds: holds, amount: amount, provider: rc.Provider, model: e.Model, estimate: e}
 	res.durable, _ = p.redisBudget.(budgetpkg.GlobalBudgetHoldBackend)
 	for _, h := range holds {
+		amount := uniform
+		if unpriced {
+			amount = unpricedHold(h.counter, h.limit, 0)
+		}
 		if amount <= 0 || (h.limit <= 0 && h.modelLimit() <= 0) {
 			continue
 		}
-		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), e.strict(admit), now) {
+		h.place(heldAs{amount, h.model})
+	}
+	return res
+}
+
+// shareOrgHolds places the holds of res, held in this replica already, in the
+// shared ledger, which checks them against every replica's spend and holds. When
+// they leave no room it returns the refusal and rc holds nothing: what the
+// ledger does not answer the release of is told again (owedHolds). It waits for
+// Redis, so the caller must not hold hc.reserveMu.
+func (p *Plugin) shareOrgHolds(rc *models.RequestContext, res *orgBudgetReservation, now time.Time) *models.APIError {
+	unpriced := unpricedOnOwnKey(rc, res.estimate)
+	// A call with no price must fit as a strict one: let through alone and
+	// then booked at the limit, it would close the budget for every other.
+	strict := unpriced || res.estimate.strict(res.admit)
+	for _, h := range res.holds {
+		amount := h.amount
+		if amount <= 0 {
+			continue
+		}
+		allowed, ledgerOK := p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), strict, h.legacyAliases)
+		if !ledgerOK && res.admit {
 			res.Release()
+			return ledgerUnreadableRefusal(h.level, h.key)
+		}
+		if ledgerOK && !allowed {
+			res.Release()
+			if unpriced {
+				return blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
+			}
 			limit := h.limit
 			if limit <= 0 {
 				limit = h.modelLimit()
@@ -307,7 +461,6 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 			// the retry is then told so.
 			return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
 		}
-		h.place(amount, h.model)
 	}
 	p.orgHolds.Store(rc, res)
 	rc.AddFinalizer(func() {
@@ -317,25 +470,40 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 }
 
 // reserveShared makes amount, booked under model, what h holds in the shared
-// ledger, and reports false when it does not fit there. A limit of 0 is not
-// checked. The ledger's silence is not a refusal: the script may still have
-// run, so the id is kept and the release takes back what it may hold.
-func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, now time.Time) bool {
+// ledger. It reports whether the hold fit and whether the ledger answered. A
+// limit of 0 is not checked. The hold id is always kept on h so release cleans
+// up any hold that may have been written before a timeout.
+func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, modelAliases []string) (allowed, ok bool) {
 	if res.durable == nil {
-		return true
+		return true, true
 	}
 	if h.id == "" {
-		h.id = fmt.Sprintf("obh-%p-%d-%d", p, now.UnixNano(), p.orgHoldSeq.Add(1))
+		h.id = "obh-" + rand.Text() // no other gateway on this ledger may have it
 	}
-	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
-	return allowed || !ok
+	var aliases []string
+	if model != "" && modelLimit > 0 {
+		aliases = modelAliases
+	}
+	_, allowed, ok = res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict, aliases...)
+	return allowed, ok
+}
+
+// holdMove is what an attempt at another target makes of one level's hold.
+type holdMove struct {
+	*orgHold
+	to         heldAs
+	limit      float64 // the limits the move is checked against; 0 where it changes nothing
+	modelLimit float64
+	aliases    []string
+	ledger     budgetpkg.SpendReading
 }
 
 // HoldAttempt implements pipeline.AttemptHold. The call was admitted at the
 // cost of the target it was routed to. An attempt at another one is held at
 // its own cost, when that is more, and under its own model, at every level the
 // call was checked at; so a move to a dearer model waits for room as a new call
-// does. A retry changes nothing. Refused, the call keeps what it holds.
+// does. A retry changes nothing. Refused, the call keeps what it holds. It
+// waits for Redis before and after hc.reserveMu, never under it.
 func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError {
 	v, ok := p.orgHolds.Load(rc)
 	if !ok {
@@ -355,73 +523,155 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 			return err
 		}
 	}
-	amount := p.holdAmount(provider, e)
+	uniform, unpriced := p.holdAmount(e), unpricedOnOwnKey(rc, e)
 
-	hc := p.getOrgHierarchy(rc.Metadata[tenant.MetadataKeyOrgID])
-	hc.reserveMu.Lock()
-	defer hc.reserveMu.Unlock()
+	// Held to the end, also while Redis is asked: a release in the middle would
+	// miss a hold that is only being placed. Nothing but this call waits for it.
 	res.mu.Lock()
 	defer res.mu.Unlock()
 	if res.released {
 		return nil
 	}
-	if res.amount > amount {
-		amount, e.LongPrompt = res.amount, res.estimate.LongPrompt
+	if h := res.settleOwed(); h != nil && res.admit {
+		return ledgerUnreadableRefusal(h.level, h.key)
+	}
+	if res.amount > uniform {
+		uniform, e.LongPrompt = res.amount, res.estimate.LongPrompt
 	}
 	now := p.clock()
-	type held struct {
-		hold   *orgHold
-		amount int64
-		model  string
+	moves := p.holdMoves(rc, res, uniform, unpriced)
+	p.readMoves(moves)
+	if err := p.moveLocally(rc, res, moves, e, now); err != nil {
+		return err
 	}
-	var moved []held
-	for _, h := range res.holds {
-		booked := h.bookedModel(rc)
-		modelLimit, _ := perModelLimit(h.perModel, booked)
-		modelLimit = max(modelLimit, 0)
-		if amount <= 0 || (h.limit <= 0 && modelLimit <= 0 && h.amount <= 0) || (h.amount == amount && h.model == booked) {
-			continue
-		}
-		// What does not change was judged before.
-		limit := h.limit
-		if h.amount == amount {
-			limit = 0
-		}
-		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
-		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now) {
-			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
-		}
-		if err != nil {
-			for _, m := range moved {
-				if m.amount > 0 {
-					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false, now)
-				} else if res.durable != nil {
-					res.durable.ReleaseHold(m.hold.orgID, m.hold.level, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
-				}
-				m.hold.place(m.amount, m.model)
-			}
-			return err
-		}
-		moved = append(moved, held{h, h.amount, h.model})
-		h.place(amount, booked)
+	if err := p.shareMoves(rc, res, moves, e, now); err != nil {
+		return err
 	}
-	res.amount, res.provider, res.model, res.estimate = amount, provider, model, e
+	res.amount, res.provider, res.model, res.estimate = uniform, provider, model, e
+	if e.State == Estimated {
+		res.quoted = max(res.quoted, models.SpendMicros(e.USD))
+	}
 	return nil
 }
 
-// judgeMove holds a move of h to amount under model to the level's limits, as
-// checkLevel does a new call, leaving out what h holds already. A limit of 0
-// is not checked.
-func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) *models.APIError {
+// holdMoves lists the holds of res that change when rc's next attempt is held at
+// uniform. Caller must hold res.mu.
+func (p *Plugin) holdMoves(rc *models.RequestContext, res *orgBudgetReservation, uniform int64, unpriced bool) []*holdMove {
+	var moves []*holdMove
+	for _, h := range res.holds {
+		m := &holdMove{orgHold: h, to: heldAs{uniform, h.bookedModel(rc)}, limit: h.limit}
+		modelLimit, _ := perModelLimit(h.perModel, m.to.model, h.isProvider)
+		m.modelLimit = max(modelLimit, 0)
+		if unpriced {
+			m.to.amount = unpricedHold(h.counter, h.limit, res.quoted)
+		}
+		m.to.amount = max(m.to.amount, h.amount) // a level can hold more than uniform for an attempt with no price
+		if m.to.amount <= 0 || (h.limit <= 0 && m.modelLimit <= 0 && h.amount <= 0) || (m.to == h.heldAs && h.before == nil) {
+			continue
+		}
+		if h.amount == m.to.amount && h.before == nil { // what does not change was judged before
+			m.limit = 0
+		}
+		moves = append(moves, m)
+	}
+	return moves
+}
+
+// readMoves is readLedger for the levels of moves.
+func (p *Plugin) readMoves(moves []*holdMove) {
+	if len(moves) == 0 || p.redisBudget == nil || !p.redisBudget.Available() {
+		return
+	}
+	levels := make([]budgetpkg.SpendLevel, len(moves))
+	for i, m := range moves {
+		levels[i] = budgetpkg.SpendLevel{Level: m.counted, Key: redisKeyPart(m.key), Period: m.period}
+	}
+	for i, reading := range p.redisBudget.GetSpends(moves[0].orgID, levels) {
+		moves[i].ledger = reading
+	}
+}
+
+// moveLocally judges every move and makes it in this replica, as one step among
+// the org's calls. A move that is refused leaves every hold as it was. Caller
+// must hold res.mu.
+func (p *Plugin) moveLocally(rc *models.RequestContext, res *orgBudgetReservation, moves []*holdMove, e CallEstimate, now time.Time) *models.APIError {
+	hc := p.getOrgHierarchy(rc.Metadata[tenant.MetadataKeyOrgID])
+	hc.reserveMu.Lock()
+	defer hc.reserveMu.Unlock()
+	type undo struct {
+		now    heldAs
+		before *heldAs
+	}
+	var done []undo
+	for _, m := range moves {
+		if err := p.judgeMove(rc, res, m, e, now); err != nil {
+			for j, u := range done {
+				moves[j].count(u.now, u.before)
+			}
+			return err
+		}
+		done = append(done, undo{m.heldAs, m.before})
+		m.move(m.to)
+	}
+	return nil
+}
+
+// shareMoves makes the moves, made in this replica already, in the shared ledger,
+// which checks them against every replica's spend and holds. When one is refused
+// the ledger is told what every hold was before; until it answers, this replica
+// counts the dearer hold too (owedHolds). Caller must hold res.mu.
+func (p *Plugin) shareMoves(rc *models.RequestContext, res *orgBudgetReservation, moves []*holdMove, e CallEstimate, now time.Time) *models.APIError {
+	unpriced := unpricedOnOwnKey(rc, e)
+	for i, m := range moves {
+		allowed, ledgerOK := p.reserveShared(res, m.orgHold, m.to.amount, m.to.model, m.limit, m.modelLimit, unpriced || e.strict(res.admit), m.aliases)
+		var err *models.APIError
+		if !ledgerOK && res.admit {
+			err = ledgerUnreadableRefusal(m.level, m.key)
+		} else if ledgerOK && !allowed {
+			err = holdsFullRefusal(rc, m.level, m.key, m.period, max(m.limit, m.modelLimit), now)
+			if unpriced {
+				err = blockedMove(rc, m.orgHold, unpricedMessage(m.orgHold, m.to.amount), nil, now)
+			}
+		}
+		if err == nil {
+			continue
+		}
+		for j, back := range moves {
+			// A refused move left the ledger as it was; one without an answer may not have.
+			if j < i || (j == i && !ledgerOK) {
+				if back.owed = !res.tellShared(back.orgHold, back.settled()); back.owed {
+					continue
+				}
+			}
+			back.place(back.settled())
+		}
+		res.owes.add(res)
+		return err
+	}
+	for _, m := range moves {
+		m.owed = false
+		m.place(m.to)
+	}
+	return nil
+}
+
+// judgeMove holds m to the level's limits, as checkLevel does a new call, leaving
+// out what the hold counts for already. Caller must hold hc.reserveMu.
+func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, m *holdMove, e CallEstimate, now time.Time) *models.APIError {
+	h, amount, model, limit, modelLimit := m.orgHold, m.to.amount, m.to.model, m.limit, m.modelLimit
 	strict := e.strict(res.admit)
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.level, h.key, h.period, now)
+	// Held before spent, as in checkLevel.
+	others, modelOthers := h.counter.currentHeld(h.period, now)
+	spend, modelSpend, ledgerOK := p.mergeLedger(h.counter, m.ledger, h.period, now)
 	if res.admit && !ledgerOK {
 		return ledgerUnreadableRefusal(h.level, h.key)
 	}
-	others, modelOthers := h.counter.currentHeld(h.period, now)
 	others -= h.amount
 	if h.model != "" {
-		modelOthers[h.model] -= h.amount
+		modelOthers[h.model] = max(modelOthers[h.model]-h.amount, 0)
+	}
+	if h.before != nil && h.before.model != h.model {
+		modelOthers[h.before.model] = max(modelOthers[h.before.model]-h.before.amount, 0)
 	}
 	refusal := func(v holdVerdict, limit, spent float64, named string) *models.APIError {
 		switch v {
@@ -444,12 +694,19 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 		}
 	}
 	if modelLimit > 0 {
+		ms := canonicalModelSpend(modelSpend, model, h.isProvider)
+		mh := canonicalModelHeld(modelOthers, model, h.isProvider)
 		// As at admission, the model named is the one the caller asked for.
 		named := "model '" + rc.Model + "'"
-		if model != budgetpkg.CanonicalModel(rc.Model) {
+		if model != budgetpkg.CanonicalModelWithProviders(rc.Model, h.isProvider) {
 			named += " as routed"
 		}
-		return refusal(judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict), modelLimit, modelSpend[model], named)
+		if err := refusal(judgeHold(modelLimit, ms, mh, amount, strict), modelLimit, ms, named); err != nil {
+			return err
+		}
+		if res.durable != nil {
+			m.aliases = legacyModelAliases(model, h.customProviders, modelSpend, h.isProvider, rc.Model, rc.RoutedModel, rc.FallbackModel)
+		}
 	}
 	return nil
 }
@@ -467,6 +724,17 @@ func blockedMove(rc *models.RequestContext, h *orgHold, detail string, onEstimat
 		return orgEstimateBlock(orgScope(h.level, h.key), detail, onEstimate.LongPrompt, period, start, now)
 	}
 	return orgBudgetBlock(orgScope(h.level, h.key), detail, period, start, now)
+}
+
+// unpricedMessage says that a call with no price, held at amount, does not fit in
+// what the ledger the replicas share has left of h's limit.
+func unpricedMessage(h *orgHold, amount int64) string {
+	name := "org budget"
+	if h.level != "org" {
+		name = fmt.Sprintf("%s '%s' budget", h.level, h.key)
+	}
+	return fmt.Sprintf("%s: this model has no price, so its request counts as $%s, and that is more than is left of the $%s %s limit. A price for the model, in the budget settings, lets its requests be counted at their cost",
+		name, usdAmount(float64(amount)/1e6), usdAmount(max(h.limit, h.modelLimit())), h.period)
 }
 
 // spentMessage says that a limit is spent: the level's, or with named the one

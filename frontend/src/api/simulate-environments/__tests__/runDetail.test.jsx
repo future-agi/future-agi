@@ -900,6 +900,7 @@ describe("useCallDetail", () => {
     expect(result.current.callDetail.type).toBe("voice");
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.callDetail("call-1"),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1082,7 +1083,7 @@ describe("useRunDetail", () => {
     expect(result.current.stats.passRate).toBe(74);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.calls("ex-new"),
-      { params: { page: 1, page_size: 1 } },
+      { params: { page: 1, page_size: 1 }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1832,7 +1833,10 @@ describe("useRunDetail fed by the calls table", () => {
     expect(callsRequests()).toEqual([
       [
         endpoints.runResultsV3.calls("ex-new"),
-        { params: { page: 1, page_size: 1 } },
+        {
+          params: { page: 1, page_size: 1 },
+          signal: expect.any(AbortSignal),
+        },
       ],
     ]);
   });
@@ -2298,7 +2302,10 @@ describe("useCallTraces", () => {
     );
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.traces("exec-1"),
-      { params: { call_execution_id: "call-1" } },
+      {
+        params: { call_execution_id: "call-1" },
+        signal: expect.any(AbortSignal),
+      },
     );
     expect(result.current.traces).toEqual([
       {
@@ -2359,7 +2366,10 @@ describe("useCallTraces", () => {
     expect(axios.get).toHaveBeenCalledTimes(2);
     expect(axios.get).toHaveBeenLastCalledWith(
       endpoints.runResultsV3.traces("exec-1"),
-      { params: { call_execution_id: "call-b" } },
+      {
+        params: { call_execution_id: "call-b" },
+        signal: expect.any(AbortSignal),
+      },
     );
   });
 
@@ -2377,7 +2387,10 @@ describe("useCallTraces", () => {
     it("reads the same call again from refetch after a failed read, and shows its rows", async () => {
       const request = [
         endpoints.runResultsV3.traces("exec-1"),
-        { params: { call_execution_id: "call-1" } },
+        {
+          params: { call_execution_id: "call-1" },
+          signal: expect.any(AbortSignal),
+        },
       ];
       let answerRetry;
       axios.get.mockRejectedValueOnce(unavailable).mockReturnValueOnce(
@@ -2891,7 +2904,7 @@ describe("useCallWorkers", () => {
       expect(axios.get).toHaveBeenCalledTimes(3);
       expect(axios.get).toHaveBeenCalledWith(
         "/simulate/v3/call-executions/call-2/workers/",
-        undefined,
+        { signal: expect.any(AbortSignal) },
       );
     } finally {
       vi.useRealTimers();
@@ -2922,7 +2935,7 @@ describe("useTrialRoutes", () => {
     await waitFor(() => expect(result.current.data).toEqual(routes));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=refund-inside-window&tool_calls=true",
-      undefined,
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -2962,7 +2975,7 @@ describe("useTrialRoutes", () => {
     await waitFor(() => expect(result.current.data).toEqual(routes));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=s&tool_calls=true&compare=3%2C1",
-      undefined,
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -3200,5 +3213,100 @@ describe("chat call detail tool-call isolation, words, and traces", () => {
     expect(assistantRow.tool_calls).toEqual([{ name: "lookup_order", arguments: { id: "A-1" } }]);
     expect(toolRows).toHaveLength(1);
     expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
+  });
+
+  it("keeps whether an eval is required or optional, and its pass threshold, on call eval results", () => {
+    const mapped = mapCallDetail({
+      id: "call-req-1",
+      simulation_call_type: "text",
+      transcript: [],
+      recordings: {},
+      evaluations: [
+        {
+          id: "eval-req",
+          name: "task_completion",
+          score: 0.65,
+          passed: false,
+          required: true,
+          optional: false,
+          pass_threshold: 0.7,
+          status: "completed",
+          reason: "Below threshold",
+        },
+        {
+          id: "eval-opt",
+          name: "tone_quality",
+          score: 0.4,
+          passed: false,
+          required: false,
+          optional: true,
+          pass_threshold: null,
+          status: "completed",
+          reason: "Curt reply",
+        },
+        {
+          id: "eval-pending",
+          name: "policy_check",
+          score: null,
+          passed: null,
+          required: true,
+          status: "pending",
+          reason: "",
+        },
+      ],
+      eval_metrics: {
+        "eval-req": {
+          id: "eval-req",
+          name: "task_completion",
+          value: 0.65,
+          type: "Score",
+          reason: "Below threshold",
+        },
+        "eval-opt": {
+          id: "eval-opt",
+          name: "tone_quality",
+          value: 0.4,
+          type: "Score",
+          reason: "Curt reply",
+        },
+        "eval-removed": {
+          id: "eval-removed",
+          name: "old_eval",
+          value: "Failed",
+          type: "Pass/Fail",
+          removed: true,
+        },
+      },
+    });
+
+    const req = mapped.evalResults.find((entry) => entry.id === "eval-req");
+    const opt = mapped.evalResults.find((entry) => entry.id === "eval-opt");
+    const pending = mapped.evalResults.find(
+      (entry) => entry.id === "eval-pending",
+    );
+    const removed = mapped.evalResults.find(
+      (entry) => entry.id === "eval-removed",
+    );
+
+    expect(req).toMatchObject({
+      required: true,
+      optional: false,
+      passThreshold: 0.7,
+      passed: false,
+    });
+    expect(opt).toMatchObject({
+      required: false,
+      optional: true,
+      passThreshold: null,
+      passed: false,
+    });
+    expect(pending).toMatchObject({
+      required: true,
+      status: "pending",
+      passed: null,
+    });
+    expect(removed.required).toBeUndefined();
+    expect(removed.optional).toBeUndefined();
+    expect(removed.removed).toBe(true);
   });
 });

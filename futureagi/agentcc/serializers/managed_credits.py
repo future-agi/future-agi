@@ -94,6 +94,8 @@ ENTRY_CSV_COLUMNS = (
     "markup_bps",
     "cost_source",
     "stripe_ref",
+    # Added at the end, so that a reader by position keeps its columns.
+    "payment_id",
 )
 STATEMENT_CSV_COLUMNS = (
     "line",
@@ -276,6 +278,17 @@ class ManagedCreditAutoReloadRequestSerializer(serializers.Serializer):
             "version returns 400 auto_reload_consent_outdated. No default is assumed."
         ),
     )
+    payment_method_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=255,
+        help_text=(
+            "The saved card shown beside the authorization. The save is refused "
+            "with 400 payment_method_changed when another card is the default by "
+            "then. Omitted, a reload that is on keeps its card."
+        ),
+    )
     threshold_usd = UsdField(
         required=False,
         allow_null=True,
@@ -351,6 +364,29 @@ class ManagedCreditGrantRequestSerializer(StaffOrgRequestSerializer):
     amount_usd = UsdField(min_value=Decimal("0.000001"), max_value=MAX_REQUEST_USD)
     note = serializers.CharField(max_length=2000)
     idempotency_key = serializers.CharField(max_length=128)
+    bucket = serializers.ChoiceField(
+        choices=("promo", "commit", "topup"),
+        required=False,
+        default="promo",
+        help_text=(
+            "Wallet bucket to credit: promo (default), commit (contract commit), "
+            "or topup (purchased/prepaid credit)."
+        ),
+    )
+    expires_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Optional UTC expiry timestamp for promo or commit credit grants.",
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("bucket") == "topup" and attrs.get("expires_at") is not None:
+            raise serializers.ValidationError(
+                {"expires_at": "Top-up credits cannot have an expiry timestamp."}
+            )
+        return attrs
 
 
 class ManagedCreditAdjustRequestSerializer(StaffOrgRequestSerializer):
@@ -413,6 +449,15 @@ class ManagedCreditAutoReloadSerializer(serializers.Serializer):
     threshold_usd = UsdField(allow_null=True)
     amount_usd = UsdField(allow_null=True)
     disabled_reason = serializers.CharField(allow_blank=True)
+    payment_method_id = serializers.CharField(
+        allow_blank=True, help_text="The card the saved authorization names."
+    )
+    daily_count_cap = serializers.IntegerField(
+        allow_null=True, help_text="The most automatic reloads in one UTC day."
+    )
+    daily_amount_cap_usd = UsdField(
+        allow_null=True, help_text="The most they add together in one UTC day."
+    )
     consent_version = serializers.CharField(read_only=True)
     consent_terms = serializers.CharField(read_only=True)
 
@@ -524,6 +569,7 @@ def entry_values(entry) -> dict:
         "markup_bps": entry.markup_bps,
         "cost_source": entry.cost_source,
         "stripe_ref": entry.stripe_ref,
+        "payment_id": entry.stripe_payment_intent_id,
     }
 
 
@@ -563,6 +609,13 @@ class ManagedCreditEntrySerializer(serializers.Serializer):
     )
     cost_source = serializers.CharField(allow_blank=True)
     stripe_ref = serializers.CharField(allow_blank=True)
+    payment_id = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "The card payment behind a top-up, its refund or its dispute, as the "
+            "invoice list names it; empty for every other entry."
+        ),
+    )
 
     def to_representation(self, instance):
         return super().to_representation(entry_values(instance))
