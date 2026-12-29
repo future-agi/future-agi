@@ -6,12 +6,14 @@ from unittest.mock import patch
 
 import pytest
 
+from simulate.services import agent_versions
 from simulate.services.agent_versions import set_environment_policy, set_production
 from simulate.services.harness_agent_versions import (
     HAND_MOVE_KEY,
     POLICY_FOLLOW,
     POLICY_PINNED,
     environment_policy,
+    make_production,
     mirror_default_status,
 )
 from simulate.services.harness_versioning import validation
@@ -168,6 +170,61 @@ def test_follow_production_stays_on_follow_when_production_moves_while_it_waits(
     assert _land(environment, move) == "activated"
 
     environment.refresh_from_db()
+    assert environment.agent_version_id == production.id
+    assert environment_policy(environment) == POLICY_FOLLOW
+
+
+def _production_moves_to(version):
+    stamp = agent_versions.stamp_requested_at
+
+    def moved_meanwhile(*args):
+        make_production(version)
+        stamp(*args)
+
+    return patch.object(
+        agent_versions, "stamp_requested_at", side_effect=moved_meanwhile
+    )
+
+
+def test_follow_production_stays_on_follow_when_production_moves_under_it(
+    agent, user, older, production
+):
+    environment = _pinned(_on(agent, older, older))
+    newest = _checked(agent, production, "c")
+
+    with patch(NUDGE), _production_moves_to(newest):
+        set_environment_policy(environment, policy=POLICY_FOLLOW, user=user)
+
+    environment.refresh_from_db()
+    production.refresh_from_db()
+    assert production.status == "archived"
+    assert environment.agent_version_id == production.id
+    assert environment_policy(environment) == POLICY_FOLLOW
+
+    with patch(NUDGE):
+        set_production(newest)
+
+    environment.refresh_from_db()
+    assert environment.agent_version_id == newest.id
+    assert environment_policy(environment) == POLICY_FOLLOW
+
+
+def test_a_waiting_follow_lands_on_follow_when_production_moved_under_it(
+    agent, user, older, production
+):
+    environment = _pinned(_on(agent, older, older))
+    newest = _checked(agent, production, "c")
+    waiting = []
+
+    with patch(NUDGE), _waiting(waiting), _production_moves_to(newest):
+        set_environment_policy(environment, policy=POLICY_FOLLOW, user=user)
+    [move] = waiting
+
+    assert _land(environment, move) == "activated"
+
+    environment.refresh_from_db()
+    production.refresh_from_db()
+    assert production.status == "archived"
     assert environment.agent_version_id == production.id
     assert environment_policy(environment) == POLICY_FOLLOW
 
