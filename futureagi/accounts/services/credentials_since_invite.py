@@ -18,7 +18,7 @@ from typing import Any
 
 import structlog
 from asgiref.sync import async_to_sync
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -199,7 +199,8 @@ def _revoke_mcp_grant(connection_id) -> bool:
     then clear the tokens the connection stores. App connections are not listed
     or revoked here."""
     from mcp_server.models.connection import MCPConnection
-    from mcp_server.refresh_tokens import CONNECTION_REVOKED
+    from mcp_server.models.oauth_refresh_token import MCPOAuthRefreshFamily
+    from mcp_server.refresh_tokens import CONNECTION_REVOKED, mark_ended_grants
 
     with transaction.atomic():
         grant = (
@@ -209,11 +210,18 @@ def _revoke_mcp_grant(connection_id) -> bool:
         )
         if grant is None:
             return False
+        now = timezone.now()
         ended = (
             _live_endpoint_families()
             .filter(connection_id=grant.pk)
-            .update(revoked_at=timezone.now(), revoked_reason=CONNECTION_REVOKED)
+            .update(revoked_at=now, revoked_reason=CONNECTION_REVOKED)
         )
+        if ended:
+            mark_ended_grants(
+                MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
+                    connection_id=grant.pk, revoked_at=now
+                )
+            )
         if not (
             ended or grant.oauth_token_encrypted or grant.oauth_refresh_token_encrypted
         ):

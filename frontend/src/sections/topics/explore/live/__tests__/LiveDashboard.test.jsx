@@ -1535,7 +1535,7 @@ describe("the toolbar's menus", () => {
     ["trends", "New, growing or fading"],
     ["spend", "Where the money goes"],
     ["fixfirst", "What to fix first"],
-    ["silent", "Struggles with no error"],
+    ["silent", "Struggles with few errors"],
     ["evals", "Evals vs users"],
   ])("hides Measure, Split by and Compare on %s", async (id, title) => {
     setup({ entry: `/?view=${id}` });

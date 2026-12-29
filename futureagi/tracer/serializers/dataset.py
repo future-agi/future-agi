@@ -1,10 +1,33 @@
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import Dataset
+from tracer.serializers.topics_assignments import TOPIC_PARAM_CHARS
 from tracer.serializers.topics_loop import TopicSourceSerializer
 
 # Sessions one add_to_new_dataset request may name.
 MAX_DATASET_SESSION_IDS = 500
+
+
+def _check_list_topic(attrs: dict) -> None:
+    """``list_topic`` only narrows a filtered select-all of traces: without
+    ``filters`` the legacy whole-project select-all would ignore it."""
+    if "list_topic" not in attrs:
+        return
+    if (
+        not attrs.get("select_all")
+        or "filters" not in attrs
+        or "trace_ids" not in attrs
+        or "span_ids" in attrs
+        or "session_ids" in attrs
+    ):
+        raise serializers.ValidationError(
+            {
+                "list_topic": (
+                    "Send the list's topic only with select all, its filters "
+                    "and trace ids."
+                )
+            }
+        )
 
 
 class ObserveDatasetSerializer(serializers.ModelSerializer):
@@ -52,6 +75,9 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
     # keeps it, so the topic's page finds it again. A topic has one dataset: a
     # second request for it is handed the first.
     topic = TopicSourceSerializer(required=False)
+    # With select_all on the Trace list: the list's own ``topic`` parameter,
+    # which narrowed the rows the grid counted.
+    list_topic = serializers.CharField(required=False, max_length=TOPIC_PARAM_CHARS)
 
     def validate_mapping_config(self, value):
         if not value or len(value) == 0:
@@ -59,6 +85,7 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        _check_list_topic(attrs)
         # Presence, not content: an empty list still names the session mode.
         if "session_ids" in attrs and attrs.get("select_all"):
             raise serializers.ValidationError(
@@ -100,7 +127,10 @@ class AddToExistingDatasetObserveSerializer(serializers.Serializer):
         child=serializers.DictField(), required=False
     )
     dataset_id = serializers.UUIDField(required=True)
+    # See AddToNewDatasetObserveSerializer.list_topic.
+    list_topic = serializers.CharField(required=False, max_length=TOPIC_PARAM_CHARS)
 
     def validate(self, attrs):
+        _check_list_topic(attrs)
         _require_project_for_select_all(attrs)
         return attrs

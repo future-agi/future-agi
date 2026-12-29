@@ -182,6 +182,7 @@ const TraceDetailDrawerChild = ({
     //@ts-ignore
     addAnnotationValues({
       observation_span_id: selectedNode?.id,
+      ...(projectIdToUse ? { project_id: projectIdToUse } : {}),
       annotation_values: Object.fromEntries(
         Object.entries(rest).filter(([_, value]) => value !== ""),
       ),

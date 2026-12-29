@@ -3,7 +3,11 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 
-import { OMEGA_STATE, useOmegaSession } from "src/sections/omega/shared";
+import {
+  OMEGA_STATE,
+  useOmegaSession,
+  useSignInExpiredCheck,
+} from "src/sections/omega/shared";
 
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import DeploymentErrorState from "./DeploymentErrorState";
@@ -11,6 +15,13 @@ import DeploymentErrorState from "./DeploymentErrorState";
 // The gate's probe is the page's only Omega call before the tab renders, so
 // after a rate-limited refusal it asks again by itself, never sooner than this.
 const RECHECK_FLOOR_MS = 15_000;
+
+const CHECK_SIGN_IN_CODES = new Set([
+  "session_exchange_unavailable",
+  "invalid_session_exchange_response",
+  "gateway_unavailable",
+  "session_probe_failed",
+]);
 
 export function LoadingRows({ rows = 4 }) {
   return (
@@ -88,6 +99,13 @@ export default function SessionGate({
     : session.state === OMEGA_STATE.READY
       ? null
       : session;
+  const proxyExpired = useSignInExpiredCheck(
+    Boolean(
+      refusal &&
+        refusal.signInExpired === undefined &&
+        CHECK_SIGN_IN_CODES.has(refusal.code),
+    ),
+  );
   if (refusal) {
     return fallbackFrame(
       <DeploymentErrorState
@@ -97,6 +115,9 @@ export default function SessionGate({
           title: refusal.title ?? null,
           message: refusal.message,
           retryAfter: refusal.retryAfter ?? null,
+          ...(refusal.signInExpired || proxyExpired
+            ? { signInExpired: true }
+            : {}),
         }}
         onRetry={session.recheck}
       />,
