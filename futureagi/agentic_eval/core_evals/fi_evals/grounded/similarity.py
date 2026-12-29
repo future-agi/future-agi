@@ -177,19 +177,18 @@ class PhoneticSimilarity(Comparator):
             return "0000"
 
         first_letter = word[0]
-        first_code = self.SOUNDEX_MAP.get(first_letter, "")
+        previous_code = self.SOUNDEX_MAP.get(first_letter, "")
 
-        encoded_tail = []
+        encoded_tail: list[str] = []
         for char in word[1:]:
+            # H and W are transparent: equal codes on either side count once.
+            if char in "HW":
+                continue
+            # Vowels and Y have no code, so an equal code after one counts again.
             code = self.SOUNDEX_MAP.get(char, "")
-            if not code:
-                continue
-            # Skip if same as previous code OR matches first letter's code on first entry
-            if encoded_tail and encoded_tail[-1] == code:
-                continue
-            if not encoded_tail and code == first_code:
-                continue
-            encoded_tail.append(code)
+            if code and code != previous_code:
+                encoded_tail.append(code)
+            previous_code = code
 
         soundex = (first_letter + "".join(encoded_tail) + "000")[:4]
         return soundex
