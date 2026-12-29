@@ -11,8 +11,9 @@ server:
   shutdown_timeout: 30s
   max_request_body_size: 10485760 # 10MB
   # Bytes of request bodies in progress at once, so that many large bodies do
-  # not use up the gateway's memory. A body that does not fit waits up to 30 s,
-  # then gets 503 server_overloaded with Retry-After: 1. A larger single body
+  # not use up the gateway's memory. A body that does not fit waits for up to half of
+  # the time of its call (max_request_timeout), and at least 30 s. Then it gets
+  # 503 server_overloaded with Retry-After: 1. A larger single body
   # runs when no other large one does. A long list of short entries counts for
   # more than its bytes. Unset, it follows the Go memory limit
   # (80% of the container's memory unless GOMEMLIMIT is set): limit - 240 MiB,
@@ -28,12 +29,13 @@ server:
   # limit. A value of your own, for example 64 MiB:
   # max_org_in_flight_body_bytes: 67108864
   # How many bodies over 16 KiB of model calls wait until it is their turn to be
-  # decoded, for up to 30 s, and at most half of the most requests that it
-  # takes at once: max_in_flight when set, else 1.5 times its default. The gateway
-  # decodes one fewer than it has CPUs at once, at least one, so that the checks of
-  # all other calls stay fast. The next body gets 503 server_overloaded with
-  # Retry-After: 1. 0 or less = no waiting for a turn, every body is decoded at
-  # once; the limit of bytes above stays. Large answers take turns whatever this is.
+  # decoded, for up to half of the time of their call and at least 30 s, and at most
+  # half of the most requests that it takes at once: max_in_flight when set, else
+  # 1.5 times its default. The gateway decodes one fewer than it has CPUs at once,
+  # at least one, so that the checks of all other calls stay fast. The next body
+  # gets 503 server_overloaded with Retry-After: 1. 0 or less = no waiting for a
+  # turn, every body is decoded at once; the limit of bytes above stays. Large
+  # answers take turns whatever this is.
   # max_waiting_bodies: 512
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
   # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share; items of batches take at most half of it, and wait. An eighth of these places is kept for organizations that run few items.
