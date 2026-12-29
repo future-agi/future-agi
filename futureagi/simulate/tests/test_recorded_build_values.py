@@ -1757,6 +1757,8 @@ HELPER_USES = {
     "_recording",
     # The row's provider type only.
     "ensure_environment_agent",
+    "version_credential_names",
+    "chat_endpoint_adaptation_key",
 }
 _SKIPPED_DIRS = {"tests", "__pycache__", "node_modules", "site-packages", "venv"}
 # Another read of a version's own provider key: the resolvers by name, the version's
