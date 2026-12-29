@@ -296,7 +296,7 @@ def test_preview_sends_remaining_execution_cap_through_real_service(total_ms):
 
 
 def test_percentage_preview_uses_each_buckets_own_historical_band():
-    from tracer.utils.monitor import get_interval_kind
+    from tracer.utils.monitor import get_baseline_bucket_seconds, get_interval_kind
     from tracer.utils.monitor_preview import get_threshold_preview
 
     now = datetime(2026, 11, 16, 12, tzinfo=UTC)
@@ -335,9 +335,13 @@ def test_percentage_preview_uses_each_buckets_own_historical_band():
     assert [c.args[2] for c in builder.build_historical_stats_query.call_args_list] == [
         row["timestamp"] for row in rows
     ]
-    # Same history query as the worker: bucket kind only, no ``periods``.
+    # Same history query keywords as the worker.
     assert all(
-        c.kwargs == {"interval_kind": get_interval_kind(monitor)}
+        c.kwargs
+        == {
+            "interval_kind": get_interval_kind(monitor),
+            "bucket_seconds": get_baseline_bucket_seconds(monitor),
+        }
         for c in builder.build_historical_stats_query.call_args_list
     )
 

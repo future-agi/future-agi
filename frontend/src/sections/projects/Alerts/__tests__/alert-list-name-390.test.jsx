@@ -97,6 +97,21 @@ describe("Alerts list name at 390 px", () => {
     expect(grid.rowHeight).toBe(ROW_HEIGHT.twoLine);
   });
 
+  it("gives an earlier-rule alert the same row height as a current one", async () => {
+    const earlierAlert = {
+      ...alerts[2],
+      threshold_type: "percentage_change",
+      threshold_rule: "earlier",
+    };
+    renderList(390, { rows: [earlierAlert, alerts[3]] });
+
+    expect(await screen.findByTitle(earlierAlert.name)).toBeVisible();
+    expect(
+      screen.queryByText("Uses the rule it was saved with"),
+    ).not.toBeInTheDocument();
+    expect(grid.rowHeight).toBe(ROW_HEIGHT.twoLine);
+  });
+
   it.each([
     ["standard", false, "Create alert"],
     ["selection", true, "Unmute"],
