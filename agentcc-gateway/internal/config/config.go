@@ -1525,7 +1525,7 @@ type GuardrailsConfig struct {
 type StreamingGuardrailConfig struct {
 	Enabled       bool   `yaml:"enabled" json:"enabled"`
 	CheckInterval int    `yaml:"check_interval" json:"check_interval"` // chars between checks
-	FailureAction string `yaml:"failure_action" json:"failure_action"` // "stop" or "disclaimer"
+	FailureAction string `yaml:"failure_action" json:"failure_action"` // "stop", "disclaimer" or "redact"
 }
 
 // GuardrailRuleConfig defines a single guardrail rule.
