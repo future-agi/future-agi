@@ -82,8 +82,9 @@ def read_observe_page(job, cursor):
     from tracer.services.bulk_export_topic import (
         EXPORT_TOPIC_MAX_IDS,
         TopicFilterUnavailable,
+        TopicOverCap,
         effective_window,
-        resolve_topic_filter,
+        resolve_topic_filter_within_cap,
         topic_too_large_message,
     )
     from tracer.services.clickhouse.list_cursor import list_cursor_boundary_fingerprint
@@ -169,19 +170,21 @@ def read_observe_page(job, cursor):
             if entries is None:
                 cap = EXPORT_TOPIC_MAX_IDS[job.row_type]
                 try:
-                    entries, meta = resolve_topic_filter(
+                    entries = resolve_topic_filter_within_cap(
                         request_obj,
                         str(project.pk),
                         topic,
                         effective_window(options.get("filters") or []),
                         cap,
                     )
+                except TopicOverCap as exc:
+                    raise ExportConfigurationError(
+                        topic_too_large_message(exc.cap)
+                    ) from exc
                 except TopicFilterUnavailable as exc:
                     raise ExportConfigurationError(
                         "This topic can no longer be exported."
                     ) from exc
-                if meta["topic_filter"]["truncated"]:
-                    raise ExportConfigurationError(topic_too_large_message(cap))
                 job._topic_entries = entries
             options["filters"] = [*(options.get("filters") or []), *entries]
         # Background pages are not bound by the interactive header's wall,

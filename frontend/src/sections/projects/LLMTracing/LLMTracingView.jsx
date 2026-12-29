@@ -5865,6 +5865,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     ...(extraFilters || []),
                     ...(metricFilters || []),
                   ])}
+                  // The topic the Trace grid narrows its list to.
+                  selectAllTopic={listTopic}
                   onSuccess={() => {
                     if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                       primaryCallLogsGridRef.current?.deselectAll?.();

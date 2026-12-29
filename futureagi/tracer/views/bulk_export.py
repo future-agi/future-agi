@@ -26,8 +26,9 @@ from tracer.services.bulk_export import (
 from tracer.services.bulk_export_topic import (
     EXPORT_TOPIC_MAX_IDS,
     TopicFilterUnavailable,
+    TopicOverCap,
     effective_window,
-    resolve_topic_filter,
+    resolve_topic_filter_within_cap,
     topic_too_large_message,
 )
 from tracer.services.export_destination import (
@@ -105,23 +106,23 @@ class BulkExportCreateView(APIView):
         if topic and data["row_type"] in EXPORT_TOPIC_MAX_IDS:
             cap = EXPORT_TOPIC_MAX_IDS[data["row_type"]]
             try:
-                _, meta = resolve_topic_filter(
+                resolve_topic_filter_within_cap(
                     request,
                     str(project.pk),
                     topic,
                     effective_window((data["filters"] or {}).get("filters") or []),
                     cap,
                 )
+            except TopicOverCap as exc:
+                raise ValidationError(
+                    {"filters": [topic_too_large_message(exc.cap)]},
+                    code="topic_too_large",
+                ) from exc
             except TopicFilterUnavailable as exc:
                 raise ValidationError(
                     {"filters": ["This topic is not available for export."]},
                     code="topic_unavailable",
                 ) from exc
-            if meta["topic_filter"]["truncated"]:
-                raise ValidationError(
-                    {"filters": [topic_too_large_message(cap)]},
-                    code="topic_too_large",
-                )
         with transaction.atomic():
             job = BulkExportJob.objects.create(
                 project=project,
