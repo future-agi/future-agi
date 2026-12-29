@@ -1094,6 +1094,21 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         ),
     )
 
+    def __init__(self, *args, **kwargs):
+        from django.core.validators import MaxValueValidator
+
+        super().__init__(*args, **kwargs)
+        if self.context.get("composition"):
+            field = self.fields.get("scenario_count")
+            if field is not None:
+                field.max_value = MAX_SCENARIOS_PER_JOB
+                field.validators = [
+                    v
+                    for v in field.validators
+                    if not isinstance(v, MaxValueValidator)
+                ]
+                field.validators.append(MaxValueValidator(MAX_SCENARIOS_PER_JOB))
+
     def validate_required_env_names(self, value):
         usable = [
             name

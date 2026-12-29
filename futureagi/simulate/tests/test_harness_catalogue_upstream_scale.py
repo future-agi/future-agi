@@ -603,3 +603,24 @@ class TestCatalogueUpstreamScaleAndTiers:
         resp = client.post(OPEN_ENVS_URL, {"url": bad_hf_url}, format="json")
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, (bad_hf_url, resp.data)
         assert HarnessCatalogueExternalEntry.no_workspace_objects.count() == 0
+
+    def test_harness_job_create_serializer_allows_5000_scenarios_only_for_composition(
+        self,
+    ):
+        from simulate.serializers.harness_job import HarnessJobCreateSerializer
+
+        # Composition of certified multi-thousand-task upstream releases (up to 5,000) is allowed.
+        comp_ser = HarnessJobCreateSerializer(
+            data={"scenario_count": 5000},
+            context={"composition": True},
+        )
+        comp_ser.is_valid()
+        assert "scenario_count" not in comp_ser.errors
+
+        # Regular user-generated build requests remain capped at ALK_MAX_SCENARIOS_PER_REQUEST (1000).
+        regular_ser = HarnessJobCreateSerializer(
+            data={"scenario_count": 1001},
+        )
+        regular_ser.is_valid()
+        assert "scenario_count" in regular_ser.errors
+
