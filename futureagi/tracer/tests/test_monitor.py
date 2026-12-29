@@ -187,6 +187,8 @@ class TestUserAlertMonitorCreateAPI:
                 "critical_threshold_value": 1,
                 "alert_frequency": 60,
                 "last_checked_at": timezone.now().isoformat(),
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": timezone.now().isoformat(),
                 "deleted": True,
                 "logs": [{"message": "injected"}],
             },
@@ -195,6 +197,8 @@ class TestUserAlertMonitorCreateAPI:
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Tamper Alert")
         assert monitor.last_checked_at is None
+        assert monitor.last_evaluation_state == ""
+        assert monitor.last_evaluation_at is None
         assert monitor.deleted is False
         assert all(entry.get("message") != "injected" for entry in monitor.logs)
 
@@ -207,13 +211,67 @@ class TestUserAlertMonitorCreateAPI:
         stamp = timezone.now().isoformat()
         response = auth_client.patch(
             f"/tracer/user-alerts/{user_alert_monitor.id}/",
-            {"last_checked_at": stamp, "deleted": True},
+            {
+                "last_checked_at": stamp,
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": stamp,
+                "deleted": True,
+            },
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
         user_alert_monitor.refresh_from_db()
         assert user_alert_monitor.last_checked_at is None
+        assert user_alert_monitor.last_evaluation_state == ""
+        assert user_alert_monitor.last_evaluation_at is None
         assert user_alert_monitor.deleted is False
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0),
+            ("anomaly_std_multiplier", 0.05),
+            ("anomaly_std_multiplier", 50.5),
+            ("anomaly_history_periods", 0),
+            ("anomaly_history_periods", 2),
+            ("anomaly_history_periods", 91),
+        ],
+    )
+    def test_update_rejects_anomaly_settings_out_of_range(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        """The API refuses the k and history values the worker would not use."""
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert field in str(response.json())
+        user_alert_monitor.refresh_from_db()
+        saved = {"anomaly_std_multiplier": 3.0, "anomaly_history_periods": 7}
+        assert getattr(user_alert_monitor, field) == saved[field]
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0.1),
+            ("anomaly_std_multiplier", 50),
+            ("anomaly_history_periods", 3),
+            ("anomaly_history_periods", 90),
+        ],
+    )
+    def test_update_accepts_anomaly_settings_at_the_bounds(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert getattr(user_alert_monitor, field) == value
 
     def test_edit_without_recipients_keeps_an_unsubscribed_address_out(
         self, auth_client, user_alert_monitor
@@ -2351,6 +2409,32 @@ class TestUserAlertMonitorDuplicateAPI:
         copied_monitor = UserAlertMonitor.objects.get(name=f"Copy {rule}")
         assert copied_monitor.threshold_rule == rule
 
+    def test_duplicate_keeps_the_anomaly_settings(
+        self, auth_client, user_alert_monitor
+    ):
+        # A copy fires at the same band; it has not been checked yet.
+        user_alert_monitor.threshold_type = "anomaly_detection"
+        user_alert_monitor.critical_threshold_value = None
+        user_alert_monitor.anomaly_std_multiplier = 2.5
+        user_alert_monitor.anomaly_history_periods = 14
+        user_alert_monitor.last_evaluation_state = "anomaly"
+        user_alert_monitor.last_evaluation_at = timezone.now()
+        user_alert_monitor.save()
+
+        response = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": "Copy anomaly"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        copied_monitor = UserAlertMonitor.objects.get(name="Copy anomaly")
+        assert copied_monitor.threshold_type == "anomaly_detection"
+        assert copied_monitor.anomaly_std_multiplier == 2.5
+        assert copied_monitor.anomaly_history_periods == 14
+        assert copied_monitor.last_evaluation_state == ""
+        assert copied_monitor.last_evaluation_at is None
+
     def test_duplicate_monitor_rejects_duplicate_name(
         self, auth_client, user_alert_monitor
     ):
@@ -2432,6 +2516,94 @@ class TestUserAlertMonitorDuplicateAPI:
         assert response.status_code == status.HTTP_200_OK
         copied_monitor = UserAlertMonitor.objects.get(name="Stale Score Alert Copy")
         assert copied_monitor.threshold_metric_value is None
+
+    def test_duplicate_monitor_refused_at_plan_limit(
+        self, auth_client, organization, user_alert_monitor
+    ):
+        def _enforce_limit(resource, *, org_id, current_count):
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/duplicate/",
+                {"id": str(user_alert_monitor.id), "name": "Limit Copy"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert not UserAlertMonitor.no_workspace_objects.filter(
+            name="Limit Copy"
+        ).exists()
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
+
+    def test_duplicate_monitor_limit_counts_whole_org(
+        self, auth_client, organization, user, user_alert_monitor
+    ):
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 2:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/duplicate/",
+                {"id": str(user_alert_monitor.id), "name": "Org Limit Copy"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [2]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 2
+        )
+
+
+@pytest.mark.django_db
+def test_omega_defaults_deferred_uses_live_monitor_count(
+    organization, user, observe_project, user_alert_monitor
+):
+    """The Omega batch quota counts live monitors in every workspace."""
+    from tracer.services.omega_deployments.ensure.quota import defaults_deferred
+    from tracer.utils.monitor import live_monitor_count
+
+    create_other_workspace_project_and_monitor(organization, user)
+    UserAlertMonitor.no_workspace_objects.create(
+        organization=organization,
+        workspace=observe_project.workspace,
+        project=observe_project,
+        name=f"Deleted Alert {uuid.uuid4().hex[:8]}",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="static",
+        critical_threshold_value=0.1,
+        alert_frequency=60,
+        deleted=True,
+    )
+    observed = []
+
+    def _record(resource, *, org_id, current_count):
+        observed.append(current_count)
+
+    with patch(
+        "tracer.services.omega_deployments.ensure.quota.check_ee_can_create",
+        side_effect=_record,
+    ):
+        assert defaults_deferred(str(organization.id), 2) is None
+
+    assert live_monitor_count(organization.id) == 2
+    assert observed == [3]
 
 
 @pytest.mark.integration

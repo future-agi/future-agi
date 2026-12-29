@@ -9366,7 +9366,7 @@ class TestMonitorMetricsQueryBuilder:
         assert "sum(total_tokens)" in query
         # Unified event-time window: half-open on start_time.
         assert "start_time >= %(start_time)s AND start_time < %(end_time)s" in query
-        assert "THEN NULL" in query
+        assert "nullIf(sum(total_tokens), 0) AS value" in query
 
     def test_monthly_tokens_spent_query(self):
         """MONTHLY_TOKENS_SPENT uses the shared token branch (trailing window is a param)."""

@@ -420,7 +420,7 @@ def test_feed_rows_and_aggregates_match_trace_list_single_version(ch_seed):
         ]
     )
 
-    rows, total = feed._fetch_trace_rows(
+    rows, total, _ = feed._fetch_trace_rows(
         cluster_id, pid, limit=50, offset=0, organization=org
     )
     agg = feed._fetch_traces_aggregates(cluster_id, pid)
@@ -475,7 +475,7 @@ def test_feed_rows_and_aggregates_match_trace_list_multi_version():
             version_from_created_at=True,
         )
 
-        rows, total = feed._fetch_trace_rows(
+        rows, total, _ = feed._fetch_trace_rows(
             cluster_id, pid, limit=50, offset=0, organization=org
         )
         agg = feed._fetch_traces_aggregates(cluster_id, pid)

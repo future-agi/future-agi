@@ -560,7 +560,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     traces=_spec(
-        {"aggregates", "total"},
+        {"aggregates", "total", "total_exact"},
         traces=_each(
             _spec({"id", "timestamp", "latency_ms", "tokens", "cost", "score", "turns"})
         ),

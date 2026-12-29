@@ -353,6 +353,8 @@ class TracesTabResponse:
     aggregates: TracesAggregates
     traces: list[TracesListRow] = field(default_factory=list)
     total: int = 0
+    # False when a search stopped early: ``total`` is then a lower bound.
+    total_exact: bool = True
 
 
 # ---------------------------------------------------------------------------

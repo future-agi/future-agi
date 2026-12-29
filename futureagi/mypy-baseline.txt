@@ -7158,6 +7158,7 @@ tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TAS
 tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TASK_LIST_DEFAULT_PAGE_SIZE'  [misc]
 tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TASK_LIST_MAX_OFFSET'  [misc]
 tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE'  [misc]
+tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TASK_LOGS_COUNT_ROW_LIMIT'  [misc]
 tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TASK_ROOT_JSON_PREFLIGHT_UNITS'  [misc]
 tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TASK_USAGE_AGGREGATION_JSON_MAX_CHARS'  [misc]
 tracer/views/eval_task.py:0: error: 'Settings' object has no attribute 'EVAL_TASK_USAGE_AGGREGATION_JSON_MAX_UNITS'  [misc]
