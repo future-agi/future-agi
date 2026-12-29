@@ -415,7 +415,7 @@ class AgentccAPIKeyDetailResponseSerializer(serializers.Serializer):
     result = AgentccAPIKeyDetailSerializer()
 
 
-class AgentccAPIKeyLimitsResponseSerializer(serializers.Serializer):
+class AgentccAPIKeyLimitsResultSerializer(serializers.Serializer):
     """Gateway usage and limit snapshot for one API key."""
 
     object = serializers.CharField(required=False, allow_blank=True)
@@ -425,3 +425,8 @@ class AgentccAPIKeyLimitsResponseSerializer(serializers.Serializer):
     credits = serializers.DictField(required=False)
     account_pools = serializers.ListField(child=serializers.DictField(), required=False)
     resets_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class AgentccAPIKeyLimitsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyLimitsResultSerializer()
