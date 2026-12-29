@@ -1862,6 +1862,20 @@ def _source_params(store: _FakeTraceStore) -> list[dict[str, Any]]:
     return [params for _sql, params in store.calls if "sv_values" in params]
 
 
+def _over_read_cap(_number: int, params: dict[str, Any]) -> BaseException | None:
+    """A fake read cap: any bounded lookup wider than 24 h reads too much."""
+    low, high = params.get("sv_from"), params.get("sv_to")
+    if low is not None and high is not None and high - low > DAY_MICROS:
+        return ServerException("too many bytes to read", code=307)
+    return None
+
+
+def _is_whole_window(params: dict[str, Any], start: datetime = SLICE_START) -> bool:
+    return params.get("sv_from") == _micros(start) and params.get("sv_to") == (
+        _micros(SLICE_END)
+    )
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("start", "end", "count"),
@@ -1908,7 +1922,8 @@ def test_decide_url_values_slices_decide_newest_first(monkeypatch):
                 "b-keep": (True, [_in_slice(4)]),
             },
             URL_C: _held("c-held", 6, 3),
-        }
+        },
+        fail_source=_over_read_cap,
     )
     spy = _JudgedSpy(monkeypatch)
     spy.watch(store)
@@ -1919,7 +1934,9 @@ def test_decide_url_values_slices_decide_newest_first(monkeypatch):
     assert verdicts.withheld == {URL_C}
     assert verdicts.omitted == frozenset()
     assert verdicts.errored is False
-    source_calls = _source_params(store)
+    # The whole window is tried once, overruns the read cap, then is walked.
+    whole, *source_calls = _source_params(store)
+    assert _is_whole_window(whole)
     assert [set(p["sv_values"]) for p in source_calls] == (
         [{URL_A, URL_B, URL_C}] + [{URL_B, URL_C}] * 3 + [{URL_C}] * 3
     )
@@ -1927,10 +1944,7 @@ def test_decide_url_values_slices_decide_newest_first(monkeypatch):
         (_micros(low), _micros(high))
         for low, high in _window_slices(SLICE_START, SLICE_END)
     ]
-    assert not any(
-        p["sv_from"] == _micros(SLICE_START) and p["sv_to"] == _micros(SLICE_END)
-        for p in source_calls
-    )
+    assert not any(_is_whole_window(p) for p in source_calls)
     for keys in spy.joined().values():
         assert len(keys) == len(set(keys))
 
@@ -1990,7 +2004,8 @@ def test_decide_url_values_slices_match_whole_window(monkeypatch, case, widen_on
     )
     whole_keys = spy.joined()
 
-    sliced_store = _sliced_store(spec)
+    # The whole-window lookup overruns the read cap, so the window is walked.
+    sliced_store = _sliced_store(spec, fail_source=_over_read_cap)
     spy.watch(sliced_store)
     sliced = _decide_in_window(
         values, sliced_store, slice_window=True, widen_on_miss=widen_on_miss
@@ -2004,11 +2019,10 @@ def test_decide_url_values_slices_match_whole_window(monkeypatch, case, widen_on
     )
     assert spy.joined() == whole_keys
     assert len(_source_params(whole_store)) <= 2
-    assert all(
-        p["sv_to"] - p["sv_from"] <= DAY_MICROS
-        for p in _source_params(sliced_store)
-        if "sv_from" in p
-    )
+    tried, *walked = [p for p in _source_params(sliced_store) if "sv_from" in p]
+    assert _is_whole_window(tried)
+    assert walked
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in walked)
 
 
 @pytest.mark.unit
@@ -2021,8 +2035,12 @@ def test_decide_url_values_slice_failure_keeps_decided(monkeypatch):
             URL_C: {"c-keep": (True, [_in_slice(5)])},
             URL_D: {"d-held": (False, [_in_slice(1)])},
         },
-        fail_source=lambda number, _params: (
-            ServerException("too many bytes to read", code=307) if number == 3 else None
+        # The whole window (lookup 1) and then the 3rd slice (lookup 4)
+        # overrun the read cap.
+        fail_source=lambda number, params: (
+            ServerException("too many bytes to read", code=307)
+            if number == 4
+            else _over_read_cap(number, params)
         ),
     )
     deadline = ReadDeadline.start(60_000)
@@ -2035,11 +2053,14 @@ def test_decide_url_values_slice_failure_keeps_decided(monkeypatch):
     assert verdicts.withheld == {URL_B}
     assert verdicts.omitted == {URL_C, URL_D}
     assert verdicts.errored is True
-    assert len(_source_params(store)) == 3
-    # One walk budget, half of what was left: no statement gets more time
-    # than the one before.
-    assert store.source_timeouts == sorted(store.source_timeouts, reverse=True)
-    assert all(0 < timeout <= 30_000 for timeout in store.source_timeouts)
+    whole, *walked = _source_params(store)
+    assert _is_whole_window(whole)
+    assert len(walked) == 3
+    # One walk budget, half of what was left: no statement of the walk gets
+    # more time than the one before.
+    walk_timeouts = store.source_timeouts[1:]
+    assert walk_timeouts == sorted(walk_timeouts, reverse=True)
+    assert all(0 < timeout <= 30_000 for timeout in walk_timeouts)
 
 
 @pytest.mark.unit
@@ -2071,7 +2092,7 @@ def test_decide_url_values_long_window_keeps_day_slices(monkeypatch, widen_on_mi
         widen_on_miss=widen_on_miss,
         window_start=year_start,
     )
-    store = _sliced_store(spec)
+    store = _sliced_store(spec, fail_source=_over_read_cap)
     sliced = _decide_in_window(
         values,
         store,
@@ -2090,9 +2111,10 @@ def test_decide_url_values_long_window_keeps_day_slices(monkeypatch, widen_on_mi
         whole.omitted,
     )
     source_calls = _source_params(store)
-    windowed = [p for p in source_calls if "sv_from" in p]
+    tried, *windowed = [p for p in source_calls if "sv_from" in p]
+    assert _is_whole_window(tried, year_start)
     assert len(windowed) == 365
-    assert len(source_calls) == 365 + (1 if widen_on_miss else 0)
+    assert len(source_calls) == 1 + 365 + (1 if widen_on_miss else 0)
     assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in windowed)
     assert windowed[0]["sv_to"] == _micros(SLICE_END)
     assert windowed[-1]["sv_from"] == _micros(year_start)
@@ -2110,8 +2132,10 @@ def test_decide_url_values_long_window_stops_at_shared_deadline(monkeypatch):
             URL_B: {"b-keep-200": (True, [_in_slice(200)])},
             URL_C: {},
         },
-        fail_source=lambda number, _params: (
-            ReadDeadlineExceeded("read deadline exceeded") if number == 40 else None
+        fail_source=lambda number, params: (
+            ReadDeadlineExceeded("read deadline exceeded")
+            if number == 41
+            else _over_read_cap(number, params)
         ),
     )
 
@@ -2123,7 +2147,8 @@ def test_decide_url_values_long_window_stops_at_shared_deadline(monkeypatch):
     assert verdicts.withheld == frozenset()
     assert verdicts.omitted == {URL_B, URL_C}
     assert verdicts.errored is True
-    source_calls = _source_params(store)
+    whole, *source_calls = _source_params(store)
+    assert _is_whole_window(whole, year_start)
     assert len(source_calls) == 40
     assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in source_calls)
 
@@ -2204,8 +2229,10 @@ def test_dashboard_url_breakdown_slices_window_under_read_cap(monkeypatch, path)
     assert info["query_complete"] is True
     assert info["query_status"] == "complete"
     assert info.get("query_error_code") is None
-    assert _source_params(store)
-    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in _source_params(store))
+    whole, *walked = _source_params(store)
+    assert whole["sv_to"] - whole["sv_from"] > 2 * DAY_MICROS
+    assert walked
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in walked)
 
     # Control: the whole-window lookup trips the read cap and drops every URL.
     whole_window = dashboard_qb.decide_url_values
@@ -2297,7 +2324,9 @@ def test_dashboard_url_breakdown_12m_window_stays_under_read_cap(monkeypatch, pa
     assert info["query_complete"] is True
     assert info["query_status"] == "complete"
     assert info.get("query_error_code") is None
-    source_calls = _source_params(store)
+    whole, *source_calls = _source_params(store)
+    assert whole["sv_from"] == _micros(year_start)
+    assert whole["sv_to"] - whole["sv_from"] > 2 * DAY_MICROS
     assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in source_calls)
     assert source_calls[-1]["sv_from"] == _micros(year_start)
 
@@ -2306,17 +2335,20 @@ def test_dashboard_url_breakdown_12m_window_stays_under_read_cap(monkeypatch, pa
 def test_dashboard_url_breakdown_walk_stops_at_its_budget_and_leaves_the_rest(
     monkeypatch,
 ):
-    # A 12M walk where each day lookup takes 100 ms would need 36.5 s, far
-    # past a 10 s request wall. The walk stops at its own budget (half of
-    # what was left), drops only the URLs still undecided, and leaves the
-    # other half of the request wall for the reads after the gate.
+    # A busy project: the whole 12M lookup overruns the read cap at once, and
+    # a walk where each day lookup takes 100 ms would need 36.5 s, far past a
+    # 10 s request wall. The walk stops at its own budget (half of what was
+    # left), drops only the URLs still undecided, and leaves the other half
+    # of the request wall for the reads after the gate.
     _stub_recording_visibility(monkeypatch)
     now = [1_000.0]
     monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
-    def slow_day(_number: int, _params: dict[str, Any]) -> BaseException | None:
-        now[0] += 0.1
-        return None
+    def slow_day(number: int, params: dict[str, Any]) -> BaseException | None:
+        overrun = _over_read_cap(number, params)
+        if overrun is None:
+            now[0] += 0.1
+        return overrun
 
     year_start = SLICE_END - timedelta(days=365)
     url_new = "https://api.example.test/new"
@@ -2370,7 +2402,8 @@ def test_dashboard_url_breakdown_walk_stops_at_its_budget_and_leaves_the_rest(
     assert info["query_complete"] is True
     assert info["query_status"] == "complete"
     assert other == (other_info, other_rows)
-    source_calls = _source_params(store)
+    whole, *source_calls = _source_params(store)
+    assert whole["sv_to"] - whole["sv_from"] > DAY_MICROS
     # 5 s walk budget / 100 ms per day lookup.
     assert len(source_calls) == 50
     assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in source_calls)
@@ -2396,3 +2429,129 @@ def test_dashboard_url_breakdown_walk_stops_at_its_budget_and_leaves_the_rest(
     assert verdicts.omitted == {url_old}
     assert verdicts.errored is True
     assert decide_deadline.remaining_ms() >= 4_900
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("path", ["foreground", "worker"])
+def test_dashboard_url_breakdown_12m_small_project_keeps_one_lookup(
+    monkeypatch, path
+):
+    # A small project: the whole 12M lookup fits the read cap, so it stays one
+    # statement even when each lookup is slow, and a URL whose only keeping
+    # trace is 200 days old is still served with the metric complete.
+    _stub_recording_visibility(monkeypatch)
+    now = [1_000.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def slow_lookup(_number: int, _params: dict[str, Any]) -> BaseException | None:
+        now[0] += 0.1
+        return None
+
+    year_start = SLICE_END - timedelta(days=365)
+    url_new = "https://api.example.test/new"
+    url_old = "https://api.example.test/old"
+    spec: _SliceSpec = {
+        url_new: {"new-keep": (True, [_in_slice(1)])},
+        url_old: {"old-keep": (True, [_in_slice(200)])},
+    }
+    metric = {
+        "id": "m_spans",
+        "name": "span_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    config = _dashboard_config(
+        metric=metric,
+        breakdowns=[
+            {"type": "custom_attribute", "name": "http.url", "attribute_type": "string"}
+        ],
+    )
+    config["time_range"] = {
+        "preset": "custom",
+        "custom_start": year_start.isoformat(),
+        "custom_end": SLICE_END.isoformat(),
+    }
+    builder = DashboardQueryBuilderV2(config)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": label, "value": count}
+        for count, label in enumerate([url_new, url_old, "plain"], 1)
+    ]
+    store = _sliced_store(spec, fail_source=slow_lookup)
+
+    [(info, gated)] = builder.gate_breakdown_results(
+        [(metric_info, rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=ReadDeadline.start(10_000),
+        trace_execute=store,
+        degrade_on_lookup_error=path == "worker",
+    )
+
+    assert {row["breakdown_value"] for row in gated} == {url_new, url_old, "plain"}
+    assert info["query_complete"] is True
+    assert info["query_status"] == "complete"
+    assert info.get("query_error_code") is None
+    [lookup] = _source_params(store)
+    assert lookup["sv_from"] == _micros(year_start)
+    assert lookup["sv_to"] - lookup["sv_from"] > 300 * DAY_MICROS
+
+
+@pytest.mark.unit
+def test_decide_url_values_sliced_page_budget_only_moves_withheld_to_served(
+    monkeypatch,
+):
+    # The whole-window evidence page passes EVIDENCE_PAGE_ROWS and sets aside
+    # its first traces (one row each, ties by key), keeping trace a-0-keep
+    # among them. Each slice's page reads only that slice's new traces and
+    # fits, so a-0-keep is read and keeps: URL_A moves from withheld to
+    # served. Nothing moves the other way, and a set-aside withheld trace
+    # that a slice reads (a-1) stays withheld.
+    from tracer.services import simulation_recordings as recordings
+
+    _stub_recording_visibility(monkeypatch)
+    spec: _SliceSpec = {
+        URL_A: {
+            "a-0-keep": (True, [_in_slice(3)]),
+            "a-1": (False, [_in_slice(1, 1)]),
+            "a-2": (False, [_in_slice(1, 2)]),
+        },
+        URL_B: {
+            "b-0": (False, [_in_slice(3, 1)]),
+            "b-1": (False, [_in_slice(1, 3)]),
+            "b-2": (False, [_in_slice(1, 4)]),
+        },
+        URL_C: {"c-9-keep": (True, [_in_slice(1, 5)])},
+    }
+    values = [URL_A, URL_B, URL_C]
+
+    # Without a page budget both reads agree.
+    unbudgeted = _decide_in_window(values, _sliced_store(spec), slice_window=False)
+    assert unbudgeted.served == {URL_A, URL_C}
+    assert unbudgeted.withheld == {URL_B}
+
+    monkeypatch.setattr(recordings, "EVIDENCE_PAGE_ROWS", 4)
+    whole = _decide_in_window(values, _sliced_store(spec), slice_window=False)
+    sliced_store = _sliced_store(spec, fail_source=_over_read_cap)
+    sliced = _decide_in_window(values, sliced_store, slice_window=True)
+
+    # The page budget withholds URL_A on the whole-window page only.
+    assert whole.served == {URL_C}
+    assert whole.withheld == {URL_A, URL_B}
+    assert sliced.served == {URL_A, URL_C}
+    assert sliced.withheld == {URL_B}
+    assert whole.omitted == sliced.omitted == frozenset()
+    assert whole.errored is False and sliced.errored is False
+    # One direction only: served stays served, and a value moves from withheld
+    # to served only where one of its traces really keeps its recordings.
+    assert whole.served <= sliced.served
+    assert sliced.withheld <= whole.withheld
+    moved = sliced.served - whole.served
+    assert moved == {URL_A}
+    assert all(any(keeps for keeps, _ in spec[value].values()) for value in moved)
+    assert len([p for p in _source_params(sliced_store) if "sv_from" in p]) > 1

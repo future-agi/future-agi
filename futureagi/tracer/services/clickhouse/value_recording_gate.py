@@ -358,11 +358,13 @@ def decide_url_values(
     time; a read-only lane refusal (``TraceEvidenceLaneDeclined``) is a
     standing setting and leaves it False.
 
-    With ``slice_window`` and both window bounds, the window is looked up in
-    newest-first slices (``_window_slices``: one statement per slice, each at
-    most ``_URL_SOURCE_SLICE`` wide whatever the window length) instead of one
-    statement, so each statement scans a smaller range under the same read
-    caps. A value's source traces build up across slices in whole-window
+    With ``slice_window`` and both window bounds, the window is still looked
+    up with one statement first. Only when that statement overruns a
+    per-query read cap (``is_cap_overrun``) and the window is wider than one
+    slice is it looked up again in newest-first slices (``_window_slices``:
+    one statement per slice, each at most ``_URL_SOURCE_SLICE`` wide whatever
+    the window length), so each statement scans a smaller range under the
+    same read caps. A value's source traces build up across slices in whole-window
     order, up to ``source_trace_limit``, and a value stops being looked up
     once decided. A slice that fails omits only the values still undecided.
     When the caller passes ``deadline`` and the window spans more than one
@@ -387,19 +389,20 @@ def decide_url_values(
     limit = max(1, int(source_trace_limit))
 
     passes: list[tuple[datetime | None, datetime | None]]
-    # Leading passes that are slices of a multi-slice walk on its own budget.
-    walk_passes = 0
+    # Slices the whole-window pass (index 0) falls back to on a cap overrun.
+    fallback_slices: list[tuple[datetime, datetime]] = []
     if window_start is not None or window_end is not None:
+        passes = [(window_start, window_end)]
         if slice_window and window_start is not None and window_end is not None:
-            passes = list(_window_slices(window_start, window_end))
-            if deadline is not None and len(passes) > 1:
-                walk_passes = len(passes)
-        else:
-            passes = [(window_start, window_end)]
+            slices = _window_slices(window_start, window_end)
+            if len(slices) > 1:
+                fallback_slices = slices
         if widen_on_miss:
             passes.append((None, None))
     else:
         passes = [(None, None)]
+    # Pass indexes of a multi-slice walk running on its own budget.
+    walk_passes = range(0)
 
     served: set[str] = set()
     withheld_values: set[str] = set()
@@ -412,15 +415,16 @@ def decide_url_values(
     marked: set[TraceKey] = set()
     walk_deadline: ReadDeadline | None = None
 
-    for pass_index, (pass_start, pass_end) in enumerate(passes):
-        if not todo:
-            break
+    pass_index = -1
+    while todo and pass_index + 1 < len(passes):
+        pass_index += 1
+        pass_start, pass_end = passes[pass_index]
         is_last_pass = pass_index == len(passes) - 1
         if pass_start is None and pass_end is None:
             acc, withheld, marked = {}, set(), set()
         try:
             pass_deadline = active_deadline
-            if pass_index < walk_passes:
+            if pass_index in walk_passes:
                 if walk_deadline is None:
                     walk_ms = active_deadline.remaining_ms() * _URL_SLICE_WALK_SHARE
                     walk_deadline = ReadDeadline.start(
@@ -428,19 +432,35 @@ def decide_url_values(
                         enforce_on_server=active_deadline.enforce_on_server,
                     )
                 pass_deadline = walk_deadline
-            sources, resource_marked = _source_traces(
-                todo,
-                projects=projects,
-                value_sql=value_sql,
-                held_sql=held_sql,
-                attribute_key=attribute_key,
-                window_start=pass_start,
-                window_end=pass_end,
-                use_tag_array=use_tag_array,
-                limit=limit,
-                execute=execute,
-                deadline=pass_deadline,
-            )
+            try:
+                sources, resource_marked = _source_traces(
+                    todo,
+                    projects=projects,
+                    value_sql=value_sql,
+                    held_sql=held_sql,
+                    attribute_key=attribute_key,
+                    window_start=pass_start,
+                    window_end=pass_end,
+                    use_tag_array=use_tag_array,
+                    limit=limit,
+                    execute=execute,
+                    deadline=pass_deadline,
+                )
+            except Exception as exc:
+                if not (
+                    pass_index == 0
+                    and fallback_slices
+                    and recordings.is_cap_overrun(exc)
+                ):
+                    raise
+                # The whole window read too much: walk it in slices instead.
+                logger.info(
+                    "url_value_source_lookup_sliced", slices=len(fallback_slices)
+                )
+                passes[1:1] = fallback_slices
+                if deadline is not None:
+                    walk_passes = range(1, 1 + len(fallback_slices))
+                continue
             # Keys append in returned order after those of newer slices; only
             # keys new to a value are judged.
             fresh: dict[str, list[TraceKey]] = {}
