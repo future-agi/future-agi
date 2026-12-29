@@ -855,6 +855,20 @@ def _keyed_in_place(agent, version, values, url_before) -> bool:
     return same_endpoint(url or url_before, agent.websocket_url)
 
 
+def _write_concurrency(version, row, concurrency):
+    """Save the sessions limit alone on ``version``'s own row, or on the agent's
+    legacy one it reads."""
+    rows = ProviderCredentials._base_manager.using("default")
+    if row is not None and row.agent_version_id in (None, version.pk):
+        rows.filter(pk=row.pk).update(
+            max_concurrency=concurrency, updated_at=timezone.now()
+        )
+    else:
+        rows.create(
+            agent_version=version, provider_type="vapi", max_concurrency=concurrency
+        )
+
+
 def keys_typed_in(values):
     """The keys typed in this save: the API key, or a LiveKit API key."""
     typed = {fresh_endpoint_key(values)}
@@ -943,11 +957,13 @@ def edit_binding(
             if changed_snapshot:
                 version.configuration_snapshot = snapshot
                 version.save(update_fields=["configuration_snapshot", "updated_at"])
+    elif version is not None and data.livekit_max_concurrency:
+        _write_concurrency(version, source.row, data.livekit_max_concurrency)
     # An in-place edit of the version's provider row (LiveKit settings, the
     # Vapi public key) changes no column of the definition, so the caller never
     # saved it; the agents list orders by when it was last used.
     if (
-        not defer
+        (not defer or data.livekit_max_concurrency)
         and plan.successor is None
         and plan.row_values
         and agent.updated_at == saved_at

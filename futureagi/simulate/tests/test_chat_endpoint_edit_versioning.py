@@ -19,6 +19,7 @@ from simulate.services.agent_versions import (
     _endpoint_parent,
     credentials_version,
     manual_version,
+    set_production,
 )
 from simulate.services.harness_agent_versions import (
     _changed_settings,
@@ -509,6 +510,17 @@ def _checked(version, preflight_status):
     ).update(preflight_status=preflight_status)
 
 
+def _promoted(version):
+    _checked(version, "passed")
+    set_production(AgentVersion.objects.get(id=version.id))
+
+
+def _prompt_edited(definition):
+    return manual_version(
+        AgentDefinition.objects.get(id=definition.id), prompt="Answer in one sentence."
+    )
+
+
 def _rewritten_in_place(definition):
     version = _versions(definition)[0]
     AgentVersion.objects.filter(id=version.id).update(
@@ -588,15 +600,15 @@ class TestEndpointKeyFollowsTheEditedVersion:
         assert targets[0] == (OLD_URL, OLD_KEY)
         assert targets[-1] == (NEW_URL, NEW_KEY)
 
-    def test_a_prompt_edit_after_a_failed_move_keeps_the_new_endpoint(
-        self, auth_client
+    @pytest.mark.parametrize("checked", ["pending", "failed", "passed"])
+    def test_a_prompt_edit_while_the_moved_version_is_a_draft_keeps_its_endpoint(
+        self, auth_client, checked
     ):
         definition = _live_endpoint(auth_client, api_key=OLD_KEY)
         _edit(auth_client, definition, websocket_url=NEW_URL, api_key=NEW_KEY)
-        _checked(_versions(definition)[1], "failed")
-        definition = AgentDefinition.objects.get(id=definition.id)
+        _checked(_versions(definition)[1], checked)
 
-        version = manual_version(definition, prompt="Answer in one sentence.")
+        version = _prompt_edited(definition)
 
         config = HarnessAgentVersionRuntime.no_workspace_objects.get(
             agent_version=version
@@ -615,12 +627,73 @@ class TestEndpointKeyFollowsTheEditedVersion:
     ):
         definition = _live_endpoint(auth_client, api_key=OLD_KEY)
         _edit(auth_client, definition, websocket_url=NEW_URL, api_key=NEW_KEY)
-        _checked(_versions(definition)[1], "passed")
-        definition = AgentDefinition.objects.get(id=definition.id)
+        first, second = _versions(definition)
+        _promoted(second)
+        _promoted(first)
 
-        manual_version(definition, prompt="Answer in one sentence.")
+        version = _prompt_edited(definition)
+
+        assert version.version_number == 3
+        assert _targets(definition)[-1] == (OLD_URL, OLD_KEY)
+
+    def test_a_key_typed_after_moving_production_back_moves_the_endpoint_again(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key="first-new-key")
+        first, second = _versions(definition)
+        _promoted(second)
+        _promoted(first)
+        _edit(auth_client, definition, api_key=NEW_KEY)
+
+        _prompt_edited(definition)
+
+        assert _targets(definition)[-1] == (NEW_URL, NEW_KEY)
+
+    def test_a_prompt_edit_after_returning_to_an_earlier_url_keeps_that_url(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _checked(_versions(definition)[0], "passed")
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key=NEW_KEY)
+        _promoted(_versions(definition)[1])
+        _edit(auth_client, definition, websocket_url=OLD_URL, api_key=OLD_KEY)
+
+        _prompt_edited(definition)
 
         assert _targets(definition)[-1] == (OLD_URL, OLD_KEY)
+
+    @pytest.mark.parametrize("how", ["put", "patch"])
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            {"websocket_url": SAME_HOST_URL},
+            {"websocket_url": NEW_URL, "api_key": NEW_KEY},
+        ],
+        ids=["same_host", "new_host"],
+    )
+    def test_a_sessions_limit_is_saved_with_an_endpoint_change(
+        self, auth_client, how, edit
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+
+        _edit(auth_client, definition, how, livekit_max_concurrency=3, **edit)
+
+        assert [
+            version.credentials.max_concurrency for version in _versions(definition)
+        ] == [3, 3]
+        assert _targets(definition)[0] == (OLD_URL, OLD_KEY)
+
+    def test_a_sessions_limit_alone_is_saved_while_the_live_url_differs(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key=NEW_KEY)
+
+        _edit(auth_client, definition, livekit_max_concurrency=3)
+
+        assert _versions(definition)[0].credentials.max_concurrency == 3
+        assert _targets(definition) == [(OLD_URL, OLD_KEY), (NEW_URL, NEW_KEY)]
 
     def test_a_copy_of_a_version_rewritten_in_place_keeps_its_url_beside_its_key(
         self, auth_client

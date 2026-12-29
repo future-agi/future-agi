@@ -41,6 +41,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    _last_in_production,
     becomes_production,
     bound_environments,
     create_agent_version,
@@ -1124,23 +1125,26 @@ def edit_endpoint(
 def _endpoint_awaits_a_version(
     definition: AgentDefinition, runtime: HarnessAgentVersionRuntime
 ) -> bool:
-    """Whether the agent's endpoint URL was changed and no version with it has passed
-    its check yet, so ``runtime`` (production) still has the one before. False once
-    one passed: production was then moved back by hand."""
+    """Whether the agent's endpoint URL was changed and production (``runtime``) still
+    has the one before: a passed version waits as a draft until a person makes it
+    production. False when production was moved back by hand: the newest version with
+    the URL started from a production version with it, later than today's."""
     url = str(definition.websocket_url or "").strip()
     if _endpoint_parent(definition) is None or url == config_endpoint(
         runtime.agent_payload
     ):
         return False
-    newest = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_definition_id=definition.id, agent_payload__config__url=url
-        )
-        .order_by("-agent_version__version_number")
-        .values_list("preflight_status", flat=True)
-        .first()
+    with_url = _versions_of(definition).filter(
+        harness_runtime__agent_payload__config__url=url
     )
-    return newest != HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    newest = with_url.first()
+    return (
+        newest is None
+        or not with_url.filter(
+            id=_last_in_production(newest),
+            version_number__gt=runtime.agent_version.version_number,
+        ).exists()
+    )
 
 
 def endpoint_version(
