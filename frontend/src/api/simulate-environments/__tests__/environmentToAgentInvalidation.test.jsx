@@ -54,6 +54,7 @@ const { createHarnessJob, cancelHarnessJob } = await import(
 const {
   deleteHarnessEnvironment,
   renameHarnessEnvironment,
+  deleteAppliedEvaluation,
   setEvaluationRequirement,
 } = await import("src/api/simulate-environments/harnessEnvironments");
 const { amendScenarios, archiveScenario, bulkArchiveScenarios } = await import(
@@ -63,6 +64,7 @@ const {
   useDeleteEnvironment,
   useDeleteEnvironments,
   useRenameEnvironment,
+  useRemoveAppliedEvaluation,
   useBuildEnvironment,
   useSetEvaluationRequirement,
   myEnvironmentsListKey,
@@ -245,6 +247,48 @@ describe("Environment Tab mutations -> Agent Tab cache invalidation", () => {
     });
 
     expectInvalidated(client, keys);
+  });
+
+  it("useRemoveAppliedEvaluation invalidates agent runs/environments on success and 404, not on 409 refusal", async () => {
+    const { client, Wrapper } = makeWrapper();
+    const gatedKeys = [
+      [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+      agentKeys.runs("agent-1"),
+      agentKeys.environments("agent-1"),
+    ];
+    seedCaches(client, [
+      harnessEnvironmentKey("env-1"),
+      environmentRunTestKey("rt-1"),
+      ...gatedKeys,
+    ]);
+
+    deleteAppliedEvaluation.mockRejectedValueOnce({
+      statusCode: 409,
+      detail: "Still building",
+    });
+    const { result } = renderHook(() => useRemoveAppliedEvaluation(), {
+      wrapper: Wrapper,
+    });
+    await expect(
+      result.current.mutateAsync({ id: "env-1", evalConfigId: "eval-1" }),
+    ).rejects.toBeTruthy();
+
+    expect(
+      client.getQueryState(harnessEnvironmentKey("env-1"))?.isInvalidated,
+    ).toBe(true);
+    gatedKeys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false),
+    );
+
+    deleteAppliedEvaluation.mockRejectedValueOnce({
+      statusCode: 404,
+      detail: "Already removed",
+    });
+    await expect(
+      result.current.mutateAsync({ id: "env-1", evalConfigId: "eval-1" }),
+    ).rejects.toBeTruthy();
+
+    expectInvalidated(client, gatedKeys);
   });
 
   it("useRetryBuild and useCancelHarnessJob invalidate agent environments, detail, and connected agents", async () => {
