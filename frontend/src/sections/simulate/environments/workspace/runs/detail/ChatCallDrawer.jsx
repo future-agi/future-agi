@@ -12,6 +12,7 @@ import {
 
 import Iconify from "src/components/iconify";
 import EvalsTabView from "src/components/traceDetail/EvalsTabView";
+import EvalRequirementBadge from "src/components/traceDetail/EvalRequirementBadge";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { ShareDialog } from "src/components/share-dialog";
 import {
@@ -713,6 +714,12 @@ export default function ChatCallDrawer({
                           ? ` (${Math.round(r.score * 100)})`
                           : ""}
                       </Typography>
+                      {!r.removed && typeof r.required === "boolean" && (
+                        <EvalRequirementBadge
+                          required={r.required}
+                          tip={REQUIRED_EVAL_COPY.tip}
+                        />
+                      )}
                       {r.removed && <RemovedChip />}
                     </Stack>
                     {r.reason && (

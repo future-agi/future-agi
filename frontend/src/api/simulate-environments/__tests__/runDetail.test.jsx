@@ -3214,4 +3214,111 @@ describe("chat call detail tool-call isolation, words, and traces", () => {
     expect(toolRows).toHaveLength(1);
     expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
   });
+
+  it("preserves canonical required flag and configured pass threshold on call eval results", () => {
+    const mapped = mapCallDetail({
+      id: "call-req-1",
+      simulation_call_type: "text",
+      transcript: [],
+      recordings: {},
+      evaluations: [
+        {
+          id: "eval-req",
+          name: "task_completion",
+          score: 0.65,
+          passed: false,
+          required: true,
+          pass_threshold: 0.7,
+          status: "completed",
+          reason: "Below threshold",
+        },
+        {
+          id: "eval-opt",
+          name: "tone_quality",
+          score: 0.4,
+          passed: false,
+          required: false,
+          status: "completed",
+          reason: "Curt reply",
+        },
+        {
+          id: "eval-pending",
+          name: "policy_check",
+          score: null,
+          passed: null,
+          required: true,
+          status: "pending",
+          reason: "",
+        },
+      ],
+      eval_metrics: {
+        "eval-req": {
+          id: "eval-req",
+          name: "task_completion",
+          value: 0.65,
+          type: "Score",
+          reason: "Below threshold",
+        },
+        "eval-opt": {
+          id: "eval-opt",
+          name: "tone_quality",
+          value: 0.4,
+          type: "Score",
+          reason: "Curt reply",
+        },
+        "eval-legacy-threshold": {
+          id: "eval-legacy-threshold",
+          name: "custom_score",
+          value: 0.65,
+          type: "Score",
+          pass_threshold: 0.7,
+        },
+        "eval-removed": {
+          id: "eval-removed",
+          name: "old_eval",
+          value: "Failed",
+          type: "Pass/Fail",
+          removed: true,
+        },
+      },
+    });
+
+    const req = mapped.evalResults.find((entry) => entry.id === "eval-req");
+    const opt = mapped.evalResults.find((entry) => entry.id === "eval-opt");
+    const pending = mapped.evalResults.find(
+      (entry) => entry.id === "eval-pending",
+    );
+    const legacyThreshold = mapped.evalResults.find(
+      (entry) => entry.id === "eval-legacy-threshold",
+    );
+    const removed = mapped.evalResults.find(
+      (entry) => entry.id === "eval-removed",
+    );
+
+    expect(req).toMatchObject({
+      required: true,
+      threshold: 0.7,
+      passThreshold: 0.7,
+      passed: false,
+    });
+    expect(opt).toMatchObject({
+      required: false,
+      passed: false,
+    });
+    expect(opt.threshold).toBeUndefined();
+    expect(pending).toMatchObject({
+      required: true,
+      status: "pending",
+      passed: null,
+    });
+    // Legacy score fallback without canonical verdict uses configured pass_threshold instead of 0.5.
+    expect(legacyThreshold).toMatchObject({
+      score: 0.65,
+      passed: false,
+      threshold: 0.7,
+      passThreshold: 0.7,
+    });
+    expect(removed.required).toBeUndefined();
+    expect(removed.removed).toBe(true);
+  });
 });

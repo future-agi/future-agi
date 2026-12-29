@@ -27,7 +27,9 @@ import {
   sanitizeTranscriptDetailed,
 } from "src/api/simulate-environments/transcriptSanitize";
 import {
+  DEFAULT_EVAL_PASS_THRESHOLD,
   fetchRunCalls,
+  readEvalThreshold,
   refetchWaitingRunOnMount,
   runSummaryKey,
   runUpdateMatches,
@@ -780,12 +782,21 @@ function callEvalResult(evalId, data, canonical) {
     data.skipped ||
     data.error;
 
+  const configuredThreshold = readEvalThreshold(canonical, data);
+  const passThreshold = configuredThreshold ?? DEFAULT_EVAL_PASS_THRESHOLD;
+  const required =
+    typeof canonical?.required === "boolean"
+      ? canonical.required
+      : typeof data.required === "boolean"
+        ? data.required
+        : undefined;
+
   const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
   let score = null;
   let passed = null;
   if (norm.kind === "score") {
     score = to01(norm.score);
-    passed = inertStatus || score == null ? null : score >= 0.5;
+    passed = inertStatus || score == null ? null : score >= passThreshold;
   } else if (norm.kind === "passfail") {
     passed = inertStatus ? null : norm.pass;
     score = norm.pass == null ? null : norm.pass ? 1 : 0;
@@ -804,6 +815,10 @@ function callEvalResult(evalId, data, canonical) {
     reason: canonical?.reason ?? data.reason ?? "",
     output_type: data.type,
     status: canonical && "status" in canonical ? canonical.status : data.status,
+    ...(required !== undefined ? { required } : {}),
+    ...(configuredThreshold != null
+      ? { threshold: configuredThreshold, passThreshold: configuredThreshold }
+      : {}),
     error: data.error === true,
     skipped: data.skipped === true || data.status === "skipped",
     template_type: data.template_type,
