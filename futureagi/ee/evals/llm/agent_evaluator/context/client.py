@@ -50,7 +50,6 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 
-
 _CONTINUATION_USER_MESSAGE = "Continue."
 
 

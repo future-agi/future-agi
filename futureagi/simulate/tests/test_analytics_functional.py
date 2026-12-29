@@ -1158,9 +1158,7 @@ class TestRunResultsV3Views:
         )
 
         assert row["required_evals_failed"] == (
-            ["Quality Gate"]
-            if expected == "failed" or status_value == "error"
-            else []
+            ["Quality Gate"] if expected == "failed" or status_value == "error" else []
         )
 
         filtered = auth_client.get(
