@@ -19830,13 +19830,13 @@
             "type": "string"
           },
           "tags": {
-            "description": "The scenario's tags; an empty list clears them.",
+            "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
             "type": "array",
             "items": {
               "type": "string",
               "maxLength": 64
             },
-            "maxItems": 20
+            "maxItems": 100
           }
         },
         "additionalProperties": false,

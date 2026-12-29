@@ -605,6 +605,30 @@ class TestLabelTagParity:
         assert "usr-0" not in updated[first]
         assert len(updated[first]) == 23
 
+    def test_a_scenario_over_the_limit_can_lose_a_tag_but_not_gain_one(
+        self, user, environment
+    ):
+        first = _keys(environment)[0]
+        tags_service.set_tags(environment, first, [f"usr-{n}" for n in range(15)])
+        self._label(environment, first, tags=[f"imp-{n}" for n in range(10)])
+        shown = tags_service.tags_by_key(environment, [first])[first]
+        assert len(shown) == 25
+        client = _client(user, environment)
+        url = f"{_base(environment)}scenarios/{first}/"
+
+        for refused_tags in ([*shown, "extra"], [*shown[1:], "extra"]):
+            refused = client.put(url, {"tags": refused_tags}, format="json")
+            assert refused.status_code == 400, refused.content
+            assert refused.json()["message"] == "A scenario can have at most 20 tags"
+        assert tags_service.tags_by_key(environment, [first]) == {first: shown}
+
+        removed = client.put(url, {"tags": shown[1:]}, format="json")
+
+        assert removed.status_code == 200, removed.content
+        assert tags_service.tags_by_key(environment, [first]) == {first: shown[1:]}
+        with pytest.raises(HostedHarnessError):
+            tags_service.change_tags(environment, [first], add=["extra"])
+
     def test_tags_by_key_normalizes_stored_label_tags_to_match_environment_tags(
         self, environment
     ):
