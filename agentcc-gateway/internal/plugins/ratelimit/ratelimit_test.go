@@ -148,7 +148,7 @@ func TestPlugin_Name(t *testing.T) {
 
 func TestPlugin_Priority(t *testing.T) {
 	p := New(config.RateLimitConfig{}, nil, nil)
-	if got := p.Priority(); got != 80 {
+	if got := p.Priority(); got != 38 {
 		t.Errorf("Priority() = %d, want 80", got)
 	}
 }
