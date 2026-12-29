@@ -22,27 +22,15 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypeVar, cast
 
 import structlog
 from django.core.cache import cache
-from django.db.models import (
-    Case,
-    CharField,
-    Count,
-    F,
-    IntegerField,
-    Max,
-    Min,
-    Q,
-    Sum,
-    Value,
-    When,
-)
-from django.db.models.functions import Cast, TruncDate
+from django.db.models import CharField, Count, F, Max, Min, Q, Sum, Value
+from django.db.models.functions import TruncDate
 
 from tracer.services.topics import (
     first_seen,
@@ -1711,7 +1699,14 @@ def _fold_keys(
     return fold
 
 
-def _users_by_topic(qs, project, window, key: Any = None, own: Any = None) -> dict:
+def _users_by_topic(
+    qs,
+    project,
+    window,
+    key: Any = None,
+    fold: dict[str | None, str | None] | None = None,
+    own: Sequence[str] = (),
+) -> dict:
     """{raw topic id | None: distinct users} over the assignments ``qs`` (of
     ``window``), a topic without a user left out. Read on its own: a
     distinct count inside the grouped read makes the database sort every
@@ -1721,42 +1716,54 @@ def _users_by_topic(qs, project, window, key: Any = None, own: Any = None) -> di
     (topic, user) pairs are hashed once, then counted. Assignments that can
     match nothing (hub filters that keep no unit) have no users. With ``key``
     (an expression of the assignment) each person counts once per key
-    instead of per raw topic id. With ``own`` (an expression of the
-    assignment, 1 for the units counted on their own as well) the same read
-    also counts, under ``_own_key(key)``, the people with such a unit."""
+    instead of per raw topic id. With ``fold`` (``_fold_keys``) each person
+    counts once per key their topic folds to, a raw id not in it under its
+    own; the people of the raw ids ``own`` also count under ``_own_key`` of
+    their key. The fold is a join to a short list of (raw id, key, own)
+    rows, so the pairs stay uuid-keyed and are hashed once, as unfolded."""
     from django.db import connections
 
     store = _store()
-    columns: dict[str, Any] = {
-        "u_topic": F("topic_id") if key is None else key,
-        "u_user": F("fact__user_id"),
-    }
-    if own is not None:
-        columns["u_own"] = own
     pairs = (
         store.with_fact_scope(qs, project, window)
         .exclude(fact__user_id="")
         .order_by()
-        .values(**columns)
-        .distinct()
+        .values(
+            u_topic=F("topic_id") if key is None else key,
+            u_user=F("fact__user_id"),
+        )
     )
-    sql, params = store.sql_of(pairs)
-    if own is None:
+    fold = fold or {}
+    links: list[tuple[str | None, str | None, int]] = [
+        (raw, to, 0) for raw, to in fold.items() if raw is not None
+    ]
+    links += [(raw, fold.get(raw, raw), 1) for raw in own]
+    links += [(raw, raw, 0) for raw in own if raw not in fold]
+    unsorted = fold.get(None)
+    folded = bool(links) or unsorted is not None
+    if not folded:
+        sql, params = store.sql_of(pairs.distinct())
         query = f'SELECT s."u_topic", COUNT(*) FROM ({sql}) AS s GROUP BY 1'
     else:
-        # Each person once per key, marked when one of their units is own.
+        sql, inner = store.sql_of(pairs)
+        # A NULL raw id joins nothing: the list is never empty.
+        links = links or [(None, None, 0)]
+        values = ", ".join(["(%s::uuid, %s::uuid, %s)"] * len(links))
         query = (
-            'SELECT t."u_topic", COUNT(*), SUM(t."u_own") FROM ('
-            'SELECT s."u_topic", s."u_user", MAX(s."u_own") AS "u_own" '
-            f"FROM ({sql}) AS s GROUP BY 1, 2) AS t GROUP BY 1"
+            'SELECT s."u_key", s."u_own", COUNT(*) FROM (SELECT DISTINCT '
+            'CASE WHEN m."raw" IS NOT NULL THEN m."key" '
+            'WHEN p."u_topic" IS NULL THEN %s::uuid ELSE p."u_topic" END AS "u_key", '
+            'COALESCE(m."own", 0) AS "u_own", p."u_user" '
+            f"FROM ({sql}) AS p LEFT JOIN (VALUES {values}) "
+            'AS m("raw", "key", "own") ON m."raw" = p."u_topic") AS s GROUP BY 1, 2'
         )
+        params = (unsorted, *inner, *(v for link in links for v in link))
     with pg_memory.roomy(pairs.db), connections[pairs.db].cursor() as cursor:
         cursor.execute(query, params)
         rows = cursor.fetchall()
-    found: dict = {row[0]: int(row[1]) for row in rows}
-    if own is not None:
-        found.update({_own_key(row[0]): int(row[2]) for row in rows if row[2]})
-    return found
+    if not folded:
+        return {topic_id: int(users) for topic_id, users in rows}
+    return {_own_key(k) if mark else k: int(n) for k, mark, n in rows}
 
 
 def _open_topics(project, lens: str):
@@ -1837,36 +1844,17 @@ def shared_users(
         qs = _store().assignments(
             project, lens, window=window, unit_ids=unit_ids, topic_ids=read_ids
         )
-        own: Any = None
         if under:
-            key: Any = Value(str(under), output_field=CharField())
+            key = Value(str(under), output_field=CharField())
+            found = _users_by_topic(qs, project, window, key=key)
         else:
-            keys = _fold_keys(project, lens, other)
-            # One branch per key: the raw ids that fold into it, at once.
-            into: dict[str | None, list[str]] = {}
-            for raw, to in keys.items():
-                if raw is not None:
-                    into.setdefault(to, []).append(raw)
-            unsorted = Value(keys.get(None), output_field=CharField())
-            key = Case(
-                When(topic_id__isnull=True, then=unsorted),
-                *[
-                    When(topic_id__in=raws, then=Value(to, output_field=CharField()))
-                    for to, raws in into.items()
-                ],
-                default=Cast("topic_id", CharField()),
-                output_field=CharField(),
+            found = _users_by_topic(
+                qs,
+                project,
+                window,
+                fold=_fold_keys(project, lens, other),
+                own=_store()._expand_merged(project, lens, [other] if other else []),
             )
-            if other:
-                own = Case(
-                    When(
-                        topic_id__in=_store()._expand_merged(project, lens, [other]),
-                        then=Value(1),
-                    ),
-                    default=Value(0),
-                    output_field=IntegerField(),
-                )
-        found = _users_by_topic(qs, project, window, key=key, own=own)
         return {None if k is None else str(k): n for k, n in found.items()}
 
     if stamp is None:
