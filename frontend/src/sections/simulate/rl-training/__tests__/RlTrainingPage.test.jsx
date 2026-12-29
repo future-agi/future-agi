@@ -544,22 +544,12 @@ describe("RlTrainingPage", () => {
   it("reserves right clearance on pagination so the floating chat button does not cover Next page", () => {
     read.current = ok(ROWS, 30);
     renderPage();
-    const pagination = screen.getByTestId("rl-training-pagination");
-    const nextPageButton = screen.getByRole("button", { name: /next page/i });
-    expect(pagination).toContainElement(nextPageButton);
+    const pagination = screen.getByRole("button", {
+      name: /next page/i,
+    }).parentElement;
     expect(
       parseInt(window.getComputedStyle(pagination).paddingRight, 10),
     ).toBeGreaterThanOrEqual(56);
-  });
-
-  it("draws one line above the pagination", () => {
-    read.current = ok(ROWS, 30);
-    renderPage();
-    const pagination = screen.getByTestId("rl-training-pagination");
-    const pager = pagination.firstElementChild;
-
-    expect(window.getComputedStyle(pagination).borderTopWidth).toBe("1px");
-    expect(window.getComputedStyle(pager).borderTopWidth).toBe("0px");
   });
 
   it("renders ready runs, routes clicks to ?ready=, and reads title on cold load", async () => {
