@@ -6,7 +6,18 @@ import uuid
 from collections.abc import Iterable
 from typing import Any, TypedDict
 
-from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
@@ -221,14 +232,8 @@ def outcome_fields(
     }
 
 
-def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
-    """Each receipt's call outcome and graded outcome, as run tallies read them.
-
-    Annotate both by name, in this order (``outcome`` reads ``call_outcome``):
-    ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
-    the type checker see the annotated fields.
-    """
-    withheld_q = Q(
+def _withheld_receipt_q() -> Q:
+    return Q(
         **{
             f"execution__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
         }
@@ -238,6 +243,16 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
             f"scenario__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
         },
     )
+
+
+def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
+    """Each receipt's call outcome and graded outcome, as run tallies read them.
+
+    Annotate both by name, in this order (``outcome`` reads ``call_outcome``):
+    ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
+    the type checker see the annotated fields.
+    """
+    withheld_q = _withheld_receipt_q()
     return (
         # A receipt with no execution (a registration's own call) reads its
         # registration's call.
@@ -324,6 +339,7 @@ def _receipt_outcome_with_evals(
     live_evals: LiveEvals,
     required_ids: frozenset[str],
     by_required: bool,
+    withheld: bool = False,
 ) -> tuple[str, bool]:
     """Adjust a current receipt's graded outcome for configured evaluation verdicts.
 
@@ -350,6 +366,8 @@ def _receipt_outcome_with_evals(
         }
         if "failed" in required_verdicts:
             return "failed", False
+        if withheld:
+            return "skipped", False
         if outcome == "passed" and (
             "error" in required_verdicts or "skipped" in required_verdicts
         ):
@@ -364,6 +382,8 @@ def _receipt_outcome_with_evals(
     }
     if "failed" in verdicts:
         return "failed", False
+    if withheld:
+        return "skipped", False
     if outcome == NO_SCORE and "passed" in verdicts:
         return ("skipped", False) if "error" in verdicts else ("passed", False)
     if outcome == "passed" and "error" in verdicts:
@@ -444,9 +464,7 @@ def receipt_outcome_counts(
                     judged_by_required_evals(required),
                 )
 
-    plain_job_ids = [
-        job.pk for job in job_rows if job.pk not in eval_context_by_job
-    ]
+    plain_job_ids = [job.pk for job in job_rows if job.pk not in eval_context_by_job]
     if plain_job_ids:
         plain_receipts = (
             receipts.filter(job_id__in=plain_job_ids)
@@ -472,10 +490,16 @@ def receipt_outcome_counts(
                 )
 
     if eval_context_by_job:
+        withheld_expr = Case(
+            When(_withheld_receipt_q(), then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
         for (
             job_id,
             receipt_outcome,
             receipt_call_outcome,
+            receipt_withheld,
             execution_id,
             exec_call_status,
             scen_call_status,
@@ -483,11 +507,16 @@ def receipt_outcome_counts(
             scen_eval_outputs,
         ) in (
             receipts.filter(job_id__in=eval_context_by_job)
-            .annotate(call_outcome=call_outcome, outcome=outcome)
+            .annotate(
+                call_outcome=call_outcome,
+                outcome=outcome,
+                withheld=withheld_expr,
+            )
             .values_list(
                 "job_id",
                 "outcome",
                 "call_outcome",
+                "withheld",
                 "execution_id",
                 "execution__call_execution__status",
                 "scenario__call_execution__status",
@@ -511,6 +540,7 @@ def receipt_outcome_counts(
                 live_evals=live_evals,
                 required_ids=required_ids,
                 by_required=by_required,
+                withheld=bool(receipt_withheld),
             )
             tally = tallies.setdefault(
                 job_id, {"by_status": {}, "no_score_by_status": {}}

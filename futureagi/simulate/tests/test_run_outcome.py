@@ -247,6 +247,18 @@ def test_receipt_outcome_with_evals_reflects_required_eval_verdicts():
             by_required=True,
         ) == ("skipped", False)
 
+    # Withheld no_score receipt stays skipped (inconclusive) even when an eval passed.
+    assert _receipt_outcome_with_evals(
+        outcome=NO_SCORE,
+        call_outcome=NO_SCORE,
+        call_status="completed",
+        eval_outputs={"req": {"status": "completed", "output": 0.9}},
+        live_evals=live,
+        required_ids=required_ids,
+        by_required=False,
+        withheld=True,
+    ) == ("skipped", False)
+
     # Worker-subject eval outputs are ignored for the call's verdict.
     assert _receipt_outcome_with_evals(
         outcome="passed",
@@ -279,7 +291,6 @@ def test_run_summaries_and_executions_list_reflect_required_eval_failures(
         CallExecution,
         HostedHarnessAttempt,
         HostedHarnessExecution,
-        HostedHarnessJob,
         HostedHarnessReceipt,
         HostedHarnessScenario,
         Scenarios,
