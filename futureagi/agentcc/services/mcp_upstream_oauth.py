@@ -84,7 +84,6 @@ import hashlib
 import hmac
 import ipaddress
 import json
-import os
 import re
 import secrets
 import time
@@ -320,13 +319,8 @@ class _Tokens:
 
 
 def callback_url() -> str:
-    """The one redirect URI every vendor app registers (AM-C19): a configured
-    value, never fetched."""
-    configured = getattr(settings, "AGENTCC_MCP_CONNECT_CALLBACK_URL", "") or ""
-    configured = configured or os.environ.get("AGENTCC_MCP_CONNECT_CALLBACK_URL", "")
-    if configured:
-        return configured
-    return settings.BASE_URL.rstrip("/") + CALLBACK_PATH
+    """Use the single canonical redirect URI for all upstream MCP OAuth flows."""
+    return connector_oauth_discovery.callback_url()
 
 
 def issuer_part(found: "Discovery") -> str:
@@ -663,7 +657,7 @@ def internal_secret() -> str | None:
     not the gateway admin token. None refuses every use."""
     from agentcc.services import gateway_client
 
-    value = os.environ.get(INTERNAL_SECRET_ENV, "")
+    value = getattr(settings, INTERNAL_SECRET_ENV, "") or ""
     if len(value) < MIN_INTERNAL_SECRET_CHARS:
         return None
     admin = gateway_client.AGENTCC_ADMIN_TOKEN or ""
@@ -941,17 +935,38 @@ def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
     if timeout is not None and timeout <= 0:
         raise _discovery("OAuth metadata discovery exceeded time budget")
     deadline = time.monotonic() + timeout if timeout is not None else None
-    prm, from_root = _protected_resource(server_url, deadline=deadline)
-    resource = prm.get("resource")
-    if not isinstance(resource, str) or not _resource_covers(
-        resource, server_url, from_root
-    ):
-        raise _discovery("the server's resource metadata names another resource")
-    servers = prm.get("authorization_servers")
-    if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
-        raise _discovery("the server's resource metadata names no authorization server")
-    issuer = servers[0]
-    meta = _authorization_server(issuer, deadline=deadline)
+    try:
+        prm, from_root = _protected_resource(server_url, deadline=deadline)
+    except ConnectRefused as exc:
+        if str(exc) != "the server publishes no protected-resource metadata":
+            raise
+        # RFC 8414 permits discovery directly from the authorization-server
+        # origin when a protected-resource metadata document is unavailable.
+        parts = urlsplit(server_url)
+        origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+        meta = _authorization_server(origin, deadline=deadline)
+        resource = server_url
+        servers = [meta.get("issuer") or origin]
+        resource_scopes = ()
+    else:
+        resource = prm.get("resource")
+        if not isinstance(resource, str) or not _resource_covers(
+            resource, server_url, from_root
+        ):
+            raise _discovery("the server's resource metadata names another resource")
+        resource_scopes = _scope_list(prm.get("scopes_supported"))
+        servers = prm.get("authorization_servers")
+        if (
+            not isinstance(servers, list)
+            or not servers
+            or not isinstance(servers[0], str)
+        ):
+            raise _discovery(
+                "the server's resource metadata names no authorization server"
+            )
+        issuer = servers[0]
+        meta = _authorization_server(issuer, deadline=deadline)
+    issuer = str(servers[0])
     if (meta.get("issuer") or "").rstrip("/") != issuer.rstrip("/"):
         raise _discovery("the authorization server's metadata names another issuer")
     methods = meta.get("code_challenge_methods_supported")
@@ -969,7 +984,7 @@ def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
         cimd_supported=meta.get("client_id_metadata_document_supported") is True,
         iss_required=meta.get("authorization_response_iss_parameter_supported") is True,
         resource=resource,
-        scopes=_scope_list(prm.get("scopes_supported")),
+        scopes=resource_scopes,
         auth_methods=tuple(m for m in auth_methods if isinstance(m, str))
         if isinstance(auth_methods, list)
         else None,
@@ -999,7 +1014,11 @@ def cap_scopes(found: Discovery, listed) -> Discovery:
     anything is stored."""
     if not listed:
         return found
-    offered = found.scopes or found.issuer_scopes or tuple(listed)
+    if not found.scopes:
+        # RFC 9728 makes PRM scopes_supported optional; trust the catalog's
+        # declared scopes when the resource metadata omits the field.
+        return replace(found, scopes=tuple(listed))
+    offered = set(found.scopes)
     scopes = tuple(scope for scope in listed if scope in offered)
     if not scopes:
         raise ConnectRefused("scopes_not_offered", SCOPES_NOT_OFFERED, 502)
@@ -1110,12 +1129,27 @@ def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
     server_path = urlsplit(server_url).path.rstrip("/")
     if resource_path == server_path:
         return True
-    return from_root and (
-        not resource_path or server_path.startswith(resource_path + "/")
-    )
+    return not resource_path or server_path.startswith(resource_path + "/")
 
 
 # --- The client ---------------------------------------------------------------
+
+
+def _is_public_cimd_url(url: str) -> bool:
+    """CIMD is safe only when the metadata document is publicly reachable."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme.lower() != "https" or not parts.hostname:
+        return False
+    host = parts.hostname.rstrip(".").lower()
+    if host == "localhost" or host.endswith(_PRIVATE_NAMES):
+        return False
+    try:
+        return mcp_safe_fetch.classify(host) == mcp_safe_fetch.PUBLIC
+    except (ValueError, TypeError):
+        return "." in host and not host.endswith(_PRIVATE_NAMES)
 
 
 def choose_client(
@@ -1153,11 +1187,14 @@ def choose_client(
     registers_at = confirmed_host(org, server_id)
     if hosted or (registers_at and has_catalog_ref_key(entry)):
         require_app_registration()
-    if uses_client_document(found, registers_at):
+    cimd_url = (
+        app_client_metadata_url(org, found.scopes, issuer_part(found))
+        if hosted
+        else client_metadata_url(issuer_part(found))
+    )
+    if found.cimd_supported and _is_public_cimd_url(cimd_url):
         return connect_clients.Client(
-            app_client_metadata_url(org, found.scopes, issuer_part(found))
-            if hosted
-            else client_metadata_url(issuer_part(found)),
+            cimd_url,
             AgentccMCPConnectState.ClientKind.CIMD,
         )
     if found.registration_endpoint:
@@ -2674,6 +2711,9 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
     if client.confidential:
         entry = server_entry(org.pk, row.server_id) or {}
         org_only = bool(row.org_only)
+        own_token_type = bool(
+            row.org_only and connector_org_app_oauth.is_org_app_server(entry)
+        )
         try:
             issued, ref = connect_clients.issuing(
                 org,
@@ -2718,10 +2758,21 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
 def _client_error(response) -> str | None:
     """The ``error`` of a failed token response, or None."""
     try:
-        error = response.json().get("error")
-    except (ValueError, AttributeError):
+        body = response.json()
+    except (ValueError, AttributeError, TypeError):
         return None
-    return error if isinstance(error, str) else None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if isinstance(error, str):
+        return error
+    message = str(body.get("message") or body.get("error_description") or "").lower()
+    if any(
+        phrase in message
+        for phrase in ("unrecognized client_id", "unknown client", "invalid client_id")
+    ):
+        return "invalid_client"
+    return None
 
 
 def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":

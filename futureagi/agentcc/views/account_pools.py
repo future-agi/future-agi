@@ -25,7 +25,6 @@ from agentcc import permissions as agentcc_perms
 from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
-    AccountPoolItemSerializer,
     AccountPoolMutationResponseSerializer,
     AccountPoolOAuthCallbackQuerySerializer,
     AccountPoolOAuthCallbackResponseSerializer,
@@ -44,6 +43,7 @@ from agentcc.serializers.account_pools import (
     AccountPoolTestRequestSerializer,
     AccountPoolTestResponseSerializer,
     AccountPoolUpdateRequestSerializer,
+    AccountPoolUsageSnapshotSerializer,
 )
 from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
 from agentcc.services import gateway_client
@@ -645,15 +645,12 @@ class AccountPoolsCollectionView(APIView):
         return Response(body or {}, status=gw_status)
 
 
-_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-
-
 class AccountPoolsUsageView(APIView):
     """Proxy one pooled account usage snapshot to the gateway."""
 
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(responses={200: AccountPoolItemSerializer})
+    @swagger_auto_schema(responses={200: AccountPoolUsageSnapshotSerializer})
     def get(self, request, account_id):
         if not _SAFE_ID_RE.fullmatch(str(account_id)):
             return Response(
@@ -673,7 +670,7 @@ class AccountPoolsUsageRefreshView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(responses={200: AccountPoolItemSerializer})
+    @swagger_auto_schema(responses={200: AccountPoolUsageSnapshotSerializer})
     def post(self, request, account_id):
         if not _SAFE_ID_RE.fullmatch(str(account_id)):
             return Response(
@@ -1327,7 +1324,7 @@ class AccountPoolsOAuthCallbackView(APIView):
             sep = "&" if "?" in target_path else "?"
             error_obj = body.get("error") if isinstance(body, dict) else None
             error_code = error_obj.get("code") if isinstance(error_obj, dict) else None
-            if isinstance(error_code, str) and error_code:
+            if outcome != "connected" and isinstance(error_code, str) and error_code:
                 safe_code = re.sub(r"[^A-Za-z0-9_.-]", "_", error_code)[:80]
                 sep_code = "&" if "?" in target_path else "?"
                 target_path = f"{target_path}{sep_code}error_code={safe_code}"

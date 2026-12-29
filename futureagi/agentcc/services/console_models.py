@@ -16,6 +16,7 @@ import structlog
 from django.core.cache import cache
 
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from tfc.constants.levels import Level
 
 logger = structlog.get_logger(__name__)
 
@@ -543,14 +544,30 @@ def list_console_models(organization, workspace=None, *, user=None):
             "X-Account-Pool-User-Id": str(user.pk)
             if user and getattr(user, "pk", None) is not None
             else "workspace",
-            "X-Account-Pool-Role": str(getattr(user, "role", "workspace"))
-            if user
-            else "workspace",
+            "X-Account-Pool-Role": (
+                (
+                    "owner"
+                    if user.get_membership_level(organization) >= Level.OWNER
+                    else "admin"
+                    if user.get_membership_level(organization) >= Level.ADMIN
+                    else "member"
+                )
+                if user and hasattr(user, "get_membership_level")
+                else "workspace"
+            ),
         }
         response = client.account_pools_request(
             "GET", "/-/account-pools/models", headers=headers
         )
+        status_code = response[0] if isinstance(response, tuple) else 200
         pool = response[1] if isinstance(response, tuple) else response
+        if isinstance(status_code, int) and status_code >= 400:
+            error_obj = pool.get("error") if isinstance(pool, dict) else None
+            byos["error"] = (
+                error_obj.get("code")
+                if isinstance(error_obj, dict) and error_obj.get("code")
+                else f"gateway_http_{status_code}"
+            )
         pool_models = pool.get("models", []) if isinstance(pool, dict) else []
         pool_providers = set()
         for item in pool_models if isinstance(pool_models, list) else []:
@@ -579,7 +596,7 @@ def list_console_models(organization, workspace=None, *, user=None):
         byos = {
             "available": bool(pool_models),
             "providers": sorted(_provider_label(p) for p in pool_providers),
-            "error": None,
+            "error": byos.get("error"),
         }
     except Exception as exc:  # noqa: BLE001 - optional BYOS mirror
         byos["error"] = type(exc).__name__

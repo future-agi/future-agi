@@ -582,7 +582,7 @@ class GatewayMCPServerUpdateResultSerializer(GatewayMutationResultSerializer):
         help_text="Configuration sync only; this does not confirm an MCP connection."
     )
     connection_state = serializers.ChoiceField(
-        choices=("configured", "connecting", "connected", "error")
+        choices=("configured", "connecting", "connected", "error", "not_attempted")
     )
     mcp_enabled = serializers.BooleanField(required=False)
     mcp_turned_on = serializers.BooleanField(required=False)

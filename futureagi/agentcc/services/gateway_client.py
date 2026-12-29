@@ -550,11 +550,29 @@ class GatewayClient:
 
     # --- MCP ---
 
-    def key_limits(self, key_id):
-        payload = self._request("GET", f"/-/keys/{quote(str(key_id), safe='')}/limits")
+    def key_limits(self, key_id, org_id=None):
+        params = {"key_id": str(key_id)}
+        if org_id is not None:
+            params["org_id"] = str(org_id)
+            try:
+                payload = self._request(
+                    "GET",
+                    f"/-/orgs/{quote(str(org_id), safe='')}/limits/usage",
+                    params=params,
+                )
+            except GatewayClientError as exc:
+                if exc.status_code not in (404, 405):
+                    raise
+                payload = self._request(
+                    "GET", f"/-/keys/{quote(str(key_id), safe='')}/limits"
+                )
+        else:
+            payload = self._request(
+                "GET", f"/-/keys/{quote(str(key_id), safe='')}/limits"
+            )
         if not isinstance(payload, dict):
             payload = {}
-        result = {**payload, "object": "gateway.limits"}
+        result = {**payload, "object": "gateway.limits", "key_id": str(key_id)}
         result.setdefault("rate_limits", {})
         result.setdefault("budgets", [])
         result.setdefault("credits", {})

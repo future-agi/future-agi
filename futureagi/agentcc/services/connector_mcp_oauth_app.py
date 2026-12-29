@@ -243,12 +243,6 @@ def configure(
             raise oauth.ConnectRefused(
                 "sign_in_not_served", "catalogue sign-in is not served", 409
             )
-        if registration != "manual":
-            raise oauth.ConnectRefused(
-                "dcr_unavailable",
-                "This provider requires a manually registered organization OAuth client.",
-                409,
-            )
 
     existing = catalog.mcp_servers(catalog.active_mcp_config(org.pk)).get(app_id)
     if existing is not None:

@@ -1443,6 +1443,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_node_logging: dict[str, Any] | None = None
             gateway_node_batch: dict[str, Any] | None = None
             gateway_max_request_ms: int | None = None
+            gateway_default_request_ms: int | None = None
             gateway_surface_caps: dict[str, Any] = (
                 {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
             )
@@ -1482,6 +1483,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             longest = raw_server.get("max_request_timeout_ms")
                             if type(longest) is int and longest > 0:
                                 gateway_max_request_ms = longest
+                            default_timeout = raw_server.get(
+                                "default_request_timeout_ms"
+                            )
+                            if type(default_timeout) is int and default_timeout > 0:
+                                gateway_default_request_ms = default_timeout
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1568,6 +1574,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_max_request_ms is not None:
                 gateway_info["max_request_timeout_ms"] = gateway_max_request_ms
+            if gateway_default_request_ms is not None:
+                gateway_info["default_request_timeout_ms"] = gateway_default_request_ms
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:

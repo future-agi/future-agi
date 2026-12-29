@@ -53,7 +53,6 @@ class Discovery:
     authorize_params: tuple[tuple[str, str], ...] = ()
 
 
-
 def callback_url() -> str:
     """Return the canonical redirect URI shared by upstream MCP OAuth flows."""
     for attr in ("AGENTCC_MCP_CONNECT_CALLBACK_URL", "AGENTCC_MCP_OAUTH_CALLBACK_URL"):
@@ -65,6 +64,7 @@ def callback_url() -> str:
         if isinstance(raw, str) and raw.strip():
             return raw.strip().rstrip("/") + CALLBACK_PATH
     return f"https://api.futureagi.com{CALLBACK_PATH}"
+
 
 def registration_host(url: object) -> str | None:
     """Return the lowercase host (and explicit port) of a registration endpoint."""
@@ -90,18 +90,43 @@ def confidential_auth_method(auth_methods: tuple[str, ...] | None) -> str | None
 
 
 def discover(server_url: str) -> Discovery:
-    """Discover and validate OAuth protected-resource and AS metadata for server_url."""
-    prm, from_root = _protected_resource(server_url)
-    resource = prm.get("resource")
-    if not isinstance(resource, str) or not _resource_covers(
-        resource, server_url, from_root
-    ):
-        raise _discovery("the server's resource metadata names another resource")
-    servers = prm.get("authorization_servers")
-    if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
-        raise _discovery("the server's resource metadata names no authorization server")
-    issuer = servers[0]
-    meta = _authorization_server(issuer)
+    """Discover OAuth metadata, falling back to AS discovery when PRM is absent."""
+    try:
+        prm, from_root = _protected_resource(server_url)
+    except ConnectRefused as exc:
+        if str(exc) != "the server publishes no protected-resource metadata":
+            raise
+        parts = urlsplit(server_url)
+        origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+        meta = _authorization_server(origin)
+        resource = server_url
+        servers = [meta.get("issuer") or origin]
+        from_root = False
+        resource_scopes = ()
+    else:
+        resource = prm.get("resource")
+        if not isinstance(resource, str) or not _resource_covers(
+            resource, server_url, from_root
+        ):
+            raise _discovery("the server's resource metadata names another resource")
+        scopes = prm.get("scopes_supported")
+        resource_scopes = (
+            tuple(s for s in scopes if isinstance(s, str))
+            if isinstance(scopes, list)
+            else ()
+        )
+        servers = prm.get("authorization_servers")
+        if (
+            not isinstance(servers, list)
+            or not servers
+            or not isinstance(servers[0], str)
+        ):
+            raise _discovery(
+                "the server's resource metadata names no authorization server"
+            )
+        issuer = servers[0]
+        meta = _authorization_server(issuer)
+    issuer = str(servers[0])
     issuer_val = meta.get("issuer")
     if not isinstance(issuer_val, str) or issuer_val.rstrip("/") != issuer.rstrip("/"):
         raise _discovery("the authorization server's metadata names another issuer")
@@ -110,7 +135,6 @@ def discover(server_url: str) -> Discovery:
         raise _discovery("the authorization server does not support PKCE S256")
     authorize = endpoint_of(meta, "authorization_endpoint", issuer, required=True)
     token = endpoint_of(meta, "token_endpoint", issuer, required=True)
-    scopes = prm.get("scopes_supported")
     auth_methods = meta.get("token_endpoint_auth_methods_supported")
     return Discovery(
         issuer=issuer_val,
@@ -121,9 +145,7 @@ def discover(server_url: str) -> Discovery:
         cimd_supported=meta.get("client_id_metadata_document_supported") is True,
         iss_required=meta.get("authorization_response_iss_parameter_supported") is True,
         resource=resource,
-        scopes=tuple(s for s in scopes if isinstance(s, str))
-        if isinstance(scopes, list)
-        else (),
+        scopes=resource_scopes,
         auth_methods=tuple(m for m in auth_methods if isinstance(m, str))
         if isinstance(auth_methods, list)
         else None,

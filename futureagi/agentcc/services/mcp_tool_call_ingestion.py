@@ -461,7 +461,8 @@ def _settle_managed_tool_calls(organization, calls):
             evidence = dict(call.evidence or {})
             evidence["settlement_retry_pending"] = True
             try:
-                AgentccToolCall.objects.filter(pk=call.pk).update(evidence=evidence)
+                with transaction.atomic():
+                    AgentccToolCall.objects.filter(pk=call.pk).update(evidence=evidence)
             except DatabaseError:
                 logger.warning(
                     "mcp_managed_tool_retry_flag_persist_failed", event_id=call.event_id

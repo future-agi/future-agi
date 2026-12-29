@@ -413,3 +413,15 @@ class AgentccAPIKeyEndGracePeriodResponseSerializer(serializers.Serializer):
 class AgentccAPIKeyDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AgentccAPIKeyDetailSerializer()
+
+
+class AgentccAPIKeyLimitsResponseSerializer(serializers.Serializer):
+    """Gateway usage and limit snapshot for one API key."""
+
+    object = serializers.CharField(required=False, allow_blank=True)
+    key_id = serializers.CharField(required=False, allow_blank=True)
+    rate_limits = serializers.DictField(required=False)
+    budgets = serializers.ListField(child=serializers.DictField(), required=False)
+    credits = serializers.DictField(required=False)
+    account_pools = serializers.ListField(child=serializers.DictField(), required=False)
+    resets_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)

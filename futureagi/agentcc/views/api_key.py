@@ -27,6 +27,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyDetailResponseSerializer,
     AgentccAPIKeyDetailSerializer,
     AgentccAPIKeyEndGracePeriodResponseSerializer,
+    AgentccAPIKeyLimitsResponseSerializer,
     AgentccAPIKeyListResponseSerializer,
     AgentccAPIKeyRotateSecretResponseSerializer,
     AgentccAPIKeyRotateSecretResultSerializer,
@@ -132,12 +133,14 @@ class AgentccAPIKeyViewSet(
             permissions.append(RefusesSupportSession())
         return permissions
 
-    @swagger_auto_schema(responses={200: AgentccAPIKeyDetailResponseSerializer})
+    @swagger_auto_schema(responses={200: AgentccAPIKeyLimitsResponseSerializer})
     @action(detail=True, methods=["get"], url_path="limits")
     def limits(self, request, pk=None):
         try:
             key = self.get_object()
-            payload = get_gateway_client().key_limits(str(key.id))
+            payload = get_gateway_client().key_limits(
+                str(key.id), org_id=str(key.organization_id)
+            )
             if not isinstance(payload, dict):
                 payload = {}
             payload = {**payload, "object": "gateway.limits"}

@@ -209,6 +209,7 @@ def resolve(
         return ref
     try:
         from agentcc.services import connector_catalog_oauth, connector_oauth_clients
+
         record = connector_catalog_oauth.provider_record(entry)
         auth = record.get("auth") if isinstance(record, Mapping) else None
         oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
@@ -217,13 +218,30 @@ def resolve(
         app_id = record.get("app") if isinstance(record, Mapping) else None
         if isinstance(token_url, str) and isinstance(app_id, str):
             resolved = connector_oauth_clients.resolve(
-                org, app_id, group if isinstance(group, str) else None,
-                token_url=token_url, revocation_url=None, server_id=server_id,
-                platform=platform, issuing_client_id=issuing_client_id,
+                org,
+                app_id,
+                group if isinstance(group, str) else None,
+                token_url=token_url,
+                revocation_url=None,
+                server_id=server_id,
+                platform=platform
+                and microsoft.platform_allowed(entry, server_id=server_id),
+                issuing_client_id=issuing_client_id,
             )
-            if resolved is not None:
-                return ClientRef(resolved.client_id, resolved.source, "", resolved.token_exchange_secret)
-    except (ConnectorOAuthClientError, ImportError, AttributeError, TypeError, ValueError):
+            if resolved is not None and isinstance(resolved.client_id, str):
+                return ClientRef(
+                    resolved.client_id,
+                    resolved.source,
+                    "",
+                    resolved.token_exchange_secret,
+                )
+    except (
+        ConnectorOAuthClientError,
+        ImportError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    ):
         return None
     return None
 

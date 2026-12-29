@@ -18,8 +18,8 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
-import json
 import importlib
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -43,8 +43,8 @@ from agentcc.services.config_push import (
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
 from agentcc.services.org_config_writer import lock_org
-from tfc.utils.audit import log_audit
 from tfc.ee_gating import is_oss
+from tfc.utils.audit import log_audit
 
 if TYPE_CHECKING:
     from accounts.models import Organization, User
@@ -142,11 +142,13 @@ def is_booked(idempotency_keys: Iterable[str]) -> set[str]:
             lookup = None
     if callable(lookup):
         return set(lookup(keys))
-    return set(AgentccToolCall.objects.filter(
-        event_id__in=keys,
-        billing_mode=AgentccToolCall.BillingMode.MANAGED,
-        evidence__settlement_booked=True,
-    ).values_list("event_id", flat=True))
+    return set(
+        AgentccToolCall.objects.filter(
+            event_id__in=keys,
+            billing_mode=AgentccToolCall.BillingMode.MANAGED,
+            evidence__settlement_booked=True,
+        ).values_list("event_id", flat=True)
+    )
 
 
 @dataclass(frozen=True)

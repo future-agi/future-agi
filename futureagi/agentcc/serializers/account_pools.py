@@ -50,6 +50,24 @@ class AccountPoolItemSerializer(serializers.Serializer):
     )
 
 
+class AccountPoolUsageSnapshotSerializer(serializers.Serializer):
+    """Usage/quota snapshot returned by the gateway account-pool proxy."""
+
+    id = serializers.CharField(required=False, allow_blank=True)
+    provider = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)
+    status = serializers.CharField(required=False, allow_blank=True)
+    paused = serializers.BooleanField(required=False)
+    quota = serializers.DictField(required=False, allow_null=True)
+    usage = serializers.DictField(required=False, allow_null=True)
+    updated_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    last_updated_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
 class AccountPoolsListResponseSerializer(serializers.Serializer):
     accounts = AccountPoolItemSerializer(many=True, required=False, default=list)
     rehydrated = serializers.BooleanField(required=False)
@@ -169,6 +187,8 @@ class AccountPoolOAuthStartResponseSerializer(serializers.Serializer):
     authorization_url = serializers.CharField(required=False, allow_blank=True)
     state = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
+    redirect_uri = serializers.CharField(required=False, allow_blank=True)
+    needs_manual_callback = serializers.BooleanField(required=False)
 
 
 class AccountPoolOAuthExchangeRequestSerializer(serializers.Serializer):

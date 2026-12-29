@@ -176818,6 +176818,104 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/agentcc/account-pools/{account_id}/usage/": {
+            "get": {
+                "operationId": "agentcc_account-pools_usage_list",
+                "description": "Proxy one pooled account usage snapshot to the gateway.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/account-pools/{account_id}/usage/refresh/": {
+            "post": {
+                "operationId": "agentcc_account-pools_usage_refresh_create",
+                "description": "Proxy one pooled account usage refresh to the gateway.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/api-keys/{id}/limits/": {
+            "get": {
+                "operationId": "agentcc_api-keys_limits",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccAPIKeyLimitsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this agentcc api key.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
         }
     },
     "definitions": {
@@ -428709,6 +428807,113 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
+                }
+            }
+        },
+        "AgentccAPIKeyLimitsResponse": {
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string"
+                },
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string"
+                },
+                "rate_limits": {
+                    "title": "Rate limits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "budgets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "account_pools": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "resets_at": {
+                    "title": "Resets at",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AccountPoolUsageSnapshot": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "usage": {
+                    "title": "Usage",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_updated_at": {
+                    "title": "Last updated at",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         }

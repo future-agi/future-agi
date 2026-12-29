@@ -130,7 +130,8 @@ _GET = "model_hub.utils.provider_key_probe.requests.get"
     "provider,url",
     [
         ("huggingface", "https://huggingface.co/api/whoami-v2"),
-        ("perplexity", "https://api.perplexity.ai/v1/models"),
+        ("perplexity", "https://api.perplexity.ai/orchestrator/v1/models"),
+        ("vercel", "https://ai-gateway.vercel.sh/v1/credits"),
     ],
 )
 def test_the_key_is_checked_where_the_provider_checks_keys(settings, provider, url):
@@ -143,9 +144,11 @@ def test_the_key_is_checked_where_the_provider_checks_keys(settings, provider, u
     with patch(_GET, return_value=SimpleNamespace(status_code=200)):
         assert validate_provider_api_key(provider, "a-key") == "verified"
 
-    # A key may work for model calls and not be allowed to ask here.
+    # Hugging Face may forbid the identity endpoint for a usable key; Perplexity
+    # and Vercel treat 403 as an authenticated response from their probe endpoint.
     with patch(_GET, return_value=SimpleNamespace(status_code=403)):
-        assert validate_provider_api_key(provider, "a-key") == "not_verified"
+        expected = "not_verified" if provider == "huggingface" else "verified"
+        assert validate_provider_api_key(provider, "a-key") == expected
 
 
 def test_a_400_of_xai_refuses_the_key_only_when_it_names_the_key(settings):

@@ -62,7 +62,16 @@ def _load_catalog_honesty_stats(
         if target == CATALOG_BUNDLE_PATH and CATALOG_BUNDLE_FALLBACK_PATH.exists():
             target = CATALOG_BUNDLE_FALLBACK_PATH
         else:
-            return {"bundle_loaded": False, "app_count": 0, "provider_count": 0, "verified_connector_count": 0, "inline_tool_count": 0, "app_tiers": {}, "app_has_host_selector": set(), "rest_served_apps": set()}
+            return {
+                "bundle_loaded": False,
+                "app_count": 0,
+                "provider_count": 0,
+                "verified_connector_count": 0,
+                "inline_tool_count": 0,
+                "app_tiers": {},
+                "app_has_host_selector": set(),
+                "rest_served_apps": set(),
+            }
     try:
         if target.suffix == ".gz":
             with gzip.open(target, "rt", encoding="utf-8") as fh:
@@ -70,7 +79,16 @@ def _load_catalog_honesty_stats(
         else:
             raw = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
-        return {"bundle_loaded": False, "app_count": 0, "provider_count": 0, "verified_connector_count": 0, "inline_tool_count": 0, "app_tiers": {}, "app_has_host_selector": set(), "rest_served_apps": set()}
+        return {
+            "bundle_loaded": False,
+            "app_count": 0,
+            "provider_count": 0,
+            "verified_connector_count": 0,
+            "inline_tool_count": 0,
+            "app_tiers": {},
+            "app_has_host_selector": set(),
+            "rest_served_apps": set(),
+        }
     apps = raw.get("apps") or []
     providers = raw.get("providers") or []
     tier_rank = {"listed": 0, "official": 1, "verified": 2, "optimized": 3}

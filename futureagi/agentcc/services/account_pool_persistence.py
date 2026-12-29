@@ -567,18 +567,25 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
             }
         )
 
-    oauth_client_configs: list[dict] = []
+    oauth_client_configs: list[dict[str, object]] = []
     for cfg in AgentccAccountPoolOAuthConfig.objects.filter(deleted=False):
         secret = _decrypt_payload(cfg.encrypted_client_secret)
-        oauth_client_configs.append({
-            "workspace_id": str(cfg.organization_id),
-            "config": {
-                "provider": cfg.provider, "client_id": cfg.client_id,
-                "client_secret": secret.get("client_secret", "") if isinstance(secret, dict) else "",
-                "redirect_uri": cfg.redirect_uri, "auth_url": cfg.auth_url,
-                "token_url": cfg.token_url, "scopes": list(cfg.scopes or []),
-            },
-        })
+        oauth_client_configs.append(
+            {
+                "workspace_id": str(cfg.organization_id),
+                "config": {
+                    "provider": cfg.provider,
+                    "client_id": cfg.client_id,
+                    "client_secret": secret.get("client_secret", "")
+                    if isinstance(secret, dict)
+                    else "",
+                    "redirect_uri": cfg.redirect_uri,
+                    "auth_url": cfg.auth_url,
+                    "token_url": cfg.token_url,
+                    "scopes": list(cfg.scopes or []),
+                },
+            }
+        )
 
     accounts: list[dict] = []
     for rec in AgentccAccountPoolRecord.objects.filter(deleted=False):
@@ -622,4 +629,8 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
                 "account": account_payload,
             }
         )
-    return {"policies": policies, "accounts": accounts, "oauth_client_configs": oauth_client_configs}
+    return {
+        "policies": policies,
+        "accounts": accounts,
+        "oauth_client_configs": oauth_client_configs,
+    }
