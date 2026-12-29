@@ -177,13 +177,33 @@ def rate_limited(gm, message: str):
     )
 
 
-def credits_refused(gm, organization, project):
-    """Billing's refusal of a step that reads a few sessions, as Insights
-    refuses a preview; None when it may run or nothing is billed here."""
+def credits_refused(gm, organization, project, *, sample_size: int):
+    """Billing's refusal of a step that reads ``sample_size`` sessions, as
+    Insights refuses a preview; None when it may run or nothing is billed
+    here. Every caller says its own size: a default would refuse small steps
+    for the price of a large one."""
     from tracer.views import insights as insight_views
 
+    project_cap = None
+    project_used = 0.0
+    if insight_views._billing() is not None:
+        config = TopicConfig._base_manager.filter(
+            project_id=project.id, deleted=False
+        ).first()
+        project_cap = getattr(config, "credit_cap", None)
+        if project_cap is not None:
+            from ee.agenthub.topics.billing import month_to_date
+
+            project_used = month_to_date(project)
     return insight_views._credits_refused(
-        gm, organization, "preview", unit="sessions", project=project
+        gm,
+        organization,
+        "preview",
+        sample_size=sample_size,
+        unit="sessions",
+        project=project,
+        project_cap=project_cap,
+        project_used=project_used,
     )
 
 
