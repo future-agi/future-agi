@@ -1336,7 +1336,9 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	// A plugin answered instead of the provider — a cache hit.
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
-		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
+		if canonicalResp != nil {
+			canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
+		}
 	}
 	if canonicalResp != nil && rc.MessagesThinkingIntent.Active && rc.MessagesThinkingIntent.SentThinking {
 		servedModel := canonicalResp.Model

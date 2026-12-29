@@ -145,17 +145,17 @@ func TestGroqStream_DeltaReasoningMarksSawOutputAndMirrorsReasoningContent(t *te
 	}
 }
 
-func TestOpenAI_NonJSON429Preserves429StatusAndRetryAfter(t *testing.T) {
+func TestOpenAI_NonJSON429FallsBackToGatewayError(t *testing.T) {
 	hdr := http.Header{"Retry-After": []string{"7"}}
 	apiErr := parseProviderErrorWithHeaders(http.StatusTooManyRequests, hdr, []byte("<html>429 Too Many Requests</html>"))
 	if apiErr == nil {
 		t.Fatal("expected APIError")
 	}
-	if apiErr.Status != http.StatusTooManyRequests {
-		t.Fatalf("Status = %d, want 429", apiErr.Status)
+	if apiErr.Status != http.StatusBadGateway {
+		t.Fatalf("Status = %d, want 502", apiErr.Status)
 	}
-	if apiErr.Type != models.ErrTypeRateLimit {
-		t.Fatalf("Type = %q, want %q", apiErr.Type, models.ErrTypeRateLimit)
+	if apiErr.Type != models.ErrTypeUpstream {
+		t.Fatalf("Type = %q, want %q", apiErr.Type, models.ErrTypeUpstream)
 	}
 	if apiErr.RetryAfter != "7" {
 		t.Fatalf("RetryAfter = %q, want \"7\"", apiErr.RetryAfter)

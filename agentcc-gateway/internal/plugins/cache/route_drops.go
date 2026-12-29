@@ -156,7 +156,7 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 		if d == "" || slices.Contains(rc.TranslationDrops, d) {
 			continue
 		}
-		if d == "thinking_unsupported" && rc.Request.TranslatedFrom != "anthropic" && !rc.MessagesThinkingIntent.SentThinking {
+		if d == "thinking_unsupported" && !rc.MessagesThinkingIntent.SentThinking {
 			continue
 		}
 		rc.TranslationDrops = append(rc.TranslationDrops, d)

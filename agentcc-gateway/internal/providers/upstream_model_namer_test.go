@@ -6,20 +6,17 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
-// Each adapter says (UpstreamModelNamer) whether it sends a request's model
-// to its host as it is. The server relies on the answer to send an org's own
-// provider the id the org registered with its "<provider>/" prefix cut
-// exactly once: a wrong one would send an OpenAI-format host
-// "openai/gpt-4o-mini", or cut a Bedrock ARN a second time. The OpenAI
-// adapter sends the model as it is; the others drop a first "/" segment,
-// and leave a bare id alone.
+// Each adapter says (UpstreamModelNamer) which model identifier it sends to
+// its host. The server uses this to cut a registered provider prefix exactly
+// once. OpenAI-compatible adapters strip their own provider id while preserving
+// nested model paths; the other adapters drop their leading routing segment.
 func TestUpstreamModelNamerPerFormat(t *testing.T) {
 	cases := []struct {
 		format string
 		cfg    config.ProviderConfig
 		strips bool
 	}{
-		{"openai", config.ProviderConfig{BaseURL: "https://api.openai.com", APIKey: "k"}, false},
+		{"openai", config.ProviderConfig{BaseURL: "https://api.openai.com", APIKey: "k"}, true},
 		{"anthropic", config.ProviderConfig{BaseURL: "https://api.anthropic.com", APIKey: "k"}, true},
 		{"bedrock", config.ProviderConfig{BaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com", AWSRegion: "us-east-1",
 			AWSAccessKeyID: "AKIAEXAMPLE", AWSSecretAccessKey: "secret"}, true},
@@ -44,14 +41,24 @@ func TestUpstreamModelNamerPerFormat(t *testing.T) {
 			if !ok {
 				t.Fatalf("the %s adapter is not an UpstreamModelNamer; it drops a first segment", c.format)
 			}
-			for in, want := range map[string]string{
+			wantNames := map[string]string{
 				"vendor/model":      "model",
 				"model":             "model",
 				"vendor/org/model":  "org/model",
 				"claude-haiku-4-5":  "claude-haiku-4-5",
 				"us.anthropic.x:0":  "us.anthropic.x:0",
 				"bedrock/arn:a:b/c": "arn:a:b/c",
-			} {
+			}
+			if c.format == "openai" {
+				wantNames = map[string]string{
+					"openai/model":      "model",
+					"model":             "model",
+					"vendor/model":      "vendor/model",
+					"vendor/org/model":  "vendor/org/model",
+					"bedrock/arn:a:b/c": "bedrock/arn:a:b/c",
+				}
+			}
+			for in, want := range wantNames {
 				if got := n.UpstreamModelName(in); got != want {
 					t.Errorf("UpstreamModelName(%q) = %q, want %q", in, got, want)
 				}

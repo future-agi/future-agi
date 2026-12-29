@@ -1,11 +1,13 @@
 package openai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -20,11 +22,11 @@ func (p *Provider) ChatNeedsCompletions(req *models.ChatCompletionRequest) bool 
 // /v1/completions request for plain-completions-only models. Chat-only features
 // that cannot be represented on /v1/completions return a 400 APIError.
 func chatToCompletionRequest(req *models.ChatCompletionRequest, stream bool) (*models.CompletionRequest, *models.APIError) {
-	if len(req.Tools) > 0 || (len(req.ToolChoice) > 0 && string(req.ToolChoice) != "null") {
+	if len(req.Tools) > 0 || (len(req.ToolChoice) > 0 && !bytes.Equal(bytes.TrimSpace(req.ToolChoice), []byte("null"))) {
 		return nil, models.ErrBadRequest("unsupported_over_completions",
 			fmt.Sprintf("Model %q is a legacy completions model and does not support tools or tool_choice.", req.Model))
 	}
-	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" {
+	if req.ResponseFormat != nil && (req.ResponseFormat.Type == "json_schema" || req.ResponseFormat.Type == "json_object") {
 		return nil, models.ErrBadRequest("unsupported_over_completions",
 			fmt.Sprintf("Model %q is a legacy completions model and does not support response_format type %q.", req.Model, req.ResponseFormat.Type))
 	}
@@ -162,6 +164,7 @@ func (p *Provider) StreamChatCompletionViaCompletions(ctx context.Context, req *
 		defer close(errs)
 
 		sentRole := make(map[int]bool)
+		var pendingErr error
 		for compChunks != nil || compErrs != nil {
 			select {
 			case c, ok := <-compChunks:
@@ -196,8 +199,13 @@ func (p *Provider) StreamChatCompletionViaCompletions(ctx context.Context, req *
 						})
 					}
 				}
+				chunkSize := 0
+				for _, ch := range c.Choices {
+					chunkSize += len(ch.Text)
+				}
 				select {
 				case out <- sc:
+					answer.Taken(ctx, out, chunkSize)
 				case <-ctx.Done():
 					return
 				}
@@ -207,11 +215,20 @@ func (p *Provider) StreamChatCompletionViaCompletions(ctx context.Context, req *
 					continue
 				}
 				if err != nil {
-					errs <- err
-					return
+					// Preserve the error while draining any chunks already buffered by
+					// the producer. Returning immediately can drop those chunks and
+					// leave the producer blocked on its channel.
+					pendingErr = err
+					compErrs = nil
 				}
 			case <-ctx.Done():
 				return
+			}
+		}
+		if pendingErr != nil {
+			select {
+			case errs <- pendingErr:
+			case <-ctx.Done():
 			}
 		}
 	}()

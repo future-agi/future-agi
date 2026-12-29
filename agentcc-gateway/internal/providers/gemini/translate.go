@@ -698,7 +698,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// Omit thought summaries on Messages calls to Gemini 3 text models so a
 	// thinking part does not commit the SSE stream early and disable retries.
 	includeThoughts := !(req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model))
-	if tc := buildThinkingConfig(req.Extra, includeThoughts); tc != nil {
+	if tc := buildThinkingConfig(req.Extra, includeThoughts, model); tc != nil {
 		gc.ThinkingConfig = tc
 	}
 
@@ -766,12 +766,13 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 // canonical `thinking` object ({type, budget_tokens}) is honored when neither
 // direct field is set. A zero budget always forces includeThoughts=false because
 // Gemini rejects budget=0 combined with includeThoughts=true.
-func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool) *geminiThinkingConfig {
+func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool, model ...string) *geminiThinkingConfig {
 	if extra == nil {
 		return nil
 	}
 	tc := &geminiThinkingConfig{IncludeThoughts: includeThoughts}
 	set := false
+	exclude := false
 	if raw, ok := extra["thinking_budget"]; ok {
 		var n int
 		if err := json.Unmarshal(raw, &n); err == nil {
@@ -784,6 +785,26 @@ func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool)
 		if err := json.Unmarshal(raw, &s); err == nil && s != "" {
 			tc.ThinkingLevel = strings.ToLower(s)
 			set = true
+		}
+	}
+	// The canonical reasoning object carries the same effort knob and an
+	// optional exclude flag used by Responses clients to suppress summaries.
+	if raw, ok := extra["reasoning"]; ok && tc.ThinkingBudget == nil && tc.ThinkingLevel == "" {
+		var obj struct {
+			Effort  string `json:"effort"`
+			Exclude *bool  `json:"exclude"`
+		}
+		if err := json.Unmarshal(raw, &obj); err == nil {
+			if obj.Effort != "" {
+				tc.ThinkingLevel = strings.ToLower(obj.Effort)
+				set = true
+			}
+			if obj.Exclude != nil {
+				exclude = *obj.Exclude
+				if set || exclude {
+					set = true
+				}
+			}
 		}
 	}
 	if !set {
@@ -818,6 +839,15 @@ func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool)
 	}
 	if tc.ThinkingBudget != nil && *tc.ThinkingBudget == 0 {
 		tc.IncludeThoughts = false
+	}
+	if exclude {
+		tc.IncludeThoughts = false
+	}
+	if len(model) > 0 && model[0] != "" {
+		fitLevel(tc, resolveModelName(model[0]), false)
+		if exclude {
+			tc.IncludeThoughts = false
+		}
 	}
 	return tc
 }

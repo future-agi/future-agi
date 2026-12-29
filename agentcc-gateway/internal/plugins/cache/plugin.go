@@ -303,8 +303,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// Skip if already a cache hit, streaming, no response, or empty choices.
-	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil || len(rc.Response.Choices) == 0 {
+	// Skip if already a cache hit, streaming, or no response.
+	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil {
 		return pipeline.ResultContinue()
 	}
 
@@ -675,18 +675,30 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 	}
 	var parts []json.RawMessage
 	if json.Unmarshal(content, &typed) == nil && json.Unmarshal(content, &parts) == nil {
+		changed := false
 		for i, tp := range typed {
-			if tp.Type != "text" || tp.Text == "" {
+			// ExtractContentParts concatenates bare string items and all three
+			// visible text shapes; replace every one in lockstep.
+			if tp.Type == "" {
+				var bare string
+				if json.Unmarshal(parts[i], &bare) == nil && bare != "" {
+					parts[i] = json.RawMessage(`true`)
+					changed = true
+				}
+				continue
+			}
+			if (tp.Type != "text" && tp.Type != "input_text" && tp.Type != "output_text") || tp.Text == "" {
 				continue
 			}
 			var fields map[string]json.RawMessage
 			if json.Unmarshal(parts[i], &fields) != nil {
-				break
+				continue
 			}
-			// Parts that parse have string text, so the placeholder cannot
-			// match a part of another request, an empty text part included.
 			fields["text"] = json.RawMessage(`true`)
 			parts[i], _ = json.Marshal(fields)
+			changed = true
+		}
+		if changed {
 			b, _ := json.Marshal(parts)
 			return b
 		}

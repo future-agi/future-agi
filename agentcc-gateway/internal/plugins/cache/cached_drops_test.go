@@ -48,7 +48,7 @@ func TestCarriage_PreservesAndRestoresCachedDrops(t *testing.T) {
 	}
 }
 
-func TestCachePlugin_SkipsEmptyChoicesResponse(t *testing.T) {
+func TestCachePlugin_StoresEmptyChoicesResponse(t *testing.T) {
 	store := cache.NewStore(100)
 	p := NewFromStore(store, 0)
 
@@ -67,8 +67,8 @@ func TestCachePlugin_SkipsEmptyChoicesResponse(t *testing.T) {
 	}
 
 	_ = p.ProcessResponse(context.Background(), rc)
-	if _, found := store.Get("test-empty-choices"); found {
-		t.Fatal("expected cache plugin not to store response with zero choices")
+	if _, found := store.Get("test-empty-choices"); !found {
+		t.Fatal("expected cache plugin to store response with zero choices")
 	}
 }
 

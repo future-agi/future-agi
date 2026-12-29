@@ -50,6 +50,7 @@ func TestW2B3OpenRouterToolRoundTrip(t *testing.T) {
 				}
 				if representation != "extra_content" {
 					want["reasoning"] = "Check the weather."
+					want["reasoning_content"] = "Check the weather."
 					want["reasoning_details"] = []any{
 						map[string]any{"type": "reasoning.text", "text": "Check the weather.", "index": float64(0)},
 						map[string]any{"type": "reasoning.encrypted", "data": "synthetic-signature", "format": "google-gemini-v1", "id": "call_weather", "index": float64(1), "future_metadata": "preserve"},

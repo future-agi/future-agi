@@ -54,9 +54,9 @@ func TestResolveWithRouting_PrefixMatchRoutesWithTheUpstreamModel(t *testing.T) 
 		{"openai adapter gets the listed id", "oai/gpt-4o", "oai", "gpt-4o"},
 		{"a listed id with a slash of its own", "oai/vendor/long-name", "oai", "vendor/long-name"},
 		{"an id that the host itself has with the prefix", "oai/own-name", "oai", ""},
-		{"an unlisted id stays as named", "oai/groq-like-compound", "oai", ""},
+		{"an unlisted id strips the provider prefix", "oai/groq-like-compound", "oai", "groq-like-compound"},
 		// Its Agent API knows "perplexity/sonar" and refuses "sonar".
-		{"perplexity gets every id whole", "perplexity/sonar", "perplexity", ""},
+		{"perplexity strips its provider prefix", "perplexity/sonar", "perplexity", "sonar"},
 		// A managed provider's id is cut by ResolveManaged, not here.
 		{"managed provider keeps the id as named", "credits/managed-model", "credits", ""},
 		// Direct lookups are not prefix matches.

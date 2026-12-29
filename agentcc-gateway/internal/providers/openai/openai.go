@@ -224,14 +224,21 @@ func (p *Provider) acceptsMessagePrefix() bool {
 	return p.isMistral()
 }
 
-func (p *Provider) resolveUpstreamModel(model string) string {
+// UpstreamModelName returns the model identifier sent to this provider. OpenAI
+// compatible providers preserve nested model paths, while an identifier prefixed
+// with this provider id is stripped exactly once.
+func (p *Provider) UpstreamModelName(model string) string {
 	model = resolveModelName(model)
-	if p.openAIAPI && p.id != "" {
-		if rest, ok := strings.CutPrefix(model, p.id+"/"); ok && rest != "" && !strings.Contains(rest, "/") {
+	if p.id != "" {
+		if rest, ok := strings.CutPrefix(model, p.id+"/"); ok && rest != "" {
 			return rest
 		}
 	}
 	return model
+}
+
+func (p *Provider) resolveUpstreamModel(model string) string {
+	return p.UpstreamModelName(model)
 }
 
 // prepareChatRequest builds the per-dispatch outbound request copy without
@@ -694,13 +701,20 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 
 	for i := range result.Choices {
 		msg := &result.Choices[i].Message
-		if p.isGroq() && msg.ReasoningContent == "" && msg.Reasoning != "" {
+		if msg.ReasoningContent == "" && msg.Reasoning != "" {
 			msg.ReasoningContent = msg.Reasoning
 		}
 		if p.isMistral() && len(msg.Content) > 0 && bytes.HasPrefix(bytes.TrimSpace(msg.Content), []byte("[")) {
 			ex := models.ExtractContentParts(msg.Content)
-			if ex.Reasoning != "" && msg.ReasoningContent == "" {
-				msg.ReasoningContent = ex.Reasoning
+			if ex.Reasoning != "" {
+				if msg.ReasoningContent == "" {
+					msg.ReasoningContent = ex.Reasoning
+				}
+				if len(ex.NonTextParts) == 0 {
+					if plain, marshalErr := json.Marshal(ex.Text); marshalErr == nil {
+						msg.Content = plain
+					}
+				}
 			}
 		}
 	}
@@ -901,7 +915,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 			for i := range chunk.Choices {
 				c := &chunk.Choices[i]
-				if p.isGroq() && c.Delta.ReasoningContent == nil && c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
+				if c.Delta.ReasoningContent == nil && c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
 					v := *c.Delta.Reasoning
 					c.Delta.ReasoningContent = &v
 				}
@@ -1832,7 +1846,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e.ProviderStatus = status
 	if common.IsRefusedRequest(status, body) {
 		e.Status, e.Type = status, models.ErrTypeInvalidRequest
-	} else if status == http.StatusTooManyRequests || common.IsRateLimited(status, body) {
+	} else if common.IsRateLimited(status, body) {
 		e.Status, e.Type = http.StatusTooManyRequests, models.ErrTypeRateLimit
 	}
 	e.RecordRemovedSecrets(string(body), secrets...)
