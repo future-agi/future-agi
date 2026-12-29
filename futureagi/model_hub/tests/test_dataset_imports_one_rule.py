@@ -283,6 +283,67 @@ def test_a_session_row_from_before_trace_ids_were_recorded_holds_its_traces(
     assert added == (SESSIONS - 1) * TRACES_EACH
 
 
+def test_a_trace_is_held_by_the_session_row_that_lists_it_under_any_session_id(
+    actors, production
+):
+    a, _, client, _, _ = actors
+    held = production.sessions[1]
+    # A merged session: the row recorded another of its ids than the one
+    # these traces carry.
+    Row.no_workspace_objects.create(
+        dataset=a["dataset"],
+        order=0,
+        metadata={
+            "source_session_id": str(uuid.uuid4()),
+            "source_trace_ids": production.traces[held],
+            "metadata": {},
+        },
+    )
+
+    traces, added = _add_rows(client, production, "traces", a["dataset"])
+
+    assert _counts(traces) == ((SESSIONS - 1) * TRACES_EACH, TRACES_EACH)
+    assert {item["trace_id"] for item in traces["skipped"]} == set(
+        production.traces[held]
+    )
+    assert added == (SESSIONS - 1) * TRACES_EACH
+
+
+@pytest.mark.parametrize("kind", ["sessions", "traces"])
+def test_a_new_dataset_keeps_the_production_output_as_the_expected_value(
+    actors, production, kind
+):
+    _, _, client, _, _ = actors
+    name = f"Expected {uuid.uuid4()}"
+    target = {"new": {"name": name, "kind": "rows"}}
+    body = {**_body(production, kind, target), "expected": "production_output"}
+    result = _preview(client, body)
+
+    assert [column["name"] for column in result["columns"]][-1] == "expected_output"
+    outputs = [item["cells"]["output"] for item in result["items"]]
+    assert all(outputs)
+    assert [item["cells"]["expected_output"] for item in result["items"]] == outputs
+
+    response = _commit(client, body, result)
+    assert response.status_code == 202, response.content
+    created = Dataset.no_workspace_objects.get(name=name)
+    assert (
+        list(
+            Cell.no_workspace_objects.filter(
+                dataset=created, column__name="expected_output"
+            )
+            .order_by("row__order")
+            .values_list("value", flat=True)
+        )
+        == outputs
+    )
+
+    # Left empty, the new dataset gets no expected column at all.
+    other = {"new": {"name": f"Empty {uuid.uuid4()}", "kind": "rows"}}
+    empty = _preview(client, _body(production, kind, other))
+    assert "expected_output" not in [column["name"] for column in empty["columns"]]
+
+
 def test_a_new_dataset_is_created_under_the_name_typed_after_the_preview(
     actors, production
 ):

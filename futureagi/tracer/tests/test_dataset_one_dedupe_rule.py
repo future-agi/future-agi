@@ -109,6 +109,23 @@ class TestObserveBulkImportFollowsTheOneRule:
         assert (again["added"], again["skipped"]) == (0, 3)
         assert _live(dataset) == 2
 
+    def test_a_session_row_holds_the_traces_it_lists_under_any_session_id(
+        self, auth_client, observe_project, session_of_three
+    ):
+        dataset, _, traces, spans = session_of_three
+        # A merged session: the row recorded another of its ids than the one
+        # these spans carry.
+        _hold(
+            dataset,
+            source_session_id=str(uuid.uuid4()),
+            source_trace_ids=traces[:2],
+        )
+
+        result = _add(auth_client, dataset, observe_project, spans, "trace")
+
+        assert (result["added"], result["skipped"]) == (1, 2)
+        assert _live(dataset) == 2
+
     def test_a_trace_row_add_rows_wrote_is_skipped(
         self, auth_client, observe_project, session_of_three
     ):

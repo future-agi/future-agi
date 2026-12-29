@@ -548,6 +548,9 @@ def held_sources(dataset, *, session_ids=(), trace_ids=()):
         named |= Q(metadata__source_session_id__in=sessions)
     if traces:
         named |= Q(metadata__source_trace_id__in=traces)
+        # A whole-session row lists its traces. It is found by them too: a
+        # merged session's trace may carry another id than the row recorded.
+        named |= Q(metadata__source_trace_ids__has_any_keys=traces)
     held_sessions: set[str] = set()
     held_traces: set[str] = set()
     whole: set[str] = set()
@@ -1275,6 +1278,10 @@ PRODUCTION_NEW_COLUMNS = {
 def _production_new_target_preview(request, data, project, name):
     kind = data["source"]["kind"]
     spec = list(PRODUCTION_NEW_COLUMNS[kind])
+    if data.get("expected") == "production_output":
+        # The production output as the expected value needs a column to hold
+        # it; map_rows fills a column named "expected…" with it.
+        spec.append(("expected_output", "text"))
     v1 = {"name": name, "rows": 0, "note": f"Imported from production {kind}"}
     if data["estimate_only"]:
         v1["columns"] = len(spec)
