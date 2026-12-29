@@ -45,4 +45,66 @@ describe("EvalsTabView — the View span column", () => {
       screen.getByText("Scoring timed out: no progress for 10 minutes."),
     ).toBeInTheDocument();
   });
+
+  it("distinguishes required vs optional evaluations and shows configured thresholds without affecting plain or removed rows", () => {
+    render(
+      <EvalsTabView
+        evals={[
+          {
+            id: "ev-req",
+            eval_name: "Task completion",
+            score: 65,
+            passed: false,
+            required: true,
+            passThreshold: 0.7,
+          },
+          {
+            id: "ev-opt",
+            eval_name: "Tone",
+            score: 80,
+            passed: true,
+            required: false,
+            optional: true,
+            passThreshold: 0.5,
+          },
+          {
+            id: "ev-can-fail",
+            eval_name: "Politeness",
+            score: 20,
+            passed: false,
+            required: false,
+            optional: false,
+            passThreshold: null,
+          },
+          {
+            id: "ev-removed",
+            eval_name: "Legacy check",
+            score: 0,
+            passed: false,
+            required: true,
+            removed: true,
+          },
+          {
+            id: "ev-plain",
+            eval_name: "Trace eval",
+            score: 90,
+          },
+        ]}
+        showSpanColumn={false}
+      />,
+    );
+
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
+    expect(screen.getByTestId("required-eval-marker")).toHaveTextContent(
+      "Required",
+    );
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
+    expect(screen.getByTestId("optional-eval-marker")).toHaveTextContent(
+      "Optional",
+    );
+    expect(screen.getAllByTestId("removed-eval-marker")).toHaveLength(1);
+    expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
+    expect(screen.getByText("pass ≥ 50%")).toBeInTheDocument();
+    expect(screen.getAllByText(/^pass ≥/)).toHaveLength(2);
+  });
 });

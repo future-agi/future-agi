@@ -504,21 +504,16 @@ export default function SharedView() {
                       }}
                     >
                       <Typography variant="caption">
-                        {summary.total_spans || summary.totalSpans} spans
+                        {summary.total_spans} spans
                       </Typography>
                       <Typography variant="caption">
-                        {formatLatency(
-                          summary.total_duration_ms || summary.totalDurationMs,
-                        )}
+                        {formatLatency(summary.total_duration_ms)}
                       </Typography>
                       <Typography variant="caption">
-                        {formatTokenCount(
-                          summary.total_tokens || summary.totalTokens,
-                        )}{" "}
-                        tokens
+                        {formatTokenCount(summary.total_tokens)} tokens
                       </Typography>
                       <Typography variant="caption">
-                        {formatCost(summary.total_cost || summary.totalCost)}
+                        {formatCost(summary.total_cost)}
                       </Typography>
                     </Box>
                   )}

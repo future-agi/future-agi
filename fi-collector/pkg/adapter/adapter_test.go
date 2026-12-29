@@ -1,7 +1,9 @@
 package adapter
 
 import (
+	"encoding/json"
 	"math"
+	"reflect"
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -463,5 +465,37 @@ func TestSplitDropsAFileReadKeySplitByNUL(t *testing.T) {
 	Split(attrs, attrsString, map[string]float64{}, map[string]uint8{}, overflow)
 	if len(attrsString) != 0 || len(overflow) != 0 {
 		t.Fatalf("a NUL-split file-read key was kept: %v %v", attrsString, overflow)
+	}
+}
+
+func TestMapToJSONConvertsNonFiniteFloats(t *testing.T) {
+	attrs := pcommon.NewMap()
+	attrs.PutStr("message", "boom")
+	attrs.PutInt("count", 3)
+	attrs.PutBool("escaped", false)
+	attrs.PutDouble("finite", 1.5)
+	attrs.PutDouble("nan", math.NaN())
+	attrs.PutDouble("pos_inf", math.Inf(1))
+	attrs.PutDouble("neg_inf", math.Inf(-1))
+	attrs.PutEmptySlice("nested_list").AppendEmpty().SetDouble(math.NaN())
+	attrs.PutEmptyMap("nested_map").PutDouble("limit", math.Inf(-1))
+
+	got := MapToJSON(attrs)
+	want := map[string]any{
+		"message":     "boom",
+		"count":       int64(3),
+		"escaped":     false,
+		"finite":      1.5,
+		"nan":         "NaN",
+		"pos_inf":     "Inf",
+		"neg_inf":     "-Inf",
+		"nested_list": []any{"NaN"},
+		"nested_map":  map[string]any{"limit": "-Inf"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("MapToJSON = %#v, want %#v", got, want)
+	}
+	if _, err := json.Marshal(got); err != nil {
+		t.Fatalf("json.Marshal(MapToJSON) failed: %v", err)
 	}
 }

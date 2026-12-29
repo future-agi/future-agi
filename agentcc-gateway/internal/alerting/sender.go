@@ -35,6 +35,8 @@ type Sender struct {
 	closed  bool
 	idle    chan struct{} // closed when the last send ends after Close
 	dropped atomic.Int64
+	sent    atomic.Int64
+	failed  atomic.Int64
 }
 
 // ownerSends is one owner's sends: the org the rules belong to, "" for the
@@ -126,7 +128,12 @@ func (s *Sender) send(owner string, d delivery) {
 				"channel", d.name, "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
-	d.send()
+	if err := d.channel.Send(d.alert); err != nil {
+		s.failed.Add(1)
+		slog.Warn("alert send failed", "org_id", owner, "channel", d.name, "rule", d.alert.Name, "error", err)
+	} else {
+		s.sent.Add(1)
+	}
 }
 
 func (s *Sender) done(owner, rule string) {
@@ -170,3 +177,9 @@ func (s *Sender) Close(ctx context.Context) (unsent int) {
 
 // Dropped returns how many times an alert was dropped.
 func (s *Sender) Dropped() int64 { return s.dropped.Load() }
+
+// Sent returns the number of channel deliveries that completed successfully.
+func (s *Sender) Sent() int64 { return s.sent.Load() }
+
+// Failed returns the number of channel deliveries that returned an error.
+func (s *Sender) Failed() int64 { return s.failed.Load() }

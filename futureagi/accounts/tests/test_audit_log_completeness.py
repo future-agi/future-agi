@@ -6,6 +6,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -220,6 +221,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     assert kwargs["actor"] is invitee
 
 
+@pytest.mark.django_db
 def test_passkey_register_and_delete_emit_audit_logs():
     owner = _fake_user()
     factory = APIRequestFactory()
@@ -266,11 +268,11 @@ def test_passkey_register_and_delete_emit_audit_logs():
     with (
         patch.object(PasskeyDetailView, "get_permissions", return_value=[]),
         patch(
-            "accounts.views.webauthn_views.WebAuthnCredential.objects.get",
-            return_value=passkey_obj,
-        ),
+            "accounts.views.webauthn_views.WebAuthnCredential.objects.select_for_update"
+        ) as mock_lock,
         patch("tfc.utils.audit.log_audit") as mock_del_log,
     ):
+        mock_lock.return_value.get.return_value = passkey_obj
         del_resp = PasskeyDetailView.as_view()(del_req, pk=cred.id)
 
     assert del_resp.status_code == 204

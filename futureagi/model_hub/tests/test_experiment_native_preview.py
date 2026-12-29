@@ -340,7 +340,9 @@ def test_preview_matches_native_row(
     assert len(logs) == len(events) == check.call_count == 2
     assert logs[0][0][1] == logs[1][0][1] == check.call_args.args[1]
     assert logs[0][1]["config"]["version_number"] == 1
-    assert events[0].event_type == events[1].event_type == logs[0][0][1]
+    # A function is billed as a code check, though its call is logged by its model.
+    billed = "code_evaluator" if function else logs[0][0][1]
+    assert events[0].event_type == events[1].event_type == billed
 
 
 @pytest.mark.parametrize("failure", [None, "retrieve", "close"])

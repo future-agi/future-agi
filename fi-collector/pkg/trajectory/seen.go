@@ -95,7 +95,7 @@ func (it Item) ToRow(now time.Time) map[string]any {
 //
 //	ReuseOther  hit in g or g-1 by another committer or by "*": credited, not written
 //	ReuseSelf   hit in g or g-1 by the same committer: billed as new, not written
-//	            (so a re-poll of the same trace bills the same amount in either order)
+//	            (so the same request sent again bills the same amount in either order)
 //	Refresh     hit only in g-2 or g-3: a fresh copy is written and credited;
 //	            a same-committer hit whose value carries "|r" is classed Refresh again
 //	            (credited, not rewritten), so a re-poll of a refresh bills the same

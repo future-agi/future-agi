@@ -31,7 +31,7 @@ from simulate.services.agent_definition import (
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import MARKER, scope_workspace
-from simulate.services.voice_binding_writer import definitions_for_edit, edit_binding
+from simulate.services.voice_binding_writer import definitions_for_edit
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tfc.permissions.utils import cached_is_read_only_user
 from tfc.routers import primary_required
@@ -138,13 +138,16 @@ def _latest_version_credentials(instance: AgentDefinition):
 
 
 @contextmanager
-def _edit_credentials(instance, values, submitted):
+def _edit_credentials(instance, values, submitted, context):
+    from simulate.services.agent_versions import edit_endpoint
+
     try:
-        with edit_binding(
+        with edit_endpoint(
             instance,
             values,
             submitted,
             workspace=scope_workspace(instance.workspace, instance.organization_id),
+            user=getattr(context.get("request"), "user", None),
         ):
             for key in list(values):
                 if key.startswith("livekit_") or key == "vapi_public_key":
@@ -625,7 +628,9 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         ).get(pk=instance.pk)
         validated_data.update(_merged_websocket(validated_data, instance))
 
-        with _edit_credentials(instance, validated_data, self.initial_data):
+        with _edit_credentials(
+            instance, validated_data, self.initial_data, self.context
+        ):
             return super().update(instance, validated_data)
 
 
@@ -790,7 +795,9 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             organization_id=instance.organization_id,
             workspace=scope_workspace(instance.workspace, instance.organization_id),
         ).get(pk=instance.pk)
-        with _edit_credentials(instance, validated_data, self.initial_data):
+        with _edit_credentials(
+            instance, validated_data, self.initial_data, self.context
+        ):
             return super().update(instance, validated_data)
 
     def to_representation(self, instance):

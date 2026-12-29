@@ -28,6 +28,8 @@ from simulate.services.hosted_harness_gateway import (
     _is_solvability_coverage_complete,
     _is_solvability_coverage_failed,
     _late_evidence_digest,
+    _sandbox_model_allowlist,
+    _solvability_model,
     _solvability_step,
 )
 from simulate.tests.sandbox_reads import reading_exec, refuse_read
@@ -49,26 +51,31 @@ def test_solvability_step_added_only_for_non_live_cua_jobs(settings) -> None:
             ]
         }
     }
-    step = _solvability_step(cua_job, sim_payload)
+    sim_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+    step = _solvability_step(cua_job, sim_payload, simulator_env=sim_env)
     assert step is not None
     assert "fi.alk.harness.cli solvability" in step.command
     assert "--k 4" in step.command
     assert "--per-category 2" in step.command
+    assert "--model vertex_ai/gemini-3.8-flash" in step.command
 
     # Explicit kill-switch disables the step cleanly
     settings.ALK_CUA_SOLVABILITY_ENABLED = False
-    assert _solvability_step(cua_job, sim_payload) is None
+    assert _solvability_step(cua_job, sim_payload, simulator_env=sim_env) is None
     settings.ALK_CUA_SOLVABILITY_ENABLED = True
 
     # Live site -> no solvability step
     live_payload = {"browser": {"allowed_sites": ["live.example.com"]}, "metadata": {}}
-    assert _solvability_step(cua_job, live_payload) is None
+    assert _solvability_step(cua_job, live_payload, simulator_env=sim_env) is None
 
     # Voice/chat job -> no solvability step
     voice_job = SimpleNamespace(
         stage_outputs=[{"kind": "contract", "data": {"modality": "voice"}}]
     )
-    assert _solvability_step(voice_job, {"metadata": {}}) is None
+    assert _solvability_step(voice_job, {"metadata": {}}, simulator_env=sim_env) is None
 
 
 @pytest.mark.django_db
@@ -520,10 +527,20 @@ def test_authoring_archive_has_complete_solvability_coverage_checks_canonical_me
 def test_solvability_step_uses_contract_fallback_when_stage_outputs_empty() -> None:
     empty_job = SimpleNamespace(stage_outputs=[])
     desktop_contract = {"modality": "chat", "environment_needs": ["desktop"]}
-    assert _solvability_step(empty_job, {"metadata": {}}) is None
-    step = _solvability_step(empty_job, {"metadata": {}}, contract=desktop_contract)
+    sim_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+    assert _solvability_step(empty_job, {"metadata": {}}, simulator_env=sim_env) is None
+    step = _solvability_step(
+        empty_job,
+        {"metadata": {}},
+        simulator_env=sim_env,
+        contract=desktop_contract,
+    )
     assert step is not None
     assert "fi.alk.harness.cli solvability" in step.command
+    assert "--model vertex_ai/gemini-3.8-flash" in step.command
 
 
 def test_late_evidence_digest_tracks_only_complete_procedural_coverage() -> None:
@@ -908,7 +925,10 @@ def _launch_for_solvability_test(
         ),
         patch(
             "simulate.services.hosted_harness_gateway._platform_simulator_material",
-            return_value={},
+            return_value={
+                "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+                "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.8-flash",
+            },
         ),
         patch(
             "simulate.services.hosted_harness_gateway._extend_command_for",
@@ -1203,3 +1223,146 @@ def test_simulation_only_existing_env_and_non_cua_unaffected_by_retry_solvabilit
     )
     assert "fi.alk.harness.cli solvability" not in disabled["command"]
     assert "ALK_REQUIRE_SOLVABILITY_COVERAGE" not in disabled["env"]
+
+
+@pytest.mark.parametrize(
+    ("env_vars", "simulator_env", "expected_model"),
+    [
+        pytest.param(
+            {},
+            {
+                "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+                "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+            },
+            "vertex_ai/gemini-3.7-flash",
+            id="prod-default-preserves-harness-model",
+        ),
+        pytest.param(
+            {"ALK_HOSTED_AGENTCC_MODEL": "vertex_ai/gemini-3.8-flash"},
+            {
+                "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+                "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.8-flash",
+            },
+            "vertex_ai/gemini-3.8-flash",
+            id="dev-3.8-flash-bug-30",
+        ),
+        pytest.param(
+            {"ALK_HOSTED_AGENTCC_MODEL": "vertex_ai/gemini-3.8-flash"},
+            {
+                "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+                "ALK_HARNESS_MODEL": "claude-sonnet-4-6",
+            },
+            "vertex_ai/gemini-3.8-flash",
+            id="agentcc-model-preferred-over-non-cua-harness-model",
+        ),
+        pytest.param(
+            {},
+            {"SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash"},
+            "vertex_ai/gemini-3.8-flash",
+            id="simulator-llm-model-only-fallback",
+        ),
+    ],
+)
+def test_solvability_step_model_is_always_in_sandbox_model_allowlist(
+    monkeypatch, env_vars, simulator_env, expected_model
+) -> None:
+    import shlex
+
+    monkeypatch.delenv("ALK_HOSTED_AGENTCC_MODEL", raising=False)
+    for key, value in env_vars.items():
+        monkeypatch.setenv(key, value)
+
+    cua_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        stage_outputs=[
+            {
+                "kind": "contract",
+                "data": {"modality": "chat", "environment_needs": ["desktop"]},
+            }
+        ],
+    )
+    step = _solvability_step(cua_job, {"metadata": {}}, simulator_env=simulator_env)
+    assert step is not None
+
+    tokens = shlex.split(step.command)
+    model_arg = tokens[tokens.index("--model") + 1]
+    allowlist = [m for m in _sandbox_model_allowlist(simulator_env) if m]
+    assert model_arg == expected_model
+    assert model_arg in allowlist
+    assert _solvability_model(simulator_env) == expected_model
+
+
+def test_solvability_step_skips_when_sandbox_allowlist_is_empty(monkeypatch) -> None:
+    monkeypatch.delenv("ALK_HOSTED_AGENTCC_MODEL", raising=False)
+    cua_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        stage_outputs=[
+            {
+                "kind": "contract",
+                "data": {"modality": "chat", "environment_needs": ["desktop"]},
+            }
+        ],
+    )
+
+    assert _solvability_model({}) is None
+    assert _solvability_step(cua_job, {"metadata": {}}, simulator_env={}) is None
+
+
+def test_solvability_step_shell_quotes_model_argument(monkeypatch) -> None:
+    monkeypatch.delenv("ALK_HOSTED_AGENTCC_MODEL", raising=False)
+    cua_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        stage_outputs=[
+            {
+                "kind": "contract",
+                "data": {"modality": "chat", "environment_needs": ["desktop"]},
+            }
+        ],
+    )
+    sim_env = {"SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash;echo_pwned"}
+    step = _solvability_step(cua_job, {"metadata": {}}, simulator_env=sim_env)
+    assert step is not None
+    assert "--model 'vertex_ai/gemini-3.8-flash;echo_pwned'" in step.command
+
+
+def test_solvability_model_matches_ephemeral_key_issued_models(monkeypatch) -> None:
+    import shlex
+
+    from simulate.services.hosted_harness_gateway import _mint_ephemeral_sandbox_key
+
+    monkeypatch.setenv("ALK_HOSTED_AGENTCC_MODEL", "vertex_ai/gemini-3.8-flash")
+    simulator_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.8-flash",
+        "AGENTCC_API_KEY": "sk-platform-shared",
+    }
+    captured_models: list[str] = []
+
+    def _fake_issue(*, models, **_kwargs):
+        captured_models.extend(m for m in models if m)
+        return SimpleNamespace(api_key="sk-ephemeral", key_id="key-1")
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
+        side_effect=_fake_issue,
+    ):
+        updated_env, key_id = _mint_ephemeral_sandbox_key(
+            simulator_env, run_id="run-bug30"
+        )
+
+    assert key_id == "key-1"
+    cua_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        stage_outputs=[
+            {
+                "kind": "contract",
+                "data": {"modality": "chat", "environment_needs": ["desktop"]},
+            }
+        ],
+    )
+    step = _solvability_step(cua_job, {"metadata": {}}, simulator_env=updated_env)
+    assert step is not None
+    tokens = shlex.split(step.command)
+    solvability_model = tokens[tokens.index("--model") + 1]
+    assert solvability_model == "vertex_ai/gemini-3.8-flash"
+    assert solvability_model in captured_models

@@ -24,6 +24,7 @@ from django.utils.dateparse import parse_datetime
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status as drf_status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
@@ -196,7 +197,10 @@ from model_hub.utils.unsaved_eval_definition import (
     UnsavedDefinitionError,
     unsaved_eval_template,
 )
-from model_hub.utils.workspace_scope import request_organization
+from model_hub.utils.workspace_scope import (
+    request_organization,
+    request_workspace_filter,
+)
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
@@ -209,7 +213,12 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import no_workspace_q, reads_every_workspace
+from tfc.utils.api_errors import ApiErrorCode, build_error_envelope
+from tfc.utils.base_viewset import (
+    no_workspace_q,
+    reads_every_workspace,
+    withholds_workspace_rows,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
@@ -3391,8 +3400,82 @@ class EvalTemplateBulkDeleteView(APIView):
             return self._gm.bad_request("Evaluation templates could not be deleted")
 
 
-def _user_eval_name_error(cleaned_name, organization, exclude_id=None):
-    """Return the 400 message for an unusable user eval name, or None.
+_EVAL_NAME_EXISTS_MESSAGE = "An evaluation with this name already exists."
+
+
+@dataclass(frozen=True)
+class _UserEvalNameError:
+    message: str
+    code: ApiErrorCode | None = None
+    existing_template_id: str | None = None
+
+
+def _visible_existing_eval_template_id(
+    cleaned_name: str,
+    organization: Any,
+    *,
+    request: Any = None,
+    exclude_id: Any = None,
+) -> str | None:
+    user = getattr(request, "user", None)
+    if request is None or getattr(user, "is_authenticated", False) is not True:
+        return None
+
+    if (
+        organization is not None
+        and request_organization(request) == organization
+        and not withholds_workspace_rows(request)
+    ):
+        user_matches = EvalTemplate.no_workspace_objects.filter(
+            name=cleaned_name,
+            owner=OwnerChoices.USER.value,
+            organization=organization,
+            deleted=False,
+            visible_ui=True,
+        ).filter(request_workspace_filter(request))
+        if exclude_id is not None:
+            user_matches = user_matches.exclude(id=exclude_id)
+        visible_user_id = user_matches.values_list("id", flat=True).first()
+        if visible_user_id is not None:
+            return str(visible_user_id)
+
+    system_matches = EvalTemplate.no_workspace_objects.filter(
+        name=cleaned_name,
+        owner=OwnerChoices.SYSTEM.value,
+        deleted=False,
+        visible_ui=True,
+    )
+    if exclude_id is not None:
+        system_matches = system_matches.exclude(id=exclude_id)
+    visible_system_id = system_matches.values_list("id", flat=True).first()
+    return str(visible_system_id) if visible_system_id is not None else None
+
+
+def _user_eval_name_error_response(name_error: _UserEvalNameError) -> Response:
+    extra = (
+        {"existing_template_id": name_error.existing_template_id}
+        if name_error.existing_template_id is not None
+        else None
+    )
+    return Response(
+        build_error_envelope(
+            name_error.message,
+            status_code=drf_status.HTTP_400_BAD_REQUEST,
+            code=name_error.code.value if name_error.code is not None else None,
+            extra=extra,
+        ),
+        status=drf_status.HTTP_400_BAD_REQUEST,
+    )
+
+
+def _user_eval_name_error(
+    cleaned_name: str | None,
+    organization: Any,
+    exclude_id: Any = None,
+    *,
+    request: Any = None,
+) -> _UserEvalNameError | None:
+    """Return the 400 error for an unusable user eval name, or None.
 
     Shared by create-v2 and update so both answer a bad name with the same
     specific message instead of failing later in EvalTemplate.clean().
@@ -3402,13 +3485,19 @@ def _user_eval_name_error(cleaned_name, organization, exclude_id=None):
     import re
 
     if not cleaned_name:
-        return "Name is required."
+        return _UserEvalNameError("Name is required.")
     if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
-        return "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
+        return _UserEvalNameError(
+            "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
+        )
     if cleaned_name.startswith(("-", "_")) or cleaned_name.endswith(("-", "_")):
-        return "Name cannot start or end with hyphens (-) or underscores (_)."
+        return _UserEvalNameError(
+            "Name cannot start or end with hyphens (-) or underscores (_)."
+        )
     if "_-" in cleaned_name or "-_" in cleaned_name:
-        return "Name cannot contain consecutive separators (_- or -_)."
+        return _UserEvalNameError(
+            "Name cannot contain consecutive separators (_- or -_)."
+        )
 
     org_matches = EvalTemplate.objects.filter(
         name=cleaned_name,
@@ -3424,7 +3513,16 @@ def _user_eval_name_error(cleaned_name, organization, exclude_id=None):
         org_matches = org_matches.exclude(id=exclude_id)
         system_matches = system_matches.exclude(id=exclude_id)
     if org_matches.exists() or system_matches.exists():
-        return "An evaluation with this name already exists."
+        return _UserEvalNameError(
+            message=_EVAL_NAME_EXISTS_MESSAGE,
+            code=ApiErrorCode.EVAL_NAME_EXISTS,
+            existing_template_id=_visible_existing_eval_template_id(
+                cleaned_name,
+                organization,
+                request=request,
+                exclude_id=exclude_id,
+            ),
+        )
     return None
 
 
@@ -3493,9 +3591,11 @@ class EvalTemplateCreateV2View(APIView):
             else:
                 # 2-3. Validate name format and uniqueness
                 cleaned_name = req.name.strip()
-                name_error = _user_eval_name_error(cleaned_name, organization)
+                name_error = _user_eval_name_error(
+                    cleaned_name, organization, request=request
+                )
                 if name_error:
-                    return self._gm.bad_request(name_error)
+                    return _user_eval_name_error_response(name_error)
 
             # 4. Validate instructions/code (skip for drafts)
             if not is_draft:
@@ -3996,13 +4096,17 @@ def _evaluator_document_error(document):
 
 def _imported_eval_name(name, organization):
     """The document name, or the first free '-imported' variant of it."""
-    collision = "An evaluation with this name already exists."
-    if _user_eval_name_error(name, organization) != collision:
+    name_error = _user_eval_name_error(name, organization)
+    if name_error is None or name_error.code != ApiErrorCode.EVAL_NAME_EXISTS:
         return name
     for attempt in range(1, _IMPORT_NAME_ATTEMPTS + 1):
         suffix = "-imported" if attempt == 1 else f"-imported-{attempt}"
         candidate = f"{name}{suffix}"
-        if _user_eval_name_error(candidate, organization) != collision:
+        candidate_error = _user_eval_name_error(candidate, organization)
+        if (
+            candidate_error is None
+            or candidate_error.code != ApiErrorCode.EVAL_NAME_EXISTS
+        ):
             return candidate
     return name
 
@@ -4473,10 +4577,10 @@ class EvalTemplateUpdateView(APIView):
                 if req.name is not None and req.name.strip() != template.name:
                     cleaned = req.name.strip()
                     name_error = _user_eval_name_error(
-                        cleaned, organization, exclude_id=template.id
+                        cleaned, organization, exclude_id=template.id, request=request
                     )
                     if name_error:
-                        return self._gm.bad_request(name_error)
+                        return _user_eval_name_error_response(name_error)
                     template.name = cleaned
 
                 # Single source of truth for template format

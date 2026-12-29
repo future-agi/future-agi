@@ -430,6 +430,21 @@ _ATTEMPT_FAILURE_REASON: dict[str, _SpanListReason] = {
 }
 
 
+def _stored_payload_bytes(
+    payload_bytes: int, sent_sizes: dict[int, int], stored: set[int]
+) -> int:
+    """The share of the request payload that the stored spans take.
+
+    ``sent_sizes`` holds the size of each span as sent, by its place in the
+    request. The shares of all spans add up to the payload, so a request that
+    is stored in parts, over several sends, is counted once in all.
+    """
+    total = sum(sent_sizes.values())
+    if not total or len(stored) == len(sent_sizes):
+        return payload_bytes
+    return payload_bytes * sum(sent_sizes[index] for index in stored) // total
+
+
 class _SpanListFailure(NamedTuple):
     reason: _SpanListReason
     ch_code: int | None = None
@@ -1765,6 +1780,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         def _resolve_eval_config_ids(project_id):
             configs = list(
                 CustomEvalConfig.no_workspace_objects.filter(
+                    NOT_A_RESCORE_COPY,
                     project_id=project_id,
                     project__organization=_get_request_organization(request),
                     deleted=False,
@@ -2771,6 +2787,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
                 return limited
 
+            # Taken before redaction and conversion change the spans. Only a
+            # request of several spans can be stored in part.
+            sent_sizes = (
+                {index: len(json.dumps(data)) for index, data in enumerate(data_arr)}
+                if span_count > 1
+                else {}
+            )
+
             # Redact the whole request before any span is stored, so a failure
             # here stores none of them. The fields conversion fills from the ids
             # and from other attributes are scrubbed span by span after it.
@@ -2803,6 +2827,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     for index, data in enumerate(data_arr)
                 ]
                 parsed_spans = [future.result() for future in prepared]
+                # Told apart by object: the checks below only leave spans out.
+                sent_index = {id(p): index for index, p in enumerate(parsed_spans)}
+                stored_spans = []
+                store_error = None
                 if settings.ID_TOKEN_SECRET and len(parsed_spans) > 1:
                     traces = Trace.all_objects.using("default").in_bulk(
                         [p["trace"] for p in parsed_spans]
@@ -2830,36 +2858,50 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                                 parsed, organization_id, span_rows
                             )
                             created_span_ids.append(observation_span.id)
+                            stored_spans.append(parsed)
                 else:
-                    stored = [
+                    stores = {
                         executor.submit(
                             store_otel_span, parsed, organization_id, span_rows
-                        )
+                        ): parsed
                         for parsed in admitted
-                    ]
+                    }
 
-                    for future in concurrent.futures.as_completed(stored):
+                    for future in concurrent.futures.as_completed(stores):
                         try:
                             observation_span = future.result()
+                            created_span_ids.append(observation_span.id)
                         except SpanIdCollisionError:
                             continue  # The strict insert already counted this span.
-                        created_span_ids.append(observation_span.id)
+                        except Exception as exc:  # noqa: BLE001 - raised below
+                            # The other spans stay stored: count them first.
+                            store_error = store_error or exc
+                            continue
+                        stored_spans.append(stores[future])
 
-            if len(created_span_ids) != len(parsed_spans):
-                return self._gm.bad_request(ID_REFUSAL)
-            if len(parsed_spans) != len(data_arr):
-                return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
+            # A resend cannot store these spans again, their ids are taken, so
+            # what is counted here is counted once.
             if created_span_ids:
                 distinct_traces = {
-                    str(p.get("trace")) for p in admitted if p.get("trace")
+                    str(p.get("trace")) for p in stored_spans if p.get("trace")
                 }
                 emit_span_ingestion_usage(
                     organization_id=organization_id,
                     num_traces=len(distinct_traces),
                     num_spans=len(created_span_ids),
-                    payload_bytes=request_payload_bytes(request),
+                    payload_bytes=_stored_payload_bytes(
+                        request_payload_bytes(request),
+                        sent_sizes,
+                        {sent_index[id(p)] for p in stored_spans},
+                    ),
                     source="create_otel_span",
                 )
+            if store_error is not None:
+                raise store_error
+            if len(created_span_ids) != len(parsed_spans):
+                return self._gm.bad_request(ID_REFUSAL)
+            if len(parsed_spans) != len(data_arr):
+                return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
             if created_span_ids and request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
                     user=request.user, span=observation_span

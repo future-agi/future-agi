@@ -476,9 +476,7 @@ def confirm_cancel(job: HostedHarnessJob) -> None:
 
 def record_confirmation(job_id: Any, by: str) -> bool:
     with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job_id
-        )
+        locked = HostedHarnessJob._base_manager.select_for_update().get(id=job_id)
         if locked.cancel_requested_at is None:
             return False
         if _rank(by) <= _rank(locked.cancel_confirmed_by):

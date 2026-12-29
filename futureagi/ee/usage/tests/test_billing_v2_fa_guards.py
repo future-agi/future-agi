@@ -806,6 +806,7 @@ async def test_voice_cost_activity_emits_model_credits_for_v2_native_voice_call(
     monkeypatch.setattr(voice_large, "close_old_connections", lambda: None)
     monkeypatch.setattr(test_executor, "claim_voice_call_charge", lambda _c: True)
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "org_uses_v2_first", lambda _org_id: True)
 
     retired_cat = SimpleNamespace(
         usage_rates={

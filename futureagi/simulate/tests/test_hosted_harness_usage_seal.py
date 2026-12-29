@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 from uuid import UUID, uuid4, uuid5
 
 import pytest
+import redis
 from django.utils import timezone
 from temporalio.common import WorkflowIDConflictPolicy
 
@@ -315,6 +316,165 @@ def test_seal_leaves_the_receipt_unmarked_when_replay_fails(
 
     receipt.refresh_from_db()
     assert "usage_sealed_at" not in receipt.details
+
+
+@pytest.fixture
+def unsent_runtime(metered, monkeypatch, settings, django_capture_on_commit_callbacks):
+    """An ended sandbox of ten minutes at 4 vCPU and 8 GiB, whose usage Redis did not
+    take. Yields the attempt, the events sent, a switch that brings Redis back and the
+    worker's queue of unsent usage, which sends nothing by itself here."""
+    from ee.usage.services import emitter
+    from ee.usage.services.unsent_usage import UnsentUsage
+
+    attempt, _ = metered
+    waiting = UnsentUsage(max_kept=40, first_wait=3600)
+    monkeypatch.setattr(emitter, "_unsent", waiting)
+    monkeypatch.setattr(emitter, "_consumer_started", True)
+    monkeypatch.setattr(emitter, "emit", emitter._DEFAULT_EMIT)
+    settings.USAGE_EVENTS_ENABLED = True
+    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+    monkeypatch.setattr(
+        harness_usage, "_enforce_run_credit_cap_after_sandbox_tick", lambda *_: False
+    )
+    redis_is_up = []
+    sent = []
+
+    def send(event):
+        if not redis_is_up:
+            raise redis.ConnectionError("Redis is down")
+        sent.append((str(event.event_type), event.amount, event.event_id))
+
+    monkeypatch.setattr(emitter, "_send", send)
+    start = timezone.now() - timedelta(minutes=10)
+    with monkeypatch.context() as at_start:
+        at_start.setattr(harness_usage.timezone, "now", lambda: start)
+        harness_usage.record_sandbox_runtime(attempt, started=True, vcpus=4, ram_gib=8)
+    with django_capture_on_commit_callbacks(execute=True), monkeypatch.context() as end:
+        end.setattr(
+            harness_usage.timezone, "now", lambda: start + timedelta(minutes=10)
+        )
+        harness_usage.record_sandbox_runtime(attempt)
+        harness_usage.record_sandbox_runtime(attempt, final=True)
+    assert sent == []
+    yield attempt, sent, lambda: redis_is_up.append(True), waiting
+    waiting._waiting.clear()
+    waiting.close()
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_an_attempt_is_not_sealed_before_its_sandbox_usage_is_sent(
+    unsent_runtime, seal_requests
+):
+    attempt, sent, bring_redis_back, _waiting = unsent_runtime
+    receipt = _cleanup_receipt(attempt, age=timedelta(minutes=11))
+
+    with pytest.raises(RuntimeError, match="is not sent yet"):
+        _seal(attempt)
+
+    receipt.refresh_from_db()
+    assert "usage_sealed_at" not in receipt.details
+    # The sweep picks it up again, and what is sent then is the whole ten minutes, once.
+    assert usage_tasks.seal_unsealed_hosted_harness_usage._original_func() == {
+        "scanned": 1,
+        "scheduled": 1,
+    }
+    bring_redis_back()
+    _seal(attempt)
+    _seal(attempt)
+
+    assert [(event_type, amount) for event_type, amount, _id in sent] == [
+        ("sandbox_vcpu_seconds", 2400.0),
+        ("sandbox_ram_gib_seconds", 4800.0),
+    ]
+    assert {event_id for *_event, event_id in sent} == {
+        str(uuid5(UUID(str(attempt.id)), f"{event_type}:0:600000"))
+        for event_type in ("sandbox_vcpu_seconds", "sandbox_ram_gib_seconds")
+    }
+    receipt.refresh_from_db()
+    assert receipt.details["usage_sealed_at"]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_seal_that_waits_does_not_fill_the_queue_of_unsent_usage(
+    unsent_runtime, django_capture_on_commit_callbacks
+):
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services import emitter
+
+    attempt, sent, bring_redis_back, waiting = unsent_runtime
+    records = [_record("text_call", amount=amount) for amount in (10, 20, 30, 40)]
+    _measured(attempt, records, django_capture_on_commit_callbacks)
+    receipt = _cleanup_receipt(attempt)
+
+    # The first try and its ten retries; the queue has room for the calls of ten.
+    for _try in range(11):
+        with (
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(RuntimeError, match="is not sent yet"),
+        ):
+            _seal(attempt)
+    emitter.emit(
+        UsageEvent(event_id="other", org_id="other", event_type="text_call", amount=1)
+    )
+    assert [one.org_id for one in waiting._waiting] == ["other"]
+
+    bring_redis_back()
+    with django_capture_on_commit_callbacks(execute=True):
+        _seal(attempt)
+
+    assert sorted(sent) == sorted(
+        [
+            ("text_call", float(record["amount"]), _event_id(attempt, record))
+            for record in records
+        ]
+        + [
+            (
+                event_type,
+                amount,
+                str(uuid5(UUID(str(attempt.id)), f"{event_type}:0:600000")),
+            )
+            for event_type, amount in (
+                ("sandbox_vcpu_seconds", 2400.0),
+                ("sandbox_ram_gib_seconds", 4800.0),
+            )
+        ]
+    )
+    receipt.refresh_from_db()
+    assert receipt.details["usage_sealed_at"]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("why", ["waited_long_enough", "this_worker_sends_nothing"])
+def test_sandbox_usage_that_cannot_be_sent_does_not_hold_the_seal_for_ever(
+    unsent_runtime, settings, django_capture_on_commit_callbacks, why
+):
+    attempt, _sent, _bring_redis_back, waiting = unsent_runtime
+    _measured(
+        attempt, [_record("voice_call", amount=2)], django_capture_on_commit_callbacks
+    )
+    age = timedelta(0)
+    if why == "waited_long_enough":
+        age = timedelta(days=1, minutes=1)
+        assert age < usage_tasks._SWEEP_LOOKBACK
+    else:
+        settings.USAGE_EVENTS_ENABLED = False
+    receipt = _cleanup_receipt(attempt, age=age)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _seal(attempt)["sealed"] is True
+
+    receipt.refresh_from_db()
+    assert receipt.details["usage_sealed_at"]
+    # The run's calls are reported all the same; a worker that sends none keeps none.
+    assert [(one.event_type, one.amount) for one in waiting._waiting] == (
+        [("voice_call", 2.0)] if why == "waited_long_enough" else []
+    )
+    # Kept on the attempt, so a later replay can still send them.
+    attempt.refresh_from_db()
+    assert len(attempt.sandbox_runtime["pending_billing_intervals"]) == 1
 
 
 @pytest.mark.django_db

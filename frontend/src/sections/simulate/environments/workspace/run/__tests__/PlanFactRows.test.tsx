@@ -133,4 +133,100 @@ describe("PlanFactRows", () => {
     await user.type(input, "42");
     expect(onChange).toHaveBeenCalled();
   });
+
+  it("distinguishes required vs optional added evaluations and displays configured pass thresholds", async () => {
+    const user = userEvent.setup();
+    render(
+      <PlanFactRows
+        env={ENV}
+        evaluations={[
+          {
+            id: "eval-req",
+            name: "task_completion",
+            required: true,
+            optional: false,
+            pass_threshold: 0.7,
+          },
+          {
+            id: "eval-opt",
+            name: "tone_quality",
+            required: false,
+            optional: true,
+            pass_threshold: 0.5,
+          },
+          {
+            id: "eval-zero",
+            name: "zero_floor",
+            required: false,
+            optional: true,
+            pass_threshold: 0,
+          },
+          { name: "legacy_eval" },
+        ]}
+      />,
+    );
+
+    const row = screen.getByTestId("run-evaluations");
+    expect(screen.getByText("task_completion")).toBeInTheDocument();
+    expect(screen.getByText("tone_quality")).toBeInTheDocument();
+    expect(screen.getByText("zero_floor")).toBeInTheDocument();
+    expect(screen.getByText("legacy_eval")).toBeInTheDocument();
+
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
+    expect(screen.getByTestId("required-eval-marker")).toHaveTextContent(
+      "Required",
+    );
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(2);
+    expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
+    expect(screen.getByText("pass ≥ 50%")).toBeInTheDocument();
+    expect(screen.getByText("pass ≥ 0%")).toBeInTheDocument();
+
+    const requiredChip = screen
+      .getByText("task_completion")
+      .closest(".MuiChip-root");
+    const optionalChip = screen
+      .getByText("tone_quality")
+      .closest(".MuiChip-root");
+    expect(requiredChip).toHaveClass("MuiChip-outlined");
+    expect(optionalChip).toHaveClass("MuiChip-filled");
+
+    await user.hover(screen.getByText("task_completion"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "task_completion · Required · pass ≥ 70% · A failing score fails the conversation, even when its sub-goals pass.",
+    );
+
+    const legacyChip = screen.getByText("legacy_eval").closest(".MuiChip-root");
+    expect(legacyChip).toHaveTextContent("legacy_eval");
+    expect(row.querySelectorAll(".MuiChip-label")).toHaveLength(4);
+  });
+
+  it("says an evaluation never fails the conversation only when the server marks it optional", async () => {
+    const user = userEvent.setup();
+    const tone = { id: "eval-tone", name: "tone", pass_threshold: 0.5 };
+    const { rerender } = render(
+      <PlanFactRows
+        env={ENV}
+        evaluations={[{ ...tone, required: false, optional: false }]}
+      />,
+    );
+
+    expect(screen.queryByTestId("optional-eval-marker")).toBeNull();
+    await user.hover(screen.getByText("tone"));
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "tone · pass ≥ 50%",
+    );
+
+    rerender(
+      <PlanFactRows
+        env={ENV}
+        evaluations={[{ ...tone, required: false, optional: true }]}
+      />,
+    );
+    expect(screen.getByTestId("optional-eval-marker")).toHaveTextContent(
+      "Optional",
+    );
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "tone · Optional · pass ≥ 50% · The score is shown but never fails the conversation.",
+    );
+  });
 });

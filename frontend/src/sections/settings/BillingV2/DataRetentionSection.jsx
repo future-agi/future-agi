@@ -135,6 +135,21 @@ function formatRowStatus(row, modeOptions, canChange) {
         </>
       );
     }
+    if (row.can_store_as_before && !canChange) {
+      return (
+        <>
+          {"Off · can be switched on again in the "}
+          <Link
+            component={RouterLink}
+            href={logStorageHref()}
+            color="text.link"
+            underline="hover"
+          >
+            gateway config
+          </Link>
+        </>
+      );
+    }
     const modeText = logModeLabel(
       row.gateway_log_storage_mode ?? row.log_storage_mode,
       modeOptions,
@@ -217,6 +232,9 @@ function buildRows(apiData, normalizedPlan) {
           dataType === "gateway_logs" ? modeOfGatewayConfig : undefined,
         mode_from_before:
           dataType === "gateway_logs" ? modeFromBefore : undefined,
+        can_store_as_before:
+          dataType === "gateway_logs" &&
+          apiData?.gateway_log_storage?.can_store_as_before === true,
         allow_custom_days: Boolean(
           row.allow_custom_days ?? topLevelAllowCustomDays,
         ),

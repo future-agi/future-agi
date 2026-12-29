@@ -16,6 +16,7 @@ STAGE_READING_SOURCES = STATUS_READING_SOURCES
 STAGE_APPLYING_SOURCES = STATUS_APPLYING_SOURCES
 STAGE_SOURCE_READ_FAILED = "source_read_failed"
 STAGE_SOURCE_NEEDS_REPAIR = "source_needs_repair"
+STAGE_CANCELLING = "cancelling"
 # A design waits for a person: the design review's, or an adaptation's in review, until it is approved.
 STATUS_AWAITING_APPROVAL = "awaiting_approval"
 # How agent-learning-kit's adaptation workbench opens its approval question (`approval_question`).

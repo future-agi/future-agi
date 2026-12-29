@@ -13,11 +13,16 @@ export const agentKeys = {
     ["agentDefinitions", params] as const,
   allDefinitions: ["agents", "all-definitions"] as const,
   connected: ["agents", "connected"] as const,
+  details: ["agents", "detail"] as const,
   detail: (agentId: Id) => ["agents", "detail", agentId] as const,
+  allRuns: ["agents", "runs"] as const,
   runs: (agentId: Id) => ["agents", "runs", agentId] as const,
+  allEnvironments: ["agents", "environments"] as const,
   environments: (agentId: Id) => ["agents", "environments", agentId] as const,
+  allVersionLists: ["agent-definition-versions"] as const,
   versionList: (agentId: Id) => ["agent-definition-versions", agentId] as const,
   // Every read of one of the agent's versions starts with this.
+  allVersionReads: ["agents", "version"] as const,
   versionReads: (agentId: Id) => ["agents", "version", agentId] as const,
   version: (agentId: Id, versionId: Id) =>
     ["agents", "version", agentId, versionId] as const,
@@ -26,6 +31,7 @@ export const agentKeys = {
   storedAgents: (agentId: Id) => ["agents", "stored-agent", agentId] as const,
   storedAgent: (agentId: Id, versionId: Id) =>
     ["agents", "stored-agent", agentId, versionId] as const,
+  allBuildPreflights: ["agents", "build-preflight"] as const,
   buildPreflights: (agentId: Id) =>
     ["agents", "build-preflight", agentId] as const,
   buildPreflight: (agentId: Id, versionId: Id) =>

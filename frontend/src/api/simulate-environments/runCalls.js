@@ -26,6 +26,8 @@ import {
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 
+const DEFAULT_EVAL_PASS_THRESHOLD = 0.5;
+
 function matchingSubGoal(row, name, data, col) {
   return findMatchingSubGoal(row?.sub_goal_results, [name], {
     subjectKind:
@@ -78,9 +80,11 @@ function liveEvalCell(col, data, row) {
     // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
     status: String(data.status || "succeeded").toLowerCase(),
-    threshold: 0.5,
+    threshold: data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD,
+    passThreshold: data.pass_threshold,
     removed: data.removed === true,
     required: data.required === true,
+    optional: data.optional,
     // On a scenario row: how many trials passed, failed and were scored.
     trials: data.trials ?? null,
     ...(matchedGoal
@@ -100,6 +104,7 @@ function liveEvalCell(col, data, row) {
 // drawer's list-derived fallback (while `useCallDetail` is loading or errored)
 // can mark it too — same expression as `runDetail.js`'s `callEvalResult`.
 function storedEvalCell(col, data) {
+  const threshold = data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD;
   const norm = normalizeEvalResult(
     data.value,
     data.type ?? col.eval_config?.output,
@@ -110,7 +115,7 @@ function storedEvalCell(col, data) {
   let label = null;
   if (norm.kind === "score") {
     score = to01(norm.score);
-    passed = score != null ? score >= 0.5 : null;
+    passed = score != null ? score >= threshold : null;
   } else if (norm.kind === "passfail") {
     passed = norm.pass;
     score = passed == null ? null : passed ? 1 : 0;
@@ -127,7 +132,7 @@ function storedEvalCell(col, data) {
     passed,
     label,
     reason: data.reason || "",
-    threshold: 0.5,
+    threshold,
     removed: data.removed === true,
   };
 }

@@ -8271,6 +8271,7 @@ _CREDENTIALS_RERUN_REFUSALS = frozenset(
         "version_not_runnable",
         "run_limit_unpriced",
         "run_limit_unavailable",
+        "usage_check_failed",
     }
 )
 

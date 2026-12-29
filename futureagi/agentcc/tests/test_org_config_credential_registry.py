@@ -1204,6 +1204,96 @@ def _version_secrets(number):
 
 @pytest.mark.integration
 @pytest.mark.api
+def test_alerting_secret_fields_are_masked_on_reads_and_diffs(
+    organization, auth_client, gateway_push, public_dns
+):
+    first_secret = "test-signing-secret-1"
+    first_key = "test-routing-key-1"
+    second_secret = "test-signing-secret-2"
+    second_key = "test-routing-key-2"
+
+    def alerting(secret, key):
+        return {
+            "enabled": True,
+            "channels": [
+                {
+                    "name": "pager",
+                    "type": "pagerduty",
+                    "url": "https://events.pagerduty.com/v2/enqueue",
+                    "signing_secret": secret,
+                    "routing_key": key,
+                }
+            ],
+        }
+
+    first = _config(
+        organization,
+        1,
+        True,
+        alerting=alerting(first_secret, first_key),
+    )
+    saved = auth_client.post(
+        UPDATE_CONFIG,
+        {"alerting": alerting(second_secret, second_key)},
+        format="json",
+    )
+    assert saved.status_code == 200, saved.data
+    second = _active(organization)
+    listed = auth_client.get(ORG_CONFIGS)
+    diff = auth_client.get(f"{ORG_CONFIGS}{second.id}/diff/?compare_to={first.id}")
+
+    for response in (listed, diff):
+        assert response.status_code == 200, response.data
+        body = _body(response)
+        for value in (first_secret, first_key, second_secret, second_key):
+            assert value not in body
+    active = auth_client.get(ACTIVE)
+    assert active.data["result"]["alerting"]["channels"][0]["signing_secret"] == S
+    assert active.data["result"]["alerting"]["channels"][0]["routing_key"] == S
+
+
+def test_alerting_secret_fields_can_rotate_with_url_kept():
+    stored = {
+        "enabled": True,
+        "channels": [
+            {
+                "name": "pager",
+                "type": "webhook",
+                "url": "https://alerts.example/hook",
+                "headers": {"Authorization": "old-header"},
+                "signing_secret": "old-signing-secret",
+                "routing_key": "old-routing-key",
+            }
+        ],
+    }
+    incoming = mask_org_config_secrets("alerting", stored)
+    assert incoming["channels"][0]["headers"]["Authorization"] == S
+    incoming["channels"][0]["signing_secret"] = "new-signing-secret"
+    incoming["channels"][0]["routing_key"] = "new-routing-key"
+    restored = restore_org_config_secrets("alerting", incoming, stored)
+    assert restored["channels"][0]["signing_secret"] == "new-signing-secret"
+    assert restored["channels"][0]["routing_key"] == "new-routing-key"
+    assert restored["channels"][0]["headers"]["Authorization"] == "old-header"
+
+    camel = {
+        "enabled": True,
+        "channels": [
+            {
+                "name": "camel",
+                "type": "webhook",
+                "url": "https://alerts.example/hook",
+                "signingSecret": "camel-signing-secret",
+                "routingKey": "camel-routing-key",
+            }
+        ],
+    }
+    masked = mask_org_config_secrets("alerting", camel)
+    assert masked["channels"][0]["signingSecret"] == S
+    assert masked["channels"][0]["routingKey"] == S
+
+
+@pytest.mark.integration
+@pytest.mark.api
 def test_viewer_reads_no_credential_of_any_version(organization, viewer_client):
     first = _config(organization, 1, False, **_version_sections(1))
     _config(organization, 2, False, **_version_sections(2))

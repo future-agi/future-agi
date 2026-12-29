@@ -469,7 +469,7 @@ def resolve_version_runtime_read_scrub_context(
     if runtime is None:
         return ReadScrubContext()
     try:
-        from simulate.services.harness_agent_versions import version_values_for
+        from simulate.services.harness_agent_versions import redaction_values_for
 
         if not getattr(runtime, "credential_blob", None):
             has_declared_blob = bool(getattr(runtime, "credential_set_hash", None))
@@ -480,7 +480,9 @@ def resolve_version_runtime_read_scrub_context(
         )
         if version_id is None:
             return ReadScrubContext(held_values_unavailable=True)
-        flat = version_values_for(runtime, version_id, job=None)
+        flat = redaction_values_for(
+            runtime.organization_id, version_id, environment=None
+        )
         return ReadScrubContext(
             secret_values=redaction_values(flat) if flat else (),
             held_values_unavailable=False,

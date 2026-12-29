@@ -294,8 +294,8 @@ type ConvertOptions struct {
 	// Gate must be open for any span to be extracted. Nil is closed: rows
 	// are byte-identical to dedup off whatever Trajectory says.
 	Gate trajectory.DedupGate
-	// BillingKey is the request's usage event key (its single trace id in
-	// hex, or "" for a request with several traces). Items are classified
+	// BillingKey is the request's usage event key (made of its single trace
+	// id and its span ids, or "" for a request with several traces). Items are classified
 	// for its committer token (trajectory.SeenCommitterToken), so an item
 	// earns credit only when a different billing key committed it.
 	BillingKey string
@@ -1494,7 +1494,7 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
-		attrs := ev.Attributes().AsRaw()
+		attrs := adapter.MapToJSON(ev.Attributes())
 		for key, value := range attrs {
 			if adapter.IsFileReadKey(key) {
 				delete(attrs, key)
@@ -1525,7 +1525,10 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 			"attributes": attrs, "dropped_attributes_count": ev.DroppedAttributesCount(),
 		})
 	}
-	encoded, _ := json.Marshal(values) // only finite sanitized scalars
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return "[]"
+	}
 	return string(encoded)
 }
 

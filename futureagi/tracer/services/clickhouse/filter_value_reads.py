@@ -17,6 +17,9 @@ from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 import structlog
 from django.conf import settings
 
+from tracer.services.clickhouse.query_builders.expressions import (
+    prompt_version_label_expr,
+)
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
     VOICE_CALL_ID_FILTER_EXPRESSION,
     VOICE_CALL_STATUS_FILTER_EXPRESSION,
@@ -405,10 +408,7 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
     if metric_name == "prompt_name":
         return "dictGet('prompt_dict', 'prompt_name', latest_spans.raw_value)", ""
     if metric_name == "prompt_version":
-        return (
-            "dictGet('prompt_dict', 'template_version', latest_spans.raw_value)",
-            "",
-        )
+        return prompt_version_label_expr("latest_spans.raw_value"), ""
     if metric_name == "prompt_label":
         return "dictGet('prompt_label_dict', 'name', latest_spans.raw_value)", ""
     return "latest_spans.raw_value", ""
@@ -467,7 +467,7 @@ def system_metric_url_source_spec(
         )
     if metric_name == "prompt_version":
         return (
-            "dictGet('prompt_dict', 'template_version', prompt_version_id)",
+            prompt_version_label_expr("prompt_version_id"),
             "prompt_version_id IS NOT NULL "
             f"AND prompt_version_id != toUUID('{NIL_UUID}')",
             False,

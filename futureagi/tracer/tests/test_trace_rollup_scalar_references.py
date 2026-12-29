@@ -297,20 +297,20 @@ def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
     assert (empty["input"], empty["output"]) == ("", "")
     assert empty["trace_rollup_present"] == 1
     assert empty["first_llm_model"] == "gpt-4o"
-    assert (empty["first_llm_input"], empty["first_llm_output"]) == (
+    assert (empty["first_llm_input"], empty["last_llm_output"]) == (
         "first question",
-        "first answer",
+        "second answer",
     )
     other = rows[other_empty_root_trace]
     assert other["first_llm_model"] == "claude-sonnet"
-    assert (other["first_llm_input"], other["first_llm_output"]) == (
+    assert (other["first_llm_input"], other["last_llm_output"]) == (
         "other question",
         "other answer",
     )
     # A root with its own content does not read child content.
     content = rows[content_root_trace]
     assert (content["input"], content["output"]) == ("root question", "root answer")
-    assert (content["first_llm_input"], content["first_llm_output"]) == ("", "")
+    assert (content["first_llm_input"], content["last_llm_output"]) == ("", "")
 
     misses, local_hits, global_hits = _scalar_subquery_events(project_id)
     # Lower bound: both scalars were computed and counted. A missing log row

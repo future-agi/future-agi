@@ -281,3 +281,24 @@ class TestSaving:
             format="json",
         )
         assert answer.status_code == 200, answer.content
+
+
+def test_live_pagerduty_channel_requires_routing_key():
+    channel = {
+        "name": "pd",
+        "type": "pagerduty",
+        "url": "https://events.pagerduty.com/v2/enqueue",
+    }
+    with pytest.raises(BadConfigValue) as refused:
+        reject_changed_bad_values(_config(alerting=_alerting([channel])), None)
+    assert refused.value.param.endswith(".routing_key")
+
+
+def test_live_pagerduty_channel_with_routing_key_is_valid():
+    channel = {
+        "name": "pd",
+        "type": "pagerduty",
+        "url": "https://events.pagerduty.com/v2/enqueue",
+        "routing_key": "routing-key",
+    }
+    reject_changed_bad_values(_config(alerting=_alerting([channel])), None)

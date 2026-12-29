@@ -32,6 +32,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { fCurrency, fUsage } from "src/utils/format-number";
 
 import WorkspaceSpendAttribution from "./WorkspaceSpendAttribution";
+import { isPrepaidDimension } from "./statement-families";
 import { buildProductGroups, fMoney } from "./usage-pricing";
 
 // ── Usage number formatting ───────────────────────────────────────────────
@@ -359,7 +360,8 @@ export default function UsageBreakdownTable({
   const [groupBy, setGroupBy] = useState("product");
   const fee = Number(platformFee) > 0 ? Number(platformFee) : 0;
   const usageTotal = (dimensions || []).reduce(
-    (sum, dim) => sum + Number(dim.estimated_cost || 0),
+    (sum, dim) =>
+      isPrepaidDimension(dim.key) ? sum : sum + Number(dim.estimated_cost || 0),
     0,
   );
   const total = usageTotal + fee;

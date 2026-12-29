@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 import uuid
@@ -24,14 +25,16 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
 from sdk.utils.helpers import (
+    _configured_api_call_type,
     _detect_routable_modalities,
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _is_deterministic_code_eval,
     _reconcile_turing_api_call_type,
     _without_unconfigured_jev_label,
 )
-from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.utils.inline_evals import trigger_inline_eval
@@ -180,7 +183,13 @@ def _log_and_deduct_cost_for_standalone_eval(
     organization=None,
     reference_id: str | None = None,
     source: str = "standalone_v2",
+    known_api_call_type: str | None = None,
 ):
+    """Check the usage limits of a run and write its cost row.
+
+    ``known_api_call_type`` is the label of a run whose caller knows what will
+    run; without it the label comes from ``model``.
+    """
     if reference_id is None:
         reference_id = str(user.id)
     log_config = {
@@ -204,6 +213,8 @@ def _log_and_deduct_cost_for_standalone_eval(
         api_call_type = _without_unconfigured_jev_label(
             api_call_type, model, eval_template, runtime_config
         )
+    if known_api_call_type is not None:
+        api_call_type = known_api_call_type
 
     try:
         from ee.usage.services.metering import check_usage
@@ -681,7 +692,6 @@ def run_billed_eval(
     from evaluations.engine import instance as eval_instance_module
     from evaluations.engine.version_switch import build_from_version_enabled
     from model_hub.services.eval_template_as_of import template_as_of_version
-    from tfc.constants.api_calls import APICallTypeChoices
 
     organization = _evaluation_organization(user, organization)
     if getattr(eval_template, "template_type", None) == "composite":
@@ -800,6 +810,13 @@ def run_billed_eval(
         gt_inputs,
         organization=organization,
     )
+    # One label for the limit check, the cost row and the usage event.
+    configured_call_type = _configured_api_call_type(
+        eval_template,
+        engine_inputs.get("call_type"),
+        model=model,
+        runtime_config=_engine_runtime_config,
+    )
 
     # --- Cost tracking (caller-side, before engine call) ---
     should_charge = _claim_standalone_eval_charge(evaluation_id)
@@ -816,6 +833,7 @@ def run_billed_eval(
             organization=organization,
             reference_id=reference_id,
             source=source,
+            known_api_call_type=configured_call_type,
         )
         if should_charge
         else _kept_cost_row(evaluation_id)
@@ -964,21 +982,24 @@ def run_billed_eval(
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
 
-            # Can only remove the Jev label from what the caller's model gives.
-            api_call_type = _without_unconfigured_jev_label(
-                _get_api_call_type(model or ""),
-                model,
-                eval_template,
-                _engine_runtime_config,
-            )
             evaluator = getattr(result, "evaluator", None)
-            api_call_type = _reconcile_turing_api_call_type(
-                api_call_type,
-                model,
-                evaluator=evaluator,
-                model_used=getattr(result, "model_used", None),
-                api_call_log_row=api_call_log_row,
-            )
+            if configured_call_type is not None:
+                api_call_type = configured_call_type
+            else:
+                # Can only remove the Jev label from what the caller's model gives.
+                api_call_type = _without_unconfigured_jev_label(
+                    _get_api_call_type(model or ""),
+                    model,
+                    eval_template,
+                    _engine_runtime_config,
+                )
+                api_call_type = _reconcile_turing_api_call_type(
+                    api_call_type,
+                    model,
+                    evaluator=evaluator,
+                    model_used=getattr(result, "model_used", None),
+                    api_call_log_row=api_call_log_row,
+                )
             if (
                 emit is not None
                 and UsageEvent is not None
@@ -1398,8 +1419,48 @@ def _run_batched_standalone_eval(
     return results
 
 
+def _guardrail_check_event_id(
+    check_id, *, organization, workspace, eval_template, api_call_type, inputs, config
+) -> str | None:
+    """The usage event id of one rule of one gateway Protect check.
+
+    The gateway sends ``X-Guardrail-Check-Id`` with a check and the same one when
+    it sends that check again after a timeout, so billing keeps one event for
+    both. Whoever holds an API key can set the header. The id therefore also
+    names the organization, the rule and what was checked: a check id that is
+    used again for another text is a check of its own and is billed. None
+    without a readable check id; the event then gets a fresh id and is billed.
+    """
+    try:
+        check = str(uuid.UUID(str(check_id)))
+        checked = hashlib.sha256(
+            json.dumps([inputs, config], sort_keys=True, default=str).encode()
+        ).hexdigest()
+    except (TypeError, ValueError):
+        return None
+    return step_event_id(
+        {
+            "evaluated": (
+                organization.id,
+                workspace.id if workspace else None,
+                checked,
+            ),
+            "run": ("guardrail_check", check),
+            "evaluator": (eval_template.id, api_call_type),
+        }
+    )
+
+
 def _run_protect(
-    inputs, config, protect_flash, eval_id, user, sdk_uuid, workspace=None
+    inputs,
+    config,
+    protect_flash,
+    eval_id,
+    user,
+    sdk_uuid,
+    workspace=None,
+    *,
+    guardrail_check_id: str | None = None,
 ):
     try:
         from evaluations.engine import EvalRequest, run_eval
@@ -1423,16 +1484,27 @@ def _run_protect(
         for rk in template_required_keys:
             if rk not in protect_inputs:
                 protect_inputs[rk] = input_text
-        protect_inputs["call_type"] = "protect_flash" if protect_flash else "protect"
+        protect_model_kind = "protect_flash" if protect_flash else "protect"
+        protect_inputs["call_type"] = protect_model_kind
+
+        # A guardrail may name a code check: it calls no Protect model, whatever
+        # the request says, so it is limited, logged and billed as a code check.
+        is_code_check = _is_deterministic_code_eval(eval_template=eval_template)
+        api_call_type = (
+            APICallTypeChoices.CODE_EVALUATOR.value
+            if is_code_check
+            else _get_api_call_type(protect_model_kind)
+        )
 
         api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
             user,
             eval_template,
             True,
             protect_inputs,
-            model="protect_flash" if protect_flash else "protect",
+            model=None if is_code_check else protect_model_kind,
             workspace=workspace,
             organization=organization,
+            known_api_call_type=api_call_type,
         )
 
         try:
@@ -1548,13 +1620,17 @@ def _run_protect(
                 billing_config = BillingConfig.get()
 
             if billing_config is not None:
-                token_usage = (result.metadata or {}).get("token_usage", {})
+                # Protect's metadata is a dict; a code check's may be text.
+                metadata = result.metadata if isinstance(result.metadata, dict) else {}
+                token_usage = metadata.get("token_usage", {})
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
                 )
 
                 # Resolve model alias for pricing lookup
-                if protect_flash:
+                if is_code_check:
+                    protect_model = None  # no model ran
+                elif protect_flash:
                     protect_model = "protect_flash"
                 else:
                     try:
@@ -1565,7 +1641,11 @@ def _run_protect(
                         )
                     except ImportError:
                         protect_model = f"protect_{eval_template.name}"
-                cost_info = calculate_total_cost(protect_model, token_usage) or {}
+                cost_info = (
+                    calculate_total_cost(protect_model, token_usage) or {}
+                    if protect_model
+                    else {}
+                )
                 raw_llm_cost = cost_info.get("total_cost")
                 llm_cost = raw_llm_cost or 0
                 cost_unknown = cost_is_unknown(cost_info)
@@ -1592,16 +1672,30 @@ def _run_protect(
                     emit(
                         UsageEvent(
                             org_id=str(organization.id),
-                            event_type=_get_api_call_type(
-                                "protect_flash" if protect_flash else "protect"
-                            ),
+                            event_type=api_call_type,
                             amount=1,
                             properties=prot_props,
+                            **usage_event_id_kwargs(
+                                _guardrail_check_event_id(
+                                    guardrail_check_id,
+                                    organization=organization,
+                                    workspace=workspace,
+                                    eval_template=eval_template,
+                                    api_call_type=api_call_type,
+                                    inputs=inputs,
+                                    config=config,
+                                )
+                            ),
                         )
                     )
 
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - metering must not fail the check
+            # A lost charge must leave a trace.
+            logger.warning(
+                "eval_usage_emit_failed",
+                template_id=str(eval_template.id),
+                exc_info=True,
+            )
 
         logger.info(f"Protect Eval | Completed: user: {user.id}")
         return formatted

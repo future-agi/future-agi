@@ -1,12 +1,14 @@
+import hashlib
 import random
-from typing import List, Dict, Any, Optional, Callable  # noqa: UP035
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Dict, List, Optional  # noqa: UP035
 
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     MODEL_CALL_FAILED,
     input_too_large_refusal,
 )
+from evaluations.usage_step import UsageStep
 from simulate.utils.llm import (
     check_optimizer_credentials,
     reflection_model_for,
@@ -17,7 +19,6 @@ from tfc.utils.evaluation_denials import (
     NothingMeasured,
     raise_if_evaluation_denied,
 )
-
 from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 from .direct_evaluator import ExecutionModelCallFailed
@@ -112,6 +113,10 @@ class SimulationEvaluator(Evaluator):
     """
 
     actor_user_id: str | None = None
+    # The scheduled activity that evaluates one scenario, set by that activity:
+    # the evals run in threads, which cannot see it. Never the activity of a
+    # whole optimisation, which can grade a prompt on a scenario several times.
+    usage_scope: tuple[str, str] | None = None
 
     def __init__(
         self,
@@ -744,6 +749,23 @@ class SimulationEvaluator(Evaluator):
 
         return eval_scores, eval_reasons, eval_refusals
 
+    def _usage_step(
+        self, eval_config, agent_prompt: str, scenario: dict[str, Any]
+    ) -> UsageStep | None:
+        """The step one eval of a scenario evaluates, so a retry of the scenario
+        bills it once. None when no scenario activity runs it."""
+        if self.usage_scope is None:
+            return None
+        return {
+            "evaluated": (
+                "prompt_optimiser_scenario",
+                scenario.get("call_execution_id"),
+                hashlib.sha256((agent_prompt or "").encode()).hexdigest(),
+            ),
+            "run": self.usage_scope,
+            "evaluator": ("simulate_eval_config", eval_config.id),
+        }
+
     def _run_eval_with_config(
         self, eval_config, transcript: str, agent_prompt: str, scenario: Dict[str, Any]
     ) -> tuple[float | None, str]:
@@ -905,6 +927,9 @@ class SimulationEvaluator(Evaluator):
                         model = getattr(eval_config, "model", None) or getattr(
                             eval_template_for_runner, "model", None
                         )
+                    usage_step = self._usage_step(eval_config, agent_prompt, scenario)
+                    if usage_step is not None:
+                        run_kwargs["usage_step"] = usage_step
                     from simulate.models.eval_config import resolve_eval_config_kb_id
 
                     kb_id = resolve_eval_config_kb_id(eval_config)

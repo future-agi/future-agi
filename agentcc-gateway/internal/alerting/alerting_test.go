@@ -112,6 +112,25 @@ func TestManager_RecordAndEvaluate_Fires(t *testing.T) {
 	}
 }
 
+func TestOrganizationAlertPayloadIncludesScopeAndDashboard(t *testing.T) {
+	t.Setenv("AGENTCC_CONSOLE_URL", "https://console.example.test")
+	ch := &captureChannel{}
+	rule := NewRule("org-errors", "error_count", ">=", 1, time.Minute, 0, []string{"test"})
+	mgr := NewManagerWithChannels([]*Rule{rule}, map[string]Channel{"test": ch}, "org-a")
+	mgr.Record("error_count", 1)
+	mgr.Evaluate()
+	alerts := ch.Alerts()
+	if len(alerts) != 1 {
+		t.Fatalf("alerts = %d, want 1", len(alerts))
+	}
+	if alerts[0].Org != "org-a" || alerts[0].Scope != "organization" {
+		t.Fatalf("org/scope = %q/%q, want org-a/organization", alerts[0].Org, alerts[0].Scope)
+	}
+	if alerts[0].Dashboard != "https://console.example.test/dashboard/gateway/monitoring" {
+		t.Fatalf("dashboard_url = %q", alerts[0].Dashboard)
+	}
+}
+
 func TestManager_RecordAndEvaluate_NoFire(t *testing.T) {
 	ch := &captureChannel{}
 	rule := NewRule("high-errors", "error_count", ">=", 10, time.Minute, 0, []string{"test"})

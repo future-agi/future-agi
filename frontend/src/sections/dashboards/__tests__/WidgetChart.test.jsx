@@ -8,6 +8,7 @@ import { TABLE_BUCKET_LIMIT } from "../widgetUtils";
 import {
   AGGREGATION_POLL_MAX_ATTEMPTS,
   AGGREGATION_POLLING_PAUSED_MESSAGE,
+  AGGREGATION_POLL_TIMEOUT_MS,
   AGGREGATION_REQUEST_TIMEOUT_MS,
 } from "src/utils/queryReadState";
 import WidgetPieCharts from "../WidgetPieCharts";
@@ -139,6 +140,69 @@ describe("WidgetChart — empty time-range state", () => {
     expect(h.apex.mock.calls.at(-1)[0].series.map(({ name }) => name)).toEqual([
       "eu",
     ]);
+  });
+
+  it("shows the API's first series by default, not re-ranked by summed buckets", () => {
+    // 11 series, one more than the chart shows, in the API's ranked order.
+    // "narrow" ranks first but has the lowest bucket sum; summing hides it.
+    const response = queryResult([]);
+    response.data.result.metrics[0].series = [
+      {
+        name: "narrow",
+        aggregate_value: 99,
+        data: [{ timestamp: "2026-07-09T00:00:00Z", value: 99 }],
+      },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        name: `wide-${i + 1}`,
+        aggregate_value: 50,
+        data: [
+          { timestamp: "2026-07-09T00:00:00Z", value: 50 },
+          { timestamp: "2026-07-09T01:00:00Z", value: 50 },
+        ],
+      })),
+    ];
+    h.query.data = response;
+
+    render(<WidgetChart widget={baseWidget} globalDateRange={null} />);
+
+    const drawn = h.apex.mock.calls.at(-1)[0].series.map(({ name }) => name);
+    expect(drawn).toHaveLength(10);
+    expect(drawn).toContain("narrow");
+    expect(drawn).not.toContain("wide-10");
+  });
+
+  it("hides a group-by's Other by default when 10 values and Other arrive", () => {
+    // The API ranks group-by values largest first and sends Other last.
+    const response = queryResult([]);
+    response.data.result.metrics[0].series = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        name: `tier-${i + 1}`,
+        aggregate_value: 100 - i,
+        data: [{ timestamp: "2026-07-09T00:00:00Z", value: 100 - i }],
+      })),
+      {
+        name: "other",
+        aggregate_value: 500,
+        data: [{ timestamp: "2026-07-09T00:00:00Z", value: 500 }],
+      },
+    ];
+    h.query.data = response;
+
+    render(
+      <WidgetChart
+        widget={{
+          ...baseWidget,
+          query_config: {
+            ...baseWidget.query_config,
+            group_by: { type: "attribute", key: "customer.tier", limit: 10 },
+          },
+        }}
+        globalDateRange={null}
+      />,
+    );
+
+    const drawn = h.apex.mock.calls.at(-1)[0].series.map(({ name }) => name);
+    expect(drawn).toEqual(Array.from({ length: 10 }, (_, i) => `tier-${i + 1}`));
   });
 
   it("connects exact line points across null buckets without coercing zeroes", () => {
@@ -619,6 +683,110 @@ describe("WidgetChart — queued exact refresh", () => {
     expect(onQuerySettled).toHaveBeenCalledWith(
       expect.objectContaining({ exact: false, pollingPaused: true }),
     );
+  });
+
+  it("keeps polling a widget the server reports as queued past two windows, then renders it", async () => {
+    vi.useFakeTimers();
+    const queuedResponse = {
+      data: {
+        result: {
+          metrics: [],
+          query_complete: false,
+          query_status: "pending",
+          query_sampled: false,
+          query_refreshing: true,
+          query_queued: true,
+        },
+      },
+    };
+    const runningResponse = structuredClone(queuedResponse);
+    delete runningResponse.data.result.query_queued;
+    const completedResponse = queryResult([
+      { timestamp: "2026-07-09T00:00:00Z", value: 12 },
+    ]);
+    const onQuerySettled = vi.fn();
+    h.query.mutate.mockImplementation((_request, options) =>
+      options?.onSuccess?.(queuedResponse),
+    );
+
+    render(
+      <WidgetChart
+        widget={baseWidget}
+        dashboardId="dashboard-1"
+        globalDateRange={null}
+        onQuerySettled={onQuerySettled}
+      />,
+    );
+
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(2 * AGGREGATION_POLL_TIMEOUT_MS + 20_000),
+    );
+
+    expect(screen.queryByText(AGGREGATION_POLLING_PAUSED_MESSAGE)).toBeNull();
+    expect(screen.getByText(PREPARING_MESSAGE)).toBeInTheDocument();
+    expect(onQuerySettled).not.toHaveBeenCalled();
+    const queuedRequestCount = h.query.mutate.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    expect(h.query.mutate.mock.calls.length).toBeGreaterThan(
+      queuedRequestCount,
+    );
+
+    h.query.mutate
+      .mockImplementationOnce((_request, options) =>
+        options?.onSuccess?.(runningResponse),
+      )
+      .mockImplementationOnce((_request, options) =>
+        options?.onSuccess?.(completedResponse),
+      );
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(screen.getByTestId("apex-line")).toBeInTheDocument();
+    expect(screen.queryByText(AGGREGATION_POLLING_PAUSED_MESSAGE)).toBeNull();
+    expect(onQuerySettled).toHaveBeenCalledOnce();
+    expect(onQuerySettled).toHaveBeenCalledWith(
+      expect.objectContaining({ exact: true, pollingPaused: false }),
+    );
+  });
+
+  it("still pauses a pending widget after one window when the server never reports it as queued", async () => {
+    vi.useFakeTimers();
+    const pendingResponse = {
+      data: {
+        result: {
+          metrics: [],
+          query_complete: false,
+          query_status: "pending",
+          query_sampled: false,
+          query_refreshing: true,
+        },
+      },
+    };
+    const onQuerySettled = vi.fn();
+    h.query.mutate.mockImplementation((_request, options) =>
+      options?.onSuccess?.(pendingResponse),
+    );
+
+    render(
+      <WidgetChart
+        widget={baseWidget}
+        dashboardId="dashboard-1"
+        globalDateRange={null}
+        onQuerySettled={onQuerySettled}
+      />,
+    );
+
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(AGGREGATION_POLL_TIMEOUT_MS + 10_000),
+    );
+
+    expect(screen.getByText(AGGREGATION_POLLING_PAUSED_MESSAGE)).toBeVisible();
+    expect(onQuerySettled).toHaveBeenCalledOnce();
+    expect(onQuerySettled).toHaveBeenCalledWith(
+      expect.objectContaining({ exact: false, pollingPaused: true }),
+    );
+    const pausedRequestCount = h.query.mutate.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(h.query.mutate).toHaveBeenCalledTimes(pausedRequestCount);
   });
 
   it("times out an unresolved request while preserving the previous exact snapshot", async () => {
@@ -2041,6 +2209,35 @@ describe("WidgetChart — derived-metric interval on a metric card", () => {
     // The reason itself contains "95% interval". Only a range label starts
     // with that phrase; an unanchored match contradicts the assertion above.
     expect(screen.queryByText(/^95% interval /)).not.toBeInTheDocument();
+  });
+
+  it("shows the whole-window aggregate value instead of the bucket mean", () => {
+    const points = [
+      { timestamp: "2026-07-09T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-10T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-11T00:00:00Z", value: 2 },
+    ];
+    const result = queryResult(points);
+    result.data.result.metrics[0].series[0].aggregate_value = 6;
+    h.query.data = result;
+    render(<WidgetChart widget={metricWidget} globalDateRange={null} />);
+
+    expect(
+      screen.getByRole("heading", { name: /^6(\.0+)?$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to the bucket mean when no aggregate value is sent", () => {
+    h.query.data = queryResult([
+      { timestamp: "2026-07-09T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-10T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-11T00:00:00Z", value: 2 },
+    ]);
+    render(<WidgetChart widget={metricWidget} globalDateRange={null} />);
+
+    expect(
+      screen.getByRole("heading", { name: /^2(\.0+)?$/ }),
+    ).toBeInTheDocument();
   });
 
   it("shows nothing extra for ordinary metric cards", () => {

@@ -54,6 +54,7 @@ def test_custom_billing_summary_reports_expired_status_when_past_end_date():
         contract_start_date=date(2025, 12, 10),
         contract_end_date=date(2026, 12, 9),
         next_invoice_date=None,
+        included_wallet_commit_usd=None,
         allow_self_serve_addons=False,
         allow_plan_change=False,
         effective_custom_limits=lambda: {"workspaces_limit": 2},

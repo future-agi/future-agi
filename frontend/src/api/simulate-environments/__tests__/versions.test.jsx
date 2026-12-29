@@ -75,6 +75,8 @@ const {
 const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
+const { myEnvironmentsListKey } = await import("../environments");
+const { agentKeys } = await import("src/api/agents/agentKeys");
 const { harnessScenariosListKey, useHarnessScenarios } = await import(
   "../scenariosHooks"
 );
@@ -697,6 +699,11 @@ describe("useMoveDefault", () => {
     harnessJobQuery("env-1").queryKey,
     harnessScenariosListKey("env-1"),
     sourceSummaryKey("env-1"),
+    myEnvironmentsListKey(),
+    agentKeys.allEnvironments,
+    agentKeys.details,
+    agentKeys.allVersionLists,
+    agentKeys.allVersionReads,
   ];
   const invalidated = (spy) => spy.mock.calls.map(([filters]) => filters);
 
@@ -1142,9 +1149,15 @@ describe("agent version checks", () => {
       // The landed check may have moved the default agent, whose bundle the
       // lock preview plans with.
       { queryKey: lockPreviewKey("env-1") },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
     rerender({ versions: passed });
-    expect(spy).toHaveBeenCalledTimes(4);
+    expect(spy).toHaveBeenCalledTimes(10);
   });
 
   const moving = (overrides) =>
@@ -1254,6 +1267,11 @@ describe("agent version actions", () => {
       // A prefix, so the run plan under it is asked again too.
       expect(invalidated(spy)).toEqual([
         { queryKey: environmentVersionsKey("env-1") },
+        { queryKey: agentKeys.details },
+        { queryKey: agentKeys.allEnvironments },
+        { queryKey: agentKeys.allVersionLists },
+        { queryKey: agentKeys.allVersionReads },
+        { queryKey: agentKeys.allBuildPreflights },
       ]);
       expect(client.getQueryState(planKey).isInvalidated).toBe(true);
     },
@@ -1273,6 +1291,11 @@ describe("agent version actions", () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(invalidated(spy)).toEqual([
       { queryKey: environmentVersionsKey("env-1") },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
   });
 
@@ -1330,6 +1353,13 @@ describe("useCreateAgentVersion", () => {
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: ["harness-environment", "env-1"] },
       { queryKey: ["harness-job", "env-1"] },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.connected },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
   });
 
@@ -1377,6 +1407,13 @@ describe("useChangeCredentials", () => {
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: ["harness-environment", "env-1"] },
       { queryKey: ["harness-job", "env-1"] },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.connected },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
   });
 
@@ -1811,6 +1848,9 @@ describe("drafts", () => {
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: sourceSummaryKey("env-1") },
       { queryKey: evidenceImportsKey("env-1") },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.details },
     ]);
   });
 
@@ -2035,6 +2075,11 @@ describe("drafts", () => {
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: sourceSummaryKey("env-1") },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
     ]);
   });
 

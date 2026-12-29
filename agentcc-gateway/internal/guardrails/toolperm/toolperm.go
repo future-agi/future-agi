@@ -99,6 +99,9 @@ func New(name string, cfg map[string]interface{}) *ToolPermGuardrail {
 func (g *ToolPermGuardrail) Name() string            { return g.name }
 func (g *ToolPermGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ToolPermGuardrail) ChecksRequestOnly() {}
+
 // IsToolPermConfig returns true if the config specifies a tool permission guardrail.
 func IsToolPermConfig(cfg map[string]interface{}) bool {
 	if cfg == nil {
