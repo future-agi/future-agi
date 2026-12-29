@@ -54,8 +54,8 @@ export const useUpdateDatasetCell = (options = {}) => {
       axios.put(endpoints.agentPlayground.datasetCell(graphId, cellId), {
         value,
       }),
-    onSuccess: async (res, variables, context) => {
-      await queryClient.invalidateQueries({
+    onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph-dataset", variables.graphId],
       });
       return onSuccess?.(res, variables, context);

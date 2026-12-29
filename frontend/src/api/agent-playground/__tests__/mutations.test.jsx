@@ -1,14 +1,10 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import {
-  useCreateGraph,
-  useDeleteGraphs,
-  useUpdateGraph,
-} from "../graphs";
+import { useCreateGraph, useDeleteGraphs, useUpdateGraph } from "../graphs";
 import {
   useActivateVersion,
   useCreateVersion,
@@ -49,6 +45,35 @@ describe("agent-playground mutation hooks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
+
+  it.each([
+    ["useUpdateGraph", useUpdateGraph, { id: "g-1", name: "Renamed" }],
+    ["useDeleteGraphs", useDeleteGraphs, { ids: ["g-1"] }],
+    ["useDeleteVersion", useDeleteVersion, { graphId: "g-1", versionId: "v" }],
+    ["useActivateVersion", useActivateVersion, { graphId: "g-1" }],
+    ["useUpdateDatasetCell", useUpdateDatasetCell, { graphId: "g-1" }],
+    ["useCreateGraph", useCreateGraph, undefined],
+  ])(
+    "%s reports success without waiting for the reload",
+    async (_name, useHook, variables) => {
+      const response = { data: { result: { id: "g-1", name: "Agent" } } };
+      axios.post.mockResolvedValue(response);
+      axios.patch.mockResolvedValue(response);
+      axios.put.mockResolvedValue(response);
+      axios.delete.mockResolvedValue(response);
+      const { invalidateSpy, wrapper } = createHarness();
+      invalidateSpy.mockReturnValue(new Promise(() => {}));
+      const callerOnSuccess = vi.fn();
+
+      const { result } = renderHook(
+        () => useHook({ onSuccess: callerOnSuccess }),
+        { wrapper },
+      );
+      act(() => result.current.mutate(variables));
+
+      await waitFor(() => expect(callerOnSuccess).toHaveBeenCalled());
+    },
+  );
 
   it("useUpdateGraph invalidates graph detail and graphs list even when caller supplies onSuccess", async () => {
     const response = { data: { result: { id: "g-1", name: "Renamed" } } };

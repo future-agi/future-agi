@@ -18,13 +18,14 @@ export default function AgentName({ currentAgent }) {
       name: currentAgent?.name,
     },
   });
-  const { mutate: updateGraph } = useUpdateGraph();
+  const { mutateAsync: updateGraph } = useUpdateGraph();
   const setCurrentAgent = useAgentPlaygroundStoreShallow((s) => {
     return s.setCurrentAgent;
   });
   const renameStateRef = useRef({
     agentId: currentAgent?.id,
     confirmedName: currentAgent?.name,
+    latestName: currentAgent?.name,
     inFlight: 0,
     latestRequestId: 0,
     latestConfirmedRequestId: 0,
@@ -53,6 +54,7 @@ export default function AgentName({ currentAgent }) {
     renameState.inFlight += 1;
     renameState.latestRequestId += 1;
     const requestId = renameState.latestRequestId;
+    renameState.latestName = newName;
 
     // Optimistic update: preserve latest store fields while reflecting the new name
     setCurrentAgent({ ...activeAgent, name: newName });
@@ -82,33 +84,28 @@ export default function AgentName({ currentAgent }) {
 
     updateCache(newName);
 
-    updateGraph(
-      { id: agentId, name: newName },
-      {
-        onSuccess: () => {
-          const state = renameStateRef.current;
-          if (state.agentId !== agentId) return;
-          state.inFlight = Math.max(0, state.inFlight - 1);
-          if (requestId >= state.latestConfirmedRequestId) {
-            state.latestConfirmedRequestId = requestId;
-            state.confirmedName = newName;
-          }
-        },
-        onError: () => {
-          const state = renameStateRef.current;
-          if (state.agentId !== agentId) return;
-          state.inFlight = Math.max(0, state.inFlight - 1);
-          if (requestId !== state.latestRequestId) return;
+    const settle = (saved) => {
+      const state = renameStateRef.current;
+      if (state.agentId !== agentId) return;
+      state.inFlight = Math.max(0, state.inFlight - 1);
+      if (saved && requestId > state.latestConfirmedRequestId) {
+        state.latestConfirmedRequestId = requestId;
+        state.confirmedName = newName;
+      }
+      if (state.inFlight > 0 || state.confirmedName === state.latestName)
+        return;
 
-          const rollbackName = state.confirmedName;
-          const latestAgent = useAgentPlaygroundStore.getState().currentAgent;
-          if (latestAgent?.id === agentId) {
-            setCurrentAgent({ ...latestAgent, name: rollbackName });
-            reset({ name: rollbackName });
-          }
-          updateCache(rollbackName, newName);
-        },
-      },
+      const latestAgent = useAgentPlaygroundStore.getState().currentAgent;
+      if (latestAgent?.id === agentId) {
+        setCurrentAgent({ ...latestAgent, name: state.confirmedName });
+        reset({ name: state.confirmedName });
+      }
+      updateCache(state.confirmedName, state.latestName);
+    };
+
+    updateGraph({ id: agentId, name: newName }).then(
+      () => settle(true),
+      () => settle(false),
     );
   };
 

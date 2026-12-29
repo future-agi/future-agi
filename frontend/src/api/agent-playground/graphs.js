@@ -48,15 +48,12 @@ export const useCreateGraph = ({
         description: `Created on ${format(now, "MMM dd, yyyy 'at' h:mm a")}`,
       });
     },
-    onSuccess: async (res) => {
-      const invalidation = queryClient.invalidateQueries({
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graphs"],
       });
       const result = res.data?.result;
-      if (!result) {
-        await invalidation;
-        return;
-      }
+      if (!result) return;
       const agent = mapGraphToAgent(result);
       setCurrentAgent?.(agent);
       const versionQuery = result.active_version?.id
@@ -65,7 +62,6 @@ export const useCreateGraph = ({
       navigate?.(
         `/dashboard/agents/playground/${result.id}/build${versionQuery}`,
       );
-      await invalidation;
       return onSuccess?.(agent);
     },
   });
@@ -123,15 +119,13 @@ export const useUpdateGraph = (options = {}) => {
     ...restOptions,
     mutationFn: ({ id, ...data }) =>
       axios.patch(endpoints.agentPlayground.updateGraph(id), data),
-    onSuccess: async (res, variables, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["agent-playground", "graph", variables.id],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["agent-playground", "graphs"],
-        }),
-      ]);
+    onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graph", variables.id],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graphs"],
+      });
       return onSuccess?.(res, variables, context);
     },
   });
@@ -160,8 +154,8 @@ export const useDeleteGraphs = (options = {}) => {
       }
       return axios.post(endpoints.agentPlayground.deleteGraphs, body);
     },
-    onSuccess: async (res, variables, context) => {
-      await queryClient.invalidateQueries({
+    onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graphs"],
       });
       return onSuccess?.(res, variables, context);

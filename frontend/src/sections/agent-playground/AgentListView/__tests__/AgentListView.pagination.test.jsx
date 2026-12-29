@@ -24,6 +24,10 @@ vi.mock("../../../../api/agent-playground/agent-playground", () => ({
   useDeleteGraphs: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+vi.mock("src/sections/agent-playground/AgentEmptyState", () => ({
+  default: () => <div>No agents yet</div>,
+}));
+
 vi.mock("src/components/data-table", () => {
   function DataTable({ data, isLoading }) {
     return (
@@ -77,12 +81,84 @@ const makeReply = (graphs, total = 30) => ({
   },
 });
 
+const phone = (on) => {
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    matches: on && query.includes("max-width"),
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
+};
+
+const renderList = (queryOptions) => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, ...queryOptions } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <AgentListView embedded />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
+
 describe("AgentListView pagination placeholderData", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    phone(false);
   });
 
-  it("keeps previous page rows visible while the next page is loading", async () => {
+  it("marks the phone cards busy while the next page is loading", async () => {
+    phone(true);
+    mocks.get.mockImplementation((_url, config) =>
+      config.params.page_number === 1
+        ? Promise.resolve(makeReply([{ id: "g-1", name: "Page 1 Agent" }]))
+        : new Promise(() => {}),
+    );
+    renderList();
+    await screen.findByText("Page 1 Agent");
+
+    fireEvent.click(screen.getByTestId("next-page"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Agents" })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      ),
+    );
+  });
+
+  it("does not say there are no agents while a cleared search is loading", async () => {
+    let unfilteredLoads = 0;
+    mocks.get.mockImplementation((_url, config) => {
+      if (config.params.search) return Promise.resolve(makeReply([], 0));
+      unfilteredLoads += 1;
+      return unfilteredLoads === 1
+        ? Promise.resolve(makeReply([{ id: "g-1", name: "My Agent" }], 1))
+        : new Promise(() => {});
+    });
+    renderList({ gcTime: 0 });
+    await screen.findByText("My Agent");
+
+    const search = screen.getByPlaceholderText("Search");
+    fireEvent.change(search, { target: { value: "zzz" } });
+    await waitFor(
+      () => expect(screen.queryByText("My Agent")).not.toBeInTheDocument(),
+      { timeout: 3000 },
+    );
+
+    fireEvent.change(search, { target: { value: "" } });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(3), {
+      timeout: 3000,
+    });
+
+    expect(screen.queryByText("No agents yet")).not.toBeInTheDocument();
+  });
+
+  it("keeps previous page rows visible and loading while the next page loads", async () => {
     let resolvePage2;
     const page2Promise = new Promise((resolve) => {
       resolvePage2 = resolve;
@@ -90,7 +166,9 @@ describe("AgentListView pagination placeholderData", () => {
 
     mocks.get.mockImplementation((_url, config) => {
       if (config.params.page_number === 1) {
-        return Promise.resolve(makeReply([{ id: "g-1", name: "Page 1 Agent" }]));
+        return Promise.resolve(
+          makeReply([{ id: "g-1", name: "Page 1 Agent" }]),
+        );
       }
       if (config.params.page_number === 2) {
         return page2Promise;
@@ -123,11 +201,10 @@ describe("AgentListView pagination placeholderData", () => {
       ),
     );
 
-    // Previous page rows remain visible and table does not flash loading
     expect(screen.getByText("Page 1 Agent")).toBeInTheDocument();
     expect(screen.getByTestId("agents-table")).toHaveAttribute(
       "data-loading",
-      "false",
+      "true",
     );
 
     resolvePage2(makeReply([{ id: "g-26", name: "Page 2 Agent" }]));

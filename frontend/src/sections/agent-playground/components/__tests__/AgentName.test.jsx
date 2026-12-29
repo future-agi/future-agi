@@ -8,15 +8,17 @@ import {
   resetAgentPlaygroundStore,
   useAgentPlaygroundStore,
 } from "../../store";
+import axios from "src/utils/axios";
 import AgentName from "../AgentName";
 
 // ---------------------------------------------------------------------------
 // Mocks
 // ---------------------------------------------------------------------------
 const mockUpdateGraph = vi.fn();
-vi.mock("../../../../api/agent-playground/agent-playground", () => ({
-  useUpdateGraph: () => ({ mutate: mockUpdateGraph }),
-}));
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, default: { ...actual.default, patch: vi.fn() } };
+});
 
 vi.mock("../../hooks/useCanEditAgent", () => ({
   default: () => ({ canEditAgent: true }),
@@ -155,7 +157,7 @@ describe("AgentName – onSubmit logic", () => {
   });
 });
 
-describe("AgentName – rollback without stale currentAgent closure", () => {
+describe("AgentName: rollback without a stale currentAgent closure", () => {
   const initialAgent = {
     id: "g1",
     name: "Original Agent",
@@ -177,23 +179,76 @@ describe("AgentName – rollback without stale currentAgent closure", () => {
     resetAgentPlaygroundStore();
   });
 
-  it("preserves concurrent store updates when a rename fails and rolls back", async () => {
+  const deferred = () => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  const currentName = () =>
+    useAgentPlaygroundStore.getState().currentAgent.name;
+
+  const cachedName = (queryClient) =>
+    queryClient.getQueryData(["agent-playground", "graph", "g1"]).data.result
+      .name;
+
+  const renderAgentName = () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(["agent-playground", "graph", "g1"], {
       data: { result: { id: "g1", name: "Original Agent" } },
     });
     useAgentPlaygroundStore.getState().setCurrentAgent(initialAgent);
+    const view = render(<AgentName currentAgent={initialAgent} />, {
+      queryClient,
+    });
+    return { queryClient, ...view };
+  };
 
-    render(<AgentName currentAgent={initialAgent} />, { queryClient });
+  const renameTwice = async () => {
+    const first = deferred();
+    const second = deferred();
+    axios.patch
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { queryClient, rerender } = renderAgentName();
+
+    await submitRename("First Name");
+    await waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1));
+    rerender(
+      <AgentName
+        currentAgent={useAgentPlaygroundStore.getState().currentAgent}
+      />,
+    );
+    await submitRename("Second Name");
+    await waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2));
+
+    return { queryClient, first, second };
+  };
+
+  const succeed = (request) =>
+    act(async () => {
+      request.resolve({ data: {} });
+    });
+
+  const fail = (request) =>
+    act(async () => {
+      request.reject(new Error("save failed"));
+    });
+
+  it("preserves concurrent store updates when a rename fails and rolls back", async () => {
+    const request = deferred();
+    axios.patch.mockReturnValueOnce(request.promise);
+    const { queryClient } = renderAgentName();
 
     await submitRename("Broken Name");
 
-    await waitFor(() => expect(mockUpdateGraph).toHaveBeenCalledTimes(1));
-    expect(useAgentPlaygroundStore.getState().currentAgent.name).toBe(
-      "Broken Name",
-    );
+    await waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1));
+    expect(currentName()).toBe("Broken Name");
 
-    // Concurrent version + concurrency changes arrive while PATCH is in-flight
     act(() => {
       useAgentPlaygroundStore
         .getState()
@@ -204,88 +259,64 @@ describe("AgentName – rollback without stale currentAgent closure", () => {
       });
     });
 
-    // PATCH fails -> rollback should restore only the name, keeping v2 & concurrency
-    const { onError } = mockUpdateGraph.mock.calls[0][1];
-    act(() => onError());
+    await fail(request);
 
+    await waitFor(() => expect(currentName()).toBe("Original Agent"));
     const current = useAgentPlaygroundStore.getState().currentAgent;
-    expect(current.name).toBe("Original Agent");
     expect(current.version_id).toBe("v2");
     expect(current.version_name).toBe("Version 2");
     expect(current.is_draft).toBe(true);
     expect(current.max_concurrent_nodes).toBe(4);
-    expect(
-      queryClient.getQueryData(["agent-playground", "graph", "g1"]).data.result
-        .name,
-    ).toBe("Original Agent");
+    expect(cachedName(queryClient)).toBe("Original Agent");
   });
 
   it("does not overwrite a newly active agent if a previous agent rename errors late", async () => {
-    const queryClient = new QueryClient();
-    queryClient.setQueryData(["agent-playground", "graph", "g1"], {
-      data: { result: { id: "g1", name: "Original Agent" } },
-    });
-    useAgentPlaygroundStore.getState().setCurrentAgent(initialAgent);
-
-    render(<AgentName currentAgent={initialAgent} />, { queryClient });
+    const request = deferred();
+    axios.patch.mockReturnValueOnce(request.promise);
+    const { queryClient } = renderAgentName();
 
     await submitRename("Broken Name");
-    await waitFor(() => expect(mockUpdateGraph).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1));
 
     const otherAgent = { id: "g2", name: "Other Agent", version_id: "v9" };
     act(() => {
       useAgentPlaygroundStore.getState().setCurrentAgent(otherAgent);
     });
 
-    const { onError } = mockUpdateGraph.mock.calls[0][1];
-    act(() => onError());
+    await fail(request);
 
+    await waitFor(() => expect(cachedName(queryClient)).toBe("Original Agent"));
     expect(useAgentPlaygroundStore.getState().currentAgent).toEqual(otherAgent);
-    expect(
-      queryClient.getQueryData(["agent-playground", "graph", "g1"]).data.result
-        .name,
-    ).toBe("Original Agent");
   });
 
-  it("handles overlapping rapid renames without rolling back to an uncommitted name", async () => {
-    const queryClient = new QueryClient();
-    queryClient.setQueryData(["agent-playground", "graph", "g1"], {
-      data: { result: { id: "g1", name: "Original Agent" } },
-    });
-    useAgentPlaygroundStore.getState().setCurrentAgent(initialAgent);
+  it("returns to the original name when both overlapping renames fail", async () => {
+    const { queryClient, first, second } = await renameTwice();
 
-    const { rerender } = render(<AgentName currentAgent={initialAgent} />, {
-      queryClient,
-    });
+    await fail(first);
+    expect(currentName()).toBe("Second Name");
 
-    await submitRename("First Name");
-    await waitFor(() => expect(mockUpdateGraph).toHaveBeenCalledTimes(1));
+    await fail(second);
+    await waitFor(() => expect(currentName()).toBe("Original Agent"));
+    expect(cachedName(queryClient)).toBe("Original Agent");
+  });
 
-    rerender(
-      <AgentName
-        currentAgent={useAgentPlaygroundStore.getState().currentAgent}
-      />,
-    );
-    await submitRename("Second Name");
-    await waitFor(() => expect(mockUpdateGraph).toHaveBeenCalledTimes(2));
+  it("keeps the saved first rename when only the second one fails", async () => {
+    const { queryClient, first, second } = await renameTwice();
 
-    const firstCallbacks = mockUpdateGraph.mock.calls[0][1];
-    const secondCallbacks = mockUpdateGraph.mock.calls[1][1];
+    await succeed(first);
+    await fail(second);
 
-    // First rename fails while second is still in-flight -> should NOT clobber "Second Name"
-    act(() => firstCallbacks.onError());
-    expect(useAgentPlaygroundStore.getState().currentAgent.name).toBe(
-      "Second Name",
-    );
+    await waitFor(() => expect(currentName()).toBe("First Name"));
+    expect(cachedName(queryClient)).toBe("First Name");
+  });
 
-    // Second rename also fails -> should roll back to last confirmed "Original Agent", not "First Name"
-    act(() => secondCallbacks.onError());
-    expect(useAgentPlaygroundStore.getState().currentAgent.name).toBe(
-      "Original Agent",
-    );
-    expect(
-      queryClient.getQueryData(["agent-playground", "graph", "g1"]).data.result
-        .name,
-    ).toBe("Original Agent");
+  it("shows the first rename when it saves after the second one has failed", async () => {
+    const { queryClient, first, second } = await renameTwice();
+
+    await fail(second);
+    await succeed(first);
+
+    await waitFor(() => expect(currentName()).toBe("First Name"));
+    expect(cachedName(queryClient)).toBe("First Name");
   });
 });

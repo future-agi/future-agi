@@ -58,8 +58,8 @@ export const useDeleteVersion = (options = {}) => {
     ...restOptions,
     mutationFn: ({ graphId, versionId }) =>
       axios.delete(endpoints.agentPlayground.versionDetail(graphId, versionId)),
-    onSuccess: async (res, variables, context) => {
-      await queryClient.invalidateQueries({
+    onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph-versions", variables.graphId],
       });
       return onSuccess?.(res, variables, context);
@@ -96,18 +96,16 @@ export const useActivateVersion = (options = {}) => {
     ...restOptions,
     mutationFn: ({ graphId, versionId }) =>
       axios.post(endpoints.agentPlayground.activateVersion(graphId, versionId)),
-    onSuccess: async (res, variables, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["agent-playground", "graph", variables.graphId],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["agent-playground", "graph-versions", variables.graphId],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["agent-playground", "version-detail", variables.graphId],
-        }),
-      ]);
+    onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graph", variables.graphId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graph-versions", variables.graphId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "version-detail", variables.graphId],
+      });
       return onSuccess?.(res, variables, context);
     },
   });
