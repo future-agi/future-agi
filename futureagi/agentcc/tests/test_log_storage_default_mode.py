@@ -17,6 +17,7 @@ from agentcc.services.log_ingestion import (
     _default_log_storage_mode,
     _gateway_log_storage_mode,
     _ingest_org_logs,
+    _resolve_gateway_log_storage,
 )
 
 SYNTHETIC_BODY = {"messages": [{"role": "user", "content": "synthetic-body-zdr"}]}
@@ -200,3 +201,43 @@ class TestOrgWithoutAChoice:
         )
         with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
             assert _gateway_log_storage_mode(org) == "raw_050"
+
+
+def test_resolve_gateway_log_storage_fails_closed_on_lookup_error():
+    org = Organization(name="Synthetic Paying V2 Org")
+    with patch(
+        "ee.usage.deployment.DeploymentMode.is_cloud",
+        side_effect=RuntimeError("db unreachable"),
+    ):
+        assert _resolve_gateway_log_storage(org) == ("off", False)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_explicit_storage_bills_even_when_legacy_lookup_fails_and_resolves_once():
+    from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+
+    org = Organization.objects.create(name="Synthetic Explicit Cloud Org")
+    OrganizationRetentionPolicy.objects.create(
+        organization=org,
+        data_type="gateway_logs",
+        retention_days=30,
+        gateway_log_storage_mode="raw_050",
+    )
+    reported = []
+    with (
+        patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+        patch(
+            "tfc.ee_gating.org_stores_logs_as_before",
+            side_effect=RuntimeError("legacy lookup failed"),
+        ),
+        patch("ee.usage.services.emitter.emit", side_effect=reported.append),
+        patch(
+            "agentcc.services.log_ingestion._resolve_gateway_log_storage",
+            wraps=_resolve_gateway_log_storage,
+        ) as resolve_spy,
+    ):
+        _ingest_org_logs(org, [_entry("req-explicit-cloud-billing-1")])
+
+    assert resolve_spy.call_count == 1
+    assert any(event.event_type == "gateway_log_bytes" for event in reported)

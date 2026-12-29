@@ -3,14 +3,19 @@ package validation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // ---------------------------------------------------------------------------
@@ -527,5 +532,131 @@ func TestProcessRequest_MultimodalDoesNotFalselyReject(t *testing.T) {
 	}
 	if result.Action != pipeline.Continue {
 		t.Errorf("action = %v, want Continue", result.Action)
+	}
+}
+
+type countingLogHandler struct {
+	mu      sync.Mutex
+	records []string
+}
+
+func (h *countingLogHandler) Enabled(_ context.Context, _ slog.Level) bool { return true }
+func (h *countingLogHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.records = append(h.records, r.Message)
+	h.mu.Unlock()
+	return nil
+}
+func (h *countingLogHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
+func (h *countingLogHandler) WithGroup(_ string) slog.Handler      { return h }
+func (h *countingLogHandler) count(msg string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, m := range h.records {
+		if m == msg {
+			n++
+		}
+	}
+	return n
+}
+
+func TestProcessRequest_DeprecatedModelWarnRateLimited(t *testing.T) {
+	handler := &countingLogHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	db := buildTestDB()
+	p := New(true, func() *modeldb.ModelDB { return db })
+	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	p.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	p.warnWindow = 10 * time.Minute
+	p.maxWarnEntries = 4
+
+	for i := 0; i < 25; i++ {
+		rc := newRC("deprecated-model", simpleRequest())
+		rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+		res := p.ProcessRequest(context.Background(), rc)
+		if res.Action != pipeline.Continue {
+			t.Fatalf("req %d: action = %v, want Continue", i, res.Action)
+		}
+		if got := rc.Metadata["model_deprecated"]; got != "2025-12-31" {
+			t.Fatalf("req %d: model_deprecated = %q, want 2025-12-31", i, got)
+		}
+	}
+	if got := handler.count("model is deprecated"); got != 1 {
+		t.Fatalf("warn count for org-a = %d, want 1", got)
+	}
+
+	rcB := newRC("deprecated-model", simpleRequest())
+	rcB.Metadata[tenant.MetadataKeyOrgID] = "org-b"
+	p.ProcessRequest(context.Background(), rcB)
+	if got := handler.count("model is deprecated"); got != 2 {
+		t.Fatalf("warn count after org-b = %d, want 2", got)
+	}
+
+	clockMu.Lock()
+	now = now.Add(10 * time.Minute)
+	clockMu.Unlock()
+	rcA2 := newRC("deprecated-model", simpleRequest())
+	rcA2.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+	p.ProcessRequest(context.Background(), rcA2)
+	if got := handler.count("model is deprecated"); got != 3 {
+		t.Fatalf("warn count after window expiry = %d, want 3", got)
+	}
+
+	for i := 0; i < 20; i++ {
+		rc := newRC("deprecated-model", simpleRequest())
+		rc.Metadata[tenant.MetadataKeyOrgID] = fmt.Sprintf("org-card-%d", i)
+		p.ProcessRequest(context.Background(), rc)
+	}
+	p.warnMu.RLock()
+	entries := len(p.warnLastLogged)
+	p.warnMu.RUnlock()
+	if entries > p.maxWarnEntries {
+		t.Fatalf("warnLastLogged size = %d, exceeds bound %d", entries, p.maxWarnEntries)
+	}
+}
+
+func TestProcessRequest_DeprecatedModelWarnConcurrentOnce(t *testing.T) {
+	var warns atomic.Int64
+	handler := &countingLogHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	db := buildTestDB()
+	p := New(true, func() *modeldb.ModelDB { return db })
+
+	const workers = 32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			rc := newRC("deprecated-model", simpleRequest())
+			rc.Metadata[tenant.MetadataKeyOrgID] = "org-race"
+			p.ProcessRequest(context.Background(), rc)
+			if rc.Metadata["model_deprecated"] == "2025-12-31" {
+				warns.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if warns.Load() != workers {
+		t.Fatalf("metadata set on %d/%d requests", warns.Load(), workers)
+	}
+	if got := handler.count("model is deprecated"); got != 1 {
+		t.Fatalf("concurrent warn count = %d, want 1", got)
 	}
 }

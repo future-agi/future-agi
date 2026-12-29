@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
@@ -9,7 +10,12 @@ import Typography from "@mui/material/Typography";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { RouterLink } from "src/routes/components";
-import { OMEGA_STATE } from "src/sections/omega/shared";
+import {
+  OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 
 import { useSandbox, useSandboxList } from "./api/queries";
 import CopyIdButton from "./components/CopyIdButton";
@@ -342,6 +348,24 @@ function DetailBody({ id, tab }) {
       }
       action={<DetailActions sandbox={sandbox} onLeaving={handleLeaving} />}
     >
+      {query.error?.signInExpired && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          data-testid="sandbox-detail-sign-in-expired"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => window.location.reload()}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
+        >
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      )}
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
           sx={{ boxShadow: "none" }}

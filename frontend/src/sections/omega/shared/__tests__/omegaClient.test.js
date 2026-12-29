@@ -49,7 +49,7 @@ describe("omegaFetch", () => {
     expect(mintAssertion).toHaveBeenCalledTimes(2);
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe("/omega/api/workspace/deployments?limit=5");
-    expect(init.credentials).toBe("omit");
+    expect(init.credentials).toBe("same-origin");
     expect(init.headers).toEqual({
       Accept: "application/json",
       Authorization: "Bearer omega_delegate_a.b.1",
@@ -252,7 +252,17 @@ describe("omegaFetch", () => {
         message: "Omega could not complete the request.",
         retryAfter: null,
       });
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      const routeCalls = fetchImpl.mock.calls.filter(
+        ([callUrl]) => callUrl === "/omega/api/workspace/deployments",
+      );
+      expect(routeCalls).toHaveLength(1);
+      if (contentType === "text/html") {
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(fetchImpl.mock.calls[1][0]).toBe("/omega/api/healthz");
+        expect(fetchImpl.mock.calls[1][1].redirect).toBe("manual");
+      } else {
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+      }
     },
   );
 

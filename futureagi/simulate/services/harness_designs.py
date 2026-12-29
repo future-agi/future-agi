@@ -59,7 +59,7 @@ from simulate.services.harness_releases import (
     world_cache_value,
 )
 from simulate.services.harness_storage import put_private, read_private
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, attempt_superseded
 
 logger = logging.getLogger(__name__)
 
@@ -969,7 +969,12 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
     job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
         pk=attempt.job_id
     )
-    if job.current_attempt_number != attempt.attempt_number or job.terminal_at:
+    if (
+        job.current_attempt_number != attempt.attempt_number
+        or job.terminal_at
+        # By a launch that has not registered the next attempt yet.
+        or attempt_superseded(job.pk, attempt.attempt_number)
+    ):
         return job
     design_result: dict[str, Any] = {}
     failure: dict | None

@@ -33,6 +33,7 @@ export class OmegaError extends Error {
     message = null,
     retryAfter = null,
     detail = null,
+    signInExpired = false,
   }) {
     super(message || defaultMessage(state));
     this.name = "OmegaError";
@@ -47,6 +48,8 @@ export class OmegaError extends Error {
     this.title = title;
     /** Seconds the server asked the caller to wait before retrying, or null. */
     this.retryAfter = retryAfter;
+    /** True when a follow-up check found a sign-in proxy intercepting the site. */
+    this.signInExpired = Boolean(signInExpired);
   }
 }
 
