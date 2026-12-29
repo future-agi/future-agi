@@ -104,6 +104,7 @@ import useWavesurferCache from "src/hooks/use-wavesurfer-cache";
 import {
   isImageAttrPath,
   isAudioAttrPath,
+  normalizeImageSrc,
 } from "src/components/multimodal/extractMediaSrc";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
@@ -2944,7 +2945,10 @@ const AttrValueCell = ({
 
   if (typeof value === "string" && value && path) {
     if (isImageAttrPath(path)) {
-      return <ImageCard image={value} />;
+      const imageSrc = normalizeImageSrc(value);
+      if (imageSrc) {
+        return <ImageCard image={imageSrc} />;
+      }
     }
     if (isAudioAttrPath(path)) {
       return (

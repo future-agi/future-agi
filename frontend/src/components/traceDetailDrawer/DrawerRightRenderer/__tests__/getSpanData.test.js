@@ -592,4 +592,87 @@ describe("unit: stored native message columns", () => {
       parse.mockRestore();
     }
   });
+
+  it("keeps native GenAI image blobs with real base64 payloads as structured parts", () => {
+    const rawPng =
+      "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR42u3NsQkAAAjAsP7/tF7hIASyp5pjAoFAIBAIBAKB4EmwOkv8Lom8x/sAAAAASUVORK5CYII=";
+    const blob = {
+      type: "blob",
+      modality: "image",
+      mime_type: "image/png",
+      content: rawPng,
+    };
+    const msg = {
+      role: "user",
+      parts: [{ type: "text", content: "What color?" }, blob],
+    };
+    expect(getLlmData({ input: [msg] }, "input").inputMessage).toEqual([
+      { role: "user", content: ["What color?", blob] },
+    ]);
+  });
+});
+
+describe("unit: traceAI-google-genai direct message_content attributes (TH-16792)", () => {
+  const rawBluePng =
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR42u3NsQkAAAjAsP7/tF7hIASyp5pjAoFAIBAIBAKB4EmwOkv8Lom8x/sAAAAASUVORK5CYII=";
+
+  it("merges role-less message_content.image into the preceding user message", () => {
+    expect(
+      input({
+        "gen_ai.input.messages.0.message.role": "user",
+        "gen_ai.input.messages.0.message.content":
+          "What single color is this image?",
+        "gen_ai.input.messages.1.message_content.type": "image",
+        "gen_ai.input.messages.1.message_content.image": rawBluePng,
+      }).inputMessage,
+    ).toEqual([
+      {
+        role: "user",
+        content: [
+          "What single color is this image?",
+          { type: "image", image: rawBluePng },
+        ],
+      },
+    ]);
+  });
+
+  it("emits a user message for image-only or post-system role-less message_content", () => {
+    expect(
+      input({
+        "gen_ai.input.messages.0.message_content.type": "image",
+        "gen_ai.input.messages.0.message_content.image": rawBluePng,
+      }).inputMessage,
+    ).toEqual([
+      {
+        role: "user",
+        content: [{ type: "image", image: rawBluePng }],
+      },
+    ]);
+
+    expect(
+      input({
+        "gen_ai.input.messages.0.message.role": "system",
+        "gen_ai.input.messages.0.message.content": "Be brief.",
+        "gen_ai.input.messages.1.message_content.type": "image",
+        "gen_ai.input.messages.1.message_content.image": rawBluePng,
+      }).inputMessage,
+    ).toEqual([
+      { role: "system", content: ["Be brief."] },
+      { role: "user", content: [{ type: "image", image: rawBluePng }] },
+    ]);
+  });
+
+  it("defaults role-less output message_content to assistant", () => {
+    expect(
+      output({
+        "gen_ai.output.messages.0.message_content.type": "image",
+        "gen_ai.output.messages.0.message_content.image": rawBluePng,
+      }).outputMessage,
+    ).toEqual([
+      {
+        role: "assistant",
+        content: [{ type: "image", image: rawBluePng }],
+      },
+    ]);
+  });
 });

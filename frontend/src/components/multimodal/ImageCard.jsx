@@ -1,22 +1,50 @@
-import React from "react";
 import PropTypes from "prop-types";
-import { Box } from "@mui/material";
-import Image from "src/components/image";
+import { Box, ButtonBase } from "@mui/material";
 import { useSingleImageViewContext } from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageContext";
+import { normalizeImageSrc } from "./extractMediaSrc";
 
 const ImageCard = ({ image, width = 200 }) => {
   const { setImageUrl } = useSingleImageViewContext();
+  const src = normalizeImageSrc(image);
+
+  if (!src) return null;
+
   return (
-    <Box
+    <ButtonBase
+      type="button"
+      aria-label="Open full-size preview"
+      onClick={() => setImageUrl(src)}
       sx={{
-        borderRadius: (theme) => theme.spacing(1),
+        display: "inline-block",
+        maxWidth: "100%",
+        borderRadius: "4px",
+        border: "1px solid",
+        borderColor: "divider",
         overflow: "hidden",
-        cursor: "pointer",
+        bgcolor: "background.default",
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+        },
       }}
-      onClick={() => setImageUrl(image)}
     >
-      <Image key={image} src={image} alt="image" width={width} />
-    </Box>
+      <Box
+        component="img"
+        key={src}
+        src={src}
+        alt="Span attribute preview"
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        sx={{
+          display: "block",
+          maxWidth: width,
+          maxHeight: width,
+          width: "auto",
+          height: "auto",
+          objectFit: "contain",
+        }}
+      />
+    </ButtonBase>
   );
 };
 

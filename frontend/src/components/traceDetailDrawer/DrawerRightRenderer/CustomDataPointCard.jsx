@@ -15,6 +15,7 @@ import CellMarkdown from "src/sections/common/CellMarkdown";
 import CustomVideoPlayer from "src/components/VideoPlayer/CustomVideoPlayer";
 import TestAudioPlayer from "../../custom-audio/TestAudioPlayer";
 import ImageCard from "src/components/multimodal/ImageCard";
+import { extractPartImageSrc } from "src/components/multimodal/extractMediaSrc";
 import Markdown from "src/utils/safe-markdown";
 import { serializeMessageValue } from "src/utils/message-text";
 import { isNativeToolPart, nativePartText } from "./nativeGenAIMessages";
@@ -63,6 +64,10 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
         const json = serializeMessageValue(item);
         toolMarkdown.set(json, nativePartText(item));
         return texts.push(json);
+      }
+      const imageSrc = extractPartImageSrc(item);
+      if (imageSrc) {
+        return images.push(imageSrc);
       }
       if (item.type === "text") {
         texts.push(item.text);
