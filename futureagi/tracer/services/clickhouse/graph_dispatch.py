@@ -61,6 +61,9 @@ from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     long_window_interval,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    selected_pass_fail_value as _selected_bool,
+)
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     hours_to_replay,
 )
@@ -116,6 +119,11 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # here on a worker writes its version into the payload (GRAPH_PAYLOAD_VERSION_FIELD),
 # which covers an older worker that takes a current-version job.
 OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
+# The same, for observe-eval-graph, which used the system version (7) until
+# now. 8: also retires Pass/Fail snapshots that plotted the pass rate for a
+# "Failed" selection. An older worker stamps 7 into GRAPH_PAYLOAD_VERSION_FIELD,
+# so its snapshot is a miss.
+OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION = 8
 # Annotation graph snapshots. Workers before this constant stamped annotation
 # payloads with OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION (7), so this must never
 # equal a version they stamped. 8: retires snapshots that trusted the client's
@@ -1245,7 +1253,7 @@ _GRAPH_PAYLOAD_VERSIONS: dict[str, int] = {
     "observe-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     "observe-session-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     "observe-user-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
-    "observe-eval-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-eval-graph": OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION,
     "observe-eval-chart-series": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     "observe-annotation-graph": OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION,
 }
@@ -3231,16 +3239,6 @@ def normalize_eval_graph_output_type(req_data_config: dict[str, Any]) -> str:
     return "SCORE"
 
 
-def _selected_bool(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    if isinstance(value, str):
-        return value.strip().lower() not in {"false", "failed", "fail", "no", "0"}
-    return True
-
-
 def _eval_entity_scope(
     sample: GraphCandidateSample, observe_type: str
 ) -> tuple[str, dict[str, Any]]:
@@ -3540,7 +3538,7 @@ def fetch_eval_graph_ch(
                 "req_data_config": req_data_config,
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
-                "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+                "payload_version": OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION,
             },
             pending_payload=_pending_graph_payload(metric_id),
             refresh=refresh,

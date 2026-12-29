@@ -10,6 +10,7 @@ from clickhouse_driver import Client
 from clickhouse_driver.errors import ServerException
 
 from tracer.selectors.eval_tasks import continuous_candidates as candidates
+from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 
 pytestmark = pytest.mark.unit
 
@@ -329,3 +330,28 @@ def test_other_candidate_stages_skip_empty_input(stage):
     analytics = _StageAnalytics()
     assert not _run_stage(stage, analytics, ())
     assert analytics.calls == []
+
+
+@pytest.mark.parametrize(
+    "column_id",
+    ["end_user_id", *sorted(ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS)],
+)
+def test_end_user_filter_detection_covers_every_end_user_column(column_id):
+    assert "user_id_hash" in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+    filters = [
+        {
+            "column_id": column_id,
+            "filter_config": {"col_type": "SYSTEM_METRIC"},
+        }
+    ]
+    assert candidates._has_end_user_filter(filters) is True
+
+
+def test_end_user_filter_detection_ignores_unrelated_columns():
+    filters = [
+        {
+            "column_id": "model",
+            "filter_config": {"col_type": "SYSTEM_METRIC"},
+        }
+    ]
+    assert candidates._has_end_user_filter(filters) is False

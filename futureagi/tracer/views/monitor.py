@@ -740,6 +740,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,
+                    "threshold_type": monitor_dict["threshold_type"],
+                    "threshold_rule": monitor_dict["threshold_rule"],
                     "trends": trend_data,
                 }
                 table_data.append(result)

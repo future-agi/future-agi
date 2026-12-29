@@ -94,8 +94,8 @@ func (c *lineCaller) empty() {
 	c.t.Helper()
 	c.line.mu.Lock()
 	defer c.line.mu.Unlock()
-	if c.line.taken != 0 || len(c.line.waiting) != 0 || len(c.line.tenants) != 0 {
-		c.t.Errorf("the line keeps %d places, %d bodies, %d tenants", c.line.taken, len(c.line.waiting), len(c.line.tenants))
+	if c.line.taken != 0 || c.line.guests != 0 || len(c.line.bodies) != 0 || len(c.line.waiting) != 0 || len(c.line.tenants) != 0 {
+		c.t.Errorf("the line keeps %d places, %d guests, %d bodies at work, %d waiting, %d tenants", c.line.taken, c.line.guests, len(c.line.bodies), len(c.line.waiting), len(c.line.tenants))
 	}
 }
 
@@ -418,7 +418,7 @@ func TestBodyLineHowTheWaitEnds(t *testing.T) {
 		if timedOut.Code != http.StatusRequestTimeout {
 			t.Errorf("a body whose request ran out of time = %d %s, want 408", timedOut.Code, timedOut.Body)
 		}
-		time.Sleep(9*time.Second - time.Millisecond)
+		time.Sleep(29*time.Second - time.Millisecond)
 		c.check("a0", "b1 c1")
 		time.Sleep(time.Millisecond)
 		synctest.Wait()
@@ -431,7 +431,7 @@ func TestBodyLineHowTheWaitEnds(t *testing.T) {
 	})
 }
 
-// A slow body lets the next in after a second, and its end lets in no other.
+// A slow body lets the next in after a while, and its end lets in no other.
 func TestBodyLineSlowBodyDoesNotBlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newLineCaller(t, 1, 8)

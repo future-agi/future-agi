@@ -22,7 +22,7 @@ export const MODEL_PRICES = Object.freeze({
   "claude-sonnet-4-20250514": [3, 15],
   "claude-haiku-4-5": [1, 5],
   "gemini-2.5-flash": [0.3, 2.5],
-  "gemini-2.5-pro": [1.25, 10],
+  "gemini-2.5-pro": [1.5, 7.5],
   // speech and image models priced per token
   "gpt-4o-mini-tts": [0.6, 12],
   "gpt-4o-transcribe": [6, 10],

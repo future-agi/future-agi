@@ -1461,9 +1461,10 @@ def _event_topics(result: dict) -> list[str]:
 
 def _served(result: dict, gone: Collection[str] = ()) -> dict:
     """A saved snapshot as the API serves it: its example pair without when
-    the pair's runs arrived, which only source retention reads, and a change
+    the pair's runs arrived, which only source retention reads, a change
     that names a topic in ``gone`` without its id, which only opens its
-    page."""
+    page, and each change marked with whether the run can split traces by it
+    (``explanations._comparable``), so the page checks only those."""
     if gone and result.get("events"):
         events_shown = []
         for event in result["events"]:
@@ -1472,6 +1473,19 @@ def _served(result: dict, gone: Collection[str] = ()) -> dict:
                 event = {**event, "diff": {**diff, "topic_id": None}}
             events_shown.append(event)
         result = {**result, "events": events_shown}
+    found = result.get("events")
+    if isinstance(found, list):
+        result = {
+            **result,
+            "events": [
+                (
+                    {**event, "splits_traces": explanations._comparable(event)}
+                    if _is_dict(event) and event.get("kind")
+                    else event
+                )
+                for event in found
+            ],
+        }
     behaviour = result.get("behaviour")
     summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
     if not isinstance(behaviour, dict) or not isinstance(summary, dict):
@@ -1862,6 +1876,8 @@ class WhyExplanationDetailSerializer(WhyExplanationSummarySerializer):
     # in how the number is measured (rescore_results.read), or null without
     # one. Only sent while the explainer is on.
     rescore = serializers.JSONField(required=False, allow_null=True)
+    # Read live: whether a new re-score may start. Only sent with ``rescore``.
+    rescore_allowed = serializers.BooleanField(required=False)
 
 
 class WhyExplanationDetailResponseSerializer(serializers.Serializer):
@@ -2148,7 +2164,9 @@ class WhyExplanationDetailView(InsightsLicenseRequired, APIView):
                 # Loaded here: the re-score reads Instant eval's services.
                 from tracer.services.why import rescore_results
 
-                detail["rescore"] = rescore_results.latest(explanation)
+                state = rescore_results.latest(explanation)
+                detail["rescore"] = state
+                detail["rescore_allowed"] = rescore_results.allowed(state)
             recorded = detail["result"].get("change_journey") or {}
             transitions = (recorded.get("transitions") or [])[:2]
             if explanation.recovery_evidence:
