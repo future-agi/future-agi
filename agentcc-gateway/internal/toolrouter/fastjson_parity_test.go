@@ -27,7 +27,7 @@ func TestFastJSONBundleAndTruthParityWithStdlib(t *testing.T) {
 		t.Fatalf("decodeBundleFast mismatch vs encoding/json")
 	}
 
-	gotTruth := parseCatalogTruthFast(connectors.BundleJSON)
+	gotTruth := parseCatalogTruthFast(connectors.BundleJSON())
 	var rawTruth struct {
 		Apps []struct {
 			ID string `json:"id"`
@@ -63,7 +63,7 @@ func TestFastJSONBundleAndTruthParityWithStdlib(t *testing.T) {
 			} `json:"tools"`
 		} `json:"providers"`
 	}
-	if err := json.NewDecoder(bytes.NewReader(connectors.BundleJSON)).Decode(&rawTruth); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(connectors.BundleJSON())).Decode(&rawTruth); err != nil {
 		t.Fatalf("stdlib truth decode: %v", err)
 	}
 	wantTruth := make(map[string]catalogTruth, len(rawTruth.Apps))

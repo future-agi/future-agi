@@ -13,8 +13,8 @@ func TestReadExternalBundleExplicitPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readExternalBundle(dist/catalog.json.gz): %v", err)
 	}
-	if !bytes.Equal(mustGunzip(gz), BundleJSON) {
-		t.Fatal("decompressed external bundle differs from BundleJSON")
+	if !bytes.Equal(gz, bundleGzip) {
+		t.Fatal("the external bundle differs from the one in use")
 	}
 
 	missing := filepath.Join(t.TempDir(), "missing.json.gz")
@@ -33,8 +33,8 @@ func TestReadExternalBundleFallbackOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected fallback to second candidate path, got error: %v", err)
 	}
-	if !bytes.Equal(mustGunzip(gz), BundleJSON) {
-		t.Fatal("decompressed fallback bundle differs from BundleJSON")
+	if !bytes.Equal(gz, bundleGzip) {
+		t.Fatal("the fallback bundle differs from the one in use")
 	}
 
 	dirPath := t.TempDir()
