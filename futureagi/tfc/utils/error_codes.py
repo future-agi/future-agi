@@ -1059,6 +1059,9 @@ err_dict = {
     "ONLY_DRAFT_VERSIONS_UPDATABLE": ["Can only update draft versions."],
     "FAILED_TO_UPDATE_VERSION": ["Failed to update version."],
     "CANNOT_DELETE_ONLY_VERSION": ["Cannot delete the only version."],
+    "CANNOT_DELETE_ACTIVE_VERSION": [
+        "Cannot delete the active version. Activate another version first."
+    ],
     "FAILED_TO_DELETE_VERSION": ["Failed to delete version."],
     "ONLY_INACTIVE_VERSIONS_ACTIVATABLE": ["Only inactive versions can be activated."],
     "FAILED_TO_ACTIVATE_VERSION": ["Failed to activate version."],
