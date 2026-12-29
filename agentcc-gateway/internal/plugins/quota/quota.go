@@ -38,7 +38,7 @@ type RedisClient interface {
 // ResilientRunner executes Redis work through a circuit breaker. The callback
 // receives the underlying client and must return any transport error.
 type ResilientRunner interface {
-	Do(func(redis.UniversalClient) error) error
+	Run(func(redis.UniversalClient) error) error
 }
 
 type Plugin struct {
@@ -180,21 +180,52 @@ func (p *Plugin) Priority() int { return 33 }
 // An open circuit returns immediately with the same fail-closed 503 as a timed
 // out Redis read.
 func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if !p.enabled || (p.runner == nil && p.rdb == nil) {
+		return pipeline.ResultContinue()
+	}
+	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
+	if orgID == "" {
+		return pipeline.ResultContinue()
+	}
+
+	// Acquire the request turn before entering the shared Redis breaker. Local
+	// semaphore contention and caller cancellation are request-local conditions;
+	// they must not consume or trip the gateway-wide breaker.
+	endTurn := func() {}
+	if p.turn != nil {
+		var err error
+		if endTurn, err = p.turn(callCtx); err != nil {
+			if callCtx.Err() != nil {
+				return pipeline.ResultError(models.ErrEndedBeforeCall(callCtx))
+			}
+			return stateUnavailable(orgID, err)
+		}
+	}
+	defer endTurn()
+
 	if p.runner == nil {
 		result, _ := p.processRequestDirect(callCtx, rc, p.rdb)
 		return result
 	}
 	var result pipeline.PluginResult
-	err := p.runner.Do(func(client redis.UniversalClient) error {
+	err := p.runner.Run(func(client redis.UniversalClient) error {
 		var innerErr error
 		result, innerErr = p.processRequestDirect(callCtx, rc, client)
+		// A caller deadline/cancellation is not a Redis transport failure. Do not
+		// feed it back into the shared circuit breaker.
+		if callCtx.Err() != nil {
+			return nil
+		}
 		return innerErr
 	})
+	if callCtx.Err() != nil {
+		return pipeline.ResultError(models.ErrEndedBeforeCall(callCtx))
+	}
 	if errors.Is(err, redisstate.ErrCircuitOpen) {
-		return stateUnavailable(rc.Metadata[tenant.MetadataKeyOrgID], err)
+		return stateUnavailable(orgID, err)
 	}
 	if err != nil {
-		return stateUnavailable(rc.Metadata[tenant.MetadataKeyOrgID], err)
+		return stateUnavailable(orgID, err)
 	}
 	return result
 }
@@ -208,18 +239,6 @@ func (p *Plugin) processRequestDirect(callCtx context.Context, rc *models.Reques
 	if orgID == "" {
 		return pipeline.ResultContinue(), nil
 	}
-
-	endTurn := func() {}
-	if p.turn != nil {
-		var err error
-		if endTurn, err = p.turn(callCtx); err != nil {
-			if callCtx.Err() != nil {
-				return pipeline.ResultError(models.ErrEndedBeforeCall(callCtx)), nil
-			}
-			return stateUnavailable(orgID, err), err
-		}
-	}
-	defer endTurn()
 
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
