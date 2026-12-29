@@ -62,7 +62,7 @@ var canonical39Catalog = []canonical39Model{
 	// Google (5)
 	{"gemini-3-pro", "google", "gemini", 2.00, 12.00, true},
 	{"gemini-3-flash", "google", "gemini", 0.50, 3.00, true},
-	{"gemini-2.5-pro", "google", "gemini", 1.25, 10.00, true},
+	{"gemini-2.5-pro", "google", "gemini", 1.50, 7.50, true},
 	{"gemini-2.5-flash", "google", "gemini", 0.30, 2.50, true},
 	{"gemini-2.5-flash-lite", "google", "gemini", 0.10, 0.40, true},
 	// DeepSeek (4)

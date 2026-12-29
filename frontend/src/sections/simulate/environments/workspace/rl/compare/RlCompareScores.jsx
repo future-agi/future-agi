@@ -1,5 +1,13 @@
 import PropTypes from "prop-types";
-import { Box, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Collapse,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import usePrefersReducedMotion from "../../../components/usePrefersReducedMotion";
 import { RL_COMPARE_COPY, pct, pts } from "../rl.constants";
 
 const COPY = RL_COMPARE_COPY;
@@ -27,33 +35,24 @@ function Side({ rate }) {
 }
 Side.propTypes = { rate: PropTypes.number };
 
-const NOT_ENOUGH = "not enough to tell";
-const SMALLEST_CALLED_CHANGE = 0.1;
-const FEWEST_SCORES_CALLED = 3;
-const verdictKey = ({ delta, verdict, fewestScored }) =>
-  verdict === NOT_ENOUGH &&
-  delta != null &&
-  Math.abs(delta) < SMALLEST_CALLED_CHANGE &&
-  fewestScored >= FEWEST_SCORES_CALLED
-    ? "changeTooSmall"
-    : verdict;
+const callOf = ({ verdict, verdictReason }) =>
+  verdictReason ??
+  (verdict === "not enough to tell" ? "too_few_scored" : verdict);
 
-// A row's change: "+N pts" coloured by the API's call (green improved, red worse), or
-// "not enough to tell" when that is the call or there is no change to show.
-function Change({ delta = null, verdict = null, fewestScored }) {
-  if (delta == null || verdict === NOT_ENOUGH) {
+function Change({ delta = null, call = null }) {
+  const uncalled =
+    COPY.uncalled[call] ?? (delta == null && COPY.uncalled.too_few_scored);
+  if (uncalled) {
     return (
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {verdictKey({ delta, verdict, fewestScored }) === "changeTooSmall"
-          ? COPY.changeTooSmall
-          : COPY.notEnough}
+        {uncalled}
       </Typography>
     );
   }
   const color =
-    verdict === "improved"
+    call === "improved"
       ? "status.success.fg"
-      : verdict === "worse"
+      : call === "worse"
         ? "status.danger.fg"
         : "text.primary";
   return (
@@ -71,8 +70,7 @@ function Change({ delta = null, verdict = null, fewestScored }) {
 }
 Change.propTypes = {
   delta: PropTypes.number,
-  verdict: PropTypes.string,
-  fewestScored: PropTypes.number,
+  call: PropTypes.string,
 };
 
 const frame = {
@@ -88,6 +86,7 @@ const frame = {
 // held-out (both ends scored), else none. A side with no score reads Not scored. The line
 // on top is the held-out call on that basis, else the training call.
 export default function RlCompareScores({ data = null }) {
+  const reduceMotion = usePrefersReducedMotion();
   if (!data) {
     return (
       <Stack spacing={1} sx={frame} data-testid="rl-compare-scores-skeleton">
@@ -125,9 +124,9 @@ export default function RlCompareScores({ data = null }) {
     held_out: onHeldOut ? headline : null,
   };
   const line = onHeldOut
-    ? COPY.verdicts.heldOut[verdictKey(headline)]
+    ? COPY.verdicts.heldOut[callOf(headline)]
     : headline.basis === "training"
-      ? COPY.verdicts.training[verdictKey(headline.training)]
+      ? COPY.verdicts.training[callOf(headline.training)]
       : null;
   return (
     <Stack spacing={1} sx={frame}>
@@ -136,38 +135,49 @@ export default function RlCompareScores({ data = null }) {
           {line}
         </Typography>
       )}
-      <Box sx={grid}>
-        {ROWS.map(({ key, rate, label }) => [
-          <Typography
-            key={key}
-            sx={{ typography: "s2", color: "text.secondary" }}
-          >
-            {label}
-          </Typography>,
-          <Tooltip key={`${key}-rates`} arrow title={pair}>
+      <Box>
+        <Box sx={grid}>
+          {ROWS.map(({ key, rate, label }) => [
             <Typography
-              sx={{
-                typography: "s2",
-                fontVariantNumeric: "tabular-nums",
-                whiteSpace: "nowrap",
-              }}
+              key={key}
+              sx={{ typography: "s2", color: "text.secondary" }}
             >
-              <Side rate={base?.[rate]} />
-              {" → "}
-              <Side rate={latest?.[rate]} />
-            </Typography>
-          </Tooltip>,
-          changes[key] ? (
-            <Change
-              key={`${key}-change`}
-              delta={changes[key].delta}
-              verdict={changes[key].verdict}
-              fewestScored={changes[key].fewestScored}
-            />
-          ) : (
-            <Box key={`${key}-change`} />
-          ),
-        ])}
+              {label}
+            </Typography>,
+            <Tooltip key={`${key}-rates`} arrow title={pair}>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontVariantNumeric: "tabular-nums",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <Side rate={base?.[rate]} />
+                {" → "}
+                <Side rate={latest?.[rate]} />
+              </Typography>
+            </Tooltip>,
+            changes[key] ? (
+              <Change
+                key={`${key}-change`}
+                delta={changes[key].delta}
+                call={callOf(changes[key])}
+              />
+            ) : (
+              <Box key={`${key}-change`} />
+            ),
+          ])}
+        </Box>
+        <Collapse
+          appear
+          in={data.rewardVersionsDiffer}
+          timeout={reduceMotion ? 0 : "auto"}
+          unmountOnExit
+        >
+          <Typography sx={{ typography: "s2", color: "text.secondary", pt: 1 }}>
+            {COPY.rewardVersionsDiffer}
+          </Typography>
+        </Collapse>
       </Box>
     </Stack>
   );
@@ -177,14 +187,16 @@ RlCompareScores.propTypes = {
   // compare/'s answer; null while it loads.
   data: PropTypes.shape({
     runs: PropTypes.array.isRequired,
+    rewardVersionsDiffer: PropTypes.bool.isRequired,
     headline: PropTypes.shape({
       basis: PropTypes.string,
       delta: PropTypes.number,
       verdict: PropTypes.string,
+      verdictReason: PropTypes.string,
       training: PropTypes.shape({
         delta: PropTypes.number,
         verdict: PropTypes.string,
-        fewestScored: PropTypes.number,
+        verdictReason: PropTypes.string,
       }).isRequired,
     }).isRequired,
   }),

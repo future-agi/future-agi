@@ -287,6 +287,22 @@ func (p *Plugin) Dropped() int64 {
 	return p.sender.Dropped()
 }
 
+// Sent returns successful background channel deliveries.
+func (p *Plugin) Sent() int64 {
+	if p == nil || p.sender == nil {
+		return 0
+	}
+	return p.sender.Sent()
+}
+
+// Failed returns failed background channel deliveries.
+func (p *Plugin) Failed() int64 {
+	if p == nil || p.sender == nil {
+		return 0
+	}
+	return p.sender.Failed()
+}
+
 // Dialer is the guarded egress dialer the plugin sends an organization's
 // alerts through, so a channel test can send through the very same one.
 func (p *Plugin) Dialer() *egress.Dialer {
@@ -409,7 +425,7 @@ func statusClass(rc *models.RequestContext) string {
 	if len(rc.Errors) == 0 {
 		return ""
 	}
-	lastErr := rc.Errors[len(rc.Errors)-1]
+	lastErr := routing.BudgetHopError(rc, rc.Errors[len(rc.Errors)-1])
 	if rc.Metadata["call_end"] == "client_cancelled" || errors.Is(lastErr, context.Canceled) {
 		return ""
 	}
@@ -448,7 +464,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		return v.(*alertpkg.Manager)
 	}
 
-	// Build channels from org config. An org's webhook and slack channels
+	// Build channels from org config. Webhook, Slack and Teams channels
 	// send through the guarded egress client, so an org-set URL cannot reach
 	// the operator's internal network.
 	client := p.dialer.CallbackClient(alertpkg.ChannelTimeout)
@@ -457,7 +473,11 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		if ch == nil {
 			continue
 		}
-		built, ok := alertpkg.NewOrgChannel(client, ch.Type, ch.URL, ch.Headers)
+		secret := ch.SigningSecret
+		if ch.Type == "pagerduty" {
+			secret = ch.RoutingKey
+		}
+		built, ok := alertpkg.NewOrgChannel(client, ch.Type, ch.URL, ch.Headers, secret)
 		if !ok {
 			slog.Warn("unknown org alert channel type", "org_id", orgID, "name", ch.Name, "type", ch.Type)
 			continue
@@ -507,7 +527,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		).WithSeverity(severity).WithCooldownState(state.cooldown).WithFilter(ruleFilter(rc.Filters))))
 	}
 
-	mgr := alertpkg.NewManagerWithChannels(rules, channels)
+	mgr := alertpkg.NewManagerWithChannels(rules, channels, orgID)
 	actual, _ := p.orgManagers.LoadOrStore(orgID, mgr)
 	return actual.(*alertpkg.Manager)
 }

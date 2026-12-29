@@ -1751,12 +1751,15 @@ HELPER_USES = {
     "credential_set_readable",
     # Reads the row's assistant id and agent name only.
     "version_provider_keys",
+    "store_endpoint_key",
     # The row a version is made from; a recorded parent lends it nothing.
     "create_agent_version",
     # The record's own check, before any marker exists.
     "_recording",
     # The row's provider type only.
     "ensure_environment_agent",
+    "version_credential_names",
+    "chat_endpoint_adaptation_key",
 }
 _SKIPPED_DIRS = {"tests", "__pycache__", "node_modules", "site-packages", "venv"}
 # Another read of a version's own provider key: the resolvers by name, the version's

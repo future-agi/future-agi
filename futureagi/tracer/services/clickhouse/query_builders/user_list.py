@@ -10,6 +10,7 @@ from tracer.services.clickhouse.list_cursor import canonical_filter_leaf
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     _unix_microseconds,
+    filter_value_microseconds,
 )
 from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
@@ -51,6 +52,63 @@ USER_NATIVE_SPAN_DIMENSIONS: dict[str, str] = {
         "trace_name",
     )
 }
+
+# Per-user DateTime64 output columns. Their filter values are parsed as
+# instants in Python (naive = UTC), the same way the post-filter reads them,
+# and bound as UTC microseconds.
+_DATETIME_OUTPUT_COLUMNS = frozenset({"activated_at", "last_active"})
+
+_COMPARISON_OPERATORS: dict[str, str] = {
+    "equals": "=",
+    "not_equals": "!=",
+    "greater_than": ">",
+    "greater_than_or_equal": ">=",
+    "less_than": "<",
+    "less_than_or_equal": "<=",
+}
+
+
+def _datetime_condition(
+    *, column: str, op: str | None, value: Any, prefix: str
+) -> tuple[str, dict[str, Any]]:
+    """An instant comparison on a per-user datetime column; bad input fails closed."""
+
+    params: dict[str, Any] = {}
+    closed = "0 = 1"
+
+    def bound(name: str, micros: int) -> str:
+        params[name] = micros
+        return f"fromUnixTimestamp64Micro(%({name})s, 'UTC')"
+
+    try:
+        if op in ("between", "not_between"):
+            if not isinstance(value, list) or len(value) != 2:
+                return closed, {}
+            start, end = filter_value_microseconds(value)
+            operator = "NOT BETWEEN" if op == "not_between" else "BETWEEN"
+            return (
+                f"{column} {operator} {bound(f'{prefix}_start', start)} "
+                f"AND {bound(f'{prefix}_end', end)}",
+                params,
+            )
+        if op in ("in", "not_in"):
+            items = value if isinstance(value, list) else [value]
+            items = [item for item in items if item not in (None, "")]
+            if not items:
+                return ("1 = 1" if op == "not_in" else "0 = 1"), {}
+            members = ", ".join(
+                bound(f"{prefix}_{index}", micros)
+                for index, micros in enumerate(filter_value_microseconds(items))
+            )
+            operator = "NOT IN" if op == "not_in" else "IN"
+            return f"{column} {operator} ({members})", params
+        comparison = _COMPARISON_OPERATORS.get(op or "")
+        if comparison is None or value in (None, ""):
+            return closed, {}
+        instant = bound(prefix, filter_value_microseconds(value))
+        return f"{column} {comparison} {instant}", params
+    except (TypeError, ValueError, OverflowError):
+        return closed, {}
 
 
 class MembershipTerm(NamedTuple):
@@ -1907,7 +1965,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 xu.last_active AS last_active,
                 eu.project_id AS project_id,
                 eu.user_id_type AS user_id_type,
-                eu.user_id_hash AS user_id_hash,
+                nullIf(eu.user_id_hash, '') AS user_id_hash,
                 eu.end_user_id AS end_user_id
             FROM searched_end_users AS eu
             INNER JOIN exact_usage AS xu ON xu.end_user_id = eu.end_user_id
@@ -3095,7 +3153,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 xu.last_active AS last_active,
                 eu.project_id AS project_id,
                 eu.user_id_type AS user_id_type,
-                eu.user_id_hash AS user_id_hash,
+                nullIf(eu.user_id_hash, '') AS user_id_hash,
                 eu.end_user_id AS end_user_id
             FROM filtered_end_users AS eu
             INNER JOIN exact_usage AS xu ON xu.end_user_id = eu.end_user_id
@@ -3460,6 +3518,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             return f"isNull({column})", params
         if op == "is_not_null":
             return f"isNotNull({column})", params
+        if column in _DATETIME_OUTPUT_COLUMNS:
+            return _datetime_condition(column=column, op=op, value=value, prefix=prefix)
         if op in ("between", "not_between"):
             if not isinstance(value, list) or len(value) != 2:
                 return None, params
@@ -3503,18 +3563,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 params,
             )
 
-        operator_map = {
-            "equals": "=",
-            "not_equals": "!=",
-            "greater_than": ">",
-            "greater_than_or_equal": ">=",
-            "less_than": "<",
-            "less_than_or_equal": "<=",
-        }
-        operator = operator_map.get(op)
-        if not operator:
+        comparison = _COMPARISON_OPERATORS.get(op or "")
+        if not comparison:
             return None, params
-        return f"{column} {operator} %({prefix})s", params
+        return f"{column} {comparison} %({prefix})s", params
 
     @staticmethod
     def format_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -3559,6 +3611,13 @@ class UserListQueryBuilder(BaseQueryBuilder):
                     # None`). `user_id_type` is Nullable end-to-end (no
                     # coercion) so it is NOT normalized: a genuine '' must stay
                     # '' to match the old FK value.
+                    # TODO: one owner for "'' hash means no hash": move the
+                    # nullIf from base_rows (both builders) and graph user_rows
+                    # onto the argMax collapse (filtered_end_users here and in
+                    # _build_candidate_first, graph user_dimensions), so the
+                    # activity slice gets it too, then drop this `or None`.
+                    # Needs the pinned oracle/digest helpers in
+                    # tests/_users_seeded_remap.py moved to that region.
                     "user_id_hash": row.get("user_id_hash") or None,
                     "end_user_id": UserListQueryBuilder._json_value(
                         row.get("end_user_id")

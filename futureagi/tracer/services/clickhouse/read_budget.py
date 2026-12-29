@@ -100,6 +100,23 @@ class ReadDeadlineExceeded(TimeoutError):
     """A request-owned read pipeline exhausted its single wall deadline."""
 
 
+# TIMEOUT_EXCEEDED, TOO_SLOW and SOCKET_TIMEOUT: the statement ran out of time.
+_TIME_LIMIT_ERROR_CODES = frozenset(
+    {
+        int(ErrorCodes.TIMEOUT_EXCEEDED),
+        int(ErrorCodes.TOO_SLOW),
+        int(ErrorCodes.SOCKET_TIMEOUT),
+    }
+)
+
+
+def is_time_limit_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is a read running out of time rather than being refused."""
+    return isinstance(exc, TimeoutError) or (
+        clickhouse_error_code(exc) in _TIME_LIMIT_ERROR_CODES
+    )
+
+
 def clickhouse_read_error_cause(exc: Exception) -> BaseException:
     """For diagnostics only, recover a timeout normalized by the query service."""
     if isinstance(exc, ReadDeadlineExceeded) and isinstance(

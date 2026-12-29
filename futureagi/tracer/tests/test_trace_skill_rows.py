@@ -57,6 +57,24 @@ def test_two_agents_loading_one_skill_keep_their_own_rows():
         assert row["digest_status"] == "verified"
 
 
+def test_repeat_loads_by_one_agent_are_one_logical_load():
+    rows = _skill_rows(
+        [
+            load("first", "worker", root_file=True),
+            load("second", "worker", root_file=True),
+            load("third", "worker", root_file=True),
+        ],
+        CATALOG,
+        "project",
+    )
+    # Load spans carry no per-load id, so the row counts one logical load and
+    # keeps every load span in order.
+    assert [(row["agent"], row["loads"], row["span_ids"]) for row in rows] == [
+        ("worker", 1, ["first", "second", "third"]),
+    ]
+    assert rows[0]["root_file"] is True
+
+
 def test_a_different_request_by_the_same_agent_keeps_its_row():
     rows = _skill_rows(
         [load("first", "worker"), load("canary", "worker", requested_label="canary")],

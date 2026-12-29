@@ -24,6 +24,7 @@ from ee.usage.schemas.billing_config import (
     DimensionConfig,
     DimensionSettlement,
     EEBandConfig,
+    MonthlyCreditConfig,
     PlanConfig,
     PricingTier,
 )
@@ -158,6 +159,12 @@ class BillingConfig:
                 f"Valid plans: {list(self._schema.plans.keys())}"
             )
         return self._schema.plans[resolved]
+
+    def startup_credit(self) -> MonthlyCreditConfig:
+        """What the Startup Plan gives: ``plans.startup.monthly_credit`` in
+        billing.yaml, or the defaults of the schema when it names none."""
+        startup = self._schema.plans.get("startup")
+        return (startup and startup.monthly_credit) or MonthlyCreditConfig()
 
     def get_all_plans(self) -> dict[str, PlanConfig]:
         """Get all plan configurations."""

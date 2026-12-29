@@ -459,11 +459,12 @@ def test_log_and_deduct_cost_for_api_request_keeps_flash_for_dict_with_audio_url
 
 @pytest.mark.requires_ee
 @pytest.mark.parametrize(
-    ("mappings", "effective_model", "expected_type"),
+    ("mappings", "effective_model", "evaluator", "expected_type"),
     [
         (
             {"recording": "https://cdn.example/call.wav"},
             "turing_large",
+            None,
             "turing_large_evaluator",
         ),
         (
@@ -474,12 +475,26 @@ def test_log_and_deduct_cost_for_api_request_keeps_flash_for_dict_with_audio_url
                 }
             },
             "turing_flash",
+            None,
             "turing_flash_evaluator",
+        ),
+        # A copy of a system function has the type "llm", and asks no model.
+        (
+            {"recording": "https://cdn.example/call.wav"},
+            "turing_large",
+            "ToolCallLoopRepetition",
+            "code_evaluator",
+        ),
+        (
+            {"recording": "https://cdn.example/call.wav"},
+            "turing_large",
+            "CustomCodeEval",
+            "code_evaluator",
         ),
     ],
 )
 def test_playground_run_eval_func_enforces_and_bills_routed_model(
-    mappings, effective_model, expected_type
+    mappings, effective_model, evaluator, expected_type
 ):
     pytest.importorskip("ee.usage.services.metering")
     from model_hub.views.utils import evals as evals_module
@@ -489,7 +504,11 @@ def test_playground_run_eval_func_enforces_and_bills_routed_model(
         name="custom_audio_eval",
         eval_type="llm",
         model="turing_flash",
-        config={"output": "Pass/Fail", "required_keys": ["recording"]},
+        config={
+            "output": "Pass/Fail",
+            "required_keys": ["recording"],
+            "eval_type_id": evaluator,
+        },
     )
     org = SimpleNamespace(id="org-1")
     runner = Mock()

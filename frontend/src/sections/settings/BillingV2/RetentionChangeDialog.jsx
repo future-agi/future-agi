@@ -552,7 +552,10 @@ export default function RetentionChangeDialog({
                                   fontWeight={600}
                                   sx={TABULAR}
                                 >
-                                  {opt.key === modeNotSavedHere
+                                  {opt.key === modeNotSavedHere ||
+                                  (opt.key !== "off" &&
+                                    opt.usdPerGb != null &&
+                                    Number(opt.usdPerGb) === 0)
                                     ? "No storage price at the moment"
                                     : opt.rateLabel}
                                 </Typography>
@@ -861,6 +864,7 @@ RetentionChangeDialog.propTypes = {
     gateway_log_storage_mode: PropTypes.string,
     mode_of_gateway_config: PropTypes.string,
     mode_from_before: PropTypes.string,
+    can_store_as_before: PropTypes.bool,
     log_storage_mode: PropTypes.string,
     stored_gb: PropTypes.number,
     estimated_gb_30d: PropTypes.number,

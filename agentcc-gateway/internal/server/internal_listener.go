@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -54,6 +55,7 @@ func (s *Server) configureInternalListener(handler http.Handler) {
 		WriteTimeout:      s.cfg.Server.WriteTimeout,
 		IdleTimeout:       s.cfg.Server.IdleTimeout,
 		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
+		ConnContext:       answer.ToClient,
 	}
 }
 
@@ -96,7 +98,7 @@ func (s *Server) serveListeners() error {
 			return fmt.Errorf("server.tls: listening on %s: %w", s.httpsServer.Addr, err)
 		}
 		lns = append(lns, gatewayListener{"https", ln, func(ln net.Listener) error {
-			return s.httpsServer.ServeTLS(ln, "", "")
+			return s.httpsServer.ServeTLS(endStoppedHTTP2Clients(s.httpsServer, ln, http2ClientPause), "", "")
 		}, s.httpsServer.Close})
 	}
 	if s.internalServer != nil {

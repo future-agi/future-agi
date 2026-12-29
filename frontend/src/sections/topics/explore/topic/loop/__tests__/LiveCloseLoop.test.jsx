@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   cases: {},
   createDataset: vi.fn(),
   deleteDataset: vi.fn(),
+  datasetColumns: vi.fn(),
   deleteTask: vi.fn(),
   replaceTask: vi.fn(),
   cancelRun: vi.fn(),
@@ -81,6 +82,7 @@ vi.mock("../loopApi", async (importOriginal) => ({
   useTopicCases: () => ({ refetch: vi.fn(), ...h.cases }),
   createTopicDataset: (...args) => h.createDataset(...args),
   deleteDataset: (...args) => h.deleteDataset(...args),
+  fetchDatasetColumns: (...args) => h.datasetColumns(...args),
   deleteEvalTask: (...args) => h.deleteTask(...args),
   replaceEvalTask: (...args) => h.replaceTask(...args),
   cancelEvalRun: (...args) => h.cancelRun(...args),
@@ -116,8 +118,10 @@ vi.mock("../../../api/alertsApi", () => ({
   useSaveTopicAlert: () => ({ mutateAsync: h.save }),
   useDeleteTopicAlert: () => ({ mutateAsync: h.remove }),
   useTopicAlerts: (...args) => h.alerts(...args),
-  useAlertLevel: (asked, { enabled }) =>
-    enabled ? { data: h.level(asked) } : {},
+  useAlertLevel: (asked, { enabled }) => {
+    if (!enabled) return {};
+    return h.levelLoading ? { isLoading: true } : { data: h.level(asked) };
+  },
 }));
 vi.mock("../../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
@@ -300,6 +304,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearReturnToTopic();
   h.canRun = true;
+  h.levelLoading = false;
   h.jev = { available: true, isLoading: false, reason: null };
   h.made = {};
   h.loop = {};
@@ -341,6 +346,7 @@ beforeEach(() => {
     existing: false,
   });
   h.deleteDataset.mockResolvedValue(undefined);
+  h.datasetColumns.mockResolvedValue(["input", "output", "trace_id"]);
   h.deleteTask.mockResolvedValue(undefined);
   h.cancelRun.mockResolvedValue(true);
   h.resume.mockResolvedValue(undefined);
@@ -394,7 +400,7 @@ describe("Close the loop's head", () => {
       screen.getByRole("img", { name: "About the fix plan" }),
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Goal 90%: just under the 92%.*Silent failure: nothing reaches Error Feed.*Three steps in any order/,
+      /Goal 90%: just under the 92%.*Silent failure: little reaches Error Feed, so the eval is the best way to catch it\..*Three steps in any order/,
     );
   });
 
@@ -661,7 +667,7 @@ describe("Error Feed and the silent failure", () => {
     expect(screen.queryByTestId("close-loop-errors")).toBeNull();
     const silent = screen.getByTestId("close-loop-silent");
     expect(silent).toHaveTextContent(
-      "No errors: these sessions go wrong and no error is logged",
+      "Few errors: these sessions go wrong with few or no errors logged",
     );
     // What users did makes it silent, not how the sessions ended.
     expect(silent).not.toHaveTextContent("end badly");
@@ -696,7 +702,7 @@ describe("Create eval", () => {
       target: { value: "Say pending and when the money arrives." },
     });
 
-  it("shows how the sessions went, Passes when from the fix and a preview", async () => {
+  it("shows how the sessions went, Passes when, the fix and a preview", async () => {
     h.sessions.mockReturnValue({
       data: {
         rows: [
@@ -721,7 +727,10 @@ describe("Create eval", () => {
       within(panel).getByRole("img", { name: "Fail 40, Pass 73, Unclear 7" }),
     ).toBeVisible();
     expect(within(panel).getByLabelText("Passes when")).toHaveValue(
-      topic.root_cause.fix,
+      "The request is resolved.",
+    );
+    expect(panel).toHaveTextContent(
+      `Suggested fix for the agent: ${topic.root_cause.fix}`,
     );
     const preview = within(panel).getByTestId("eval-preview");
     expect(preview).toHaveTextContent("FailWhere is my refund?");
@@ -765,6 +774,8 @@ describe("Create eval", () => {
     );
     // Listed by a short name, not by all of that.
     expect(started.questions[0].name).toBe("Refund status: handled right");
+    // Yes passes, whatever the topic is called.
+    expect(started.questions[0].problemAnswer).toBe("No");
     expect(h.create.mock.calls[0][0]).toMatchObject({
       projectId: "p1",
       scopeFilters: [],
@@ -1150,6 +1161,171 @@ describe("Create eval", () => {
     );
   });
 
+  it("says that the new eval is saved but paused, and only starts it when tried again", async () => {
+    const saved = { id: uuid(903), matchedStatus: "paused" };
+    h.create.mockResolvedValue(saved);
+    h.resume.mockRejectedValueOnce(new Error("timeout"));
+    const { panel, create } = await openEval();
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    expect(
+      await within(panel).findByText(/it is paused and couldn't be started/),
+    ).toBeVisible();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    // The topic has it by now: that is this press's own, not somebody else's.
+    h.refetch.mockResolvedValue({
+      isError: false,
+      data: { eval: { ...EVAL, id: uuid(903), status: "paused" } },
+    });
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    await waitFor(() => expect(h.resume).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(lastToast()?.[0]).toMatch(/^Eval created/));
+    expect(h.start).toHaveBeenCalledTimes(1);
+  });
+
+  describe("when Undo stops half way", () => {
+    const openUndo = async (made = EVAL) => {
+      h.made = { eval: made };
+      h.refetch.mockResolvedValue({ isError: false, data: { eval: made } });
+      mount();
+      fireEvent.click(tile("Create eval"));
+      return drawer("Eval “Refund status”");
+    };
+    const remove = async (view) => {
+      await waitFor(() =>
+        expect(
+          within(view).getByRole("button", { name: "Undo" }),
+        ).toBeEnabled(),
+      );
+      click(view, "Undo");
+      click(view, "Remove");
+    };
+
+    it("says that the eval is paused but still there, and removes it when tried again", async () => {
+      const view = await openUndo();
+      const paused = { ...EVAL, status: "paused" };
+      h.deleteTask.mockImplementationOnce(async () => {
+        h.refetch.mockResolvedValue({ isError: false, data: { eval: paused } });
+        throw new Error("timeout");
+      });
+      await remove(view);
+      expect(
+        await within(view).findByText(/^Undo stopped half way: .*paused/),
+      ).toBeVisible();
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+      // The run goes on until the eval is gone.
+      expect(h.cancelRun).not.toHaveBeenCalled();
+      expect(h.refresh).toHaveBeenCalled();
+
+      await remove(view);
+      await waitFor(() =>
+        expect(h.deleteTask).toHaveBeenLastCalledWith(paused),
+      );
+      await waitFor(() => expect(h.cancelRun).toHaveBeenCalledWith("p1", RUN));
+      await waitFor(() => expect(lastToast()?.[0]).toMatch(/^Undone\./));
+    });
+
+    it("says that nothing was undone where the eval goes on", async () => {
+      const view = await openUndo();
+      h.deleteTask.mockRejectedValueOnce(new Error("timeout"));
+      await remove(view);
+      expect(
+        await within(view).findByText(
+          "Nothing was undone: the eval is still in Tasks and answers new sessions. Try again.",
+        ),
+      ).toBeVisible();
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    });
+
+    it("goes on where the eval was removed and only the answer was lost", async () => {
+      const view = await openUndo();
+      h.deleteTask.mockImplementationOnce(async () => {
+        h.refetch.mockResolvedValue({ isError: false, data: { eval: null } });
+        throw new Error("timeout");
+      });
+      await remove(view);
+      await waitFor(() => expect(h.cancelRun).toHaveBeenCalledWith("p1", RUN));
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toBe(
+          "Undone. New sessions are no longer answered for “Refund status”.",
+        ),
+      );
+    });
+
+    it("goes on when tried again, where how far it got could not be read", async () => {
+      const view = await openUndo();
+      const offline = { isError: true, error: new Error("offline") };
+      h.deleteTask.mockImplementationOnce(async () => {
+        h.refetch.mockResolvedValue(offline);
+        throw new Error("timeout");
+      });
+      await remove(view);
+      expect(
+        await within(view).findByText(/^It couldn't be told whether/),
+      ).toBeVisible();
+      h.refetch.mockResolvedValue({ isError: false, data: { eval: null } });
+      await remove(view);
+      await waitFor(() => expect(h.cancelRun).toHaveBeenCalledWith("p1", RUN));
+      expect(h.deleteTask).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(lastToast()?.[0]).toMatch(/^Undone\./));
+    });
+
+    it("closes where the topic has another eval by then, which Undo pressed again would remove", async () => {
+      const view = await openUndo();
+      h.deleteTask.mockImplementationOnce(async () => {
+        h.refetch.mockResolvedValue({
+          isError: false,
+          data: { eval: { ...EVAL, id: uuid(902), status: "paused" } },
+        });
+        throw new Error("timeout");
+      });
+      await remove(view);
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toMatch(
+          /another one now. Look for it in Tasks/,
+        ),
+      );
+      expect(lastToast()[1].variant).toBe("warning");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(h.deleteTask).toHaveBeenCalledTimes(1);
+      expect(h.cancelRun).not.toHaveBeenCalled();
+    });
+
+    it("takes the eval it removed for no other one where the topic can't be read again", async () => {
+      const view = await openUndo();
+      h.deleteTask.mockImplementationOnce(async () => {
+        // What a failed read still holds.
+        h.refetch.mockResolvedValue({ isError: true, data: { eval: EVAL } });
+      });
+      await remove(view);
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toBe(
+          "Undone. New sessions are no longer answered for “Refund status”.",
+        ),
+      );
+    });
+
+    it("says that the run goes on where it can't be stopped, with a way to stop it", async () => {
+      const view = await openUndo();
+      h.cancelRun.mockResolvedValueOnce(false);
+      await remove(view);
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toMatch(/first answers couldn’t be stopped/),
+      );
+      expect(lastToast()[1].variant).toBe("warning");
+      expect(vi.mocked(enqueueSnackbar).mock.calls.at(-2)[0]).toMatch(
+        /^Undone\./,
+      );
+      const { getByRole } = render(lastToast()[1].action("key"));
+      fireEvent.click(getByRole("button", { name: "Stop it", hidden: true }));
+      await waitFor(() => expect(h.cancelRun).toHaveBeenCalledTimes(2));
+      expect(h.cancelRun).toHaveBeenLastCalledWith("p1", RUN);
+      expect(closeSnackbar).toHaveBeenCalledWith("key");
+      await waitFor(() => expect(lastToast()[0]).toBe("The run was stopped."));
+    });
+  });
+
   it("offers no Undo of an eval that was asked outside the topic too", async () => {
     h.made = { eval: { ...EVAL, shared: true } };
     mount();
@@ -1332,8 +1508,12 @@ describe("Build tests", () => {
       };
       const panel = await openTests();
       expect(choice(panel, "Dataset")).toBeChecked();
-      expect(panel).toHaveTextContent("DatasetBuilt");
+      expect(panel).toHaveTextContent("DatasetBeing filled");
       expect(panel).toHaveTextContent("851 of 1,351 so far");
+      expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
+      expect(tile("Build tests")).toHaveTextContent(
+        "Dataset 851 of 1,351 rows",
+      );
       click(panel, "Open in Datasets");
       expect(where()).toBe("/dashboard/develop/d1?tab=data");
     });
@@ -1374,16 +1554,90 @@ describe("Build tests", () => {
 
     it("undoes it by its id, once asked", async () => {
       h.made = { dataset: BUILT };
+      h.refetch.mockResolvedValue({ isError: false, data: h.made });
       const panel = await openTests();
       click(panel, "Undo");
       expect(panel).toHaveTextContent(
-        "This removes it from Datasets, with anything added to it since.",
+        "This removes it from Datasets with the 250 rows it has, also any that somebody added. If it changes before that, it stays.",
       );
       click(panel, "Keep");
       expect(h.deleteDataset).not.toHaveBeenCalled();
       click(panel, "Undo");
       click(panel, "Remove");
       await waitFor(() => expect(h.deleteDataset).toHaveBeenCalledWith("d1"));
+      expect(h.datasetColumns).toHaveBeenCalledWith("d1");
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toBe(
+          `Undone. “${DATASET}” was removed from Datasets.`,
+        ),
+      );
+    });
+
+    it("leaves one alone that rows were added to, also when Undo is pressed again", async () => {
+      h.made = { dataset: { ...BUILT } };
+      const grown = { dataset: { ...BUILT, rows: 260, expected_rows: 260 } };
+      h.refetch.mockImplementation(async () => {
+        // The page has the new number from here on.
+        h.made.dataset = grown.dataset;
+        return { isError: false, data: grown };
+      });
+      const refused = async (times) => {
+        const panel = await drawer("Build tests");
+        click(panel, "Undo");
+        click(panel, "Remove");
+        await waitFor(() =>
+          expect(enqueueSnackbar).toHaveBeenCalledTimes(times),
+        );
+        expect(lastToast()[0]).toMatch(/^Not undone: it had 250 rows.*has 260/);
+        expect(lastToast()[1].variant).toBe("warning");
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      };
+      await openTests();
+      await refused(1);
+      fireEvent.click(tile("Build tests"));
+      await refused(2);
+      expect(h.deleteDataset).not.toHaveBeenCalled();
+    });
+
+    it("leaves one alone that columns were added to", async () => {
+      h.made = { dataset: BUILT };
+      h.refetch.mockResolvedValue({ isError: false, data: h.made });
+      h.datasetColumns.mockResolvedValue(["input", "Tone"]);
+      const panel = await openTests();
+      click(panel, "Undo");
+      click(panel, "Remove");
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toMatch(/^Not undone: .*\(Tone\)/),
+      );
+      expect(h.deleteDataset).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "the dataset",
+        () =>
+          h.refetch.mockResolvedValue({
+            isError: true,
+            error: new Error("offline"),
+          }),
+      ],
+      [
+        "its columns",
+        () => h.datasetColumns.mockRejectedValue(new Error("offline")),
+      ],
+    ])("deletes nothing where %s can't be read again", async (_name, fail) => {
+      h.made = { dataset: BUILT };
+      h.refetch.mockResolvedValue({ isError: false, data: h.made });
+      fail();
+      const panel = await openTests();
+      click(panel, "Undo");
+      click(panel, "Remove");
+      expect(
+        await within(panel).findByText(
+          "Could not undo. Check Datasets and try again.",
+        ),
+      ).toBeVisible();
+      expect(h.deleteDataset).not.toHaveBeenCalled();
     });
 
     it("has nothing to copy where nobody can tell how they ended", async () => {
@@ -2044,7 +2298,7 @@ describe("Track", () => {
     fireEvent.click(tile("Track"));
     const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
-      "61% resolved over the last 24 hours. The alert sends once it is back above this.",
+      "61% resolved over the last 24 hours. The alert sends when it is back above this, and again each time it drops and comes back.",
     );
     expect(panel).not.toHaveTextContent("It tells you from");
   });
@@ -2195,7 +2449,7 @@ describe("Track", () => {
       "It is over 5% already, so it tells you once it was under that and rises above it again. To be told of a rise from here, set a line above 11%.",
     );
     expect(panel).not.toHaveTextContent("It tells you from");
-    expect(panel).not.toHaveTextContent("The alert sends once");
+    expect(panel).not.toHaveTextContent("The alert sends");
   });
 
   it("keeps saying so once saved, as the check itself reads it", () => {
@@ -2559,7 +2813,7 @@ describe("Track", () => {
     );
     expect(panel).toHaveTextContent("1,268 a day over the last 24 hours.");
     expect(panel).toHaveTextContent(
-      "The alert sends once it stayed under this for a day.",
+      "The alert sends when it stayed under this for a day, and again each time it goes over and comes back.",
     );
     click(panel, "Save alert");
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
@@ -2581,8 +2835,74 @@ describe("Track", () => {
     fireEvent.click(tile("Track"));
     const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
-      "404 a day over the last 14 days. All sessions are down, so the line counts as 320 now. The alert sends once it stayed under this for a day.",
+      "404 a day over the last 14 days. All sessions are down, so the line counts as 320 now. The alert sends when it stayed under this for a day, and again each time it goes over and comes back.",
     );
+  });
+
+  it("starts a count from the goal of the check's days, and says why it is another", async () => {
+    // The page counts 58 a day; over the 14 days of the check it is 27.
+    h.level.mockImplementation(({ threshold }) => ({
+      value: 27,
+      level: { judged: true, units: 378, days: 14, line: threshold },
+      goal: 15,
+    }));
+    mount({ ...short, countGoal: { now: 58, goal: 45, why: "a third less" } });
+    expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
+      "58 a day → goal 45 a day",
+    );
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    const field = within(panel).getByLabelText("Sessions a day back under");
+    // Not 45, which 27 is under already.
+    expect(field).toHaveValue(15);
+    expect(panel).toHaveTextContent(
+      "The card’s goal, 45 a day, is of the days this page shows. The alert reads the last 14 days: their goal is 15 a day.",
+    );
+    expect(panel).toHaveTextContent("27 a day over the last 14 days.");
+    // A line it is under from the first look sends nothing at first.
+    fireEvent.change(field, { target: { value: "45" } });
+    expect(panel).toHaveTextContent(
+      "It is under this already, so the alert sends after it went over this and then stayed under it for a day.",
+    );
+  });
+
+  it("shows no number of other days while a count is read", async () => {
+    h.levelLoading = true;
+    mount(short);
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(panel).toHaveTextContent("Reading how many a day there are now…");
+    expect(panel).not.toHaveTextContent("1,268 a day");
+    expect(
+      within(panel).getByRole("button", { name: "Save alert" }),
+    ).toBeDisabled();
+  });
+
+  it("takes an alert it is just making for none that was there before", async () => {
+    h.save.mockReturnValue(new Promise(() => {}));
+    mount(short);
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    click(panel, "Save alert");
+    // The topic is read back with it before the save is through.
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          { id: "a2", kind: "volume_below", threshold: 640, status: "on" },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByText("Ask for the alert"));
+    await waitFor(() =>
+      expect(tile("Track")).toHaveAttribute("data-step-done", "true"),
+    );
+    expect(panel).toHaveTextContent("Saving…");
+    // Nor does the browser's own tooltip lie over the button meanwhile.
+    expect(panel.querySelector("[title]")).toBeNull();
+    expect(panel).not.toHaveTextContent("already on this topic");
+    expect(
+      within(panel).queryByRole("button", { name: "Remove alert" }),
+    ).toBeNull();
   });
 
   it("says so of the alert that is on, and of another line for it", async () => {

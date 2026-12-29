@@ -122,17 +122,91 @@ beforeEach(() => {
 });
 
 describe("Topics settings", () => {
-  it("leads with the credits a week, and compares the reading models", () => {
+  it("leads with the cost a week in dollars, and compares the reading models", () => {
     setup();
     expect(
       screen.getByRole("dialog", { name: "Topics settings" }),
     ).toBeVisible();
-    expect(screen.getByTestId("week-credits")).toHaveTextContent(/^20$/);
-    expect(screen.getByText("credits a week")).toBeVisible();
-    expect(screen.getByText("Credits a week by reading model")).toBeVisible();
+    // The server's 20 credits of $0.01.
+    expect(screen.getByTestId("week-credits")).toHaveTextContent(/^\$0\.20$/);
+    expect(screen.getByText("a week")).toBeVisible();
+    const models = screen.getByText("Cost a week by reading model");
+    expect(models).toBeVisible();
+    expect(models.parentElement).toHaveTextContent(
+      /Fast\$0\.20Balanced\$0\.30Thorough\$0\.80/,
+    );
     fireEvent.click(screen.getByRole("radio", { name: "Sample" }));
     setSample("20");
-    expect(screen.getByTestId("week-credits")).toHaveTextContent(/^4$/);
+    expect(screen.getByTestId("week-credits")).toHaveTextContent(/^\$0\.04$/);
+  });
+
+  it("shows and takes the monthly limit in dollars, and saves it in the server's unit", async () => {
+    setup({ ...CONFIG, credits: { cap: 2500 } });
+    const limit = screen.getByLabelText("US dollars a month");
+    expect(limit).toHaveValue(25);
+    expect(screen.getByText("Used this month: $0.12.")).toBeVisible();
+    fireEvent.change(limit, { target: { value: "14.74" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0]).toMatchObject({ credit_cap: 1474 });
+  });
+
+  it("saves no limit that is too large to be sent", () => {
+    setup({ ...CONFIG, credits: { cap: 2500 } });
+    const limit = screen.getByLabelText("US dollars a month");
+    fireEvent.change(limit, { target: { value: "1e308" } });
+    expect(limit).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("does not take the limit away for text the field can't read", () => {
+    setup({ ...CONFIG, credits: { cap: 2500 } });
+    const limit = screen.getByLabelText("US dollars a month");
+    // What a browser makes of a typed 1e309.
+    Object.defineProperty(limit, "validity", { value: { badInput: true } });
+    fireEvent.input(limit, { target: { value: "" } });
+    expect(limit).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(h.save).not.toHaveBeenCalled();
+  });
+
+  it("writes no limit that nobody changed", async () => {
+    setup({ ...CONFIG, credits: { cap: 2500 } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0]).not.toHaveProperty("credit_cap");
+  });
+
+  const switchToAI = async (consent) => {
+    fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: consent }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    return h.save.mock.calls[0][0];
+  };
+
+  it.each([
+    [undefined, null],
+    [2500, 2500],
+  ])(
+    "says the limit %s when Basic becomes AI, though nobody changed it",
+    async (cap, sent) => {
+      setup({ ...CONFIG, reading_mode: "basic", credits: { cap } });
+      const body = await switchToAI(
+        "I understand that model calls use AI credits.",
+      );
+      expect(body).toMatchObject({ reading_mode: "model" });
+      expect(body).toHaveProperty("credit_cap", sent);
+    },
+  );
+
+  it("says the limit when Basic becomes AI before pricing is read too", async () => {
+    h.pricing = { data: undefined };
+    setup({ ...CONFIG, reading_mode: "basic" });
+    const body = await switchToAI(
+      "My configured provider may charge for model calls.",
+    );
+    expect(body).toHaveProperty("credit_cap", null);
   });
 
   it("says a deployment bills no credits, and names the default language", () => {
@@ -141,7 +215,7 @@ describe("Topics settings", () => {
     expect(screen.getByTestId("week-credits")).toHaveTextContent(
       "Not billed on this deployment",
     );
-    expect(screen.queryByText("credits a week")).toBeNull();
+    expect(screen.queryByText("a week")).toBeNull();
     expect(
       screen.getByRole("combobox", { name: /^Topic names in/ }),
     ).toHaveTextContent("Same as most conversations");
@@ -188,7 +262,7 @@ describe("Topics settings", () => {
       }),
     );
     expect(h.snack.mock.calls[0][0]).toBe(
-      "Settings saved. New sessions use them within about 15 minutes: 20% of sessions, about 4 credits a week.",
+      "Settings saved. New sessions use them within about 15 minutes: 20% of sessions, about $0.04 a week.",
     );
   });
 
@@ -293,6 +367,15 @@ describe("Topics settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.save).toHaveBeenCalled());
     expect(h.save.mock.calls[0][0].environment).toBe("production");
+  });
+
+  it("names the growth alert by the project's unit, not a topic", () => {
+    setup({ ...CONFIG, unit_label: { one: "call", many: "calls" } });
+    expect(screen.getByText("Calls grow")).toBeInTheDocument();
+    expect(screen.queryByText("Topic grows")).toBeNull();
+    expect(
+      screen.getByRole("checkbox", { name: "Alert on growth" }),
+    ).toBeInTheDocument();
   });
 
   it("asks for a webhook before any request when an alert has nowhere to go", () => {
@@ -405,6 +488,20 @@ describe("settingsModel", () => {
       "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points. They are listed under Observe › Alerts.",
     );
     expect(alertsText([], "sessions")).toMatch(/^No Topics alerts are on/);
+    // The project-wide growth alert counts all units, not one topic.
+    const second = [
+      alerts[0],
+      alerts[1],
+      { kind: "volume_jump", topic_id: "t1", status: "off", threshold: 20 },
+      { kind: "volume_jump", topic_id: null, status: "on", threshold: 50 },
+    ];
+    expect(alertsText(second, "sessions")).toBe(
+      "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points, or sessions grow more than 50% in a day. They are listed under Observe › Alerts.",
+    );
+    expect(alertsText(second, "sessions")).not.toContain("a topic grows");
+    expect(alertsText([second[3]], "calls")).toContain(
+      "calls grow more than 50% in a day",
+    );
   });
 
   it("lists the project's environments, the saved one kept, unset left out", () => {

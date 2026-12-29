@@ -155,6 +155,32 @@ def test_environment_schema_reads_generated_json_schema(monkeypatch):
     ]
 
 
+def test_environment_schema_offers_the_columns_inside_a_fields_descriptor(monkeypatch):
+    monkeypatch.setattr(reviews.drafts, "fresh_draft", lambda *_: None)
+    owner = SimpleNamespace(
+        environment_version=SimpleNamespace(
+            documents={
+                "contract": {
+                    "data_schema": {
+                        "agent_sessions": {
+                            "fields": {"session_id": "TEXT", "turns": "INTEGER"},
+                            "primary_key": ["session_id"],
+                        }
+                    }
+                }
+            }
+        )
+    )
+
+    schema, tables = reviews._environment_schema(owner, None)
+
+    assert tables == ["agent_sessions"]
+    assert schema["fields"] == [
+        {"name": "session_id", "data_type": "string", "required": False},
+        {"name": "turns", "data_type": "integer", "required": False},
+    ]
+
+
 @pytest.fixture
 def mock_processor(monkeypatch):
     calls = []

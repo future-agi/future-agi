@@ -74,8 +74,8 @@ const firstSeen = (topic) =>
   Number.isFinite(Date.parse(topic?.first_seen_at))
     ? `First seen ${shortDay(topic.first_seen_at)}`
     : undefined;
-// A row chip's own words: the New chip's first day, the No errors chip's
-// signal ("No errors in Error Feed, but 38% of users asked again").
+// A row chip's own words: the New chip's first day, the Few errors chip's
+// signal ("Few or no errors in Error Feed, but 38% of users asked again").
 const rowChipTip = (id, topic, units) => {
   if (id === "new") return firstSeen(topic);
   if (id === "silent_failure" || id === "no_errors")
@@ -626,7 +626,11 @@ function TopicGrid({
                       title={nameTip(topic, model.unit_label?.many)}
                       arrow
                       describeChild
-                      placement="top-start"
+                      // Under the name, so the heading and the row above stay
+                      // in sight; gone as soon as the pointer leaves it.
+                      placement="bottom-start"
+                      disableInteractive
+                      enterDelay={400}
                     >
                       <Typography
                         variant="s1"

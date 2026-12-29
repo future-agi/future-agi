@@ -605,6 +605,30 @@ describe("AgentDefinitionTab", () => {
     },
   );
 
+  it.each(["others", "http"])(
+    "says a chat endpoint agent saved as %s was entered by the user",
+    async (provider) => {
+      const agent = {
+        ...HOSTED_AGENT_DETAIL,
+        agent_type: "text",
+        provider,
+        source: "chat_endpoint",
+        agent_kind: null,
+      };
+      serve(agent, {
+        "v2-id": {
+          ...HOSTED_VERSION_DETAIL,
+          configuration_snapshot: { agent_type: "text", provider },
+        },
+      });
+      renderAt(agent);
+      expect(
+        await screen.findByText("Read-only · entered by you"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/read from/i)).toBeNull();
+    },
+  );
+
   it.each(["reading", "build"])(
     "says a Phone agent's setup (%s) was entered by the user",
     async (origin) => {
@@ -698,6 +722,7 @@ describe("AgentDefinitionTab", () => {
     await screen.findByText("Stored by SDK 0.2.3 on 14-10-2026");
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${CODE_AGENT_DETAIL.id}/versions/${CODE_VERSION_DETAIL.id}/agent/`,
+      { signal: expect.any(AbortSignal) },
     );
   });
 

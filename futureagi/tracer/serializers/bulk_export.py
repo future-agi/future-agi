@@ -32,7 +32,12 @@ def validate_export_query(row_type, options, project_id):
         data={**options, "project_id": str(project_id)}
     )
     serializer.is_valid(raise_exception=True)
-    return serializer.validated_data
+    validated = serializer.validated_data
+    if row_type == "sessions":
+        # TODO: session exports ignore custom attribute columns until the
+        # export catalog offers them (the bounded CSV export does the same).
+        validated["attribute_keys"] = []
+    return validated
 
 
 # Stable row keys not represented by the display-column configuration. Pinned to
@@ -120,6 +125,8 @@ def get_export_columns(row_type, project_id, validated_query=None):
             ],
         ]
         columns = [*columns, *[{"id": key, "name": key} for key in attribute_keys]]
+    # TODO: sessions accept attribute_keys but validate_export_query drops
+    # them; the export catalog does not offer them as columns yet.
     # Keep display labels and ordering while eliminating overlapping schema keys.
     catalog: dict[str, dict[str, Any]] = {}
     for column in columns:
@@ -159,13 +166,14 @@ class ExportOptionsSerializer(StrictInputSerializer):
 
 class ExportColumnsQuerySerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
-    row_type = serializers.ChoiceField(choices=BulkExportJob.ROW_TYPES)
+    row_type = serializers.ChoiceField(choices=BulkExportJob.ROW_TYPES, required=False)
     filters = JsonObjectQueryParamField(required=False, default=dict)
 
     def validate(self, attrs):
-        attrs["filters"] = validate_export_query(
-            attrs["row_type"], attrs["filters"], attrs["project_id"]
-        )
+        if attrs.get("row_type"):
+            attrs["filters"] = validate_export_query(
+                attrs["row_type"], attrs["filters"], attrs["project_id"]
+            )
         return attrs
 
 

@@ -2,8 +2,10 @@ package batch
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,9 +13,9 @@ import (
 )
 
 const (
-	// readStepBytes is about how much of a batch's results one Redis call
-	// reads, so Redis answers others in between. A larger result is read alone.
-	readStepBytes = 1 << 20
+	// readStepBytes is the processor's budget for a group of results.
+	// The store transfers larger individual items in pieces.
+	readStepBytes = RedisCallBytes
 	// resultReadLimit is how long the steps that read all results of a batch take
 	// together at most.
 	resultReadLimit = time.Minute
@@ -26,24 +28,27 @@ const (
 // ErrReadsBusy means that every place for a large read stayed taken.
 var ErrReadsBusy = errors.New("too many large batches are being read")
 
-// resultsScript reads results from index ARGV[1] up to ARGV[2], about ARGV[3]
-// bytes of them (KEYS: record, results). It answers the index to go on from,
-// then index and result pairs, or nil once the batch is gone: a read that
-// began never ends as a shorter list.
+// Select a page of whole results. Reserve space for each index and its
+// framing. A reference or a large legacy field starts a page of its own.
+// In the latter case the length stands in for the value in this reply.
 var resultsScript = redis.NewScript(`
-local i, total, size, out = tonumber(ARGV[1]), tonumber(ARGV[2]), 0, {0}
+local i, total, room, out = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), {0}
 if redis.call('EXISTS', KEYS[1]) == 0 or (i > 0 and redis.call('EXISTS', KEYS[2]) == 0) then
   return false
 end
 while i < total do
   local n = redis.call('HSTRLEN', KEYS[2], i)
   if n > 0 then
-    if size > 0 and size + n > tonumber(ARGV[3]) then
+    if n + 48 > room and #out > 1 then break end
+    if n > room and n > 128 then return {i + 1, i, n} end
+    local value = redis.call('HGET', KEYS[2], i)
+    if string.sub(value, 1, 1) == '~' then
+      if #out == 1 then return {i + 1, i, value} end
       break
     end
-    size = size + n
+    room = room - n - 48
     out[#out + 1] = i
-    out[#out + 1] = redis.call('HGET', KEYS[2], i)
+    out[#out + 1] = value
   end
   i = i + 1
 end
@@ -51,21 +56,90 @@ out[1] = i
 return out
 `)
 
-// ReadResults reads the next step of a batch's results, from index from on,
-// and the index the next step starts at: total when there is none.
+// Check the reference on every read. An expired batch or a replacement
+// during a read ends the read with an error, never a partial result.
+// Existing large hash fields have no range command. Slice them in Redis
+// and compare their digest across reads, including same-length updates.
+var resultPartScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return false end
+local index, ref, start, count = ARGV[1], ARGV[2], tonumber(ARGV[3]), tonumber(ARGV[4])
+local value = redis.call('HGET', KEYS[2], index)
+if not value then return false end
+if ref == '' then
+  if #value ~= tonumber(ARGV[5]) then return false end
+  return {redis.sha1hex(value), string.sub(value, start + 1, start + count)}
+end
+if value ~= ref then return false end
+local step = tonumber(ARGV[5])
+local off = start - start % step
+local part = redis.call('HGET', KEYS[3], ref .. ':' .. off)
+if not part then return false end
+return {'', string.sub(part, start - off + 1, start - off + count)}
+`)
+
+// ReadResults reads a page of complete results and the next item index.
 func ReadResults(ctx context.Context, rdb redis.Scripter, recordKey, resultsKey string, from, total int) (map[int][]byte, int, error) {
-	answer, err := resultsScript.Run(ctx, rdb, []string{recordKey, resultsKey}, from, total, readStepBytes).Slice()
+	return ReadResultsWithLimit(ctx, rdb, recordKey, resultsKey, from, total, RedisBodyBytes)
+}
+
+// ReadResultsWithLimit applies the store's payload budget to every reply.
+func ReadResultsWithLimit(ctx context.Context, rdb redis.Scripter, recordKey, resultsKey string, from, total, limit int) (map[int][]byte, int, error) {
+	if limit <= 0 || limit > RedisBodyBytes {
+		return nil, 0, errDecodeResult
+	}
+	keys := []string{recordKey, resultsKey}
+	answer, err := resultsScript.Run(ctx, rdb, keys, from, total, limit).Slice()
 	if err != nil {
 		return nil, 0, err
 	}
 	next, _ := answer[0].(int64)
 	results := make(map[int][]byte, len(answer)/2)
 	for i := 1; i+1 < len(answer); i += 2 {
-		index, _ := answer[i].(int64)
-		result, _ := answer[i+1].(string)
-		results[int(index)] = []byte(result)
+		index := int(answer[i].(int64))
+		value, inline := answer[i+1].(string)
+		if inline && !strings.HasPrefix(value, "~") {
+			results[index] = []byte(value)
+			continue
+		}
+		length, _ := answer[i+1].(int64)
+		result, err := readResultParts(ctx, rdb, append(keys, resultsKey+":parts"), index, value, int(length), limit)
+		if err != nil {
+			return nil, 0, err
+		}
+		results[index] = result
 	}
 	return results, int(next), nil
+}
+
+// A legacy field supplies only its length. A reference also identifies the
+// writer's piece size, which can differ from this reader's transfer budget.
+func readResultParts(ctx context.Context, rdb redis.Scripter, keys []string, index int, ref string, n, limit int) ([]byte, error) {
+	step := n
+	var digest string
+	if ref != "" {
+		if _, err := fmt.Sscanf(ref, "~%d:%d:%s", &n, &step, &digest); err != nil || len(digest) != 64 || step <= 0 || step > RedisBodyBytes || n <= step {
+			return nil, errDecodeResult
+		}
+	}
+	var version string
+	var result []byte
+	for off := 0; off < n; {
+		count := min(limit, step-off%step, n-off)
+		part, err := resultPartScript.Run(ctx, rdb, keys, index, ref, off, count, step).StringSlice()
+		if err != nil {
+			return nil, err
+		}
+		if len(part) != 2 || len(part[1]) != count || off > 0 && version != part[0] {
+			return nil, errDecodeResult
+		}
+		version = part[0]
+		result = append(result, part[1]...)
+		off += count
+	}
+	if ref != "" && fmt.Sprintf("%x", sha256.Sum256(result)) != digest {
+		return nil, errDecodeResult
+	}
+	return result, nil
 }
 
 // resultSteps reads the results of a stored batch step by step.

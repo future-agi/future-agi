@@ -61,6 +61,8 @@ const tableSx = {
 const leadSx = { ...bodyCellSx, minWidth: 280, width: "40%" };
 // Figures read right-aligned, on one line, as the design has them.
 const FIGURE_SX = {
+  width: "auto",
+  maxWidth: "none",
   textAlign: "right",
   whiteSpace: "nowrap",
   "& .MuiStack-root": { justifyContent: "flex-end" },

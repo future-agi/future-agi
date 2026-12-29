@@ -39,6 +39,12 @@ from tracer.serializers.dataset import (
     AddToNewDatasetObserveSerializer,
     ObserveDatasetSerializer,
 )
+from tracer.services.bulk_export_topic import (
+    TopicFilterUnavailable,
+    TopicOverCap,
+    resolve_topic_filter_within_cap,
+    topic_too_large_message,
+)
 from tracer.services.clickhouse.read_budget import (
     ReadDeadline,
     ReadDeadlineExceeded,
@@ -64,6 +70,10 @@ from tracer.services.topics.loop import (
     topic_datasets,
     topic_ids,
     topic_reference,
+)
+from tracer.services.topics.observe_filter import (
+    TRACE_LIST_MAX_IDS,
+    window_from_filters,
 )
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
@@ -213,6 +223,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             new_dataset_name = serializer.validated_data.get("new_dataset_name")
             select_all = serializer.validated_data.get("select_all", False)
             filters = serializer.validated_data.get("filters")
+            list_topic = serializer.validated_data.get("list_topic")
             project = serializer.validated_data.get("project")
             bulk_sync = serializer.validated_data.get("bulk_sync", False)
             source_kind = serializer.validated_data.get("source_kind")
@@ -267,6 +278,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 span_ids=span_ids,
                 session_ids=session_ids,
                 filters=filters,
+                list_topic=list_topic,
                 raw_span_ids_for_bulk=bulk_sync,
                 deadline=read_deadline,
             )
@@ -308,7 +320,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     str(request.user.id),
                     metadata=metadata,
                 )
-                column_span_mapping = create_new_columns(dataset, mapping_config)
+                column_span_mapping = create_new_columns(
+                    dataset, mapping_config, input_field="input" if topic else None
+                )
 
                 if bulk_sync:
                     bulk_result = import_spans_bulk(
@@ -396,6 +410,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             dataset_id = serializer.validated_data.get("dataset_id")
             select_all = serializer.validated_data.get("select_all", False)
             filters = serializer.validated_data.get("filters")
+            list_topic = serializer.validated_data.get("list_topic")
             project = serializer.validated_data.get("project")
             bulk_sync = serializer.validated_data.get("bulk_sync", False)
             source_kind = serializer.validated_data.get("source_kind")
@@ -462,6 +477,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 span_ids=span_ids,
                 session_ids=session_ids,
                 filters=filters,
+                list_topic=list_topic,
                 raw_span_ids_for_bulk=bulk_sync,
                 deadline=read_deadline,
             )
@@ -612,12 +628,18 @@ def _resolve_selected_span_ids(
     span_ids=None,
     session_ids=None,
     filters=None,
+    list_topic: str | None = None,
     raw_span_ids_for_bulk=False,
     deadline=None,
 ):
     if select_all:
         return _span_ids_for_select_all(
-            request, project, trace_ids, span_ids, filters=filters
+            request,
+            project,
+            trace_ids,
+            span_ids,
+            filters=filters,
+            list_topic=list_topic,
         )
     if trace_ids and len(trace_ids) > 0:
         return _root_span_ids_for_trace_ids(
@@ -924,13 +946,20 @@ def _root_span_ids_for_session_ids(request, session_ids, project_id=None):
     return span_id_list
 
 
-def _span_ids_for_select_all(request, project_id, trace_ids, span_ids, filters=None):
+def _span_ids_for_select_all(
+    request,
+    project_id,
+    trace_ids,
+    span_ids,
+    filters=None,
+    list_topic: str | None = None,
+):
     if not project_id:
         return []
 
     if filters is not None:
         return _span_ids_for_filtered_select_all(
-            request, project_id, filters, trace_ids, span_ids
+            request, project_id, filters, trace_ids, span_ids, list_topic=list_topic
         )
 
     # Legacy payload without ``filters``: every live row in the project minus
@@ -984,16 +1013,44 @@ def _span_ids_for_select_all(request, project_id, trace_ids, span_ids, filters=N
     return ch_span_ids
 
 
+def _list_topic_entries(
+    request, project_id, list_topic: str, filters: list[dict]
+) -> list[dict]:
+    """The id-list filter the Trace list appends for its ``topic``: the same
+    window and cap, so the selection holds the traces the grid counted.
+    With Topics off the list ignores its topic, so the selection does too."""
+    from tracer.services.topics.gate import topics_enabled
+
+    if not topics_enabled(request):
+        return []
+    try:
+        return resolve_topic_filter_within_cap(
+            request,
+            str(project_id),
+            list_topic,
+            window_from_filters(filters),
+            TRACE_LIST_MAX_IDS,
+        )
+    except TopicOverCap as exc:
+        raise ValueError(
+            topic_too_large_message(exc.cap, where="list's window", retry="try again")
+        ) from exc
+    except TopicFilterUnavailable as exc:
+        raise ValueError("This topic is not available for this selection.") from exc
+
+
 def _span_ids_for_filtered_select_all(
-    request, project_id, filters, trace_ids, span_ids
+    request, project_id, filters, trace_ids, span_ids, list_topic: str | None = None
 ):
     """Resolve a grid select-all to exactly the rows the grid counted.
 
     ``filters`` is the grid's own list filter payload (time window included);
-    ``trace_ids`` / ``span_ids`` carry the rows deselected under select-all.
-    Trace selections resolve to one root span per trace, so a trace becomes
-    one dataset row. Every page shares one request wall; an empty result is
-    refused here, before the caller creates a dataset.
+    ``list_topic`` is the Trace list's topic, resolved once so every page
+    reads the same ids. ``trace_ids`` / ``span_ids`` carry the rows
+    deselected under select-all. Trace selections resolve to one root span
+    per trace, so a trace becomes one dataset row. Every page shares one
+    request wall; an empty result is refused here, before the caller creates
+    a dataset.
     """
     from model_hub.services.bulk_selection import (
         BulkSelectionAmbiguousIdentity,
@@ -1012,6 +1069,11 @@ def _span_ids_for_filtered_select_all(
         exclude_ids = {str(span_id) for span_id in span_ids}
     else:
         raise ValueError("No trace or span ids provided")
+    if list_topic:
+        filters = [
+            *filters,
+            *_list_topic_entries(request, project_id, list_topic, filters),
+        ]
 
     selected_ids: list[str] = []
     seen: set[str] = set()
@@ -1194,13 +1256,15 @@ def create_new_dataset(
     )
 
 
-def create_new_columns(dataset, mapping_config):
+def create_new_columns(dataset, mapping_config, *, input_field=None):
+    """The mapped columns, made where the dataset has none of the name. One that
+    is read from ``input_field`` is marked as the dataset's input."""
     if not isinstance(mapping_config, list):
         raise ValueError("Mapping config must be a list")
 
     columns_to_create = []
     column_order = []
-    column_config = {}
+    column_config: dict[str, dict[str, bool | str | None]] = {}
     new_columns = []
     column_span_mapping = []
     column_span_mapping_dict = {}
@@ -1234,6 +1298,8 @@ def create_new_columns(dataset, mapping_config):
             columns_to_create.append(column)
             column_order.append(str(column.id))
             column_config[str(column.id)] = {"is_visible": True, "is_frozen": None}
+            if input_field and span_col_name == input_field:
+                column_config[str(column.id)]["role"] = "input"
             column_span_mapping_dict[new_col_name] = span_col_name
 
     if len(columns_to_create) > 0:

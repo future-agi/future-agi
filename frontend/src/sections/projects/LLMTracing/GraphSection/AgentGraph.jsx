@@ -640,7 +640,8 @@ export const AgentNode = ({ data }) => {
               <Typography
                 sx={{ fontSize: 11, color: "text.disabled", lineHeight: 1 }}
               >
-                {data.span_count.toLocaleString()} spans
+                {data.span_count.toLocaleString()}{" "}
+                {data.span_count === 1 ? "span" : "spans"}
               </Typography>
             )}
           </Box>

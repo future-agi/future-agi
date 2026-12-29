@@ -624,6 +624,7 @@ export default function DashboardsListView() {
             {filteredDashboards.map((db) => {
               const creatorName =
                 db.created_by?.name || db.created_by?.email || "";
+              const widgetCount = db.widget_count || 0;
               return (
                 <Stack
                   key={db.id}
@@ -683,8 +684,7 @@ export default function DashboardsListView() {
                     color="text.disabled"
                     sx={{ mr: 1.5, whiteSpace: "nowrap", flexShrink: 0 }}
                   >
-                    {db.widget_count || 0} widget
-                    {db.widget_count !== 1 ? "s" : ""}
+                    {`${widgetCount} widget${widgetCount === 1 ? "" : "s"}`}
                   </Typography>
 
                   <Typography

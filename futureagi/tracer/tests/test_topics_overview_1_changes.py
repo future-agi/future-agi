@@ -443,6 +443,21 @@ def test_an_expected_handoff_is_never_concentrated_or_the_hero(
         assert result["hero_id"] == card["id"]
 
 
+@pytest.mark.parametrize(
+    ("label", "group", "words"),
+    [
+        ("Language", "Language = English", "worst on English"),
+        ("Turn number", "Turn number ≥ 4", "worst where Turn number is 4 or more"),
+        ("Turn number", "Turn number < 2", "worst where Turn number is under 2"),
+        ("Turn number", "Turn number 2–4", "worst where Turn number is 2–4"),
+        ("English", "", "worst on English"),
+    ],
+)
+def test_a_concentrated_card_names_its_group_in_words(label, group, words):
+    why = f"{group} is 20 points lower on Math" if group else ""
+    assert changes._worst_group({"label": label, "why": why}) == words
+
+
 def test_a_concentrated_card_draws_the_group_against_the_rest(
     observe_project, monkeypatch
 ):
@@ -482,6 +497,67 @@ def test_a_concentrated_card_draws_the_group_against_the_rest(
         "unit": "pct",
         "delta": pytest.approx(-0.2),
     }
+
+
+def _score_concentration(monkeypatch, item: dict) -> dict:
+    """The one "worst on" candidate of a bad topic on a score measure."""
+    monkeypatch.setattr(split, "suggest", lambda *args, **kwargs: [item])
+    tid = str(uuid.uuid4())
+    by_id = {tid: {"name": "Refunds", "sessions": 100, "measure": {"value": 1400.0}}}
+    candidates: dict = {}
+    changes._concentration_cards(
+        candidates,
+        by_id,
+        lambda _tid: {"bad": True},
+        set(),
+        object(),
+        "want",
+        WINDOW,
+        "attr:tokens",
+        None,
+        "score",
+    )
+    (card,) = candidates["concentration"]
+    return card
+
+
+def test_a_concentrated_card_on_a_score_keeps_its_unit(monkeypatch):
+    # A numeric attribute is a score: no "points" rewrite, never a percentage.
+    why = "Model = a is 25% higher on Refunds"
+    card = _score_concentration(
+        monkeypatch,
+        {"gap": -0.25, "why": why, "group_value": 1500.0, "rest_value": 1200.0},
+    )
+    assert card["tooltip"] == why
+    assert card["value"]["unit"] == "score"
+    assert (card["value"]["now"], card["value"]["before"]) == (1500.0, 1200.0)
+
+    # Without the group's own values it shows the topic's score, still a score.
+    card = _score_concentration(monkeypatch, {"gap": -0.25, "why": why})
+    assert card["value"]["unit"] == "score"
+    assert (card["value"]["now"], card["value"]["before"]) == (1400.0, None)
+
+
+def test_the_cards_pass_the_catalogs_unit_to_worst_on(observe_project, monkeypatch):
+    # The cards read the measure's unit from the project's catalog once and
+    # hand that same unit to the "worst on" cards.
+    from tracer.services.topics import measures
+
+    live(observe_project)
+    refill = topic(observe_project, "Prescription refill")
+    many(observe_project, refill, 60, 50, attrs={"tokens": 1000.0})
+    before = {"started_at": LAST_WEEK, "attrs": {"tokens": 1500.0}}
+    many(observe_project, refill, 60, 50, **before)
+    seen: list[str] = []
+    monkeypatch.setattr(
+        changes,
+        "_concentration_cards",
+        lambda candidates, *args: seen.append(args[-1]),
+    )
+
+    cards(observe_project, measure_id="attr:tokens")
+    assert seen == [measures.describe(observe_project, "attr:tokens", "want")["unit"]]
+    assert seen == ["score"]
 
 
 def test_the_catch_all_other_is_never_concentrated_or_the_hero(
@@ -584,13 +660,45 @@ def test_the_silent_card_thresholds(observe_project):
     result = by_topic(cards(observe_project))
     card = result[str(quiet.id)]
     assert card["kind"] == "silent"
-    assert card["title"] == "Order status: users struggle, no error logged"
+    assert card["title"] == "Order status: users struggle, few errors logged"
     assert card["chip"] == "no_errors"
     assert "of users asked again" in card["tooltip"]
-    assert card["tooltip"].endswith("Error Feed shows nothing.")
+    assert card["tooltip"].endswith("Error Feed shows little.")
     # Too few units, or errors logged: no silent card.
     assert str(small.id) not in result or result[str(small.id)]["kind"] != "silent"
     assert str(noisy.id) not in result or result[str(noisy.id)]["kind"] != "silent"
+
+
+def test_no_silent_card_for_asking_for_a_person_on_a_hand_off_topic(observe_project):
+    live(observe_project)
+    human = topic(observe_project, "Talk to a human", expected_handoff=True)
+    desk = topic(observe_project, "Help desk")
+    rest = topic(observe_project, "Billing")
+    for owner in (human, desk):
+        many(
+            observe_project,
+            owner,
+            40,
+            40,
+            signals={"asked_human": 1},
+            metrics={"error_count": 0},
+        )
+    many(
+        observe_project,
+        rest,
+        300,
+        300,
+        signals={"asked_human": 0},
+        metrics={"error_count": 0},
+    )
+    silent = {
+        card["topic_id"]
+        for card in cards(observe_project)["cards"]
+        if card["kind"] == "silent"
+    }
+    # The same counts on a topic where a hand-off is not expected: a card.
+    assert str(desk.id) in silent
+    assert str(human.id) not in silent
 
 
 def two_models(project, owner):
@@ -1545,6 +1653,33 @@ def test_a_release_gap_on_votes_needs_enough_of_them_on_both_sides(
                 for side in (on, off)
             )
             assert down_on - down_off >= release_attribution.RATE_GAP_POINTS
+
+
+def test_a_numeric_attribute_is_not_compared_as_a_rate(observe_project):
+    """The project's catalog knows tokens is a number: a release is judged on
+    the default rate, not on 500 tokens read as 500 points."""
+    from tracer.services.topics import measures
+
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 30, attrs={**V24, "tokens": 1000.0})
+    many(observe_project, refunds, 40, 30, attrs={**V23, "tokens": 1500.0})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+
+    assert measures.describe(observe_project, "attr:tokens", "want")["unit"] == "score"
+    assert (
+        release_attribution._rate_measure(observe_project, "want", "attr:tokens")
+        == release_attribution.DEFAULT_RATE_MEASURE
+    )
+    assert (
+        release_attribution._rate_measure(observe_project, "want", "attr:thumbs_down")
+        == "attr:thumbs_down"
+    )
+    # Both sides resolve 75%: no rate gap, though tokens differ by 500.
+    found = release_attribution._rate_gap(
+        population, str(refunds.id), RELEASE, "attr:tokens"
+    )
+    assert found != "rate_gap"
 
 
 def test_both_sides_of_a_release_read_the_same_votes(observe_project):

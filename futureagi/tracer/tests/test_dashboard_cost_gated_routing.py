@@ -297,6 +297,110 @@ def test_background_worker_runs_an_uncosted_read_on_its_own_wall(workspace):
     assert scheduled.call_count == 0
 
 
+def _run_widget_query_on_real_cache(analytics, query, workspace, *, refresh, enqueue):
+    """``_run_widget_query`` with the real snapshot cache and admission."""
+
+    with (
+        patch(
+            "tracer.views.dashboard._materialize_dashboard_query_scope",
+            side_effect=lambda config, *_args, **_kwargs: config,
+        ),
+        patch(
+            "tracer.views.dashboard._read_dashboard_rollup_fast_path",
+            return_value=None,
+        ),
+        patch(
+            "tracer.views.dashboard.V2AnalyticsQueryService",
+            side_effect=lambda **_kwargs: analytics,
+        ),
+        patch(
+            "tracer.views.dashboard._project_queryset_for_dashboard_scope",
+            return_value=MagicMock(
+                filter=MagicMock(return_value=MagicMock(count=lambda: 1))
+            ),
+        ),
+        patch(
+            "tracer.views.dashboard.Project.objects.filter",
+            return_value=MagicMock(values_list=MagicMock(return_value=[])),
+        ),
+        patch(
+            "tracer.services.exact_aggregation_cache._enqueue_exact_refresh",
+            enqueue,
+        ),
+        patch(
+            "tracer.services.exact_aggregation_cache"
+            "._configured_exact_aggregation_task_queue",
+            return_value="exact_aggregation",
+        ),
+        patch(
+            "tracer.services.exact_aggregation_cache.exact_refresh_workers_ready",
+            return_value=True,
+        ),
+        patch(
+            "tracer.views.dashboard.exact_refresh_workers_ready",
+            return_value=True,
+        ),
+    ):
+        response = DashboardWidgetViewSet()._execute_ch_query_config(
+            query,
+            workspace,
+            refresh=refresh,
+        )
+    return response.data["result"]
+
+
+def test_deferred_widget_poll_does_not_rerun_its_statement(workspace, settings):
+    """A widget waiting for an admission slot polls with one claim attempt."""
+
+    from tracer.services.exact_aggregation_cache import (
+        _claim_exact_refresh_admission,
+        _release_exact_refresh_admission,
+    )
+
+    settings.EXACT_AGGREGATION_MAX_INFLIGHT_PER_SCOPE = 1
+    scope = {"workspace_id": str(workspace.id)}
+    assert _claim_exact_refresh_admission(scope, "other", lease_seconds=600)
+    query = _attribute_filtered_query(uuid.uuid4())
+    enqueue = MagicMock(return_value=True)
+
+    refreshed = _run_widget_query_on_real_cache(
+        _StubAnalytics(), query, workspace, refresh=True, enqueue=enqueue
+    )
+    assert refreshed["query_status"] == "pending"
+    assert refreshed["query_refreshing"] is True
+    assert refreshed["query_queued"] is True
+    assert enqueue.call_count == 0
+
+    analytics = _StubAnalytics(estimated_rows=700_000)
+    polled = _run_widget_query_on_real_cache(
+        analytics, query, workspace, refresh=False, enqueue=enqueue
+    )
+    assert polled["query_refreshing"] is True
+    assert polled["query_queued"] is True
+    assert analytics.reads == []
+    assert analytics.probes == []
+    assert enqueue.call_count == 0
+
+    _release_exact_refresh_admission(scope, "other")
+    admitted = _run_widget_query_on_real_cache(
+        analytics, query, workspace, refresh=False, enqueue=enqueue
+    )
+    assert enqueue.call_count == 1
+    assert admitted["query_refreshing"] is True
+    assert "query_queued" not in admitted
+    assert analytics.statements == []
+
+    # A fresh scope with a free slot: an explicit Refresh claims at once.
+    cache.clear()
+    fresh_enqueue = MagicMock(return_value=True)
+    claimed = _run_widget_query_on_real_cache(
+        _StubAnalytics(), query, workspace, refresh=True, enqueue=fresh_enqueue
+    )
+    assert fresh_enqueue.call_count == 1
+    assert claimed["query_refreshing"] is True
+    assert "query_queued" not in claimed
+
+
 def test_completed_inline_read_teaches_the_scope_its_density(workspace):
     project_id = uuid.uuid4()
     analytics = _StubAnalytics(estimated_rows=1_000, read_bytes=2_000_000)

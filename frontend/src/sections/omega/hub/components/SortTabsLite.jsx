@@ -5,18 +5,14 @@ import Tabs from "@mui/material/Tabs";
 
 import { TAB_ROW_PROPS, TAB_ROW_SCROLL_SX } from "./tabRow";
 
-// A small tab row for one URL filter.
+// A small tab row for one URL filter. The theme draws the line under it.
 export function SortTabsLite({ value, onChange, options }) {
   return (
     <Tabs
       value={value}
       onChange={(_, next) => onChange(next)}
       {...TAB_ROW_PROPS}
-      sx={{
-        borderBottom: "1px solid",
-        borderColor: "divider",
-        ...TAB_ROW_SCROLL_SX,
-      }}
+      sx={TAB_ROW_SCROLL_SX}
     >
       {options.map(([v, label]) => (
         <Tab key={v || "all"} value={v} label={label} />

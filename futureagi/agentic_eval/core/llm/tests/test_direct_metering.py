@@ -285,6 +285,78 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
         ):
             self.assertEqual(meter._rates(model), (None, None))
 
+    async def test_a_finished_stream_is_one_provider_call_and_one_priced_row(self):
+        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+
+        model = "gpt-4o-mini"
+        tokens = {"prompt_tokens": 1000, "completion_tokens": 200}
+        usage = SimpleNamespace(total_tokens=1200, **tokens)
+        price = calculate_total_cost(model, tokens)["total_cost"]
+        self.assertGreater(price, 0)
+        for kind, id_name in (
+            ("generate", "generation_id"),
+            ("improve", "improve_id"),
+        ):
+            with self.subTest(kind=kind):
+                job = make_job(kind)
+
+                async def stream(**kwargs):
+                    if not kwargs.get("stream"):  # the fallback after the retries
+                        return SimpleNamespace(
+                            choices=[
+                                SimpleNamespace(
+                                    message=SimpleNamespace(content="fallback"),
+                                    finish_reason="stop",
+                                )
+                            ],
+                            usage=usage,
+                        )
+
+                    async def chunks():
+                        yield chunk("the ")
+                        yield chunk("prompt", final_usage=usage)
+
+                    return chunks()
+
+                with (
+                    patch.object(LLM, "_init_client"),
+                    patch.object(
+                        LLM, "_requires_managed_transport", return_value=False
+                    ),
+                    patch.object(
+                        LLM,
+                        "_prepare_completion_payload",
+                        return_value={"model": model, "messages": []},
+                    ),
+                    patch(
+                        "agentic_eval.core.llm.llm.litellm.acompletion",
+                        AsyncMock(side_effect=stream),
+                    ) as provider,
+                    patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+                    patch.object(meter, "_count", side_effect=len),
+                ):
+                    llm = LLM(provider="test", model_name=model)
+                    manager = SimpleNamespace(
+                        direct_job=job,
+                        **{f"send_{kind}_prompt_activity_message": AsyncMock()},
+                    )
+                    text = await llm._get_completion_content_async(
+                        [],
+                        streaming=True,
+                        type=id_name,
+                        uuid=job.job_id,
+                        current_activity="final",
+                        ws_manager=manager,
+                    )
+                self.assertEqual(text, "the prompt")
+                self.assertEqual(provider.await_count, 1)
+                self.assertEqual([row["actual_cost"] for row in job.calls], [price])
+                self.assertEqual(llm.token_usage["total_tokens"], 1200)
+                self.assertEqual(llm.cost["total_cost"], price)
+
     async def test_generate_and_improve_llm_calls_cannot_return_partial_success(self):
         from agentic_eval.core.llm.llm import LLM
 

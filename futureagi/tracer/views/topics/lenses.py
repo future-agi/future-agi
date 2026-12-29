@@ -39,7 +39,10 @@ from tracer.serializers.topics import (
     TopicLensPreviewRequestSerializer,
     TopicLensPreviewResponseSerializer,
 )
-from tracer.serializers.topics_setup import TopicLensCreateV2RequestSerializer
+from tracer.serializers.topics_setup import (
+    MAP_ONLY_LENS,
+    TopicLensCreateV2RequestSerializer,
+)
 from tracer.services.topics import setup_preview
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
@@ -154,11 +157,11 @@ def _attribute_values(project, key: str) -> list[str]:
 
 def _new_lens_id(name: str, taken: set[str]) -> str:
     """An id for a new lens from its name: lowercase letters, digits and -,
-    unlike any lens's id."""
+    unlike any lens's id, the built-in ones and the map-only one."""
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:LENS_ID_CHARS]
     base = base.strip("-") or "lens"
     lens_id, n = base, 2
-    while lens_id in taken or lens_id in BUILTIN_LENSES:
+    while lens_id in taken or lens_id in BUILTIN_LENSES or lens_id == MAP_ONLY_LENS:
         lens_id = f"{base}-{n}"
         n += 1
     return lens_id
@@ -294,6 +297,7 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             bind_request_my_annotations_principal,
         )
         from tracer.services.instant_eval_rows import PopulationUnavailable
+        from tracer.services.topics.sweep import read_scope
 
         data = request.validated_data
         organization = request_organization(request)
@@ -314,7 +318,9 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             return rate_limited(
                 self._gm, "Too many lens previews this hour. Try again later."
             )
-        refused = credits_refused(self._gm, organization, project)
+        refused = credits_refused(
+            self._gm, organization, project, sample_size=data["sample_size"]
+        )
         if refused:
             return refused
         try:
@@ -326,7 +332,7 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             from ee.agenthub.topics import lens_preview
         except ImportError:
             return self._unavailable()
-        scope = list(config.scope_filters or []) if config else []
+        scope = read_scope(config)
         spend = Spend()
         try:
             rows = lens_preview.preview(

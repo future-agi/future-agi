@@ -150,7 +150,9 @@ class TestTranscriptAtomicStore:
 
 class TestStoreCompleteCallDataStatusOrder:
     @staticmethod
-    def _build_call_data(*, status: str = "completed", duration_seconds: int = 15):
+    def _build_call_data(
+        *, status: str = "completed", duration_seconds: int = 15, costs=None
+    ):
         return SimpleNamespace(
             status=status,
             assistant_id="asst-1",
@@ -163,8 +165,8 @@ class TestStoreCompleteCallDataStatusOrder:
             raw_log={"vapi": {}},
             summary="summary",
             ended_reason="assistant-ended-call",
-            cost=0.0,
-            cost_breakdown={},
+            cost=sum((costs or {}).values()),
+            cost_breakdown={"vapi": costs} if costs else {},
             analysis_data={},
             transcript=None,
             transcript_available=True,
@@ -200,7 +202,9 @@ class TestStoreCompleteCallDataStatusOrder:
         call_execution.save = save
         return call_execution
 
-    def _run_store(self, monkeypatch, *, duration_seconds=15, transcript_error=None):
+    def _run_store(
+        self, monkeypatch, *, duration_seconds=15, transcript_error=None, costs=None
+    ):
         events: list = []
         persisted = {"status": "ongoing", "transcript_available": False}
         call_execution = self._build_call_execution(events, persisted)
@@ -221,6 +225,7 @@ class TestStoreCompleteCallDataStatusOrder:
         voice.get_call.return_value = self._build_call_data(
             status=executor_module.CallExecution.CallStatus.COMPLETED,
             duration_seconds=duration_seconds,
+            costs=costs,
         )
 
         executor = executor_module.TestExecutor.__new__(executor_module.TestExecutor)
@@ -293,3 +298,17 @@ class TestStoreCompleteCallDataStatusOrder:
             ["status", "transcript_available"],
             executor_module.CallExecution.CallStatus.FAILED,
         )
+
+    def test_the_stored_model_cost_is_exact(self, monkeypatch):
+        from decimal import Decimal
+
+        from simulate.services.voice_billing import native_voice_call_provider_cost_usd
+
+        _, persisted, _ = self._run_store(
+            monkeypatch,
+            costs={"stt": 0.006, "llm": 0.015, "tts": 0.015, "vapi": 0.05},
+        )
+
+        # Without the telephone line, and not cut to whole cents.
+        stored = SimpleNamespace(**{**persisted, "duration_seconds": 15})
+        assert native_voice_call_provider_cost_usd(stored) == Decimal("0.036")

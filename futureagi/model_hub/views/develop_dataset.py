@@ -254,6 +254,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
@@ -397,6 +398,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
     download_json_from_s3,
+    emit_kb_storage_usage,
     get_compare_local_dir,
     get_compare_metadata_path,
     is_own_storage_url,
@@ -407,6 +409,7 @@ from tfc.utils.storage import (
     upload_file_to_s3,
     upload_image_to_s3,
 )
+from tracer.services.topics.loop import rows_to_come
 from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 try:
@@ -3847,6 +3850,10 @@ class GetDatasetTableView(APIView):
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
+                # Only while the rows of a dataset built from Insights come in.
+                expected_rows = rows_to_come(dataset)
+                if expected_rows is not None:
+                    response_data["metadata"]["expected_rows"] = expected_rows
                 # Exact reads must perform no external I/O while their
                 # repeatable-read transaction is open. These cache-backed
                 # advisory fields are irrelevant to the GT importer.
@@ -4816,8 +4823,10 @@ class GetColumnDetailView(APIView):
                             "id": str(column.id),
                             "name": column.name,
                             "data_type": column.data_type,
+                            **({"role": role} if role else {}),
                         }
                         for column in columns
+                        for role in [column_role(dataset, column)]
                     ]
             elif exp_dataset:
                 try:
@@ -17742,6 +17751,7 @@ class CreateKnowledgeBaseView(APIView):
         files = list(files)
         created_files = []
         file_metadata = {}
+        file_sizes = []
         uploads = []
 
         # A request-owned pool cannot be inherited in a broken state when an
@@ -17763,14 +17773,15 @@ class CreateKnowledgeBaseView(APIView):
                 )
 
                 file_obj.seek(0)
+                file_bytes = file_obj.read()
+                file_sizes.append(len(file_bytes))
                 uploads.append(
                     executor.submit(
                         self._upload_file_to_s3_background,
-                        file_obj.read(),
+                        file_bytes,
                         file_name,
                         str(kb_id),
                         str(file_instance.id),
-                        org_id,
                     )
                 )
 
@@ -17793,14 +17804,20 @@ class CreateKnowledgeBaseView(APIView):
                     raise
                 Files.objects.filter(id=file_id).update(uploaded_url=uploaded_url)
 
+        # Counted when the rows commit: a request that fails keeps no file.
+        if org_id:
+            for file_id, size in zip(created_files, file_sizes, strict=True):
+                transaction.on_commit(
+                    partial(emit_kb_storage_usage, org_id, kb_id, file_id, size),
+                    robust=True,
+                )
+
         return {
             "files": created_files,
             "file_metadata": file_metadata,
         }
 
-    def _upload_file_to_s3_background(
-        self, file_bytes, file_name, kb_id, file_id, org_id=None
-    ):
+    def _upload_file_to_s3_background(self, file_bytes, file_name, kb_id, file_id):
         from tfc.utils.storage import upload_file_to_s3
 
         uploaded_url = upload_file_to_s3(
@@ -17808,7 +17825,6 @@ class CreateKnowledgeBaseView(APIView):
             file_name=file_name,
             kb_id=kb_id,
             file_id=file_id,
-            org_id=org_id,
         )
         logger.info(f"Background S3 upload completed for file {file_id}")
         return uploaded_url

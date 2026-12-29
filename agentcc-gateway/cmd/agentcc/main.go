@@ -662,6 +662,10 @@ func main() {
 				metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
 			}
 		}
+		if cfg.ControlPlane.URL != "" {
+			// Failed control-plane syncs and the time of the last good one.
+			metricsRegistry.SetCollector("control_plane_sync", tenant.ControlPlaneSyncMetrics)
+		}
 		if redisDurability != nil {
 			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
 		}
@@ -726,6 +730,16 @@ func main() {
 			"agentcc_alerts_dropped_total",
 			"Times an alert was not sent because too many were being sent; its rule tries again on the next request",
 			alertingPlugin.Dropped,
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alert_deliveries_total",
+			"Total alert channel deliveries that completed successfully",
+			alertingPlugin.Sent,
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alert_delivery_failures_total",
+			"Total alert channel deliveries that failed",
+			alertingPlugin.Failed,
 		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)

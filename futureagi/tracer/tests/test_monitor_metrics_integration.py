@@ -19,10 +19,22 @@ import pytest
 from tracer.models.monitor import MonitorMetricTypeChoices
 from tracer.services.clickhouse.client import get_clickhouse_client
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+from tracer.services.clickhouse.query_builders.monitor_metrics import (
+    ZERO_ON_EMPTY_VALUE_METRICS,
+)
 from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
     MonitorMetricsQueryBuilderV2,
 )
-from tracer.utils.monitor import _get_historical_stats, _get_metric_value
+from tracer.utils.monitor import (
+    _get_historical_stats,
+    _get_metric_value,
+    _metric_window_duration,
+)
+from tracer.utils.monitor_anomaly import (
+    ROLLING_BUCKET_SECONDS,
+    aligned_history_window,
+    full_period_values,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ch_eval_logger_table")]
 
@@ -41,6 +53,7 @@ _SPAN_COLS = [
     "start_time",
     "created_at",
     "total_tokens",
+    "cost",
     "latency_ms",
     "is_deleted",
     "trace_session_id",
@@ -81,6 +94,7 @@ def _span(project_id: str, **kw: Any) -> dict[str, Any]:
         "start_time": NOW,
         "created_at": NOW,
         "total_tokens": 0,
+        "cost": 0.0,
         "latency_ms": 0,
         "is_deleted": 0,
         "trace_session_id": None,
@@ -513,6 +527,99 @@ def test_historical_stats_token_usage(ch, project_id):
     assert stddev == pytest.approx(200.0**0.5, rel=1e-6)  # sample stddev
 
 
+def _steady_spans(
+    project_id: str, end: datetime, minutes: int, **kw: Any
+) -> list[dict[str, Any]]:
+    """One span per minute, at ``end - j min - 30 s`` for j in 0..minutes-1."""
+    rows = []
+    for j in range(minutes):
+        ts = end - timedelta(minutes=j, seconds=30)
+        rows.append(_span(project_id, start_time=ts, created_at=ts, **kw))
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("metric_type", "span_kw", "per_minute"),
+    [
+        (MonitorMetricTypeChoices.COUNT_OF_ERRORS, {"status": "ERROR"}, 1.0),
+        (MonitorMetricTypeChoices.TOKEN_USAGE, {"total_tokens": 100}, 100.0),
+    ],
+)
+@pytest.mark.parametrize("alert_frequency", [5, 120])
+def test_historical_stats_steady_traffic_is_per_alert_window(
+    ch, project_id, metric_type, span_kw, per_minute, alert_frequency
+):
+    """Steady traffic: the baseline mean is one alert window's total, the
+    same unit as the current value the evaluator compares with it."""
+    _seed_spans(ch, _steady_spans(project_id, NOW, 60 * 26, **span_kw))
+    m = _monitor(project_id, metric_type, alert_frequency=alert_frequency)
+    end = NOW - timedelta(minutes=5)
+    mean, stddev = _get_historical_stats(m, end - timedelta(days=1), end)
+    assert mean == pytest.approx(per_minute * alert_frequency)
+    assert stddev == pytest.approx(0.0, abs=1e-9)
+
+
+def test_historical_stats_drops_a_partial_oldest_window(ch, project_id):
+    # 60-min lookback, 45-min window: one whole window, no 15-min remainder.
+    _seed_spans(ch, _steady_spans(project_id, NOW, 120, status="ERROR"))
+    m = _monitor(
+        project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, alert_frequency=45
+    )
+    mean, stddev = _get_historical_stats(m, NOW - timedelta(minutes=60), NOW)
+    assert mean == pytest.approx(45.0)
+    assert stddev == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("end_offset", "lookback", "alert_frequency"),
+    [
+        # Widened to [h+1:50, h+2:35): starts before the hour of the lookback.
+        (timedelta(hours=2, minutes=35), 30, 45),
+        # Widened to [h+0:30, h+2:30): two hours, starting an hour earlier.
+        (timedelta(hours=2, minutes=30), 60, 120),
+    ],
+)
+def test_historical_stats_widens_a_short_lookback_to_one_window(
+    ch, project_id, end_offset, lookback, alert_frequency
+):
+    base = (NOW - timedelta(days=2)).replace(minute=0, second=0)
+    _seed_spans(
+        ch, _steady_spans(project_id, base + timedelta(hours=3), 180, status="ERROR")
+    )
+    m = _monitor(
+        project_id,
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+        alert_frequency=alert_frequency,
+    )
+    end = base + end_offset
+    mean, _ = _get_historical_stats(m, end - timedelta(minutes=lookback), end)
+    # The scan bounds follow the widened range, so every minute of it counts.
+    assert mean == pytest.approx(float(alert_frequency))
+
+
+def test_historical_stats_window_buckets_end_at_the_range_end(ch, project_id):
+    """A burst in the newest window stays in one bucket: the buckets end at
+    the range end, like the evaluated window ends at the check time."""
+    end = NOW - timedelta(minutes=1)
+    burst = [end - timedelta(seconds=s) for s in range(10, 290, 28)]
+    rows = [
+        _span(project_id, status="ERROR", start_time=ts, created_at=ts) for ts in burst
+    ]
+    rows += _steady_spans(project_id, end - timedelta(minutes=30), 30, status="ERROR")
+    _seed_spans(ch, rows)
+    m = _monitor(
+        project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, alert_frequency=5
+    )
+    mean, stddev = _get_historical_stats(
+        m, end - timedelta(minutes=60), end + timedelta(microseconds=250_000)
+    )
+    # Windows with spans: one burst window of 10 and six steady windows of 5.
+    assert len(burst) == 10
+    assert mean == pytest.approx((10 + 6 * 5) / 7)
+    # Sample stddev of [10, 5, 5, 5, 5, 5, 5].
+    assert stddev == pytest.approx((1050 / 49 / 6) ** 0.5, rel=1e-6)
+
+
 # --- End-to-end: real monitor row -> real alert log ---------------------------
 
 
@@ -637,6 +744,45 @@ def test_end_to_end_percentage_change_fires_from_a_clean_baseline(ch, observe_pr
 
     out = get_percentage_change_metric_graph_data(monitor)
     assert out["alert_bar_data"][-1]["status"] == "critical"
+
+
+@pytest.mark.django_db
+def test_end_to_end_steady_errors_with_a_short_window_stay_healthy(ch, observe_project):
+    """1 error a minute, 5-minute window: 5 now against a previous mean of 5
+    errors per window, so no alert, no critical bar and no preview fire."""
+    from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+    from tracer.utils.monitor import process_monitor_task
+    from tracer.utils.monitor_graphs import get_percentage_change_metric_graph_data
+    from tracer.utils.monitor_preview import get_threshold_preview
+
+    pid = str(observe_project.id)
+    _seed_spans(ch, _steady_spans(pid, NOW, 60 * 25, status="ERROR"))
+    monitor = UserAlertMonitor.objects.create(
+        organization=observe_project.organization,
+        project=observe_project,
+        name="E2E steady errors",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="percentage_change",
+        critical_threshold_value=50,
+        warning_threshold_value=20,
+        alert_frequency=5,
+        auto_threshold_time_window=60 * 24,
+    )
+    process_monitor_task._original_func(
+        str(monitor.id), (NOW + timedelta(seconds=30)).isoformat()
+    )
+    assert UserAlertMonitorLog.objects.filter(alert=monitor).count() == 0
+
+    out = get_percentage_change_metric_graph_data(monitor)
+    statuses = {bar["status"] for bar in out["alert_bar_data"]}
+    assert statuses and statuses <= {"healthy"}
+
+    preview = get_threshold_preview(
+        monitor, now=(NOW + timedelta(seconds=30)).replace(tzinfo=UTC)
+    )
+    assert preview["evaluated_count"] > 0
+    assert preview["fire_count"] == 0
 
 
 @pytest.mark.django_db
@@ -1052,3 +1198,279 @@ def test_window_judges_the_newest_start_time(ch, project_id):
         MonitorMetricTypeChoices.COUNT_OF_ERRORS, hour, window_start
     )
     assert _run_query(query, params)[0]["value"] == 1
+
+
+# --- Anomaly history agrees with the value query ------------------------------
+
+# Metrics whose value query gives no value for a window with no spend. The
+# monthly one reads daily buckets instead (test below).
+_SPEND_METRICS = [
+    MonitorMetricTypeChoices.TOKEN_USAGE.value,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value,
+    MonitorMetricTypeChoices.DAILY_COST.value,
+]
+# Every metric the anomaly check fills periods for (read from the set), the
+# spend metrics, and the span-based rate and latency metrics.
+_PERIOD_RULE_METRICS = [
+    *sorted(ZERO_ON_EMPTY_VALUE_METRICS),
+    *_SPEND_METRICS,
+    MonitorMetricTypeChoices.LLM_API_FAILURE_RATES.value,
+    MonitorMetricTypeChoices.SPAN_RESPONSE_TIME.value,
+    MonitorMetricTypeChoices.LLM_RESPONSE_TIME.value,
+    MonitorMetricTypeChoices.ERROR_FREE_SESSION_RATES.value,
+    MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES.value,
+]
+
+
+def _anomaly_periods(
+    project_id: str, metric_type: str
+) -> tuple[int, datetime, datetime, datetime, datetime, datetime]:
+    """``(period, history_start, start, end, before, at)``: the checked period
+    ``[start, end)``, the period before it, and a time inside each (naive)."""
+    period = int(
+        _metric_window_duration(_monitor(project_id, metric_type)).total_seconds()
+    )
+    start, end = aligned_history_window(NOW.replace(tzinfo=UTC), period, 1)
+    # A period with data before the checked one, so a count's empty period
+    # comes after the first data and is filled.
+    history_start = start - timedelta(seconds=period)
+    before = (history_start + timedelta(seconds=period // 2)).replace(tzinfo=None)
+    at = (start + timedelta(seconds=period // 2)).replace(tzinfo=None)
+    return period, history_start, start, end, before, at
+
+
+def _checked_period(
+    builder: MonitorMetricsQueryBuilderV2,
+    metric_type: str,
+    period: int,
+    history_start: datetime,
+    start: datetime,
+    end: datetime,
+) -> Any:
+    """The value query's value for ``[start, end)``, asserted equal to what
+    the anomaly check reads for that period from the time series."""
+    query, params = builder.build_metric_value_query(metric_type, start, end)
+    value = _run_query(query, params)[0]["value"]
+    query, params = builder.build_time_series_query(
+        metric_type, history_start, end, period, null_on_no_spend=True
+    )
+    history = full_period_values(
+        _run_query(query, params),
+        history_start,
+        end,
+        period,
+        zero_fill=metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
+    )
+    # history[0] is the earlier period; the checked period follows it, as a
+    # value, as None (a NULL bucket), or not at all (no row, no fill).
+    assert history[0] is not None
+    checked = history[1:] or [None]
+    assert len(checked) == 1
+    if value is None:
+        assert checked == [None]
+    else:
+        assert checked[0] == pytest.approx(value)
+    return value
+
+
+# The checked period's value for the "spend" seed below: 2 ERROR spans in
+# session s1 / provider p1, 1 OK span in s2 / p2.
+_SPEND_CASE_VALUES = {
+    MonitorMetricTypeChoices.COUNT_OF_ERRORS.value: 2,
+    MonitorMetricTypeChoices.TOKEN_USAGE.value: 40,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value: 40,
+    MonitorMetricTypeChoices.DAILY_COST.value: 1.0,
+    MonitorMetricTypeChoices.LLM_API_FAILURE_RATES.value: 2 / 3,
+    MonitorMetricTypeChoices.SPAN_RESPONSE_TIME.value: 500 / 3,
+    MonitorMetricTypeChoices.LLM_RESPONSE_TIME.value: 500 / 3,
+    MonitorMetricTypeChoices.ERROR_FREE_SESSION_RATES.value: 0.5,
+    MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES.value: 0.5,
+}
+
+
+@pytest.mark.parametrize("case", ["spend", "empty", "zero_spend"])
+@pytest.mark.parametrize("metric_type", _PERIOD_RULE_METRICS)
+def test_anomaly_history_period_matches_the_value_query(
+    ch, project_id, metric_type: str, case: str
+):
+    """One period read through the time series and the anomaly check's period
+    rules has the value the value query gives for that period."""
+    period, history_start, start, end, before, at = _anomaly_periods(
+        project_id, metric_type
+    )
+    rows = [
+        _span(
+            project_id,
+            status="ERROR",
+            total_tokens=5,
+            cost=0.5,
+            latency_ms=50,
+            trace_session_id=str(uuid.uuid4()),
+            provider="p1",
+            start_time=before,
+            created_at=before,
+        )
+    ]
+    if case == "spend":
+        s1, s2 = str(uuid.uuid4()), str(uuid.uuid4())
+        rows += [
+            _span(
+                project_id,
+                status="ERROR",
+                total_tokens=10,
+                cost=0.25,
+                latency_ms=100,
+                trace_session_id=s1,
+                provider="p1",
+                start_time=at,
+                created_at=at,
+            )
+            for _ in range(2)
+        ]
+        rows.append(
+            _span(
+                project_id,
+                total_tokens=20,
+                cost=0.5,
+                latency_ms=300,
+                trace_session_id=s2,
+                provider="p2",
+                start_time=at,
+                created_at=at,
+            )
+        )
+    elif case == "zero_spend":
+        rows += [_span(project_id, start_time=at, created_at=at) for _ in range(2)]
+    _seed_spans(ch, rows)
+
+    builder = MonitorMetricsQueryBuilderV2(project_id=project_id)
+    value = _checked_period(builder, metric_type, period, history_start, start, end)
+    if case == "spend":
+        assert value == pytest.approx(_SPEND_CASE_VALUES[metric_type])
+    if case == "empty" and metric_type in ZERO_ON_EMPTY_VALUE_METRICS:
+        assert value == 0
+    if case != "spend" and metric_type in _SPEND_METRICS:
+        assert value is None
+
+
+@pytest.mark.parametrize("case", ["spend", "empty", "zero_spend"])
+def test_monthly_anomaly_days_sum_to_the_value_query(ch, project_id, case: str):
+    """The daily buckets the monthly anomaly check reads (zero-filled, no spend
+    as NULL) total, over 30 days, what the value query gives for them."""
+    monthly = MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value
+    day = ROLLING_BUCKET_SECONDS
+    start, end = aligned_history_window(NOW.replace(tzinfo=UTC), day, 30)
+
+    def at(offset: timedelta) -> datetime:
+        return (start + offset).replace(tzinfo=None)
+
+    # Spend the day before the 30 days is in neither.
+    rows = [
+        _span(
+            project_id,
+            total_tokens=7,
+            start_time=at(-timedelta(hours=12)),
+            created_at=at(-timedelta(hours=12)),
+        )
+    ]
+    if case == "spend":
+        rows += [
+            _span(
+                project_id,
+                total_tokens=tokens,
+                start_time=at(timedelta(days=offset, hours=6)),
+                created_at=at(timedelta(days=offset, hours=6)),
+            )
+            for offset, tokens in ((0, 10), (3, 20), (17, 5), (29, 40))
+        ]
+    elif case == "zero_spend":
+        rows += [
+            _span(
+                project_id,
+                start_time=at(timedelta(days=offset, hours=6)),
+                created_at=at(timedelta(days=offset, hours=6)),
+            )
+            for offset in (2, 20)
+        ]
+    _seed_spans(ch, rows)
+
+    builder = MonitorMetricsQueryBuilderV2(project_id=project_id)
+    query, params = builder.build_metric_value_query(monthly, start, end)
+    value = _run_query(query, params)[0]["value"]
+    query, params = builder.build_time_series_query(
+        monthly, start, end, day, null_on_no_spend=True
+    )
+    days = full_period_values(
+        _run_query(query, params), start, end, day, zero_fill=True
+    )
+    assert len(days) <= 30
+    total = sum(spent for spent in days if spent) or None
+    if case == "spend":
+        assert value == pytest.approx(75)
+        assert total == pytest.approx(value)
+    else:
+        assert value is None
+        assert total is None
+
+
+# Per eval output type: the monitored value, the earlier period's eval, and
+# the checked period's evals with the value they give.
+_EVAL_PERIOD_CASES = {
+    "SCORE": (
+        None,
+        {"output_float": 0.9},
+        [{"output_float": 0.4}, {"output_float": 0.6}],
+        0.5,
+    ),
+    "PASS_FAIL": (
+        "Passed",
+        {"output_bool": 1},
+        [{"output_bool": 1}, {"output_bool": 1}, {"output_bool": 0}],
+        2 / 3,
+    ),
+    "CHOICES": (
+        "good",
+        {"output_str_list": '["good"]'},
+        [
+            {"output_str_list": '["good"]'},
+            {"output_str_list": '["bad"]'},
+            {"output_str_list": '["good"]'},
+        ],
+        2 / 3,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["evaluated", "empty"])
+@pytest.mark.parametrize("output_type", sorted(_EVAL_PERIOD_CASES))
+def test_anomaly_eval_history_period_matches_the_value_query(
+    ch, project_id, output_type: str, case: str
+):
+    metric_type = MonitorMetricTypeChoices.EVALUATION_METRICS.value
+    choice, earlier, checked_evals, expected = _EVAL_PERIOD_CASES[output_type]
+    period, history_start, start, end, before, at = _anomaly_periods(
+        project_id, metric_type
+    )
+    cfg = str(uuid.uuid4())
+    earlier_span = _span(project_id, start_time=before, created_at=before)
+    spans = [earlier_span]
+    evals = [{"span_id": earlier_span["id"], **earlier}]
+    if case == "evaluated":
+        for output in checked_evals:
+            span = _span(project_id, start_time=at, created_at=at)
+            spans.append(span)
+            evals.append({"span_id": span["id"], **output})
+    _seed_spans(ch, spans)
+    _seed_evals(ch, cfg, evals)
+
+    builder = MonitorMetricsQueryBuilderV2(
+        project_id=project_id,
+        eval_config_id=cfg,
+        eval_output_type=output_type,
+        threshold_metric_value=choice,
+    )
+    value = _checked_period(builder, metric_type, period, history_start, start, end)
+    if case == "evaluated":
+        assert value == pytest.approx(expected)
+    else:
+        assert value is None

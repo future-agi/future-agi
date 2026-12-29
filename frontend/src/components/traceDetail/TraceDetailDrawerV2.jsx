@@ -5,8 +5,8 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
 } from "react";
-import { getRequestErrorMessage } from "src/utils/errorUtils";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -48,15 +48,11 @@ import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
 import {
   useGetSavedViews,
-  useCreateSavedView,
-  useUpdateSavedView,
   useDeleteSavedView,
   useReorderSavedViews,
-  getOwnViewNames,
   DEFAULT_VIEW_NAME,
   findOwnDefaultView,
 } from "src/api/project/saved-views";
-import { useAuthContext } from "src/auth/hooks";
 import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
@@ -81,7 +77,6 @@ import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnav
 import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSources";
 import AddTagsPopover from "./AddTagsPopover";
-import SaveViewPopover from "./SaveViewDialog";
 import {
   buildPromptConfigFromSpan,
   PROMPT_SEED_UNAVAILABLE_MESSAGE,
@@ -459,9 +454,14 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                     </Typography>
                   ))}
                 {row.loads != null && (
-                  <Typography variant="caption" color="text.secondary">
-                    {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
-                  </Typography>
+                  <Tooltip
+                    describeChild
+                    title={OBSERVE_SKILL_COPY.repeatLoadsGrouped}
+                  >
+                    <Typography variant="caption" color="text.secondary">
+                      {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
+                    </Typography>
+                  </Tooltip>
                 )}
                 {row.digestStatus && (
                   <Tooltip
@@ -772,8 +772,6 @@ const TraceDetailDrawerV2 = ({
   const { data: savedViewsData } = useGetSavedViews(
     readOnly ? null : projectId,
   );
-  const { mutate: createSavedView } = useCreateSavedView(projectId);
-  const { mutate: updateSavedView } = useUpdateSavedView(projectId);
   const { mutate: deleteSavedView } = useDeleteSavedView(projectId);
   const { mutate: reorderSavedViews } = useReorderSavedViews(projectId);
 
@@ -783,10 +781,6 @@ const TraceDetailDrawerV2 = ({
     () => savedViewsData?.custom_views ?? [],
     [savedViewsData],
   );
-  const { user } = useAuthContext();
-  // Inline duplicate-guard input: the current user's own view names.
-  const ownViewNames = getOwnViewNames(customViews, user?.id);
-
   const [activeDrawerTab, setActiveDrawerTab] = useState("trace");
   const [deleteTabId, setDeleteTabId] = useState(null);
   // The Conversation view is layered over the Trace tab: saved views, their
@@ -874,42 +868,23 @@ const TraceDetailDrawerV2 = ({
     [drawerTabs, readSavedTraceDefault, storageKey],
   );
 
-  // Auto-save display settings when they change (debounced)
-  const autoSaveTimerRef = React.useRef(null);
+  // Persist the Trace tab's display settings to localStorage; Imagine views
+  // save through their own Save View button.
   useEffect(() => {
-    if (activeDrawerTab === "trace") {
-      // For default tab, persist to localStorage (display + filters)
-      const config = {
-        viewMode,
-        spanTypeFilter,
-        visibleMetrics,
-        showAgentGraph,
-        filters: spanFilters,
-      };
-      traceViewStateRef.current = { key: storageKey, config };
-      try {
-        localStorage?.setItem(storageKey, JSON.stringify(config));
-      } catch {
-        // Storage can be unavailable in restricted/private environments.
-      }
-      return;
-    }
-    // Skip auto-save for imagine tabs (they save via their own Save View button)
-    if (isImagineActive || viewsReadOnly) return;
-    const activeView = customViews.find((v) => v.id === activeDrawerTab);
-    if (activeView && activeView.can_edit === false) return;
-    // For custom tabs, auto-save to backend (debounced)
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => {
-      const config = {
-        display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-        filters: spanFilters,
-      };
-      updateSavedView({ id: activeDrawerTab, config });
-    }, 1000);
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (activeDrawerTab !== "trace") return;
+    const config = {
+      viewMode,
+      spanTypeFilter,
+      visibleMetrics,
+      showAgentGraph,
+      filters: spanFilters,
     };
+    traceViewStateRef.current = { key: storageKey, config };
+    try {
+      localStorage?.setItem(storageKey, JSON.stringify(config));
+    } catch {
+      // Storage can be unavailable in restricted/private environments.
+    }
   }, [
     viewMode,
     spanTypeFilter,
@@ -918,7 +893,6 @@ const TraceDetailDrawerV2 = ({
     spanFilters,
     activeDrawerTab,
     storageKey,
-    updateSavedView,
   ]);
 
   // Reset view to defaults
@@ -928,60 +902,6 @@ const TraceDetailDrawerV2 = ({
     setVisibleMetrics(DEFAULT_VIEW_CONFIG.visibleMetrics);
     setShowAgentGraph(DEFAULT_VIEW_CONFIG.showAgentGraph);
   }, []);
-
-  // Create new view from current config (called from "+" button or filter save)
-  // Save View popover state
-  const [saveViewAnchor, setSaveViewAnchor] = useState(null);
-  const [isSavingView, setIsSavingView] = useState(false);
-
-  const handleCreateView = useCallback((e) => {
-    setSaveViewAnchor(e?.currentTarget || e || document.body);
-  }, []);
-
-  const handleSaveViewConfirm = useCallback(
-    (name) => {
-      setIsSavingView(true);
-      const config = {
-        display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-        filters: spanFilters,
-      };
-      createSavedView(
-        {
-          project_id: projectId,
-          name,
-          tab_type: "traces",
-          config,
-        },
-        {
-          onSuccess: (res) => {
-            enqueueSnackbar("View created", { variant: "success" });
-            const newId = res?.data?.result?.id;
-            if (newId) setActiveDrawerTab(newId);
-            setSaveViewAnchor(null);
-            setIsSavingView(false);
-          },
-          onError: (err) => {
-            enqueueSnackbar(
-              getRequestErrorMessage(err, "Failed to create view"),
-              {
-                variant: "error",
-              },
-            );
-            setIsSavingView(false);
-          },
-        },
-      );
-    },
-    [
-      viewMode,
-      spanTypeFilter,
-      visibleMetrics,
-      showAgentGraph,
-      spanFilters,
-      projectId,
-      createSavedView,
-    ],
-  );
 
   // Close (delete) a custom view tab
   const handleCloseTab = useCallback((tabId) => {
@@ -1022,6 +942,16 @@ const TraceDetailDrawerV2 = ({
     open && sharedToken ? traceId : null,
     ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
   );
+  const asked = sharedToken ? sharedTrace : ownTrace;
+  // Closed it asks for nothing any more. What it showed stays in it until it
+  // has slid out.
+  const last = useRef(null);
+  if (open) last.current = { traceId, asked };
+  const [isOut, setIsOut] = useState(!open);
+  useEffect(() => {
+    if (open) setIsOut(false);
+  }, [open]);
+  const slides = !open && !isOut && last.current?.traceId === traceId;
   const {
     data: traceData,
     isLoading,
@@ -1029,7 +959,7 @@ const TraceDetailDrawerV2 = ({
     error,
     isFetching,
     refetch,
-  } = sharedToken ? sharedTrace : ownTrace;
+  } = slides ? last.current.asked : asked;
   // A failed refresh must not present cached spans or totals as current data.
   const data = isError ? undefined : traceData;
   // Skills loaded in this trace (SKILL-TRACES §7.2), behind skillTraces.
@@ -1442,6 +1372,7 @@ const TraceDetailDrawerV2 = ({
         onClose={onClose}
         focusBack={focusBack}
         variant="persistent"
+        SlideProps={{ onExited: () => setIsOut(true) }}
         PaperProps={{
           ...(takesFocus && {
             ref: setPanel,
@@ -1573,7 +1504,6 @@ const TraceDetailDrawerV2 = ({
           canManageViews={!viewsReadOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
-          onCreateTab={handleCreateView}
           onCreateImagineTab={handleCreateImagineTab}
           onReorderTabs={
             viewsReadOnly
@@ -2183,7 +2113,10 @@ const TraceDetailDrawerV2 = ({
                         }}
                       >
                         <Typography variant="caption">
-                          {summary.totalSpans || summary.total_spans} spans
+                          {summary.totalSpans || summary.total_spans}{" "}
+                          {(summary.totalSpans || summary.total_spans) === 1
+                            ? "span"
+                            : "spans"}
                         </Typography>
                         <Typography variant="caption">
                           {formatLatency(
@@ -2402,16 +2335,6 @@ const TraceDetailDrawerV2 = ({
             }
           />
         )}
-
-        {/* Save View Popover */}
-        <SaveViewPopover
-          anchorEl={saveViewAnchor}
-          open={Boolean(saveViewAnchor)}
-          onClose={() => setSaveViewAnchor(null)}
-          onSave={handleSaveViewConfirm}
-          isLoading={isSavingView}
-          existingNames={ownViewNames}
-        />
 
         {/* Delete tab confirmation dialog */}
         <ConfirmDialog

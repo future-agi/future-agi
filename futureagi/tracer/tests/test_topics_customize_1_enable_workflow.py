@@ -962,6 +962,36 @@ def test_the_first_page_counts_the_whole_sort(
     ]
 
 
+def test_the_sort_reads_only_the_saved_environment(
+    observe_project, config, store, monkeypatch
+):
+    production = {
+        "column_id": "deployment.environment",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "production",
+            "col_type": "SPAN_ATTRIBUTE",
+        },
+    }
+    config.environment = "production"
+    config.save(update_fields=["environment"])
+    found = Rows(monkeypatch, [("u1", 1)], population=10)
+
+    enable.run_backfill_ids(
+        {"project_id": str(observe_project.id), "window": "recent", "lens": None}
+    )
+
+    # This week's page: the environment, then its window.
+    page, whole = found.counted
+    assert page[:-1] == [production]
+    assert page[-1]["column_id"] == "created_at"
+    # The whole sort counts the same scope over the 30 days.
+    assert whole[:-1] == [production]
+    assert whole[-1]["column_id"] == "created_at"
+    assert whole[-1] != page[-1]
+
+
 def test_a_sort_goes_on_when_the_whole_of_it_cannot_be_counted(
     observe_project, config, store, monkeypatch
 ):

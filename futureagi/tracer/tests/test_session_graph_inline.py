@@ -254,7 +254,8 @@ def test_an_affordable_latency_chart_is_computed_inline_not_scheduled(scheduled,
     points = _points(payload)
     assert points[LO + timedelta(hours=1)]["value"] == 812.25
     assert points[LO + timedelta(hours=1)]["primary_traffic"] == 3
-    assert points[LO]["value"] == 0.0
+    # No session began in it: no latency, not one of 0.
+    assert points[LO]["value"] is None
     # One estimate, then the one statement.
     (estimate,) = analytics.estimates()
     (graph,) = analytics.graphs()

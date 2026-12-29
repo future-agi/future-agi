@@ -583,3 +583,65 @@ def test_an_annotated_row_keeps_its_usage_event_id_when_the_task_runs_again(
     every = ids.first_try | ids.scheduled_once_more | ids.new_run
     assert None not in every and len(every) == 3 * 2
     assert ids.outside == {None}
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("closed_by", ["user_id", "verified"])
+def test_only_a_row_the_model_annotated_is_billed(tenants, model_boundaries, closed_by):
+    own, *_ = tenants
+    annotation, column = _annotation(own)
+    open_row = Row.objects.create(dataset=own.dataset, order=1)
+    # A person set or accepted the first row's only cell.
+    Cell.objects.create(
+        dataset=own.dataset,
+        row=own.row,
+        column=column,
+        value="No",
+        feedback_info={
+            "annotation": {
+                closed_by: str(own.user.id) if closed_by == "user_id" else True
+            }
+        },
+    )
+    agent = model_boundaries[0]
+    # A model that costs nothing is still a run, billed at the minimum.
+    agent.llm = SimpleNamespace(cost={"total_cost": 0}, token_usage={})
+    events = []
+    clear_workspace_context()
+    with patch("ee.usage.services.emitter.emit", events.append):
+        for row in (own.row, open_row):
+            auto_annotate.generate_annotations_task._original_func(
+                str(own.label.id),
+                str(annotation.id),
+                str(own.organization.id),
+                row_id=str(row.id),
+            )
+    assert agent.evaluate.call_count == 1
+    assert [(e.properties["row_id"], e.amount) for e in events] == [
+        (str(open_row.id), 1)
+    ]
+    assert Cell.objects.get(row=own.row, column=column).value == "No"
+
+
+@pytest.mark.requires_ee
+def test_a_row_with_one_open_cell_left_is_billed_once(tenants, model_boundaries):
+    own, *_ = tenants
+    annotation, column = _annotation(own)
+    _output_column(own.dataset, column.source_id)
+    Cell.objects.create(
+        dataset=own.dataset,
+        row=own.row,
+        column=column,
+        value="No",
+        feedback_info={"annotation": {"user_id": str(own.user.id)}},
+    )
+    agent = model_boundaries[0]
+    agent.llm = SimpleNamespace(cost={"total_cost": 0.05}, token_usage={})
+    events = []
+    clear_workspace_context()
+    with patch("ee.usage.services.emitter.emit", events.append):
+        auto_annotate.generate_annotations_task._original_func(
+            str(own.label.id), str(annotation.id), str(own.organization.id)
+        )
+    assert agent.evaluate.call_count == 1
+    assert [e.properties["raw_cost_usd"] for e in events] == ["0.05"]

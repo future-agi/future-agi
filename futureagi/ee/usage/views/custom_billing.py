@@ -37,7 +37,9 @@ def _resolve_caller_org(request):
     return getattr(user, "organization", None)
 
 
-_FORBIDDEN_INTERNAL_KEYS = frozenset({"internal_notes", "mercury_account_note"})
+_FORBIDDEN_INTERNAL_KEYS = frozenset(
+    {"internal_notes", "bank_account_note", "mercury_account_note"}
+)
 
 
 def _sanitize_custom_billing_summary(summary: dict) -> dict:
@@ -56,7 +58,7 @@ def enrich_billing_summary_payload(
 ) -> dict:
     """Merge customer-safe ``custom_contract`` and ``scoped_credits`` into a billing/pricing payload.
 
-    Always excludes ``internal_notes`` and ``mercury_account_note``.
+    Always excludes ``internal_notes``, ``bank_account_note``, and ``mercury_account_note``.
     """
     result = dict(payload or {})
     if organization is None:

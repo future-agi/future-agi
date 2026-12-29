@@ -640,16 +640,14 @@ def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):
 @pytest.mark.parametrize(
     "environ,expected",
     [
-        ({}, 32),
-        ({"GRANIAN_WORKERS": "2"}, 16),
-        # Four or eight web processes had 8 or 4 each: too few for a filtered
-        # topic page or All projects to read within its 10 s.
-        ({"GRANIAN_WORKERS": "4"}, 12),
-        ({"GRANIAN_WORKERS": "8"}, 12),
-        ({"GRANIAN_WORKERS": "16"}, 6),
+        ({}, 8),
+        ({"GRANIAN_WORKERS": "2"}, 4),
+        ({"GRANIAN_WORKERS": "4"}, 4),
+        ({"GRANIAN_WORKERS": "8"}, 4),
+        ({"GRANIAN_WORKERS": "16"}, 2),
         ({"GRANIAN_WORKERS": "64"}, 2),
-        ({"GRANIAN_WORKERS": "two"}, 32),
-        ({"GRANIAN_WORKERS": "2", "TOPICS_READER_CONNECTIONS": ""}, 16),
+        ({"GRANIAN_WORKERS": "two"}, 8),
+        ({"GRANIAN_WORKERS": "2", "TOPICS_READER_CONNECTIONS": ""}, 4),
         ({"GRANIAN_WORKERS": "2", "TOPICS_READER_CONNECTIONS": "5"}, 5),
         ({"GRANIAN_WORKERS": "16", "TOPICS_READER_CONNECTIONS": "24"}, 24),
         ({"TOPICS_READER_CONNECTIONS": "0"}, 0),
@@ -664,7 +662,11 @@ def test_the_web_workers_share_the_default_reader_limit(environ, expected):
 def test_the_default_readers_of_one_container_stay_a_share_of_postgres():
     from tfc.settings.settings import _topics_reader_connections
 
-    for workers in range(1, 49):
+    for workers in range(1, 17):
         each = _topics_reader_connections({"GRANIAN_WORKERS": str(workers)})
-        # A third of the 300 connections the shipped Postgres allows.
+        # Stay within 32 reader connections per container across multi-worker setups.
+        assert workers * each <= 32
+    for workers in range(17, 49):
+        each = _topics_reader_connections({"GRANIAN_WORKERS": str(workers)})
+        assert each == 2
         assert workers * each <= 96

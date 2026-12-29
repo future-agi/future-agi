@@ -40,6 +40,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from tracer.services.clickhouse.v2 import trajectory_sql
 from tracer.services.clickhouse.v2.id_remap_sql import (
     NIL_UUID,
     remap_left_join,
@@ -63,6 +64,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     CONTENT_STATE_KEY,
     CONTENT_UNAVAILABLE_KEY,
     ENCODING_INLINE,
+    ENCODING_ITEMS_V1,
     TRAJECTORY_HYDRATION_COLUMNS,
     TRAJECTORY_SPAN_COLUMNS,
     TrajectoryContentUnavailable,
@@ -401,6 +403,74 @@ def _utc_text(value: datetime) -> str:
     if value.tzinfo is None:
         raise ValueError("naive datetime")
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+# ``root_trace_ids_matching``: the root rows of one chunk of traces in one
+# project, every live version (no FINAL). Both scopes are registered with the
+# logical SQL's fragment allowlist.
+_ROOT_SEARCH_CTE = "WITH rs_traces AS (SELECT arrayJoin(%(tids)s) AS rs_trace_id) "
+_ROOT_SEARCH_ROWS = "rs_rows"
+_ROOT_SEARCH_PROJECT = "project_id = %(pid)s"
+_ROOT_SEARCH_SCOPE = trajectory_sql.scope_fragment(
+    "trace_id IN (SELECT rs_trace_id FROM rs_traces) "
+    "AND (parent_span_id IS NULL OR empty(parent_span_id))"
+)
+_ROOT_SEARCH_ROW_SCOPE = trajectory_sql.scope_fragment(
+    f"{_ROOT_SEARCH_ROWS}.project_id = %(pid)s "  # noqa: S608 - fixed SQL
+    f"AND {_ROOT_SEARCH_ROWS}.trace_id IN (SELECT rs_trace_id FROM rs_traces) "
+    f"AND ({_ROOT_SEARCH_ROWS}.parent_span_id IS NULL "
+    f"OR empty({_ROOT_SEARCH_ROWS}.parent_span_id))"
+)
+# The fallback's pass-through: every compacted root is a candidate.
+_ROOT_SEARCH_COMPACTED = f"payload_encoding = '{ENCODING_ITEMS_V1}'"
+
+
+def _root_search_attrs_sql(alias: str = "") -> str:
+    """The attribute sources of a feed row's input: ``input.value`` or any
+    transcript message's content, matched on ``%(q)s``."""
+    a = f"{alias}." if alias else ""
+    return (
+        f"positionCaseInsensitiveUTF8({a}attrs_string['input.value'], %(q)s) > 0 "
+        "OR arrayExists((rs_k, rs_v) -> "
+        "startsWith(rs_k, 'conversation.transcript.') "
+        "AND endsWith(rs_k, '.message.content') "
+        "AND positionCaseInsensitiveUTF8(rs_v, %(q)s) > 0, "
+        f"mapKeys({a}attrs_string), mapValues({a}attrs_string))"
+    )
+
+
+def _root_search_column_sql(*, compacted_pass_through: bool) -> str:
+    """The search over the stored ``input`` column; with
+    ``compacted_pass_through`` every compacted root matches too."""
+    pass_through = f" OR {_ROOT_SEARCH_COMPACTED}" if compacted_pass_through else ""
+    return (
+        f"{_ROOT_SEARCH_CTE}SELECT DISTINCT trace_id FROM spans "  # noqa: S608 - fixed SQL
+        f"PREWHERE {_ROOT_SEARCH_PROJECT} AND {_ROOT_SEARCH_SCOPE} "
+        f"WHERE is_deleted = 0 AND ({_root_search_attrs_sql()} "
+        f"OR positionCaseInsensitiveUTF8(input, %(q)s) > 0{pass_through})"
+    )
+
+
+def _root_search_logical_sql() -> str:
+    """The search over the logical input text (``logical_text_join_sql``): the
+    column on an inline root, the rebuilt text on a compacted one."""
+    join, text = trajectory_sql.logical_text_join_sql(
+        trajectory_sql.INPUT_SIDE,
+        project_sql=_ROOT_SEARCH_PROJECT,
+        alias=_ROOT_SEARCH_ROWS,
+        join_alias="lc_in",
+        span_scope_sql=_ROOT_SEARCH_SCOPE,
+        row_scope_sql=_ROOT_SEARCH_ROW_SCOPE,
+    )
+    return (
+        f"{_ROOT_SEARCH_CTE}SELECT DISTINCT {_ROOT_SEARCH_ROWS}.trace_id FROM "  # noqa: S608 - fixed SQL
+        "(SELECT trace_id, project_id, parent_span_id, attrs_string, input, "
+        "payload_encoding, payload_envelope FROM spans "
+        f"PREWHERE {_ROOT_SEARCH_PROJECT} AND {_ROOT_SEARCH_SCOPE} "
+        f"WHERE is_deleted = 0) AS {_ROOT_SEARCH_ROWS} {join} "
+        f"WHERE ({_root_search_attrs_sql(_ROOT_SEARCH_ROWS)} "
+        f"OR positionCaseInsensitiveUTF8({text}, %(q)s) > 0)"
+    )
 
 
 # A read "as of" a cutoff keeps a row only when its latest version was written by
@@ -2441,6 +2511,56 @@ class CHSpanReader:
             scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
         )
 
+    def root_trace_ids_matching(
+        self, trace_ids: list[str], needle: str, *, project_id: str | None = None
+    ) -> list[str]:
+        """The traces of ``trace_ids`` in one project whose root span may show
+        ``needle`` (case-insensitive) as a feed row's input: in
+        ``attrs_string['input.value']``, a transcript message's content or the
+        ``input`` column. Ids only, in no order.
+
+        A superset for the caller to confirm: any live version of a root
+        counts (no FINAL). In a project with compacted rows the ``input``
+        side is matched on its logical text (``logical_text_join_sql``).
+        Under the kill switch, or where a compacted root's content cannot be
+        read (a logical-content marker fails the statement), the column is
+        matched and every compacted root is a candidate. ``needle`` reaches
+        the statement only as ``%(q)s``. ``project_id`` is required
+        (``UnscopedSpanReadError``).
+        """
+        _require_scope("root_trace_ids_matching", project_id=project_id)
+        if not trace_ids or not needle:
+            return []
+        pid = str(project_id)
+        params: dict[str, Any] = {
+            "tids": [str(t) for t in trace_ids],
+            "pid": pid,
+            "q": needle,
+        }
+        fallback = _root_search_column_sql(compacted_pass_through=True)
+        try:
+            logical = trajectory_sql.require_logical_reads_for(pid)
+        except TrajectoryHydrationUnavailable:
+            return self._root_trace_ids(fallback, params)
+        if not logical:
+            return self._root_trace_ids(
+                _root_search_column_sql(compacted_pass_through=False), params
+            )
+        try:
+            return self._root_trace_ids(_root_search_logical_sql(), params)
+        except Exception as exc:
+            typed = trajectory_sql.logical_content_error(exc)
+            if typed is None:
+                raise
+            trajectory_sql.report_logical_content_failure(
+                typed, {"project_id": pid}, surface="feed_trace_search"
+            )
+        return self._root_trace_ids(fallback, params)
+
+    def _root_trace_ids(self, sql: str, params: dict[str, Any]) -> list[str]:
+        rows = self._client.query(sql, parameters=params).result_rows
+        return [str(row[0]) for row in rows]
+
     def roots_by_session_ids(
         self, session_ids: list[str], *, project_id: str
     ) -> list[CHSpan]:
@@ -2571,6 +2691,24 @@ class CHSpanReader:
                 if began is not None:
                     found.append(began if began.tzinfo else began.replace(tzinfo=UTC))
         return min(found, default=None)
+
+    def first_hour(
+        self, *, project_id: str, deadline: ReadDeadline | None = None
+    ) -> datetime | None:
+        """The hour in which the first span of a project began, deleted ones
+        too. Grouped by the keys of the hourly projection, which answers it from
+        a row per hour instead of one per span."""
+        [(began,)] = self._client.query(
+            "SELECT minOrNull(hour) FROM ("
+            "SELECT toStartOfHour(start_time) AS hour FROM spans"
+            " WHERE project_id = %(pid)s GROUP BY project_id, hour)",
+            parameters={"pid": str(project_id)},
+            settings=_deadline_settings(deadline),
+        ).result_rows
+        hour: datetime | None = began
+        if hour is None or hour.tzinfo:
+            return hour
+        return hour.replace(tzinfo=UTC)
 
     def span_ids_in_several_traces(
         self,

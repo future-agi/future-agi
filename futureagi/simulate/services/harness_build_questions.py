@@ -1947,7 +1947,10 @@ def activate_pending_agent_version(job: HostedHarnessJob) -> bool:
         return False
 
     from simulate.models import HarnessAgentVersionRuntime
-    from simulate.services.harness_agent_versions import preflight_agent_version
+    from simulate.services.harness_agent_versions import (
+        mirror_default_status,
+        preflight_agent_version,
+    )
 
     with transaction.atomic():
         runtime = (
@@ -1985,6 +1988,7 @@ def activate_pending_agent_version(job: HostedHarnessJob) -> bool:
         if locked.agent_version_id != version.id:
             locked.agent_version = version
             update_fields.append("agent_version")
+            mirror_default_status(version)
         locked.save(update_fields=update_fields)
 
     job.agent_version_id = locked.agent_version_id

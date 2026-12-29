@@ -56,13 +56,28 @@ const INVOICE_STATUS_META = {
   overdue: { label: "Overdue", role: "danger" },
 };
 
+const BANK_TRANSFER_RAILS = new Set(["bank_transfer", "mercury_bank_transfer"]);
+
+function isBankTransferRail(rail) {
+  return BANK_TRANSFER_RAILS.has(String(rail || "").toLowerCase());
+}
+
 const PAYMENT_RAIL_LABELS = {
   comped: "Startup Program",
   stripe_card: "Stripe Card",
   stripe_invoice: "Stripe Invoice",
-  mercury_bank_transfer: "Direct Bank Transfer (ACH / Wire)",
+  bank_transfer: "Bank Transfer",
+  mercury_bank_transfer: "Bank Transfer",
   aws_marketplace: "AWS Marketplace",
   gcp_marketplace: "GCP Marketplace",
+};
+
+const GRANT_CADENCE_LABELS = {
+  monthly: "each month",
+  quarterly: "each quarter",
+  semi_annual: "every 6 months",
+  annual: "each year",
+  one_time: "upfront",
 };
 
 const CATEGORY_SHORT_LABELS = {
@@ -137,8 +152,7 @@ const CUSTOM_LIMIT_META = {
   hard_spend_cap_usd: {
     label: "Contract spend cap",
     format: (v) => usd(v),
-    // Reaching this amount does not reliably stop anything; a saved limit does.
-    note: "The contract spend cap is the amount agreed in your contract. Don't rely on it to pause usage. To stop at an amount, save a Monthly Spend Limit on the Billing page.",
+    note: "When monthly usage reaches this contract cap, metered usage pauses automatically and organization Owners and Admins are notified by email.",
   },
 };
 
@@ -231,7 +245,8 @@ ContractStatusBadge.propTypes = {
 // `remaining_balance_usd` changes only when a month is closed, so it is never shown
 // as what is left. `month` and `left_in_month_usd` come with the amounts of a month.
 function ScopedCreditGrantRow({ grant, month, compact }) {
-  const monthlyRaw = grant.monthly_amount_usd ?? 0;
+  const grantCadence = grant.grant_cadence || "monthly";
+  const monthlyRaw = grant.grant_amount_usd ?? grant.monthly_amount_usd ?? 0;
   const monthly = Number(monthlyRaw);
   const left = month ? grant.left_in_month_usd : undefined;
   const isLeftKnown = typeof left === "number";
@@ -307,7 +322,9 @@ function ScopedCreditGrantRow({ grant, month, compact }) {
             component="span"
             sx={{ color: "text.secondary", fontWeight: 400, ml: 0.5 }}
           >
-            {isLeftKnown ? `left for ${formatUtcMonth(month)}` : "each month"}
+            {isLeftKnown
+              ? `left for ${formatUtcMonth(month)}`
+              : GRANT_CADENCE_LABELS[grantCadence] || "each month"}
           </Box>
         </Typography>
       </Stack>
@@ -429,7 +446,7 @@ export default function CustomContractAndCreditsCard({
     : [];
   const showWireSection =
     !compact &&
-    (customContract?.payment_rail === "mercury_bank_transfer" ||
+    (isBankTransferRail(customContract?.payment_rail) ||
       Boolean(wireInstructions));
   const showInvoicesTable = !compact && recentInvoices.length > 0;
   const limitEntries = formatLimitEntries(customContract?.custom_limits);
@@ -609,8 +626,8 @@ export default function CustomContractAndCreditsCard({
             <Stack spacing={1.5} data-testid="bank-transfer-section">
               <Divider />
               <Typography typography="m3" fontWeight={600} color="text.primary">
-                {customContract?.payment_rail === "mercury_bank_transfer"
-                  ? "Direct Bank Transfer (ACH / Wire)"
+                {isBankTransferRail(customContract?.payment_rail)
+                  ? "Bank Transfer (ACH / Wire)"
                   : "Wire / ACH Transfer Instructions"}
               </Typography>
 

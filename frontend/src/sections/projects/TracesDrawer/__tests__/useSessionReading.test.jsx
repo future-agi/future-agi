@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const http = vi.hoisted(() => ({ get: vi.fn() }));
 const gate = vi.hoisted(() => ({ asked: vi.fn(), answer: null }));
+const place = vi.hoisted(() => ({ preloadReading: vi.fn() }));
+vi.mock("../ReadingPlace", () => place);
 vi.mock("src/utils/axios", () => ({ default: http }));
 vi.mock("src/api/contracts/api-surface", () => ({
   apiPath: (template) => template,
@@ -31,6 +33,7 @@ import useSessionReading, {
   isLaid,
   knowsBreak,
   readingOfRow,
+  useReadingAhead,
 } from "../useSessionReading";
 
 const ID = refund().unit_id;
@@ -66,11 +69,14 @@ beforeEach(() => {
 describe("in Observe", () => {
   it("asks for nothing before the first words are there, then once", async () => {
     const hook = mount({ after: false });
-    expect(gate.asked).toHaveBeenLastCalledWith("p1", false);
+    // Whether there may be one is known by then, and what draws it is there.
+    expect(gate.asked).toHaveBeenLastCalledWith("p1", true);
+    expect(place.preloadReading).toHaveBeenCalledTimes(1);
     expect(http.get).not.toHaveBeenCalled();
     expect(hook.result.current).toMatchObject({
       reading: null,
       waiting: false,
+      may: false,
     });
     hook.rerender({ after: true });
     expect(hook.result.current.waiting).toBe(true);
@@ -88,6 +94,51 @@ describe("in Observe", () => {
     });
     expect(http.get).toHaveBeenCalledTimes(1);
     expect(http.get.mock.calls[0][1].params).toMatchObject({ words: false });
+  });
+
+  it("asks beside the words where the opener knows that it was read, as the map does", async () => {
+    const hook = mount({ after: false, awaits: true });
+    expect(hook.result.current.waiting).toBe(true);
+    expect(http.get).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(hook.result.current.reading).not.toBeNull());
+  });
+
+  it("has one that was read before from the first paint, also some minutes later", async () => {
+    // As the app keeps what nobody shows any more.
+    client = new QueryClient({
+      defaultOptions: { queries: { gcTime: 60_000 } },
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const hook = mount({ after: true });
+      await waitFor(() => expect(hook.result.current.reading).not.toBeNull());
+      hook.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+      const again = mount({ after: false });
+      expect(again.result.current).toMatchObject({
+        reading: { unitId: ID },
+        waiting: false,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("has the next one's as soon as somebody goes on to it", async () => {
+    const ahead = renderHook(
+      (now) => useReadingAhead({ projectId: "p1", id: ID, ...now }),
+      { wrapper, initialProps: { enabled: false } },
+    );
+    expect(http.get).not.toHaveBeenCalled();
+    ahead.rerender({ enabled: true });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(mount({ after: false }).result.current).toMatchObject({
+      reading: { unitId: ID },
+      waiting: false,
+    });
+    // And not asked for once more.
+    expect(http.get).toHaveBeenCalledTimes(1);
   });
 
   it("asks for none where somebody switched it off, and knows whether there may be one", () => {

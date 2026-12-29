@@ -15,6 +15,9 @@ import CellMarkdown from "src/sections/common/CellMarkdown";
 import CustomVideoPlayer from "src/components/VideoPlayer/CustomVideoPlayer";
 import TestAudioPlayer from "../../custom-audio/TestAudioPlayer";
 import ImageCard from "src/components/multimodal/ImageCard";
+import Markdown from "src/utils/safe-markdown";
+import { serializeMessageValue } from "src/utils/message-text";
+import { isNativeToolPart, nativePartText } from "./nativeGenAIMessages";
 
 const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
   const [tabValue, setTabValue] = useState("raw");
@@ -40,8 +43,9 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
   //   return value?.cellValue;
   // }, [value?.cellValue, dataType]);
 
-  const { texts, images, audios, videos } = useMemo(() => {
+  const { texts, toolMarkdown, images, audios, videos } = useMemo(() => {
     const texts = [];
+    const toolMarkdown = new Map();
     const images = [];
     const audios = [];
     const videos = [];
@@ -53,6 +57,12 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
     value?.cellValue?.forEach((item) => {
       if (typeof item === "string") {
         return texts.push(item);
+      }
+      if (isNativeToolPart(item)) {
+        // Raw and Copy keep the JSON; the Markdown tab shows it formatted.
+        const json = serializeMessageValue(item);
+        toolMarkdown.set(json, nativePartText(item));
+        return texts.push(json);
       }
       if (item.type === "text") {
         texts.push(item.text);
@@ -68,7 +78,7 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
       }
     });
 
-    return { texts, images, audios, videos };
+    return { texts, toolMarkdown, images, audios, videos };
   }, [value?.cellValue]);
 
   return (
@@ -215,6 +225,19 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
               sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
             >
               {texts.map((text) => {
+                if (toolMarkdown?.has(text)) {
+                  return (
+                    <Box
+                      key={text}
+                      sx={{
+                        whiteSpace: "normal",
+                        "& pre": { whiteSpace: "pre-wrap" },
+                      }}
+                    >
+                      <Markdown>{toolMarkdown.get(text)}</Markdown>
+                    </Box>
+                  );
+                }
                 if (isJson(text)) {
                   return (
                     <CustomJsonViewer

@@ -425,8 +425,19 @@ def eval_changed_for(project, start, end, eval_id) -> dict | None:
 
 
 def _live_series(
-    store, project, rl, days, end, unit_ids, index, option, topic_ids=None
+    store,
+    project,
+    rl,
+    days,
+    end,
+    unit_ids,
+    index,
+    option,
+    topic_ids=None,
+    as_id: str | None = None,
 ) -> dict[str, list[dict]]:
+    """Per-topic daily figures; with ``as_id`` (a sub-topic's page) every
+    row counts under that topic."""
     from django.db.models.functions import TruncDate
 
     rows = (
@@ -446,8 +457,8 @@ def _live_series(
     shown = shown_topics(index)
     acc: dict[str, dict] = {}
     for row in rows:
-        tid = live_id(index, row.get("topic_id"))
-        if tid is None or tid not in shown:
+        tid = as_id or live_id(index, row.get("topic_id"))
+        if tid is None or (not as_id and tid not in shown):
             continue
         slot = acc.setdefault(tid, {}).setdefault(
             row.get("day"), dict.fromkeys(FIELDS, 0)
@@ -550,25 +561,30 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
             row_lens_id=rl,
             lens_label=lens_label,
         )
-    only = live_id(index, topic_id) if topic_id else None
+    # A sub-topic's page answers for the sub-topic, not its parent.
+    own = live_id(index, topic_id, to_top=False) if topic_id else None
+    sub = own if own and index[own]["parent_id"] else None
+    only = sub or (live_id(index, topic_id) if topic_id else None)
+    if sub and index[sub]["status"] == "active":
+        topics = {**topics, sub: index[sub]}
     # A topic page reads its own topic's rows and days only (with every
     # topic merged into it); the project's totals stay whole, as its chip
     # is judged against them.
     narrowed = [only or str(topic_id)] if topic_id else None
-    rows = (
-        store.assignments(
-            project,
-            rl,
-            window=window,
-            topic_ids=narrowed,
-            unit_ids=unit_ids,
-            include_other=False,
-        )
-        .order_by()
-        .values("topic_id")
-        .annotate(**_eval_counts("fact__", option))
-    )
-    per_topic = fold(rows, index, FIELDS)
+    assigned = store.assignments(
+        project,
+        rl,
+        window=window,
+        topic_ids=narrowed,
+        unit_ids=unit_ids,
+        include_other=False,
+    ).order_by()
+    if sub:
+        found = assigned.aggregate(**_eval_counts("fact__", option))
+        per_topic = {sub: {k: found.get(k) or 0 for k in FIELDS}}
+    else:
+        rows = assigned.values("topic_id").annotate(**_eval_counts("fact__", option))
+        per_topic = fold(rows, index, FIELDS)
     for row in per_topic.values():
         row["eval_rate"] = _rate_of(row, option)
 
@@ -591,7 +607,16 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     first = day_start(days[0])
     drawn, _ = units_from(project, unit, params, unit_ids, window, first)
     series = _live_series(
-        store, project, rl, days, end, drawn, index, option, topic_ids=narrowed
+        store,
+        project,
+        rl,
+        days,
+        end,
+        drawn,
+        index,
+        option,
+        topic_ids=narrowed,
+        as_id=sub,
     )
     changed = eval_changed_for(project, day_start(days[0]), end, eval_id)
     return shape_evals(

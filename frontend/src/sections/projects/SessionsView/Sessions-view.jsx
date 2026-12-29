@@ -1,4 +1,4 @@
-import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import { dateRangeText } from "src/components/custom-datepicker/dateRange";
 import { Box } from "@mui/material";
 import PropTypes from "prop-types";
 import {
@@ -11,7 +11,10 @@ import {
 } from "src/api/project/saved-views";
 import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
 import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
-import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
+import {
+  ATTRIBUTE_KEY_BUDGET,
+  hydrateStoredFilterList,
+} from "src/api/contracts/filter-contract";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
 import React, {
@@ -27,6 +30,7 @@ import React, {
 import { useParams, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { Helmet } from "react-helmet-async";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -126,6 +130,7 @@ import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import ColumnConfigureDropDown from "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
+import { sanitizeColumnStateSort } from "../UsersView/userSortContract";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
 import {
   reorderColumns,
@@ -150,6 +155,19 @@ import {
 const getLiveSessionGridApi = (gridRef) => {
   const api = gridRef?.current?.api;
   return isGridApiLive(api) ? api : null;
+};
+
+// Saved column state may sort by a column the backend no longer flags
+// `sortable` in the loaded columns; drop that sort so it is never sent.
+// Callers wait for the backend columns before applying.
+const applySavedColumnState = (api, state, columns) => {
+  const sortableIds = new Set(
+    columns.filter((c) => c.sortable === true).map((c) => c.id),
+  );
+  api.applyColumnState({
+    state: sanitizeColumnStateSort(state, (colId) => sortableIds.has(colId)),
+    applyOrder: true,
+  });
 };
 
 // Build filter fields dynamically from session columns + base fields
@@ -201,14 +219,10 @@ export const getDateLabel = (dateFilter) => {
   if (option && option !== "Custom") {
     return PRESET_DATE_LABELS[option] || `Past ${option}`;
   }
-  const dates = dateFilter?.dateFilter;
-  if (!dates || dates.length < 2)
-    return `Past ${DEFAULT_OBSERVE_LIST_DATE_OPTION}`;
-  const start = new Date(dates[0]);
-  const end = getDateRangeDisplayEnd(dates);
-  if (isNaN(start.getTime()) || isNaN(end.getTime()))
-    return `Past ${DEFAULT_OBSERVE_LIST_DATE_OPTION}`;
-  return `${start.toLocaleDateString()} - ${end.toLocaleDateString()}`;
+  return (
+    dateRangeText(dateFilter?.dateFilter) ||
+    `Past ${DEFAULT_OBSERVE_LIST_DATE_OPTION}`
+  );
 };
 
 /** The filters a link brings (the address is the only place they are). A link
@@ -309,17 +323,6 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     [extraFilters, isUserMode, observeId],
   );
 
-  const handleAddEvals = useCallback(() => {
-    const url = buildAddEvalsDraft({
-      observeId,
-      rowType: "sessions",
-      mainFilters: [],
-      extraFilters,
-      dateFilter,
-    });
-    navigate(url);
-  }, [observeId, extraFilters, dateFilter, navigate]);
-
   // --- Display panel state ---
   const [showCompare, setShowCompare] = useUrlState(
     "sessionShowCompare",
@@ -381,6 +384,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         : [],
     [isUserMode, userIdForUserMode],
   );
+
+  // User mode carries the grid's user scope, and the project when the
+  // filters narrow it to one.
+  const handleAddEvals = useCallback(() => {
+    const url = buildAddEvalsDraft({
+      observeId: toolbarProjectId,
+      rowType: "sessions",
+      mainFilters: userScopeFilter,
+      extraFilters,
+      dateFilter,
+    });
+    navigate(url);
+  }, [toolbarProjectId, userScopeFilter, extraFilters, dateFilter, navigate]);
 
   // Combine canonical filter arrays. Both sources already use the API shape.
   const finalFilters = useMemo(() => {
@@ -923,11 +939,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         pendingColumnStateRef.current = display.columnState;
       } else {
         const api = getLiveSessionGridApi(sessionGridApiRef);
-        if (api?.applyColumnState) {
-          api.applyColumnState({
-            state: display.columnState,
-            applyOrder: true,
-          });
+        if (api?.applyColumnState && sessionColumns?.length > 0) {
+          applySavedColumnState(api, display.columnState, sessionColumns);
         } else {
           pendingColumnStateRef.current = display.columnState;
         }
@@ -1045,10 +1058,17 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     const idsFromNodes = nodes
       .map((n) => n.data?.session_id || n.data?.id)
       .filter(Boolean);
-    const toggled =
-      Array.isArray(ssState.toggledNodes) && ssState.toggledNodes.length > 0
-        ? ssState.toggledNodes
-        : idsFromNodes;
+    // Under select-all toggledNodes are the rows left out, so an empty list
+    // must stay empty rather than fall back to the loaded rows.
+    let toggled = idsFromNodes;
+    if (ssState.selectAll) {
+      toggled = ssState.toggledNodes || [];
+    } else if (
+      Array.isArray(ssState.toggledNodes) &&
+      ssState.toggledNodes.length > 0
+    ) {
+      toggled = ssState.toggledNodes;
+    }
     useSessionsGridStore.setState({
       toggledNodes: toggled,
       selectAll: !!ssState.selectAll,
@@ -1134,11 +1154,13 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
         if (!observeId) return;
+        // Select-all sends the grid's filters; ids are then the rows left out.
         const replayData = {
           project_id: observeId,
           replay_type: REPLAY_MODULES.SESSIONS,
-          ids: toggledNodes,
+          ids: (toggledNodes || []).filter(Boolean),
           select_all: selectAll,
+          ...(selectAll ? { filters: toBackendFilters(finalFilters) } : {}),
         };
         createReplaySessions(replayData, {
           onSuccess: (data) => {
@@ -1146,8 +1168,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             setReplayType(REPLAY_TYPES.NEW_GROUP);
             setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
           },
-          onError: () => {
-            enqueueSnackbar("Failed to start replay", { variant: "error" });
+          onError: (error) => {
+            enqueueSnackbar(
+              getSafeActionErrorMessage(error, "Failed to start replay"),
+              { variant: "error" },
+            );
           },
         });
       } else if (action === "annotation-queue") {
@@ -1165,6 +1190,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       observeId,
       toggledNodes,
       selectAll,
+      finalFilters,
       sessionFilterSelectionMode,
       createReplaySessions,
       setCreatedReplay,
@@ -1233,12 +1259,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       if (!isGridApiLive(params.api)) return;
       sessionGridApiRef.current = params;
       setHeaderConfig((prev) => ({ ...prev, gridApi: params.api }));
-      // Drain any saved-view columnState that arrived before the grid mounted.
-      if (pendingColumnStateRef.current && params.api?.applyColumnState) {
-        params.api.applyColumnState({
-          state: pendingColumnStateRef.current,
-          applyOrder: true,
-        });
+      // Drain any saved-view columnState that arrived before the grid mounted,
+      // once the backend columns (with their `sortable` flag) are loaded;
+      // otherwise the [sessionColumns] effect drains it when they land.
+      if (
+        pendingColumnStateRef.current &&
+        params.api?.applyColumnState &&
+        sessionColumns.length > 0
+      ) {
+        applySavedColumnState(
+          params.api,
+          pendingColumnStateRef.current,
+          sessionColumns,
+        );
         pendingColumnStateRef.current = null;
       }
       // Drain a queued refresh request — fires when the saved-view apply
@@ -1250,7 +1283,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         pendingRefreshRef.current = false;
       }
     },
-    [setHeaderConfig],
+    [setHeaderConfig, sessionColumns],
   );
 
   // Drain pendingColumnState once sessionColumns updates (custom cols
@@ -1259,13 +1292,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // columnState — applying state before custom cols are merged would
   // silently drop widths/order/sort for the unknown colIds.
   useEffect(() => {
-    if (!pendingColumnStateRef.current) return;
+    if (!pendingColumnStateRef.current || !sessionColumns?.length) return;
     const api = getLiveSessionGridApi(sessionGridApiRef);
     if (!api?.applyColumnState) return;
-    api.applyColumnState({
-      state: pendingColumnStateRef.current,
-      applyOrder: true,
-    });
+    applySavedColumnState(api, pendingColumnStateRef.current, sessionColumns);
     pendingColumnStateRef.current = null;
   }, [sessionColumns]);
 
@@ -1718,6 +1748,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+        attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
       />
 
       <ConflictDialog

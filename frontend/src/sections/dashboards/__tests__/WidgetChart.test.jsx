@@ -8,6 +8,7 @@ import { TABLE_BUCKET_LIMIT } from "../widgetUtils";
 import {
   AGGREGATION_POLL_MAX_ATTEMPTS,
   AGGREGATION_POLLING_PAUSED_MESSAGE,
+  AGGREGATION_POLL_TIMEOUT_MS,
   AGGREGATION_REQUEST_TIMEOUT_MS,
 } from "src/utils/queryReadState";
 import WidgetPieCharts from "../WidgetPieCharts";
@@ -621,6 +622,110 @@ describe("WidgetChart — queued exact refresh", () => {
     );
   });
 
+  it("keeps polling a widget the server reports as queued past two windows, then renders it", async () => {
+    vi.useFakeTimers();
+    const queuedResponse = {
+      data: {
+        result: {
+          metrics: [],
+          query_complete: false,
+          query_status: "pending",
+          query_sampled: false,
+          query_refreshing: true,
+          query_queued: true,
+        },
+      },
+    };
+    const runningResponse = structuredClone(queuedResponse);
+    delete runningResponse.data.result.query_queued;
+    const completedResponse = queryResult([
+      { timestamp: "2026-07-09T00:00:00Z", value: 12 },
+    ]);
+    const onQuerySettled = vi.fn();
+    h.query.mutate.mockImplementation((_request, options) =>
+      options?.onSuccess?.(queuedResponse),
+    );
+
+    render(
+      <WidgetChart
+        widget={baseWidget}
+        dashboardId="dashboard-1"
+        globalDateRange={null}
+        onQuerySettled={onQuerySettled}
+      />,
+    );
+
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(2 * AGGREGATION_POLL_TIMEOUT_MS + 20_000),
+    );
+
+    expect(screen.queryByText(AGGREGATION_POLLING_PAUSED_MESSAGE)).toBeNull();
+    expect(screen.getByText(PREPARING_MESSAGE)).toBeInTheDocument();
+    expect(onQuerySettled).not.toHaveBeenCalled();
+    const queuedRequestCount = h.query.mutate.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    expect(h.query.mutate.mock.calls.length).toBeGreaterThan(
+      queuedRequestCount,
+    );
+
+    h.query.mutate
+      .mockImplementationOnce((_request, options) =>
+        options?.onSuccess?.(runningResponse),
+      )
+      .mockImplementationOnce((_request, options) =>
+        options?.onSuccess?.(completedResponse),
+      );
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(screen.getByTestId("apex-line")).toBeInTheDocument();
+    expect(screen.queryByText(AGGREGATION_POLLING_PAUSED_MESSAGE)).toBeNull();
+    expect(onQuerySettled).toHaveBeenCalledOnce();
+    expect(onQuerySettled).toHaveBeenCalledWith(
+      expect.objectContaining({ exact: true, pollingPaused: false }),
+    );
+  });
+
+  it("still pauses a pending widget after one window when the server never reports it as queued", async () => {
+    vi.useFakeTimers();
+    const pendingResponse = {
+      data: {
+        result: {
+          metrics: [],
+          query_complete: false,
+          query_status: "pending",
+          query_sampled: false,
+          query_refreshing: true,
+        },
+      },
+    };
+    const onQuerySettled = vi.fn();
+    h.query.mutate.mockImplementation((_request, options) =>
+      options?.onSuccess?.(pendingResponse),
+    );
+
+    render(
+      <WidgetChart
+        widget={baseWidget}
+        dashboardId="dashboard-1"
+        globalDateRange={null}
+        onQuerySettled={onQuerySettled}
+      />,
+    );
+
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(AGGREGATION_POLL_TIMEOUT_MS + 10_000),
+    );
+
+    expect(screen.getByText(AGGREGATION_POLLING_PAUSED_MESSAGE)).toBeVisible();
+    expect(onQuerySettled).toHaveBeenCalledOnce();
+    expect(onQuerySettled).toHaveBeenCalledWith(
+      expect.objectContaining({ exact: false, pollingPaused: true }),
+    );
+    const pausedRequestCount = h.query.mutate.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(h.query.mutate).toHaveBeenCalledTimes(pausedRequestCount);
+  });
+
   it("times out an unresolved request while preserving the previous exact snapshot", async () => {
     vi.useFakeTimers();
     const cachedResponse = queryResult([
@@ -1152,6 +1257,48 @@ describe("WidgetChart — pie with multiple metrics", () => {
     h.query.isPending = false;
     h.query.isError = false;
     h.query.data = null;
+  });
+
+  it.each([
+    [true, "hides the total and says how many values are shown"],
+    [false, "shows the total when the breakdown is complete"],
+  ])("capped breakdown=%s: %s", (truncated) => {
+    h.query.data = multiMetricResult([
+      {
+        name: "Traces",
+        aggregation: "count",
+        unit: "",
+        series: Array.from({ length: 100 }, (_, i) => ({
+          name: `user-${i}`,
+          data: [pt(1)],
+        })),
+        ...(truncated && {
+          series_total: 150,
+          series_truncated: true,
+          series_shown: 100,
+        }),
+      },
+    ]);
+    render(
+      <WidgetChart
+        widget={pieWidget(
+          [{ name: "Traces", aggregation: "count" }],
+          [{ name: "user" }],
+        )}
+        globalDateRange={null}
+      />,
+    );
+
+    const caption = screen.queryByText(
+      "Top 100 of 150 values; total not shown",
+    );
+    if (truncated) expect(caption).toBeInTheDocument();
+    else expect(caption).not.toBeInTheDocument();
+
+    const donutCalls = h.apex.mock.calls.filter(([p]) => p.type === "donut");
+    const { labels } = donutCalls.at(-1)[0].options.plotOptions.pie.donut;
+    expect(labels.total.show).toBe(!truncated);
+    expect(labels.value.show).toBe(!truncated);
   });
 
   it("renders one donut per metric when three metrics are broken down", () => {

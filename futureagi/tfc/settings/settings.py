@@ -85,6 +85,11 @@ EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
 DASHBOARD_V1_REFRESH_WORKERS_READY = (
     os.getenv("DASHBOARD_V1_REFRESH_WORKERS_READY", "").strip().lower() == "true"
 )
+# Enable on producers only after every worker polling the configured exact queue
+# accepts ``time_range.timezone`` on dashboard query identities.
+DASHBOARD_ZONED_REFRESH_WORKERS_READY = (
+    os.getenv("DASHBOARD_ZONED_REFRESH_WORKERS_READY", "").strip().lower() == "true"
+)
 
 # Eval-usage API reads use ClickHouse in deployed environments. Keep the
 # source selection explicit so contract tests and standalone installs can use
@@ -962,11 +967,11 @@ TOPICS_FAULT_SWITCH = False
 
 # Topics' reader connections (_topics_reader_connections): what one web process
 # has when it is alone, the least one of several keeps, and the most they hold
-# together, a third of the 300 connections the Distributed Compose file and the
-# Helm chart's bundled Postgres allow (Standalone allows 200).
-_TOPICS_READERS_ALONE = 32
-_TOPICS_READERS_EACH = 12
-_TOPICS_READERS_TOGETHER = 96
+# together. Sized for PgBouncer-backed Cloud pods (4 web replicas + 1 Temporal
+# worker × 8 = 40 of a 200-connection pool) as well as multi-worker containers.
+_TOPICS_READERS_ALONE = 8
+_TOPICS_READERS_EACH = 4
+_TOPICS_READERS_TOGETHER = 32
 
 
 def _topics_reader_connections(environ) -> int:
@@ -976,10 +981,9 @@ def _topics_reader_connections(environ) -> int:
     parts one after another, and 0 always does.
 
     Unset, it follows the web processes of this container (GRANIAN_WORKERS,
-    one by default): 32 for one, 16 each for two, 12 each up to eight, then
-    their share of 96, never under 2. A filtered topic page and All projects
-    read about as fast with 12 as with 32, and about a third slower with 4.
-    Every replica holds as many again: see deploy/env-reference.toml."""
+    one by default): 8 for one, 4 each for two to eight, then their share
+    of 32, never under 2. Every replica holds as many again: see
+    deploy/env-reference.toml."""
     try:
         workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
     except ValueError:
@@ -1045,6 +1049,10 @@ WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
 # them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
 # connection's own address is used.
 AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
+
+# Bearer token GET /metrics (tfc.views.metrics) requires. Empty: every scrape
+# answers 401.
+METRICS_AUTH_TOKEN = os.getenv("METRICS_AUTH_TOKEN", "").strip()
 
 # Celery Configuration Options
 
@@ -1157,6 +1165,14 @@ CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = os.getenv(
 )
 CODE_NODE_TEST_RUN_ORG_CONCURRENCY = max(
     1, int(os.getenv("CODE_NODE_TEST_RUN_ORG_CONCURRENCY", "3") or "3")
+)
+# "Check connection" on a chat endpoint (Agents > Connect): request budgets
+# (DRF-style rates). Each check holds a web worker for up to two turns.
+CHAT_ENDPOINT_CHECK_ORG_THROTTLE_RATE = os.getenv(
+    "CHAT_ENDPOINT_CHECK_ORG_THROTTLE_RATE", "30/min"
+)
+CHAT_ENDPOINT_CHECK_USER_THROTTLE_RATE = os.getenv(
+    "CHAT_ENDPOINT_CHECK_USER_THROTTLE_RATE", "10/min"
 )
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
@@ -2434,9 +2450,11 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
-from .stripe_billing import (  # noqa: E402
+from .stripe_billing import (  # noqa: E402 - Stripe settings live with the billing configuration block
+    refuse_api_base_with_live,
     reject_stripe_on_self_hosted,
     resolve_accept_live,
+    resolve_stripe_api_base,
 )
 
 reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
@@ -2447,6 +2465,8 @@ BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
 BUSINESS_YEARLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_YEARLY_STRIPE_PRICE_ID")
 
 STRIPE_LIVE = bool(STRIPE_SECRET_KEY and STRIPE_SECRET_KEY.startswith("sk_live"))
+STRIPE_API_BASE = resolve_stripe_api_base(os.environ.get("STRIPE_API_BASE", ""))
+refuse_api_base_with_live(STRIPE_API_BASE, STRIPE_LIVE)
 
 # Signing secret for the billing webhook endpoint. Keyed off the same
 # live/test signal StripeService._is_live() uses, so the secret can never

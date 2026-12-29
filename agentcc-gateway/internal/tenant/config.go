@@ -1073,10 +1073,12 @@ type AlertRuleFilter struct {
 
 // AlertChannelConfig configures an alert notification channel.
 type AlertChannelConfig struct {
-	Name    string            `json:"name"`
-	Type    string            `json:"type"` // "webhook", "slack", "log"
-	URL     string            `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"` // "webhook", "slack", "teams", "google_chat", "pagerduty", "log"
+	URL           string            `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SigningSecret string            `json:"signing_secret,omitempty"`
+	RoutingKey    string            `json:"routing_key,omitempty"`
 }
 
 // PrivacyConfig holds per-org PII redaction settings.

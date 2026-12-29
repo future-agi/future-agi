@@ -83,7 +83,7 @@ var billingDedupNS = uuid.MustParse("a7c3e1f0-5d29-4b6a-8c14-9f2b0e6d3a71")
 
 // billingEventID is deterministic per dedupKey so re-polls dedup to a single
 // event even if the org's billing mode flips between polls; empty dedupKey →
-// random id (SDK batches don't re-poll).
+// random id (a request with several traces).
 func billingEventID(dedupKey string) string {
 	if dedupKey == "" {
 		return uuid.New().String()
@@ -530,8 +530,8 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // deduplicated while the trajectory store is active: the event is the one
 // EmitIngestion writes, field for field. For a storage-mode org with a
 // single-trace key the event_id is also claimed (BilledClaim) in the same
-// MULTI/EXEC as the XADD, so a later export chunk of the same trace knows it
-// is a duplicate. Events-mode orgs, empty keys and a nil claim take
+// MULTI/EXEC as the XADD, so the same export sent again knows it is a
+// duplicate. Events-mode orgs, empty keys and a nil claim take
 // EmitIngestion itself (best effort, dropped when the queue is full). Like
 // EmitIngestion it binds the mode at acceptance and queues the write on the
 // buffered usage worker. A claimed event is billing and is never dropped:

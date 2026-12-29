@@ -22,6 +22,20 @@ def paid_with_own_key(evaluator: Any) -> bool:
     return callable(ran_only_on_own_key) and ran_only_on_own_key() is True
 
 
+def is_code_check(eval_template: Any, evaluator: Any) -> bool:
+    """Whether a run is a code check and not a judge run.
+
+    What the template runs decides, never its name: a judge may be called
+    ``contains``. A function eval made from a system one keeps the ``llm`` type
+    that a template has by default.
+    """
+    from sdk.utils.helpers import _is_deterministic_code_eval, template_runs_code
+
+    return template_runs_code(eval_template) or _is_deterministic_code_eval(
+        evaluator=evaluator
+    )
+
+
 def eval_llm_cost(
     cost: Mapping[str, Any] | None, evaluator: Any, **log_fields: Any
 ) -> tuple[float, bool]:

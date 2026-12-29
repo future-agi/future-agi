@@ -49,6 +49,7 @@ OPEN = nudges._IN_FLIGHT
 Message = HostedHarnessConversationMessage
 
 NUDGE_RESULT = ".futureagi-nudge-result.json"
+OUTSIDE_PRODUCTION_KEY = "answered_outside_production"
 PROOFS = "proofs.json"
 NUDGE_NOT_STARTED_AFTER = timedelta(minutes=15)
 NUDGE_LANDING_RETRY_AFTER = timedelta(minutes=5)
@@ -372,6 +373,7 @@ def answer_rebuild(
     """Queue the rebuild a pending (or failed, "Rebuild again") nudge offers."""
     from simulate.services.harness_agent_versions import (
         _busy,
+        _outside_production,
         _side_row,
         browser_gate,
         values_gate,
@@ -383,10 +385,11 @@ def answer_rebuild(
     nudge = _check_answerable(environment, nudge_id)
     require_harness_authoring(str(environment.organization_id))
     trigger = _trigger(nudge)
+    outside_production = trigger is not None and _outside_production(trigger.id)
     if trigger is not None:
         _refuse_older_values(environment.id, nudge)
         runtime = _side_row(trigger.id)
-        browser_gate(runtime)
+        browser_gate(runtime, payload=environment.payload)
         values_gate(runtime)
     # Outside any transaction: it may read storage or GitHub.
     facts = _facts(environment, nudge)
@@ -434,7 +437,9 @@ def answer_rebuild(
                     state=State.REPLACED,
                     error={"code": "stopped_by_newer", "by": str(nudge.id)},
                 )
-            _queue(locked, nudge, facts, user=user)
+            _queue(
+                locked, nudge, facts, user=user, outside_production=outside_production
+            )
     if replaced:
         raise nudges._closed(nudge)
     logger.info("harness_nudge_answered nudge=%s answer=yes", nudge.id)
@@ -455,7 +460,12 @@ def _refuse_older_values(environment_id: Any, nudge: HarnessNudge) -> None:
 
 
 def _queue(
-    locked: HostedHarnessJob, nudge: HarnessNudge, facts: dict, *, user: Any
+    locked: HostedHarnessJob,
+    nudge: HarnessNudge,
+    facts: dict,
+    *,
+    user: Any,
+    outside_production: bool,
 ) -> None:
     from simulate.services.harness_versioning import drafts
 
@@ -468,7 +478,10 @@ def _queue(
         else nudge.base_environment_version_id
     )
     nudge.base_suite_version_id = locked.suite_version_id
-    nudge.draft_snapshot = {"answered_default_agent_id": _id(locked.agent_version_id)}
+    nudge.draft_snapshot = {
+        "answered_default_agent_id": _id(locked.agent_version_id),
+        OUTSIDE_PRODUCTION_KEY: outside_production,
+    }
     nudge.command_message = None
     nudge.error = None
     nudge.summary = None
@@ -992,14 +1005,8 @@ def _agent_move_refusal(
     return None
 
 
-def _record_agent_move(locked: HostedHarnessJob, nudge: HarnessNudge) -> None:
-    from simulate.services.harness_agent_versions import (
-        _record_activation,
-        record_hand_move,
-    )
-
-    record_hand_move(locked, nudge.answered_by, nudge.trigger_agent_version_id)
-    _record_activation(nudge.trigger_agent_version_id, {str(locked.id): "activated"})
+def _may_pin(nudge: HarnessNudge) -> bool:
+    return bool((nudge.draft_snapshot or {}).get(OUTSIDE_PRODUCTION_KEY))
 
 
 def _no_change_move(locked: HostedHarnessJob, nudge: HarnessNudge) -> dict[str, Any]:
@@ -1019,7 +1026,12 @@ def _no_change_move(locked: HostedHarnessJob, nudge: HarnessNudge) -> dict[str, 
         reason = _agent_move_refusal(locked, nudge, trigger)
         if reason is None:
             pending = gate_agent_move(
-                "no_change", locked, trigger, user=nudge.answered_by, nudge=nudge
+                "no_change",
+                locked,
+                trigger,
+                user=nudge.answered_by,
+                nudge=nudge,
+                may_pin=_may_pin(nudge),
             )
             if pending is not None:
                 # Moved, and E stamped, by the validation once the pairing passes.
@@ -1031,6 +1043,7 @@ def _no_change_move(locked: HostedHarnessJob, nudge: HarnessNudge) -> dict[str, 
                         locked,
                         trigger,
                         moved=hand_move(nudge.answered_by, trigger.id),
+                        may_pin=_may_pin(nudge),
                     )
             except HostedHarnessError as exc:
                 locked.refresh_from_db()
@@ -2256,6 +2269,11 @@ def _land(
     locked: HostedHarnessJob, nudge: HarnessNudge, proofs: Any, extra: dict
 ) -> dict[str, Any] | None:
     """Make the turn's draft the default; ``None`` when the pair can't be run."""
+    from simulate.services.harness_agent_versions import (
+        _record_activation,
+        hand_move,
+        record_hand_move,
+    )
     from simulate.services.harness_versioning import drafts
     from simulate.services.harness_versioning.validation import (
         can_validate,
@@ -2273,11 +2291,15 @@ def _land(
     held = trigger is not None and locked.agent_version_id == trigger.id
     held = held and values_move_waiting(locked)
     agent = trigger if reason is None and not held else None
+    picks = (
+        agent is not None and locked.agent_version_id != agent.id and _may_pin(nudge)
+    )
     environment_before = locked.environment_version_id
     # The new pairing is validated before the agent moves; the draft lands for the
     # current agent.
     validate = agent is not None and can_validate(locked, agent.id)
     activated = None
+    recorded = False
     for moving in (agent, None) if agent is not None and not validate else (None,):
         try:
             with transaction.atomic():
@@ -2308,14 +2330,22 @@ def _land(
             user=nudge.answered_by,
             nudge=nudge,
             from_environment_version_id=environment_before,
+            may_pin=picks,
         )
         if validation is None:
             try:
                 with transaction.atomic():
-                    move_agent(locked, agent)
+                    move_agent(
+                        locked,
+                        agent,
+                        moved=hand_move(nudge.answered_by, agent.id),
+                        may_pin=picks,
+                    )
             except HostedHarnessError:
                 locked.refresh_from_db()
                 reason = "not_prepared"
+            else:
+                recorded = True
         else:
             # Moved by the validation once the pairing passes.
             reason = "validating"
@@ -2344,7 +2374,9 @@ def _land(
         _validate(locked, nudge, version, proofs)
     if trigger is not None:
         if locked.agent_version_id == trigger.id and agent is not None:
-            _record_agent_move(locked, nudge)
+            if not recorded:
+                record_hand_move(locked, nudge.answered_by, trigger.id, may_pin=picks)
+            _record_activation(trigger.id, {str(locked.id): "activated"})
         summary["agent_default_moved"] = locked.agent_version_id == trigger.id
         if reason is not None and locked.agent_version_id != trigger.id:
             summary["agent_not_moved"] = reason

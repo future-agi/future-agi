@@ -869,6 +869,7 @@ describe("labels and marks", () => {
       id: "sug:r1",
       kind: "other",
       name: "Other",
+      words: null,
       emerging: null,
     });
     expect(kept).toBe(topic);
