@@ -247,7 +247,7 @@ def test_receipt_outcome_with_evals_reflects_required_eval_verdicts():
             by_required=True,
         ) == ("skipped", False)
 
-    # Withheld no_score receipt stays skipped (inconclusive) even when an eval passed.
+    # Withheld no_score receipt stays skipped (inconclusive) even when a required eval passed.
     assert _receipt_outcome_with_evals(
         outcome=NO_SCORE,
         call_outcome=NO_SCORE,
@@ -255,9 +255,20 @@ def test_receipt_outcome_with_evals_reflects_required_eval_verdicts():
         eval_outputs={"req": {"status": "completed", "output": 0.9}},
         live_evals=live,
         required_ids=required_ids,
-        by_required=False,
+        by_required=True,
         withheld=True,
     ) == ("skipped", False)
+
+    # Legacy / optional-only runs (by_required=False or no required_ids) are untouched.
+    assert _receipt_outcome_with_evals(
+        outcome="passed",
+        call_outcome="passed",
+        call_status="completed",
+        eval_outputs={"opt": {"status": "completed", "output": "Failed"}},
+        live_evals=live,
+        required_ids=frozenset(),
+        by_required=False,
+    ) == ("passed", False)
 
     # Worker-subject eval outputs are ignored for the call's verdict.
     assert _receipt_outcome_with_evals(
@@ -424,3 +435,103 @@ def test_run_summaries_and_executions_list_reflect_required_eval_failures(
     assert row["outcome_status"] == "failed"
     assert row["pass_rate"] == 33
     assert row["scored"] == 3
+
+
+@pytest.mark.django_db
+def test_receipt_outcome_counts_leaves_optional_only_runs_unchanged(
+    settings, organization, workspace
+):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessAttempt,
+        HostedHarnessExecution,
+        HostedHarnessReceipt,
+        HostedHarnessScenario,
+        Scenarios,
+        SimulateEvalConfig,
+    )
+    from simulate.services.run_outcome import receipt_outcome_counts
+    from simulate.tests.test_agent_overview_api import (
+        _agent,
+        _environment,
+        _execution,
+        _job,
+    )
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    agent = _agent(organization, workspace, "Optional Only Agent")
+    environment = _environment(agent, 1)
+    execution = _execution(environment.run_test, 10)
+    job = _job(
+        environment.run_test, minutes=10, environment=environment, execution=execution
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    scenario = Scenarios.objects.create(
+        name="Optional tone check",
+        source="seed",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+    )
+    opt_template = EvalTemplate.objects.create(
+        name="Optional Tone Only",
+        organization=organization,
+        workspace=workspace,
+        output_type_normalized="pass_fail",
+        config={"output": "Pass/Fail"},
+    )
+    opt_cfg = SimulateEvalConfig.objects.create(
+        name="Optional Tone Only",
+        run_test=environment.run_test,
+        eval_template=opt_template,
+        config={"required": False},
+        mapping={"conversation": "transcript"},
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.COMPLETED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        call_metadata={"harness_outcome_status": "passed"},
+        eval_outputs={
+            str(opt_cfg.id): {
+                "status": "completed",
+                "output_type": "Pass/Fail",
+                "output": "Failed",
+            }
+        },
+    )
+    reg = HostedHarnessScenario.objects.create(job=job, scenario_key="opt-1", number=1)
+    alloc = HostedHarnessExecution.objects.create(
+        job=job,
+        source_scenario=reg,
+        execution_key="opt-1",
+        trial_index=1,
+        call_execution=call,
+    )
+    HostedHarnessReceipt.objects.create(
+        job=job,
+        attempt=attempt,
+        scenario=reg,
+        execution=alloc,
+        attempt_number=1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        status="passed",
+        body={"status": "passed"},
+    )
+
+    tally = receipt_outcome_counts([job.pk], jobs=[job])[job.pk]
+    assert tally["by_status"] == {"passed": 1}
+    assert tally["no_score_by_status"] == {}

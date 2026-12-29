@@ -40,6 +40,7 @@ from simulate.services.run_results_v3_scoring import (
     judge_stored_eval,
     judged_by_required_evals,
     live_eval_specs_by_run_test,
+    required_eval_rule_on,
 )
 from simulate.types import is_worker_subject
 from simulate.utils.processing_outcomes import (
@@ -338,55 +339,41 @@ def _receipt_outcome_with_evals(
     eval_outputs: Any,
     live_evals: LiveEvals,
     required_ids: frozenset[str],
-    by_required: bool,
+    by_required: bool = True,
     withheld: bool = False,
 ) -> tuple[str, bool]:
-    """Adjust a current receipt's graded outcome for configured evaluation verdicts.
+    """Adjust a current receipt's graded outcome for required evaluation verdicts.
 
     Mirrors ``call_outcome`` / ``_outcome_by_required`` so ``outcome_passed``,
     ``outcome_failed``, ``outcome_skipped``, ``outcome_no_score``, ``outcome_status``,
-    and ``pass_rate`` reflect required (and active) evaluation failures consistently
-    with ``graded_passed`` / ``graded_measured`` / ``graded_pass_rate``.
+    and ``pass_rate`` reflect required evaluation failures consistently with
+    ``graded_passed`` / ``graded_measured`` / ``graded_pass_rate`` while leaving
+    legacy and optional-only runs untouched.
     """
     is_no_score = call_outcome == NO_SCORE
     if (
-        outcome in ("cancelled", "errored", "failed")
+        not by_required
+        or not required_ids
+        or outcome in ("cancelled", "errored", "failed")
         or call_status != CallExecution.CallStatus.COMPLETED
         or not isinstance(eval_outputs, dict)
         or not eval_outputs
     ):
         return outcome, is_no_score
 
-    if by_required:
-        required_verdicts = {
-            _configured_eval_verdict(data, live_evals[eval_id].spec)
-            for eval_id in required_ids
-            if isinstance((data := eval_outputs.get(eval_id)), dict)
-            and not is_worker_subject(data.get("subject"))
-        }
-        if "failed" in required_verdicts:
-            return "failed", False
-        if withheld:
-            return "skipped", False
-        if outcome == "passed" and (
-            "error" in required_verdicts or "skipped" in required_verdicts
-        ):
-            return "skipped", False
-        return outcome, is_no_score
-
-    verdicts = {
-        _configured_eval_verdict(data, live.spec)
-        for eval_id, live in live_evals.items()
+    required_verdicts = {
+        _configured_eval_verdict(data, live_evals[eval_id].spec)
+        for eval_id in required_ids
         if isinstance((data := eval_outputs.get(eval_id)), dict)
         and not is_worker_subject(data.get("subject"))
     }
-    if "failed" in verdicts:
+    if "failed" in required_verdicts:
         return "failed", False
     if withheld:
         return "skipped", False
-    if outcome == NO_SCORE and "passed" in verdicts:
-        return ("skipped", False) if "error" in verdicts else ("passed", False)
-    if outcome == "passed" and "error" in verdicts:
+    if outcome == "passed" and (
+        "error" in required_verdicts or "skipped" in required_verdicts
+    ):
         return "skipped", False
     return outcome, is_no_score
 
@@ -399,9 +386,10 @@ def receipt_outcome_counts(
     """Each job's receipts counted by status, and how many of each belong to a call with no score.
 
     A call the user stopped counts as cancelled, receipt or not. Soft-deleted calls are not counted.
-    Configured evaluation verdicts (including required-evaluation failures, errors, and skips) adjust
-    each current receipt's graded outcome so run summaries agree with ``graded_passed`` /
-    ``graded_measured``. ``job_ids`` must already be scoped to the caller."""
+    Required evaluation verdicts (failures, errors, and skips) adjust each current receipt's graded
+    outcome so run summaries agree with ``graded_passed`` / ``graded_measured``, while runs without
+    required evaluations keep the existing SQL tally path unchanged. ``job_ids`` must already be
+    scoped to the caller."""
     job_list = list(jobs) if jobs is not None else None
     job_ids = [job.pk for job in job_list] if job_list is not None else list(job_ids)
     tallies: dict[uuid.UUID, ReceiptTally] = {}
@@ -451,18 +439,15 @@ def receipt_outcome_counts(
     )
     call_outcome, outcome = receipt_outcome_expressions()
 
-    eval_context_by_job: dict[uuid.UUID, tuple[LiveEvals, frozenset[str], bool]] = {}
-    if eval_run_test_ids:
+    eval_context_by_job: dict[uuid.UUID, tuple[LiveEvals, frozenset[str]]] = {}
+    if eval_run_test_ids and required_eval_rule_on():
         specs = live_eval_specs_by_run_test(eval_run_test_ids)
         for job in job_rows:
             live = specs.get(job.run_test_id) if job.run_test_id else None
             if live:
                 required = live.required_ids()
-                eval_context_by_job[job.pk] = (
-                    live,
-                    required,
-                    judged_by_required_evals(required),
-                )
+                if judged_by_required_evals(required):
+                    eval_context_by_job[job.pk] = (live, required)
 
     plain_job_ids = [job.pk for job in job_rows if job.pk not in eval_context_by_job]
     if plain_job_ids:
@@ -525,7 +510,7 @@ def receipt_outcome_counts(
             )
             .order_by()
         ):
-            live_evals, required_ids, by_required = eval_context_by_job[job_id]
+            live_evals, required_ids = eval_context_by_job[job_id]
             call_status = (
                 exec_call_status if execution_id is not None else scen_call_status
             )
@@ -539,7 +524,7 @@ def receipt_outcome_counts(
                 eval_outputs=eval_outputs,
                 live_evals=live_evals,
                 required_ids=required_ids,
-                by_required=by_required,
+                by_required=True,
                 withheld=bool(receipt_withheld),
             )
             tally = tallies.setdefault(
