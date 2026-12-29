@@ -539,6 +539,11 @@ def list_console_models(organization, workspace=None, *, user=None):
 
     byos = {"available": False, "providers": [], "error": None}
     try:
+        level = (
+            user.get_membership_level(organization) or 0
+            if user and hasattr(user, "get_membership_level")
+            else 0
+        )
         headers = {
             "X-Org-Id": org_id,
             "X-Account-Pool-User-Id": str(user.pk)
@@ -547,9 +552,9 @@ def list_console_models(organization, workspace=None, *, user=None):
             "X-Account-Pool-Role": (
                 (
                     "owner"
-                    if user.get_membership_level(organization) >= Level.OWNER
+                    if level >= Level.OWNER
                     else "admin"
-                    if user.get_membership_level(organization) >= Level.ADMIN
+                    if level >= Level.ADMIN
                     else "member"
                 )
                 if user and hasattr(user, "get_membership_level")
