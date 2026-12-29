@@ -349,6 +349,7 @@ export function resolveDashboardSkillWindow(preset, range, now = Date.now()) {
   let start = null;
   if (preset === "today" || preset === "yesterday") {
     // The viewer's local day, the same window the widget query covers.
+    // TODO: take this window from the backend (see getDateRange).
     const day = getDateRange(preset, new Date(now));
     start = Date.parse(day.start);
     const dayEndMs = parseInstant(day.end).date.getTime();
