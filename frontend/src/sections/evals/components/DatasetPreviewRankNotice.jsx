@@ -200,6 +200,7 @@ export default function DatasetPreviewRankNotice({
     }));
   const { customPrices, refresh: refreshPrices } = useCustomPrices();
   const { data: live } = useQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- both ids are in the key, read with ?. while there is no run
     queryKey: ["promoted-run", createdRun?.datasetId, createdRun?.id],
     queryFn: () =>
       axios

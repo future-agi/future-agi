@@ -393,7 +393,7 @@ class TestResults:
         assert call["template_data"]["alert_url"].endswith(
             f"/dashboard/simulate/environments/{environment.id}"
         )
-        assert call["template_data"]["alert_button"] == "Open environment"
+        assert call["template_data"]["alert_action"] == "Open environment"
 
     def test_regression_email_links_to_the_environment(self, user, environment, suite):
         from django.conf import settings

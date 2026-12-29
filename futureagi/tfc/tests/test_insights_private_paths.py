@@ -43,6 +43,7 @@ INSIGHTS_ROUTES = [
     "/tracer/why",
     "/tracer/why.json",
     "/tracer/topics/overview/",
+    f"/tracer/v1/projects/{RUN}/topics/",
     f"/simulate/v3/test-executions/{RUN}/insights/runs/",
     f"/simulate/v3/test-executions/{RUN}/insights/runs/{RUN}/ask/",
 ]
@@ -52,6 +53,7 @@ OTHER_ROUTES = [
     "/tracer/insights-archive/",
     "/tracer/whyx/",
     "/tracer/project/",
+    f"/tracer/v1/projects/{RUN}/attachments/uploads",
     f"/simulate/v3/test-executions/{RUN}/calls/",
 ]
 
@@ -177,6 +179,7 @@ def test_the_prefixes_cover_whole_namespaces():
         "/tracer/instant-eval/",
         "/tracer/why/",
         "/tracer/topics/",
+        "/tracer/v1/projects/*/topics/",
         "/simulate/v3/test-executions/*/insights/",
     )
 

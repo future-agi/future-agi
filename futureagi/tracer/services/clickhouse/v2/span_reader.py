@@ -574,9 +574,7 @@ _DATA_KEYS: tuple[str, ...] = (
 # → the ``_READ_COLUMNS`` entry that produces it. Caller strings are
 # resolved through this map, never interpolated. ``strict`` pins the two tuples
 # together — a column added to one and not the other shifts the positional decode.
-_PROJECTION_SQL: dict[str, str] = dict(
-    zip(_DATA_KEYS, _READ_COLUMNS, strict=True)
-)
+_PROJECTION_SQL: dict[str, str] = dict(zip(_DATA_KEYS, _READ_COLUMNS, strict=True))
 
 
 def _projection_columns(columns: list[str]) -> tuple[str, ...]:
@@ -687,8 +685,7 @@ def _export_columns_for_fields(field_names: set[str]) -> set[str]:
     return {
         column
         for column in columns
-        if column in _EXPORT_COLUMN_SQL
-        and column not in _EXPORT_OVERLAY_ONLY_COLUMNS
+        if column in _EXPORT_COLUMN_SQL and column not in _EXPORT_OVERLAY_ONLY_COLUMNS
     }
 
 
@@ -2712,9 +2709,7 @@ class CHSpanReader:
             rows = self._client.query(
                 sql, parameters={**params, "tids": batch}, settings={}
             ).result_rows
-            out.extend(
-                dict(zip(self._ACTIVITY_KEYS, row, strict=True)) for row in rows
-            )
+            out.extend(dict(zip(self._ACTIVITY_KEYS, row, strict=True)) for row in rows)
         out.sort(key=lambda s: (s["trace_id"], s["start_time"], s["id"]))
         return out
 

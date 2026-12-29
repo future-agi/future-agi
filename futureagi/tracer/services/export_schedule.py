@@ -269,7 +269,9 @@ def _waits_to_retry(schedule, now, lower=None):
     not delay the next attempt, and a schedule edited since may have been put
     right: none waits.
     """
-    lower = lower if lower is not None else (schedule.last_run_at or schedule.created_at)
+    lower = (
+        lower if lower is not None else (schedule.last_run_at or schedule.created_at)
+    )
     jobs = BulkExportJob.objects.filter(
         Q(window_end__gt=lower) | Q(window_end__isnull=True),
         schedule=schedule,

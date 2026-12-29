@@ -297,7 +297,6 @@ def test_grandfathered_window_is_a_floor_for_the_plan_the_org_is_on(
         )
 
 
-
 @pytest.mark.django_db
 def test_grandfathered_free_org_has_30_included_days_and_no_extension_cost():
     from django.utils import timezone

@@ -280,7 +280,9 @@ def test_a_late_record_is_kept_while_nothing_is_deleted(
 
 
 def test_the_page_of_cloud_says_what_the_customer_sees(
-    billing, cloud, settings  # noqa: F811
+    billing,
+    cloud,
+    settings,  # noqa: F811
 ):
     """Cloud does not claim logs are hidden until the deletion switch is on."""
     settings.RETENTION_DELETES_DATA = None
@@ -431,9 +433,7 @@ def test_business_per_stream_recordings_contract_ignores_stale_90d_policy_on_pub
         days_saved_at=timezone.now(),
     )
 
-    assert (
-        rp.contract_retention_days(str(org.pk), "simulation_recordings") == 730
-    )
+    assert rp.contract_retention_days(str(org.pk), "simulation_recordings") == 730
     assert (
         rp.effective_chosen_policy_days(
             row, now=timezone.now(), strict=True, is_cloud=True

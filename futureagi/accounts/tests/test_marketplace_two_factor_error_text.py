@@ -20,6 +20,7 @@ from rest_framework.test import APIRequestFactory
 from structlog.testing import capture_logs
 
 from accounts.services.two_factor_challenge import create_challenge
+from accounts.tests.test_webauthn_input import credential_envelope
 from accounts.views import aws_marketplace as aws_views
 from accounts.views import gcp_marketplace as gcp_views
 
@@ -341,7 +342,7 @@ class TestPasskeyVerify:
                 self.path,
                 {
                     "challenge_token": create_challenge(user, ["passkey"]),
-                    "credential": {},
+                    "credential": credential_envelope(),
                     "session_id": session_id,
                 },
                 format="json",

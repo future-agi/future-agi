@@ -304,6 +304,8 @@ def test_a_session_removed_during_a_re_sort_is_not_sorted_again(
     placed = store.assignments(observe_project, LENS)
     assert list(placed.values_list("unit_id", "topic_id")) == [("s2", added.id)]
     assert TopicCentroid.objects.get(topic=added).member_count == 1
+
+
 @pytest.mark.parametrize("drawn_before", [True, False], ids=["moved", "new"])
 def test_a_unit_being_removed_gets_no_point_on_the_map(observe_project, drawn_before):
     """A layout reads its units' vectors, works out where they go, and only
@@ -378,6 +380,8 @@ def test_a_layout_waits_for_a_removal_before_it_takes_old_points_off_the_map(
     laid_out_at = TopicConfig.objects.get(project=observe_project).last_layout_at
     [by_the_layout] = points.filter(deleted_at=laid_out_at)
     assert by_the_layout.unit_id == "old2"
+
+
 # ─── Locks taken in the same order ───────────────────────────────────────────
 def test_a_review_decision_waits_for_a_removal_that_needs_its_item(
     auth_client, observe_project
@@ -477,6 +481,8 @@ def test_a_first_session_being_stored_holds_no_trace_while_it_waits_for_the_proj
     assert ObservationSpan.objects.filter(trace__in=traces).count() == count
     observe_project.refresh_from_db()
     assert observe_project.session_config
+
+
 def _rename(client, project, row):
     response = client.post(
         "/tracer/topics/edits/",
@@ -494,6 +500,8 @@ def _rename(client, project, row):
 
 def _sort_into(client, project, row):
     resort.run_resort(str(project.id), LENS, topic_ids=[str(row.id)])
+
+
 @pytest.mark.parametrize("change", [_rename, _sort_into], ids=["edit", "re-sort"])
 def test_a_change_to_topics_waits_for_a_removal_that_needs_them(
     auth_client, observe_project, monkeypatch, change
@@ -564,6 +572,8 @@ def test_a_suggestion_of_units_being_sorted_waits_for_the_whole_batch(
         fact.refresh_from_db()
         assert fact.lens_readings[LENS]["suggestion"] == review_id
         assert fact.assignments.get(lens=LENS).topic_id == added.id
+
+
 def test_a_refit_takes_the_next_version_after_a_change_that_holds_the_project(
     observe_project, monkeypatch
 ):
@@ -865,7 +875,9 @@ def _resort(project, refunds):
     return lambda: _sort_into(None, project, refunds)
 
 
-@pytest.mark.parametrize("sort", [_resort, _absorb_by_centroid], ids=["re-sort", "refit"])
+@pytest.mark.parametrize(
+    "sort", [_resort, _absorb_by_centroid], ids=["re-sort", "refit"]
+)
 def test_sorting_holds_no_unit_a_persons_move_needs(observe_project, monkeypatch, sort):
     """A person's move holds the project and its topic, then takes the units
     one by one. Sorting takes a unit and then needs its topic, so it has to
@@ -964,6 +976,8 @@ def test_a_move_from_the_map_finds_its_units_before_it_takes_the_project(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["result"]["moved"] == 2
     assert free == [True]
+
+
 def _collector_trace(project, session):
     trace_delete._retire_ch_only_dependents(project, [str(uuid.uuid4())])
 

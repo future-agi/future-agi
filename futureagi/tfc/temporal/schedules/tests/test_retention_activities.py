@@ -90,7 +90,7 @@ def test_retention_activity_invokes_available_dependency(
 
 @pytest.fixture
 def cloud_job(monkeypatch):
-    """The two functions of the optional package the nightly job may call."""
+    """The functions of the optional package the nightly job may call."""
     hide = MagicMock(return_value={"org-1": {"gateway_logs": 50}})
     start_windows = MagicMock(return_value=1)
     tasks = ModuleType(_RETENTION_MODULE)
@@ -99,7 +99,13 @@ def cloud_job(monkeypatch):
     monkeypatch.setattr(
         views, "promote_due_retention_changes", start_windows, raising=False
     )
-    for module in (tasks, views):
+    # Stubbed too: with the package installed and already imported, the job would
+    # call the real function.
+    entitlements = ModuleType("ee.cloud.billing.entitlements_v2")
+    monkeypatch.setattr(
+        entitlements, "end_due_single_sign_on", MagicMock(), raising=False
+    )
+    for module in (tasks, views, entitlements):
         monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setitem(sys.modules, _CLOUD_RETENTION_MODULE, tasks)
     for parent in ("ee.cloud", "ee.cloud.billing"):

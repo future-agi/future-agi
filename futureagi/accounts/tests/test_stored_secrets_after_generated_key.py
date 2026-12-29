@@ -1,9 +1,13 @@
 """Rows stored while Distributed Compose supplied the SECRET_KEY stay readable
 once the install runs on its own generated key; sessions do not carry over."""
 
+from datetime import timedelta
+from unittest.mock import patch
+
 import pyotp
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 
 from accounts.authentication import (
@@ -26,10 +30,14 @@ def test_an_authenticator_set_up_before_the_generated_key_still_works(user, sett
     cache.clear()
     settings.SECRET_KEY = FORMER_COMPOSE_SECRET_KEY
     _, _, secret = create_totp_device(user)
-    assert confirm_totp_device(user, pyotp.TOTP(secret).now())
+    now = timezone.now()
+    totp = pyotp.TOTP(secret)
+    with patch("accounts.services.totp_service.timezone.now", return_value=now):
+        assert confirm_totp_device(user, totp.at(now - timedelta(seconds=30)))
 
     settings.SECRET_KEY = GENERATED_KEY
-    assert verify_totp_code(user, pyotp.TOTP(secret).now())
+    with patch("accounts.services.totp_service.timezone.now", return_value=now):
+        assert verify_totp_code(user, totp.at(now))
 
 
 @pytest.mark.django_db

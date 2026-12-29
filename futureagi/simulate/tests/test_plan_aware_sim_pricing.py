@@ -664,9 +664,7 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
     )
     _install_fake_v2_billing(monkeypatch, org_plans={str(organization.id): "business"})
     on_v2_plan = False
-    consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
-    consumer_mod._org_uses_v2_first = lambda _org_id: on_v2_plan
-    monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_mod)
+    _set_v2_first(monkeypatch, lambda _org_id: on_v2_plan)
 
     job = HostedHarnessJob.no_workspace_objects.create(
         run_id=uuid.uuid4(),

@@ -38,7 +38,7 @@ import { useUserManagementStore } from "./UserManagementStore";
 import {
   MEMBER_GATEWAY_KEYS_WARNING,
   notifyMemberRemoved,
-} from "./memberGatewayKeys";
+} from "src/utils/memberGatewayKeys";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 const formatItem = (email) => email.trim().toLowerCase();

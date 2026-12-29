@@ -49,7 +49,7 @@ const errorOf = (e) => {
 };
 
 /** Why a stdio server is greyed: the server refuses one for a run. */
-export const STDIO_REASON =
+const STDIO_REASON =
   "A command would have to start on Future AGI's servers, which run none. Serve your MCP server over Streamable HTTP.";
 
 /**
@@ -57,7 +57,7 @@ export const STDIO_REASON =
  * (futureagi/model_hub/views/mcp_tool_test.py) or the prototype's
  * `{request, result}` one. Pure.
  */
-export function mcpTestOf(answer, args = {}) {
+function mcpTestOf(answer, args = {}) {
   if (!answer) return null;
   if (answer.request && answer.result)
     return {

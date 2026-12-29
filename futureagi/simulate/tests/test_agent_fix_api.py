@@ -1370,21 +1370,26 @@ class TestUserApi:
         assert body["request"]["protected_scenario_keys"] == []
         temporal.start.assert_called_once_with(body["id"])
 
-    def test_a_budget_from_a_page_that_counts_old_credits_starts_nothing(
+    def test_a_budget_from_a_page_that_counts_old_credits_is_converted(
         self, auth_client, source_run, temporal
     ):
-        """A browser sends Origin; the current page also names its credit unit."""
+        """A caller that omits X-FI-Credit-Unit (even with Origin) counts in $0.01 credits."""
         origin = {"HTTP_ORIGIN": "https://app.example.com"}
 
-        refused = auth_client.post(
-            f"{BASE}/", _launch_body(source_run), format="json", **origin
+        cent_started = auth_client.post(
+            f"{BASE}/",
+            _launch_body(source_run),
+            format="json",
+            HTTP_X_FI_CREDIT_UNIT="",
+            **origin,
         )
-
-        assert refused.status_code == 422, refused.content
-        assert refused.json()["error"] == "fix_budget_page_outdated"
-        assert "Reload the page" in refused.json()["message"]
-        assert not AgentFixRun.no_workspace_objects.exists()
-        temporal.start.assert_not_called()
+        assert cent_started.status_code == 201, cent_started.content
+        assert cent_started.json()["request"]["budget_credits"] == 500
+        cent_run = AgentFixRun.no_workspace_objects.get(id=cent_started.json()["id"])
+        assert cent_run.request["budget_usd"] == 5.0
+        AgentFixRun.no_workspace_objects.filter(id=cent_run.id).update(
+            state=AgentFixRun.State.STOPPED
+        )
 
         started = auth_client.post(
             f"{BASE}/",
@@ -1395,6 +1400,8 @@ class TestUserApi:
         )
         assert started.status_code == 201, started.content
         assert started.json()["request"]["budget_credits"] == 500
+        dollar_run = AgentFixRun.no_workspace_objects.get(id=started.json()["id"])
+        assert dollar_run.request["budget_usd"] == 500.0
 
     def test_protected_cases_reach_the_engine(
         self, auth_client, api_client, source_run

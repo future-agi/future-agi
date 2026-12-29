@@ -484,9 +484,9 @@ class SpendSummaryView(APIView):
             # Per-org, per-user spend (omitted for API-key-pair callers, which
             # are scoped strictly to their own key's spend).
             if scope_kind != "api_key":
-                for qs in (logs, ledger):
+                for user_qs in (logs, ledger):
                     for row in (
-                        qs.exclude(user_id__isnull=True)
+                        user_qs.exclude(user_id__isnull=True)
                         .exclude(user_id="")
                         .values("organization_id", "user_id")
                         .annotate(total=cost_sum)

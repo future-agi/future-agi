@@ -251,6 +251,7 @@ def test_a_score_recorded_before_labels_were_kept_reads_as_before():
         "passed",
         "evaluator_version_id",
         "explanation",
+        "reason",
     }
     assert "display" not in result_cell([trial])["scores"][METRIC]
     # One old try and one new one: nothing says the old one picked the same.

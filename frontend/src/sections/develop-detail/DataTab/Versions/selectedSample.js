@@ -56,6 +56,7 @@ export const sampleRowLabelOf = (row) =>
 function useSavedSelectedRows(datasetId, ids, enabled) {
   const key = ids.join(",");
   return useQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key is ids joined
     queryKey: ["experiment-create", "selected-rows", datasetId, key],
     queryFn: ({ signal }) => {
       const { url, params } = tableRequestFor({ datasetId });

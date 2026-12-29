@@ -9,9 +9,10 @@ import { paths } from "src/routes/paths";
 
 // A server of the organization's AI Gateway in Chat's connector list
 // (fetchConnectors, source "gateway"). The connector API has no record of it.
+// eslint-disable-next-line react-refresh/only-export-components
 export const isGatewayServer = (connector) => connector?.source === "gateway";
 
-export const gatewayServerHref = (connector) =>
+const gatewayServerHref = (connector) =>
   connector?.app_id
     ? `${paths.dashboard.gateway.connectors}?app=${encodeURIComponent(connector.app_id)}`
     : `${paths.dashboard.gateway.mcp}?tab=servers`;

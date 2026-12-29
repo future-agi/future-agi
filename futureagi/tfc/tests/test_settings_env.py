@@ -36,8 +36,9 @@ def _load_settings(names, **env):
 
 
 # The browser origins the API accepts (tfc.utils.cors_defaults), as the settings
-# put them together. In a local install behind a TLS proxy a bare APP_URL reads
-# as http, while the browser sends https: neither may lock the UI out.
+# put them together with CORS_RESTRICT_TO_UI on. In a local install behind a TLS
+# proxy a bare APP_URL reads as http, while the browser sends https: neither may
+# lock the UI out.
 def _load_cors(**env):
     loaded = _load_settings(
         [
@@ -54,6 +55,7 @@ def _load_cors(**env):
             "BASE_URL": "https://api.example.com",
             "CORS_ALLOWED_ORIGINS": "",
             "CORS_ALLOWED_ORIGIN_REGEXES": "",
+            "CORS_RESTRICT_TO_UI": "true",
             "EXTRA_CSRF_ORIGINS": "",
             **env,
         },

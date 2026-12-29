@@ -186,6 +186,9 @@ def test_emit_harness_usage_keeps_call_units_for_a_plan_from_before_v2():
             "simulate.services.harness_usage._org_uses_v2_pricing", return_value=False
         ) as uses_v2,
         patch(
+            "simulate.services.harness_usage._is_new_organization", return_value=False
+        ),
+        patch(
             "simulate.services.harness_usage._expected_harness_call_action",
             return_value="text_call",
         ),

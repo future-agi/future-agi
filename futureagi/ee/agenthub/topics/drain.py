@@ -685,9 +685,7 @@ def _drain_batch(
                 mode = None
         if mode is None:
             totals["failed"] += 1
-            totals["_unread"][unit_id] = (
-                str(unit_text.unit_id) in reader.unanswered
-            )
+            totals["_unread"][unit_id] = str(unit_text.unit_id) in reader.unanswered
             _wait_for(totals, numbers.get(unit_id))
             continue
         if out_of_passes:

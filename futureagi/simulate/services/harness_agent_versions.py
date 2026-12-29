@@ -2024,6 +2024,8 @@ def store_endpoint_key(version: AgentVersion, name: str, key: str) -> None:
     secret_set = credential_set(runtime)
     if key:
         secret_set.env[name] = key
+    else:
+        secret_set.env.pop(name, None)
     fingerprints = _fingerprints(version.organization_id, secret_set, {})
     runtime.credential_blob = _encode(secret_set)
     runtime.credential_fingerprints = fingerprints

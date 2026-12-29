@@ -141,6 +141,8 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 logger = structlog.get_logger(__name__)
 _UNSET = object()
 _FEEDBACK_WORKSPACE_UNSET = object()
+# Stop leaves the metric in one of these. A crashed run leaves ERROR as well.
+_STOPPED_METRIC_STATUSES = (StatusType.ERROR.value, StatusType.CANCELLED.value)
 
 
 def _resolve_column_completion_status(column, dataset):
@@ -1141,6 +1143,8 @@ class EvaluationRunner:
     # starts them sets it. Without it a cell's usage event has no id of its own.
     usage_scope: tuple[str, str] | None = None
     usage_column_id: str | uuid.UUID = ""
+    # Set once this run has seen that its evaluation was stopped.
+    _stop_seen: bool = False
 
     def __init__(
         self,
@@ -1472,10 +1476,117 @@ class EvaluationRunner:
                 self.version_number = self._resolved_version.version_number
 
         if update_status:
-            self.user_eval_metric.status = StatusType.RUNNING.value
+            self._mark_metric_running()
+
+    def _mark_metric_running(self):
+        """Set the metric RUNNING, unless the user stopped it while it was queued."""
+        running = StatusType.RUNNING.value
+        not_stopped = (
+            (~models.Q(status__in=_STOPPED_METRIC_STATUSES),)
+            if self._is_dataset_run()
+            else ()
+        )
+        updated = UserEvalMetric.objects.filter(
+            *not_stopped, id=self.user_eval_metric_id
+        ).update(status=running)
+        if updated == 0 and not_stopped:
+            if self._user_requested_stop():
+                # Not raised: the task would retry it. run_prompt returns early.
+                self._stop_seen = True
+                return
+            # A crashed run leaves ERROR too, and its retry has to run.
             UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
-                status=StatusType.RUNNING.value
+                status=running
             )
+        self.user_eval_metric.status = running
+
+    def _is_dataset_run(self):
+        """True unless this evaluates an experiment's or an optimisation's columns.
+
+        Those runs have their own stop handling and completion rules.
+        """
+        source_configs = getattr(self, "source_configs", None) or {}
+        return not (
+            source_configs.get("experiment_id")
+            or getattr(self, "experiment_dataset", None)
+            or getattr(self, "optimize", None)
+            or getattr(self, "source", None) in ("experiment", "optimization")
+        )
+
+    def _user_requested_stop(self):
+        """True when the metric is stopped now and it was the user who stopped it.
+
+        A crashed run leaves the same ERROR status, so the status alone does not
+        tell a Stop from a run that is about to be retried. The reason matters:
+        a new run also asks the previous one to cancel.
+        """
+        from model_hub.services.experiment_utils import is_user_eval_stopped
+
+        metric_id = getattr(self, "user_eval_metric_id", None)
+        if metric_id is None:
+            return False
+        if not self._is_dataset_run() or not is_user_eval_stopped(metric_id):
+            return False
+        try:
+            from tfc.utils.distributed_state import evaluation_tracker
+
+            cancel_request = evaluation_tracker.get_cancel_request(metric_id)
+        except Exception as e:  # noqa: BLE001 - unknown means run, so no retry is lost
+            logger.warning(
+                "evaluation_stop_request_unreadable",
+                eval_id=str(metric_id),
+                error_type=type(e).__name__,
+            )
+            return False
+        return (
+            isinstance(cancel_request, dict)
+            and cancel_request.get("reason") == "user_stopped"
+        )
+
+    def _run_stopped(self):
+        """True once this dataset run's evaluation was stopped or deleted.
+
+        The same check makes _create_cell drop a result, so a row that starts now
+        would be paid for and thrown away. It stays True for this runner: a rerun
+        that sets the metric RUNNING again does not revive the stopped run.
+        """
+        if self._stop_seen:
+            return True
+        if not self._is_dataset_run():
+            return False
+        from model_hub.services.experiment_utils import is_user_eval_stopped
+
+        if not is_user_eval_stopped(getattr(self, "user_eval_metric_id", None)):
+            return False
+        self._stop_seen = True
+        logger.info("evaluation_run_stopped", eval_id=str(self.user_eval_metric_id))
+        # Stop marks the cells that are RUNNING at that moment. This run may have
+        # set some RUNNING just after it.
+        from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+
+        mark_eval_cells_stopped(self.user_eval_metric, reason="Evaluation stopped")
+        return True
+
+    def _write_final_status(self, final_status):
+        """Write the run's end status, unless a status that must stay is there.
+
+        A racing COMPLETED never replaces FAILED, and a dataset run never replaces
+        the status that Stop wrote. The condition is part of the UPDATE, so a Stop
+        that lands just before it still wins.
+        """
+        kept = (
+            [StatusType.FAILED.value]
+            if final_status == StatusType.COMPLETED.value
+            else []
+        )
+        if self._is_dataset_run():
+            kept.extend(_STOPPED_METRIC_STATUSES)
+        filter_args = (~models.Q(status__in=kept),) if kept else ()
+        updated = UserEvalMetric.objects.filter(
+            *filter_args, id=self.user_eval_metric_id
+        ).update(status=final_status)
+        if updated is None or updated:
+            self.user_eval_metric.status = final_status
 
     def _prepare_template(self, template):
         """Return an unsaveable versioned template copy when the rollout switch is on."""
@@ -4598,12 +4709,12 @@ class EvaluationRunner:
         )
 
     def _stopped_before_call(self, dataset, column, row):
-        """A row still queued when its experiment is stopped is not sent."""
+        """A row still queued when its experiment or eval is stopped is not sent."""
         experiment_id = (getattr(self, "source_configs", None) or {}).get(
             "experiment_id"
         )
         if not experiment_id:
-            return False
+            return self._run_stopped()
         from model_hub.services.experiment_utils import is_experiment_cancelled
 
         if not is_experiment_cancelled(uuid.UUID(str(experiment_id))):
@@ -4664,12 +4775,15 @@ class EvaluationRunner:
     def run_evaluation_for_row(self, row_id):
         """Run evaluation for a specific row.
 
-        Returns True when the usage limiter declined the row, else False.
+        Returns True when the usage limiter declined the row, else False. A row
+        of a stopped evaluation is not evaluated and returns False.
         """
         try:
             close_old_connections()
             # Load the user eval metric and related data
             self.load_user_eval_metric()
+            if self._run_stopped():
+                return False
 
             # Use self.dataset which can be set by caller (e.g., for base evaluations)
             dataset_to_use = (
@@ -4781,11 +4895,10 @@ class EvaluationRunner:
                             f"Error cascading experiment status after eval complete: {cascade_error}"
                         )
 
-                if not self.cancel_event:
+                if not self.cancel_event and not self._run_stopped():
                     # A run whose every row the usage limiter declined, or
                     # whose every eval cell failed, ends FAILED; each cell
-                    # holds the reason. Never let a racing COMPLETED write
-                    # overwrite an already-settled FAILED status.
+                    # holds the reason.
                     final_status = (
                         StatusType.FAILED.value
                         if all_rows_declined
@@ -4796,16 +4909,7 @@ class EvaluationRunner:
                             "evaluation_run_usage_declined",
                             eval_id=str(self.user_eval_metric_id),
                         )
-                    filter_args = (
-                        (~models.Q(status=StatusType.FAILED.value),)
-                        if final_status == StatusType.COMPLETED.value
-                        else ()
-                    )
-                    updated = UserEvalMetric.objects.filter(
-                        *filter_args, id=self.user_eval_metric_id
-                    ).update(status=final_status)
-                    if updated is None or updated:
-                        self.user_eval_metric.status = final_status
+                    self._write_final_status(final_status)
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                     )
@@ -4897,6 +5001,8 @@ class EvaluationRunner:
         logger.info(" ----- INSIDE EvaluationRunner : function run_prompt -----")
         try:
             self.load_user_eval_metric()
+            if self._run_stopped():
+                return
 
             from sdk.utils.helpers import _get_api_call_type
 
@@ -4950,7 +5056,7 @@ class EvaluationRunner:
             # writes the terminal metric status once every cell has completed;
             # writing here would mark non-final batches COMPLETED early or
             # overwrite a terminal FAILED status when tasks finish out of order.
-            if not self.cancel_event and row_ids is None:
+            if not self.cancel_event and row_ids is None and not self._run_stopped():
                 # A run whose every row the usage limiter declined, or whose
                 # every eval cell failed, ends FAILED; each cell holds the
                 # reason (for a declined row, the plan message and usage code).
@@ -4975,16 +5081,7 @@ class EvaluationRunner:
                             eval_id=str(self.user_eval_metric_id),
                             declined_rows=declined_rows,
                         )
-                filter_args = (
-                    (~models.Q(status=StatusType.FAILED.value),)
-                    if final_status == StatusType.COMPLETED.value
-                    else ()
-                )
-                updated = UserEvalMetric.objects.filter(
-                    *filter_args, id=self.user_eval_metric_id
-                ).update(status=final_status)
-                if updated is None or updated:
-                    self.user_eval_metric.status = final_status
+                self._write_final_status(final_status)
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )
@@ -4994,6 +5091,11 @@ class EvaluationRunner:
                 error_type=type(e).__name__,
                 exception_traceback=sanitized_exception_traceback(e),
             )
+            if self._user_requested_stop():
+                # Raising makes the task retry, and by then the stop request is
+                # cleared: the retry would evaluate the stopped rows.
+                self._run_stopped()
+                return
             self.user_eval_metric.status = StatusType.ERROR.value
             UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                 status=StatusType.ERROR.value
@@ -5817,12 +5919,12 @@ class NativeEvaluationRunner(EvaluationRunner):
             self._create_cell(self.dataset, result_column, row, response, value, status)
 
         def finish(outcome):
-            if self._native_preview:
-                return self._preview_response(response, value, outcome)
             # The score keeps why the evaluator gave it, for every kind of run.
             explanation = evaluator_reason(response)
             if explanation:
                 outcome["explanation"] = explanation
+            if self._native_preview:
+                return self._preview_response(response, value, outcome)
             if self._native_graph:
                 with self._native_graph_scope():
                     self._create_cell(

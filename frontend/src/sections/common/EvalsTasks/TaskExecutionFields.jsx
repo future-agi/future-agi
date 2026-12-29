@@ -23,6 +23,7 @@ export { executionPayload } from "./task_execution";
 
 // What the weekly spend limit does to a task now, from the task's detail read.
 // Null while it holds nothing back.
+// eslint-disable-next-line react-refresh/only-export-components
 export const spendNoticeText = (task) => {
   const reached = Boolean(task?.spend_limit_reached);
   const held = Boolean(task?.spend_limit_holds_rows);

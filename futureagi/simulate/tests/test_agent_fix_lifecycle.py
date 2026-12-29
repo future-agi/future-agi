@@ -690,18 +690,33 @@ class TestBudgetPreservationAndContinue:
             continue_fix_run(fix, budget_credits=BUDGET_CREDITS_MAX + 100, user=user)
 
     @pytest.mark.parametrize(
-        ("state", "taken", "unit"),
+        ("state", "taken", "unit", "expected_usd", "expected_credits"),
         [
             (
                 AgentFixRun.State.OUT_OF_BUDGET,
                 {"budget_credits": 25},
                 {"HTTP_X_FI_CREDIT_UNIT": "usd_1"},
+                25.0,
+                25,
             ),
-            (AgentFixRun.State.OUT_OF_TIME, {"extra_minutes": 60}, {}),
+            (
+                AgentFixRun.State.OUT_OF_BUDGET,
+                {"budget_credits": 2500},
+                {"HTTP_X_FI_CREDIT_UNIT": ""},
+                25.0,
+                2500,
+            ),
+            (
+                AgentFixRun.State.OUT_OF_TIME,
+                {"extra_minutes": 60},
+                {"HTTP_X_FI_CREDIT_UNIT": ""},
+                10.0,
+                1000,
+            ),
         ],
-        ids=["current-page", "time-only-from-old-page"],
+        ids=["current-page", "cent-credits-page", "time-only-from-old-page"],
     )
-    def test_continue_refuses_a_budget_from_a_page_that_counts_old_credits(
+    def test_continue_converts_a_budget_from_a_page_that_counts_old_credits(
         self,
         browser_client,
         entitled,
@@ -712,8 +727,10 @@ class TestBudgetPreservationAndContinue:
         state,
         taken,
         unit,
+        expected_usd,
+        expected_credits,
     ):
-        """A browser sends Origin; the current page also names its credit unit."""
+        """A caller that omits X-FI-Credit-Unit (even with Origin) counts in $0.01 credits."""
         fix = _fix_run(source_run, state=state, budget_usd=10.0, created_by=user)
         AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
             spent_usd=Decimal("8.50"), finished_at=timezone.now()
@@ -732,20 +749,12 @@ class TestBudgetPreservationAndContinue:
                     **headers,
                 )
 
-        refused = extend({"budget_credits": 500, "extra_minutes": 60})
-        assert refused.status_code == 422, refused.data
-        assert refused.data["error"] == "fix_budget_page_outdated"
-        assert "Reload the page" in refused.data["message"]
-        fix.refresh_from_db()
-        assert (fix.state, fix.request["budget_usd"]) == (state, 10.0)
-        temporal.start.assert_not_called()
-
         extended = extend(taken, **unit)
         assert extended.status_code == 201, extended.data
         assert extended.data["state"] == AgentFixRun.State.QUEUED
-        assert extended.data["lineage_budget_credits"] == taken.get(
-            "budget_credits", 10
-        )
+        assert extended.data["lineage_budget_credits"] == expected_credits
+        fix.refresh_from_db()
+        assert fix.request["budget_usd"] == expected_usd
 
     def test_continue_counts_check_run_spend_and_sets_cumulative_budget(
         self,

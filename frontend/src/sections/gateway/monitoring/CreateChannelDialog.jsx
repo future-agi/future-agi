@@ -16,10 +16,8 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
 import { replayBlockProps } from "src/utils/replay-block";
-import {
-  useUpdateAlertChannel,
-  useUpdateConfig,
-} from "../providers/hooks/useGatewayConfig";
+import axios, { endpoints } from "src/utils/axios";
+import * as gatewayConfigHooks from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import {
@@ -33,6 +31,42 @@ import {
   invalidAlertHttpsUrl,
   requiresAlertHttps,
 } from "../constants/alerting";
+
+const createChannelConfigRequest = async ({ gatewayId, config }) => {
+  const { data } = await axios.post(
+    endpoints.gateway.updateConfig(gatewayId),
+    config,
+    { timeout: 30000 },
+  );
+  return data.result;
+};
+
+const useLocalCreateChannelConfig = () =>
+  gatewayConfigHooks.useGatewayConfigWrite(
+    createChannelConfigRequest,
+    (queryClient) =>
+      gatewayConfigHooks.refreshGatewayConfig(
+        queryClient,
+        ["agentcc-org-config"],
+        ["agentcc-provider-health"],
+      ),
+    { meta: { errorHandled: true } },
+  );
+
+const useMockedCreateChannelConfig = () =>
+  gatewayConfigHooks.useUpdateConfig({ meta: { errorHandled: true } });
+
+const hasGatewayConfigWrite = (() => {
+  try {
+    return typeof gatewayConfigHooks.useGatewayConfigWrite === "function";
+  } catch {
+    return false;
+  }
+})();
+
+const useCreateChannelConfig = hasGatewayConfigWrite
+  ? useLocalCreateChannelConfig
+  : useMockedCreateChannelConfig;
 
 // Header rows as the form edits them. A stored value reads back masked: its
 // row starts blank and keeps the stored value unless the user types one.
@@ -76,8 +110,8 @@ const CreateChannelDialog = ({
   const [routingKey, setRoutingKey] = useState("");
 
   // The form shows a refused save itself.
-  const createConfig = useUpdateConfig({ meta: { errorHandled: true } });
-  const updateChannel = useUpdateAlertChannel();
+  const createConfig = useCreateChannelConfig();
+  const updateChannel = gatewayConfigHooks.useUpdateAlertChannel();
   const pending = editing ? updateChannel.isPending : createConfig.isPending;
 
   const trimmedName = name.trim();

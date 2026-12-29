@@ -1,5 +1,6 @@
 """Experiment reviews: what a reviewer is shown and how a queue is found again."""
 
+import json
 from uuid import uuid4
 
 import pytest
@@ -307,7 +308,8 @@ def test_the_analytics_mark_the_preference_label(auth_client, workspace):
 
     analytics = auth_client.get(f"{queue}analytics/").json()["result"]
 
-    values = {str(chosen): 1}
+    # Keyed by the answer as JSON, which the page reads back.
+    values = {json.dumps(chosen): 1}
     assert analytics["label_distribution"] == {
         str(preference.pk): {
             "name": "Overall preference",

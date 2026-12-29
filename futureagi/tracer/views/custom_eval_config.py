@@ -302,9 +302,7 @@ def validated_config_update(
                 config.config,
                 config.project,
             )
-            missing_keys = [
-                key for key in missing_keys if key not in missing_before
-            ]
+            missing_keys = [key for key in missing_keys if key not in missing_before]
         if missing_keys:
             return None, format_missing_mapping_keys_error(missing_keys)
 

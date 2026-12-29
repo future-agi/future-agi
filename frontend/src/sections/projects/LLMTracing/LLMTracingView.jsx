@@ -3505,7 +3505,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
 
   // A saved view is stored on the server, which refuses a Viewer; the default
   // tab keeps its filters in this browser, so everyone may save there.
-  const canWrite = useCanStartRuns() && !useIsObserveViewer();
+  const canStartRuns = useCanStartRuns();
+  const isObserveViewer = useIsObserveViewer();
+  const canWrite = canStartRuns && !isObserveViewer;
   const canSaveFilters = canWrite || !activeViewTabId;
 
   // Filter-bar Save on a saved view. Moving the baseline on success keeps

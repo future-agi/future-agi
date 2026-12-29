@@ -95,10 +95,12 @@ def _routing_of(log) -> dict:
 
 
 def _billing_mode_of(log) -> str | None:
-    if log.billing_mode:
-        return log.billing_mode
+    billing_mode = getattr(log, "billing_mode", None)
+    if isinstance(billing_mode, str) and billing_mode:
+        return billing_mode
     metadata = log.metadata if isinstance(log.metadata, dict) else {}
-    return metadata.get("billing_mode")
+    value = metadata.get("billing_mode")
+    return value if isinstance(value, str) else None
 
 
 class _RecordedField(serializers.CharField):

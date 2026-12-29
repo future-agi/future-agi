@@ -1276,6 +1276,23 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         required=False, default="", allow_blank=True
     )
 
+    @staticmethod
+    def _same_json_value(left, right):
+        """Compare parsed JSON values without treating bools as ints."""
+        if type(left) is bool or type(right) is bool:
+            return type(left) is type(right) and left == right
+        if isinstance(left, dict) and isinstance(right, dict):
+            return left.keys() == right.keys() and all(
+                AgentccOrgConfigUpdateSerializer._same_json_value(left[k], right[k])
+                for k in left
+            )
+        if isinstance(left, list) and isinstance(right, list):
+            return len(left) == len(right) and all(
+                AgentccOrgConfigUpdateSerializer._same_json_value(a, b)
+                for a, b in zip(left, right)
+            )
+        return left == right
+
     def _is_as_stored(self, section, value):
         """Whether ``value`` is the active version's ``section``, as a read
         shows it: with each credential as the placeholder."""
@@ -1291,7 +1308,9 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         )
         if not isinstance(stored, dict):
             return False
-        return value == stored or value == mask_org_config_secrets(section, stored)
+        return self._same_json_value(value, stored) or self._same_json_value(
+            value, mask_org_config_secrets(section, stored)
+        )
 
     def validate_guardrails(self, value):
         if not isinstance(value, dict):

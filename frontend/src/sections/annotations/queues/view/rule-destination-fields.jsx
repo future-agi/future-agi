@@ -282,6 +282,7 @@ DatasetMapping.propTypes = {
 
 // What a new rule of this queue does before anything is chosen. A rule finds
 // single items, and nothing says which two of them would make a pair.
+// eslint-disable-next-line react-refresh/only-export-components
 export const defaultDestinationFor = (queue) =>
   isPairwiseQueue(queue)
     ? { ...defaultDestination, destination: "dataset" }

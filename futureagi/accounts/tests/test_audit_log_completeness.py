@@ -17,6 +17,7 @@ from accounts.signals.membership_signals import (
     workspace_post_save_audit,
     workspace_pre_save_audit,
 )
+from accounts.tests.test_webauthn_input import credential_envelope
 from accounts.views.keys import SecretKeyAPIViewSet
 from accounts.views.webauthn_views import PasskeyDetailView, PasskeyRegisterVerifyView
 from model_hub.models.prompt_label import PromptLabel
@@ -234,7 +235,10 @@ def test_passkey_register_and_delete_emit_audit_logs():
     # Registration audit
     reg_req = factory.post(
         "/accounts/passkey/register/verify/",
-        {"credential": {"id": "cred-1"}, "name": "MacBook Touch ID"},
+        {
+            "credential": credential_envelope(registration=True),
+            "name": "MacBook Touch ID",
+        },
         format="json",
     )
     force_authenticate(reg_req, user=owner)

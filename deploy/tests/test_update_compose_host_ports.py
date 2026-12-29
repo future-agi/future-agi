@@ -1,5 +1,7 @@
 """Only the browser- and SDK-facing services listen beyond 127.0.0.1."""
 
+from __future__ import annotations
+
 import json
 import os
 import subprocess

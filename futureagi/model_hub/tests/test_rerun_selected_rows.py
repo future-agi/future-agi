@@ -25,6 +25,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.services import column_code
+from model_hub.services.rerun_cells import MISSING_SOURCE_ERROR
 from model_hub.tests.annotation_queue_auth import (
     _create_workspace_user,
     create_workspace_member,
@@ -416,7 +417,9 @@ def test_a_row_without_a_source_cell_does_not_stay_running(
     _, queued = computed.queue(auth_client, **body)
 
     assert computed.run(queued[0]) == [0, 1, 2]
-    assert computed.cells()[3][:2] == (None, CellStatus.PASS.value)
+    value, cell_status, value_infos = computed.cells()[3]
+    assert (value, cell_status) == (None, CellStatus.ERROR.value)
+    assert json.loads(value_infos) == {"reason": MISSING_SOURCE_ERROR}
     assert computed.column_status() == StatusType.COMPLETED.value
 
 

@@ -489,8 +489,10 @@ class TestOTelZDRIngestionGuard:
         monkeypatch.setattr(
             log_ingestion,
             "stored_logs_before_the_price",
-            lambda org_id: str(org_id) == str(organization.id)
-            and organization.created_at < organization.created_at + since_creation,
+            lambda org_id: (
+                str(org_id) == str(organization.id)
+                and organization.created_at < organization.created_at + since_creation
+            ),
         )
         if saved_off:
             _set_retention_mode(organization, GatewayLogStorageModeChoices.OFF)

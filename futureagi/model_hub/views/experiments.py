@@ -4435,7 +4435,9 @@ class AddExperimentEvalView(APIView):
             score_after_run = False
             http_run = run and bool(http_source_ids(experiment))
             # An experiment with recorded runs shows those: scoring its stored
-            # outputs is recorded as Run evaluations records it.
+            # outputs is recorded as Run evaluations records it. When a run of
+            # a non-HTTP experiment is already going, save the new evaluation
+            # now and queue its scoring to start after that run finishes.
             recorded_run = run and (http_run or records_runs(experiment))
             if recorded_run:
                 from model_hub.services.experiment_submit import (
@@ -4443,15 +4445,25 @@ class AddExperimentEvalView(APIView):
                     validate_execution_key,
                 )
 
-                validate_execution_key(request.headers.get("Idempotency-Key"))
-                if run_is_going(experiment):
-                    return self._gm.bad_request(EXPERIMENT_STILL_RUNNING)
+                execution_key = validate_execution_key(
+                    request.headers.get("Idempotency-Key")
+                )
                 if workspace is None or not request.user.can_write_to_workspace(
                     workspace
                 ):
                     return self._gm.forbidden_response(
                         "Workspace write permission is required."
                     )
+                if run_is_going(experiment):
+                    if (
+                        http_run
+                        or execution_key is not None
+                        or not experiment.snapshot_dataset_id
+                        or experiment.status == StatusType.CANCELLED.value
+                    ):
+                        return self._gm.bad_request(EXPERIMENT_STILL_RUNNING)
+                    recorded_run = False
+                    score_after_run = True
             elif run and experiment.snapshot_dataset_id:
                 # Running the evaluation restarts the experiment's workflow,
                 # which would stop the run that is going: it is saved now and

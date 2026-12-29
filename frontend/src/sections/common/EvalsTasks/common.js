@@ -319,7 +319,10 @@ export const getDefaultTaskValues = (data, observeId) => {
       ),
       endDate: formatDate(endOfToday()),
       // Null is "never set": such a field is left out of the next save.
-      weekly_spend_limit_usd: data?.weekly_spend_limit_usd ?? null,
+      weekly_spend_limit_usd:
+        data?.weekly_spend_limit_usd == null
+          ? null
+          : Number(data.weekly_spend_limit_usd),
       run_condition: conditionToForm(data?.run_condition),
       run_condition_saved: Boolean(data?.run_condition),
       // The saved address is never read back, only whether there is one.

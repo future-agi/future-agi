@@ -277,58 +277,85 @@ def test_only_a_replacement_of_an_organization_wide_key_is_organization_wide(
         name="Second workspace", organization=organization, created_by=user
     )
     _set_scope(old_key, tagged, active)
-    client, _ = client_of("admin", active)
+    client, person = client_of("admin", active)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    old_key.refresh_from_db()
+    orig_workspace_id = old_key.workspace_id
+    orig_project_id = old_key.project_id
 
     response = _replace(client, old_key, revoke_rotated_key=old_key_ends, **given)
 
+    if not old_key_ends:
+        assert response.status_code == 400, response.json()
+        assert "Rotating a key ends its old secret, so this must be true." in str(
+            response.json()
+        )
+        assert (gateway.made, gateway.imported) == ([], [])
+        return
+
     assert response.status_code == 201, response.json()
-    organization_wide = tagged == "neither" and old_key_ends
-    new_key = _new_key()
-    assert new_key.workspace_id == (None if organization_wide else active.id)
-    assert new_key.project_id == (None if given else old_key.project_id)
+    assert response.json()["result"]["id"] == str(old_key.id)
+    assert gateway.made == []
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.ACTIVE
+    assert old_key.workspace_id == orig_workspace_id
+    assert old_key.project_id == orig_project_id
     # The gateway is told the same workspace as the row has.
-    sent = gateway.made[0]["metadata"]
-    assert sent.get("workspace_id") == (None if organization_wide else str(active.id))
+    sent = gateway.imported[0]["metadata"]
+    assert sent.get("workspace_id") == (
+        str(active.id) if tagged == "the key" else None
+    )
 
 
 def test_an_organization_wide_key_is_replaced_without_a_workspace(
     gateway, admin_without_workspace, workspace, user, old_key
 ):
     _set_scope(old_key, "neither", workspace)
+    # In-place rotation is owner-only; an unowned org-wide key may be rotated by an admin.
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=None)
+    old_key.refresh_from_db()
 
     response = _replace(admin_without_workspace, old_key)
 
     assert response.status_code == 201, response.json()
-    new_key = _new_key()
-    assert (new_key.user_id, new_key.workspace_id) == (user.pk, None)
-    assert new_key.project_id == old_key.project_id
-    assert "workspace_id" not in gateway.made[0]["metadata"]
+    assert response.json()["result"]["id"] == str(old_key.id)
+    assert gateway.made == []
     old_key.refresh_from_db()
-    assert old_key.status == AgentccAPIKey.REVOKED
+    assert (old_key.user_id, old_key.workspace_id) == (None, None)
+    assert old_key.project_id == old_key.project_id
+    assert "workspace_id" not in gateway.imported[0]["metadata"]
+    assert old_key.status == AgentccAPIKey.ACTIVE
 
 
 def test_a_replacement_gets_a_project_of_a_workspace_only_from_there(
     gateway, client_of, admin_without_workspace, organization, workspace, old_key
 ):
     _set_scope(old_key, "neither", workspace)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(
+        user=None, project=None
+    )
+    old_key.refresh_from_db()
     project = AgentccProject.no_workspace_objects.create(
         organization=organization, workspace=workspace, name="checkout"
     )
 
-    refused = _replace(admin_without_workspace, old_key, project_id=str(project.id))
-
-    assert refused.status_code == 403, refused.json()
-    assert refused.json()["code"] == "personal_key_workspace_required"
+    # In-place rotation ignores override fields such as project_id and keeps the
+    # key's stored organization-wide scope.
+    without_ws = _replace(admin_without_workspace, old_key, project_id=str(project.id))
+    assert without_ws.status_code == 201, without_ws.json()
+    assert without_ws.json()["result"]["id"] == str(old_key.id)
     assert gateway.made == []
     old_key.refresh_from_db()
+    assert (old_key.workspace_id, old_key.project_id) == (None, None)
     assert old_key.status == AgentccAPIKey.ACTIVE
 
     client, _ = client_of("admin", workspace)
     response = _replace(client, old_key, project_id=str(project.id))
     assert response.status_code == 201, response.json()
-    new_key = _new_key()
-    assert (new_key.workspace_id, new_key.project_id) == (workspace.id, project.id)
-    assert gateway.made[0]["metadata"]["workspace_id"] == str(workspace.id)
+    assert response.json()["result"]["id"] == str(old_key.id)
+    assert gateway.made == []
+    old_key.refresh_from_db()
+    assert (old_key.workspace_id, old_key.project_id) == (None, None)
 
 
 @pytest.mark.parametrize("tagged", ["the key", "its project"])
@@ -342,16 +369,24 @@ def test_a_key_of_a_workspace_is_replaced_only_from_there(
     assert refused.status_code == 403, refused.json()
     assert "belongs to a workspace" in refused.json()["message"]
     assert gateway.made == []
+    assert gateway.imported == []
     old_key.refresh_from_db()
     assert old_key.status == AgentccAPIKey.ACTIVE
 
-    client, _ = client_of("admin", workspace)
+    client, person = client_of("admin", workspace)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    old_key.refresh_from_db()
+    orig_workspace_id = old_key.workspace_id
+    orig_project_id = old_key.project_id
     response = _replace(client, old_key)
     assert response.status_code == 201, response.json()
-    new_key = _new_key()
-    assert (new_key.workspace_id, new_key.project_id) == (
-        workspace.id,
-        old_key.project_id,
+    assert response.json()["result"]["id"] == str(old_key.id)
+    assert gateway.made == []
+    assert len(gateway.imported) == 1
+    old_key.refresh_from_db()
+    assert (old_key.workspace_id, old_key.project_id) == (
+        orig_workspace_id,
+        orig_project_id,
     )
 
 
@@ -360,19 +395,21 @@ def test_a_key_made_beside_one_that_stays_needs_a_workspace(
 ):
     _set_scope(old_key, "neither", workspace)
 
+    # In-place rotation always ends the old secret, so revoke_rotated_key=False is refused.
     refused = _replace(admin_without_workspace, old_key, revoke_rotated_key=False)
-
-    assert refused.status_code == 403, refused.json()
-    assert refused.json()["code"] == "personal_key_workspace_required"
-    assert gateway.made == []
+    assert refused.status_code == 400, refused.json()
+    assert "Rotating a key ends its old secret, so this must be true." in str(
+        refused.json()
+    )
+    assert (gateway.made, gateway.imported) == ([], [])
 
     client, _ = client_of("admin", workspace)
     response = _replace(client, old_key, revoke_rotated_key=False)
-    assert response.status_code == 201, response.json()
-    # Its settings come from the old key, its workspace from the request.
-    new_key = _new_key()
-    assert new_key.allowed_models == ["gpt-4o-mini"]
-    assert new_key.workspace_id == workspace.id
+    assert response.status_code == 400, response.json()
+    assert "Rotating a key ends its old secret, so this must be true." in str(
+        response.json()
+    )
+    assert (gateway.made, gateway.imported) == ([], [])
     old_key.refresh_from_db()
     assert (old_key.status, old_key.workspace_id) == (AgentccAPIKey.ACTIVE, None)
 

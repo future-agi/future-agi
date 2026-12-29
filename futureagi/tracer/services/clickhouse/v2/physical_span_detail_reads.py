@@ -108,9 +108,7 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
     """Return one complete winner or fail explicitly, with no bare-ID fallback."""
     if str(reference["project_id"]) != str(authorized_project_id):
         raise PhysicalSpanDetailError("span_reference_not_found")
-    sql, params = build_physical_span_detail_query(
-        span_id=span_id, reference=reference
-    )
+    sql, params = build_physical_span_detail_query(span_id=span_id, reference=reference)
     result = analytics.execute_ch_query(
         sql,
         params,

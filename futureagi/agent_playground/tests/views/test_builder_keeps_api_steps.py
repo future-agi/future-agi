@@ -148,9 +148,8 @@ def test_a_new_draft_from_the_builder_keeps_every_api_step(
     code_on,  # noqa: F811
     code_template,  # noqa: F811
 ):
-    conditional_template = NodeTemplate.no_workspace_objects.create(
-        **CONDITIONAL_TEMPLATE
-    )
+    stored = {k: v for k, v in CONDITIONAL_TEMPLATE.items() if k != "ui"}
+    conditional_template = NodeTemplate.no_workspace_objects.create(**stored)
     spec = _spec(
         user_eval_template, mapping={"input": "question", "output": "Check.refund"}
     )

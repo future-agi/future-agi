@@ -5,10 +5,11 @@ import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
 import { sharedAllowanceFor } from "./statement-families";
 
 export function readableTierRange(range, unit) {
-  return String(range ?? "")
-    .split(" ")
-    .map((word) => (word === unit ? formatUsageUnit(unit) : word))
-    .join(" ");
+  const text = String(range ?? "");
+  if (!unit) return text;
+  const label = formatUsageUnit(unit);
+  const escaped = String(unit).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`\\b${escaped}\\b`, "g"), label);
 }
 
 export function getSingularUnit(unit) {

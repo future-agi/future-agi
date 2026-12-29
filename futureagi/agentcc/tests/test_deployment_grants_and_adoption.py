@@ -811,7 +811,9 @@ def test_replacing_a_key_survives_a_failure_after_the_old_one_is_revoked(
     assert created.status_code == 201, created.json()
     old = AgentccAPIKey._base_manager.get(pk=created.json()["result"]["id"])
     monkeypatch.setattr(
-        auth_bridge, "get_gateway_client", MagicMock(side_effect=RuntimeError("stopped"))
+        auth_bridge,
+        "get_gateway_client",
+        MagicMock(side_effect=RuntimeError("stopped")),
     )
 
     response = _replace(owner, old)

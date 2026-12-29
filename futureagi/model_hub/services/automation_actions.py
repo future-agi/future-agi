@@ -420,6 +420,7 @@ def add_trace_tags(project, trace_id, tags):
         # The ``traces`` row is missing, or saved tags are shown over it: the
         # usual mirror writes the whole trace. It never raises and does nothing
         # while the mirror is switched off.
+        assert trace is not None
         mirror_traces_to_clickhouse([trace.pk])
     if saved is not None:
         merged = merge_tags(saved, tags)

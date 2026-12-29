@@ -321,7 +321,7 @@ def shown(found: dict) -> dict:
 def _transcript(project_id, since, until, traces, run) -> list[dict]:
     """The transcript read of ``traces``."""
     statement = why_behaviour.transcript_query(project_id, since, until, traces)
-    return run(*statement)
+    return [dict(row) for row in run(*statement)]
 
 
 def _example(project_id, start, end, pair, labels, words, run) -> dict | None:

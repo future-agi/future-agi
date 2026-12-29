@@ -4135,9 +4135,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             content_result = analytics.execute_ch_query(
                 content_query,
                 content_params,
-                timeout_ms=read_deadline.remaining_ms(
-                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-                ),
+                timeout_ms=read_deadline.remaining_ms(SPAN_LIST_ENRICHMENT_TIMEOUT_MS),
                 settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
             )
             return _stats(content_result.data, content_result.data, True)
@@ -6494,6 +6492,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             default_item,
                             [annotation_label.pk],
                             project_id=tracer_project_id,
+                            annotator_id=request.user.pk,
                         )
                         score, _ = Score.no_workspace_objects.update_or_create(
                             observation_span_id=observation_span.pk,

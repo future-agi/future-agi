@@ -4020,9 +4020,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         server_id, result, saved
                     )
                 else:
-                    entry = mcp_server_with_unsent_credentials(
-                        server_id, entry, saved
-                    )
+                    entry = mcp_server_with_unsent_credentials(server_id, entry, saved)
                     servers[server_id] = console_server_entry(
                         org,
                         server_id,

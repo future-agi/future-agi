@@ -885,11 +885,18 @@ class TestAPIKeyNeedsAnActiveWorkspace:
             project_id=str(scoped_keys["project_b_key"].project_id),
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
-        assert response.data["code"] == "personal_key_workspace_required"
-        assert key_gateway.method_calls == []
+        # In-place rotation ignores project_id overrides so an organization-wide
+        # key never gains a workspace project without an active workspace.
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        assert response.data["result"]["id"] == str(key.id)
+        key_gateway.create_key.assert_not_called()
+        key_gateway.import_keys.assert_called_once()
         stored = AgentccAPIKey._base_manager.get(pk=key.pk)
-        assert stored.status == AgentccAPIKey.ACTIVE
+        assert (stored.status, stored.workspace_id, stored.project_id) == (
+            AgentccAPIKey.ACTIVE,
+            None,
+            None,
+        )
 
 
 class TestNewAPIKeyBelongsToItsWorkspace:
@@ -983,21 +990,24 @@ class TestNewAPIKeyBelongsToItsWorkspace:
         workspace_a, workspace_b = two_workspaces
         # Only its project makes this key one of workspace B.
         key = scoped_keys["project_b_key"]
+        orig_project_id = key.project_id
         AgentccAPIKey._base_manager.filter(pk=key.pk).update(user=maker)
         in_a = {"organization": organization, "workspace": workspace_a}
         in_b = {"organization": organization, "workspace": workspace_b}
 
         response = _replace(maker, key, **in_b, project_id=None)
 
+        # In-place rotation keeps the key's project and workspace scope intact.
         assert response.status_code == status.HTTP_201_CREATED, response.data
-        new_key = AgentccAPIKey._base_manager.get(pk=response.data["result"]["id"])
-        assert (new_key.workspace_id, new_key.project_id) == (workspace_b.id, None)
-        sent = key_gateway.create_key.call_args.kwargs["metadata"]
-        assert sent["workspace_id"] == str(workspace_b.id)
+        assert response.data["result"]["id"] == str(key.id)
+        key_gateway.create_key.assert_not_called()
+        key_gateway.import_keys.assert_called_once()
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.workspace_id, stored.project_id) == (None, orig_project_id)
         listed_in_a = _call("get", "list", API_KEYS_URL, maker, **in_a)
-        assert "gw-made" not in _gateway_ids(listed_in_a)
+        assert key.gateway_key_id not in _gateway_ids(listed_in_a)
         listed_in_b = _call("get", "list", API_KEYS_URL, maker, **in_b)
-        assert "gw-made" in _gateway_ids(listed_in_b)
+        assert key.gateway_key_id in _gateway_ids(listed_in_b)
 
     @pytest.mark.parametrize(
         "level, role",

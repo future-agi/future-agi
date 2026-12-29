@@ -1092,7 +1092,7 @@ def keep_added_items(queue, **sources):
         ).update(metadata={})
 
 
-def attach_unlinked_scores(item, label_ids, *, project_id=None):
+def attach_unlinked_scores(item, label_ids, *, project_id=None, annotator_id=None):
     """Put the live scores of ``item``'s source that belong to no item on it.
 
     These were given before the source had an item in its default queue, or
@@ -1100,7 +1100,8 @@ def attach_unlinked_scores(item, label_ids, *, project_id=None):
     item, so of several only the newest goes on it, and none where the item
     has one: a single clash would leave all of them unattached. ``project_id``
     limits it to scores of that tracer project (or of none), for a trace or
-    span id that has a copy in several.
+    span id that has a copy in several. ``annotator_id`` limits attachment to
+    that annotator's unlinked scores (e.g. before upserting their answer).
     """
     from model_hub.models.score import Score
 
@@ -1117,6 +1118,8 @@ def attach_unlinked_scores(item, label_ids, *, project_id=None):
         unlinked = unlinked.filter(
             Q(tracer_project_id=project_id) | Q(tracer_project_id__isnull=True)
         )
+    if annotator_id is not None:
+        unlinked = unlinked.filter(annotator_id=annotator_id)
     rows = list(
         unlinked.order_by("-updated_at", "-id").values_list(
             "pk", "label_id", "annotator_id"

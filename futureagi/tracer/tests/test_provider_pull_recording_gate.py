@@ -181,6 +181,8 @@ def test_provider_pull_stores_nothing_when_recording_lookup_fails(error):
             captured=captured,
         )
     assert captured == []
+
+
 def _pull_with_real_matching(organization, log: dict, stored: list[dict]):
     """Import one Vapi call, its run looked up in the database as a poll does."""
     project = SimpleNamespace(id=uuid.uuid4(), organization_id=organization.id)

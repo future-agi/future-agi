@@ -7,13 +7,36 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import CreateKeyDialog from "../keys/CreateKeyDialog";
 import { Secret } from "../keys/OneTimeKeyReveal";
 import { permits } from "../keys/keyRouteAccess";
-import { GATEWAY_VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
-import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
+import {
+  GATEWAY_ADMIN_LEVEL,
+  GATEWAY_VIEWER_KEY_REASON,
+  WORKSPACE_WRITE_LEVEL,
+} from "../constants/gatewayAdmin";
 import { NO_RECORDING_CLASS } from "src/sections/omega/code/noRecording";
 
+const READ_ONLY_WORKSPACE_ROLES = ["workspace_viewer", "workspace_operator"];
+
+// A new gateway key needs the Member level or above in the organization and
+// write access to the current workspace (agentcc/permissions.py
+// CanManageGatewayAPIKeys). An organization Owner or Admin writes to every
+// workspace; for a Member the workspace role decides. It is read from the role
+// name, because wsLevel is the higher of the organization and workspace levels
+// and so never shows a Member's lower workspace role. True only for a role that
+// is known to be too low: until the roles load, the server decides.
+function useKeyCreateDenied() {
+  const { orgLevel, currentOrganizationId, isReady } = useOrganization();
+  const { currentWorkspaceRole, isReady: workspaceReady } = useWorkspace();
+  const level = orgLevel != null && orgLevel !== "" ? Number(orgLevel) : NaN;
+  if (!isReady || !currentOrganizationId || !Number.isFinite(level)) {
+    return false;
+  }
+  if (level < WORKSPACE_WRITE_LEVEL) return true;
+  if (level >= GATEWAY_ADMIN_LEVEL || !workspaceReady) return false;
+  return READ_ONLY_WORKSPACE_ROLES.includes(currentWorkspaceRole);
+}
+
 function Session({ gatewayId, route, children }) {
-  // The server refuses a Viewer's key, as on the Gateway keys page.
-  const readOnly = useGatewayReadOnly();
+  const createDenied = useKeyCreateDenied();
   const [open, setOpen] = useState(false);
   const [reveal, setReveal] = useState(null);
   const secret = reveal?.secret || "";
@@ -47,14 +70,14 @@ function Session({ gatewayId, route, children }) {
         <Typography typography="s2" color="text.secondary">
           {secret
             ? "This is the only time this secret is shown. Copy your key before leaving or forgetting it."
-            : readOnly
+            : createDenied
               ? GATEWAY_VIEWER_KEY_REASON
               : "Create a personal key to fill this snippet."}
         </Typography>
         <Button
           size="small"
           variant="outlined"
-          disabled={readOnly && !secret}
+          disabled={createDenied && !secret}
           onClick={() => (secret ? setReveal(null) : setOpen(true))}
         >
           {secret ? "Forget key" : "Create a key"}
@@ -73,7 +96,7 @@ function Session({ gatewayId, route, children }) {
       ) : (
         children(secret)
       )}
-      {open && (
+      {open && !createDenied && (
         <CreateKeyDialog
           open
           gatewayId={gatewayId}

@@ -46,6 +46,8 @@ it("enables saving when an incomplete exponent is cleared without a value change
     expect(axios.patch).toHaveBeenCalledExactlyOnceWith("/edit/", {
       id: "model-id",
       output_token_cost: 0,
+      match_pattern: "",
+      match_priority: 0,
     }),
   );
 });

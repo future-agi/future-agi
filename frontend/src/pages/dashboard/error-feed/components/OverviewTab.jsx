@@ -338,8 +338,7 @@ SparkRow.propTypes = {
 };
 
 // ── Events over time chart ────────────────────────────────────────────────────
-// The Overview read does not count users by day (its `users` is always 0): the
-// header names the issue's users, and Trends counts them for each day.
+// Show the Users bar series only when daily user counts are present (> 0).
 function EventsChart({
   flat = false,
   data = null,
@@ -357,11 +356,14 @@ function EventsChart({
     x: parseISO(d.date).getTime(),
     y: d.errors,
   }));
+  const hasDailyUsers = eventsData.some((d) => Number(d.users) > 0);
+  const usersSeries = hasDailyUsers
+    ? eventsData.map((d) => ({
+        x: parseISO(d.date).getTime(),
+        y: d.users ?? 0,
+      }))
+    : [];
 
-  const usersSeries = eventsData.map((d) => ({
-    x: parseISO(d.date).getTime(),
-    y: d.users ?? 0,
-  }));
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
 
   const axisLabelColor = theme.palette.text.tertiary;
@@ -383,16 +385,24 @@ function EventsChart({
         animations: { enabled: false },
         zoom: { enabled: false },
       },
-      series: [{ name: "Events", type: "line", data: evtSeries }],
+      series: hasDailyUsers
+        ? [
+            { name: "Events", type: "line", data: evtSeries },
+            { name: "Users", type: "bar", data: usersSeries },
+          ]
+        : [{ name: "Events", type: "line", data: evtSeries }],
       stroke: {
-        width: 2.5,
+        width: hasDailyUsers ? [2.5, 0] : 2.5,
         curve: "smooth",
       },
-      colors: [evtColor],
+      colors: hasDailyUsers ? [evtColor, usrColor] : [evtColor],
       fill: {
-        type: "solid",
-        opacity: 1,
+        type: hasDailyUsers ? ["solid", "solid"] : "solid",
+        opacity: hasDailyUsers ? [1, 1] : 1,
       },
+      ...(hasDailyUsers
+        ? { plotOptions: { bar: { columnWidth: "88%", borderRadius: 0 } } }
+        : {}),
       dataLabels: { enabled: false },
       markers: { size: 0 },
       xaxis: {
@@ -411,20 +421,40 @@ function EventsChart({
         },
         tooltip: { enabled: false },
       },
-      yaxis: [
-        {
-          seriesName: "Events",
-          tickAmount: 3,
-          labels: {
-            style: { fontSize: "11px", colors: axisLabelColor },
-            formatter: (v) =>
-              v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
-            offsetX: -2,
-          },
-          axisBorder: { show: false },
-          axisTicks: { show: false },
-        },
-      ],
+      yaxis: hasDailyUsers
+        ? [
+            {
+              seriesName: "Events",
+              tickAmount: 3,
+              labels: {
+                style: { fontSize: "11px", colors: axisLabelColor },
+                formatter: (v) =>
+                  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+                offsetX: -2,
+              },
+              axisBorder: { show: false },
+              axisTicks: { show: false },
+            },
+            {
+              seriesName: "Users",
+              opposite: true,
+              show: false,
+            },
+          ]
+        : [
+            {
+              seriesName: "Events",
+              tickAmount: 3,
+              labels: {
+                style: { fontSize: "11px", colors: axisLabelColor },
+                formatter: (v) =>
+                  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+                offsetX: -2,
+              },
+              axisBorder: { show: false },
+              axisTicks: { show: false },
+            },
+          ],
       grid: {
         borderColor: gridColor,
         strokeDashArray: 3,
@@ -495,10 +525,11 @@ function EventsChart({
         gap={2.5}
         sx={{ px: 2, pt: 1.25, pb: 0.5, flexShrink: 0 }}
       >
-
         {[
           { label: "Events", total: totalEvents, color: evtColor },
-          { label: "Users", total: usersTotal, color: usrColor },
+          ...(hasDailyUsers
+            ? [{ label: "Users", total: usersTotal, color: usrColor }]
+            : []),
         ].map((item) => (
           <Stack
             key={item.label}
@@ -2868,7 +2899,6 @@ export default function OverviewTab({
               <EventsChart
                 flat
                 data={eventsOverTime}
-                usersTotal={overview?.users_in_window ?? 0}
                 loading={isOverviewLoading && !overview}
               />
             ) : (

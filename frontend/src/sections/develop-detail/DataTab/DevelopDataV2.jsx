@@ -741,6 +741,7 @@ SystemHeader.propTypes = { displayName: PropTypes.string };
  * checkbox, `Splits` next to it, the dataset's columns, then `Source` and
  * `Updated`. Wrap density turns on auto height for every data column.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export const withSystemColumns = (
   columnMap,
   { dataset, hasSplits, wrap, collab = [] },

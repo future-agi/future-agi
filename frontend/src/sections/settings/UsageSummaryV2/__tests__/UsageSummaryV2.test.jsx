@@ -561,16 +561,16 @@ describe("UsageSummaryV2", () => {
 
     const { container } = renderWithQuery(<UsageSummaryV2 />);
 
-    expect(await screen.findByText("15 vCPU hours")).toBeInTheDocument();
-    expect(screen.getByText("~20 vCPU hours projected")).toBeInTheDocument();
-    expect(screen.getByText("15 vCPU hours total")).toBeInTheDocument();
-    expect(screen.getByText("Range (vCPU hours)")).toBeInTheDocument();
+    expect(await screen.findByText("15 vCPU-hr")).toBeInTheDocument();
+    expect(screen.getByText("~20 vCPU-hr projected")).toBeInTheDocument();
+    expect(screen.getByText("15 vCPU-hr total")).toBeInTheDocument();
+    expect(screen.getByText("Range (vCPU-hr)")).toBeInTheDocument();
     expect(
-      screen.getByText("First 10 vCPU hours (included)"),
+      screen.getByText("First 10 vCPU-hr (included)"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Above 10 vCPU hours")).toBeInTheDocument();
-    expect(screen.getByText("5 vCPU hours")).toBeInTheDocument();
-    expect(screen.getByText("$0/vCPU hour")).toBeInTheDocument();
+    expect(screen.getByText("Above 10 vCPU-hr")).toBeInTheDocument();
+    expect(screen.getByText("5 vCPU-hr")).toBeInTheDocument();
+    expect(screen.getByText("$0/vCPU-hr")).toBeInTheDocument();
     expect(
       screen.getByText("Extended retention (GB-months)"),
     ).toBeInTheDocument();
@@ -726,11 +726,11 @@ describe("UsageSummaryV2", () => {
 
     renderWithQuery(<UsageSummaryV2 />);
 
-    expect(await screen.findByText(/of 10 vCPU hours free/)).toBeInTheDocument();
+    expect(await screen.findByText(/of 10 vCPU-hr free/)).toBeInTheDocument();
     expect(screen.getByText(/of 1 GB free/)).toBeInTheDocument();
     expect(screen.getByText("1 call")).toBeInTheDocument();
-    expect(screen.getByText("0 vCPU hours total")).toBeInTheDocument();
-    expect(screen.getByText("Above 10 vCPU hours")).toBeInTheDocument();
+    expect(screen.getByText("0 vCPU-hr total")).toBeInTheDocument();
+    expect(screen.getByText("Above 10 vCPU-hr")).toBeInTheDocument();
     expect(screen.queryByText(/vcpu_hour/)).not.toBeInTheDocument();
   });
 

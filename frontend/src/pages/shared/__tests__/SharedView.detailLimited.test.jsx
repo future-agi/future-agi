@@ -157,7 +157,7 @@ describe("SharedView trace too large for the full read", () => {
             eval_rollup: { scope: "trace", evals: [] },
           },
         ],
-        // The whole summary the server sends (views/shared_link.py).
+        // A summary with no totals beside the span count.
         summary: { total_spans: 1 },
         graph: { nodes: [], edges: [] },
       }),
@@ -165,7 +165,7 @@ describe("SharedView trace too large for the full read", () => {
 
     render(<SharedView />);
 
-    // Only the count: no dash for a duration, tokens or a cost it never sends.
+    // Only the count: no dash for a duration, tokens or a cost it lacks.
     expect(screen.getByText("1 spans").parentElement).toHaveTextContent(
       /^1 spans$/,
     );

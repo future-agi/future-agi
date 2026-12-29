@@ -58,6 +58,8 @@ def _saved_windows_are_enforced():
         patch.object(dre, "saved_retention_is_enforced", return_value=True),
     ):
         yield
+
+
 @contextmanager
 def _plan_windows_setting_on(*, cloud: bool = True):
     """RETENTION_ENFORCE_PLAN_WINDOWS on, on the given kind of deployment."""
@@ -1229,7 +1231,9 @@ def test_developer_days_saved_with_a_log_storage_mode_expire_nothing():
         patch.object(gw_retention, "runs_cloud", return_value=False),
         patch.object(rp.timezone, "now", return_value=NOW + timedelta(days=6)),
     ):
-        assert gw_retention.purge_expired_request_logs(now=NOW + timedelta(days=6)) == {}
+        assert (
+            gw_retention.purge_expired_request_logs(now=NOW + timedelta(days=6)) == {}
+        )
     with (
         patch.object(gw_retention, "runs_cloud", return_value=False),
         patch.object(rp.timezone, "now", return_value=NOW + timedelta(days=8)),

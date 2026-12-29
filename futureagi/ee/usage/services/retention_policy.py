@@ -2318,9 +2318,8 @@ def effective_chosen_policy_days(
         )
         if bounds is not None:
             contract_cfg, contract_stream_days = bounds
-            canonical = (
-                normalize_retention_data_type(str(row.data_type))
-                or str(row.data_type)
+            canonical = normalize_retention_data_type(str(row.data_type)) or str(
+                row.data_type
             )
             agreed = contract_stream_days.get(canonical)
             floor_days = (

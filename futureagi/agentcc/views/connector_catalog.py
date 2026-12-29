@@ -1220,6 +1220,7 @@ from agentcc.services import (  # noqa: E402
     connector_tool_listing,
     microsoft_connect_gate,
 )
+
 _PARITY_STATUS = (
     (_catalog_service.CatalogUnavailable, 503),
     (_catalog_service.ConnectorNotFound, 404),

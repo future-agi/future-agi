@@ -123,7 +123,6 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "encrypt_monitor_webhooks",
         # Prepares the full history of Error Feed escalation for one workspace.
         "prepare_feed_escalation_evidence",
-        "scrub_call_metadata_keys",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",

@@ -3722,6 +3722,7 @@ class PreviewRunPromptColumnView(APIView):
                     )
                     break
                 row_timeout = remaining_seconds
+                failed_at: float | None = None
                 try:
                     output_format = config.get("output_format", "string")
                     messages = populate_placeholders(
@@ -3739,6 +3740,7 @@ class PreviewRunPromptColumnView(APIView):
                         messages = remove_empty_text_from_messages(messages)
 
                     for retry_wait in (*PREVIEW_RUN_PROMPT_RETRY_WAITS_SECONDS, None):
+                        failed_at = None
                         run_prompt = RunPrompt(
                             model=config.get("model", ""),
                             organization_id=organization_id,
@@ -3769,11 +3771,11 @@ class PreviewRunPromptColumnView(APIView):
                                 or not _is_short_provider_refusal(refusal)
                             ):
                                 raise
-                            row_timeout = (
-                                preview_deadline - _preview_monotonic() - retry_wait
-                            )
-                            if row_timeout < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS:
+                            failed_at = _preview_monotonic()
+                            next_timeout = preview_deadline - failed_at - retry_wait
+                            if next_timeout < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS:
                                 raise
+                            row_timeout = next_timeout
                             _preview_sleep(retry_wait)
 
                     # Check if showReasoningProcess is enabled to include thinking content
@@ -3808,9 +3810,10 @@ class PreviewRunPromptColumnView(APIView):
                     break
                 except Exception as e:
                     # The handlers reword a provider's timeout, so go by the clock.
-                    row_seconds = remaining_seconds - (
-                        preview_deadline - _preview_monotonic()
+                    ended_at = (
+                        failed_at if failed_at is not None else _preview_monotonic()
                     )
+                    row_seconds = remaining_seconds - (preview_deadline - ended_at)
                     responses.append(
                         PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE
                         if row_seconds >= row_timeout

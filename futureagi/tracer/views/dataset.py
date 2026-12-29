@@ -200,9 +200,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS) if trace_ids else None
         )
         try:
-            project_id = validated_data.get(
-                "project"
-            ) or _project_id_from_selected_ids(
+            project_id = validated_data.get("project") or _project_id_from_selected_ids(
                 trace_ids,
                 validated_data.get("span_ids"),
                 org,

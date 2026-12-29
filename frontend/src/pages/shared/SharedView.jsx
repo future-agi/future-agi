@@ -519,15 +519,23 @@ export default function SharedView() {
                       <Typography variant="caption">
                         {summary.total_spans} spans
                       </Typography>
-                      <Typography variant="caption">
-                        {formatLatency(summary.total_duration_ms)}
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatTokenCount(summary.total_tokens)} tokens
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatCost(summary.total_cost)}
-                      </Typography>
+                      {/* A total that is missing or null is unknown: left out,
+                          while a zero is still shown. */}
+                      {summary.total_duration_ms != null && (
+                        <Typography variant="caption">
+                          {formatLatency(summary.total_duration_ms)}
+                        </Typography>
+                      )}
+                      {summary.total_tokens != null && (
+                        <Typography variant="caption">
+                          {formatTokenCount(summary.total_tokens)} tokens
+                        </Typography>
+                      )}
+                      {summary.total_cost != null && (
+                        <Typography variant="caption">
+                          {formatCost(summary.total_cost)}
+                        </Typography>
+                      )}
                     </Box>
                   )}
                 </Box>

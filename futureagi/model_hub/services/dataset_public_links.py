@@ -517,7 +517,9 @@ def reissue(request, link):
     policy = sharing.policy_view(request, workspace)
     if not policy["public_links"]:
         sharing.fail(403, f"Public links are off for {workspace.name}.")
-    chosen = [str(column.pk) for column in dataset_public_link._visible_columns(dataset)]
+    chosen = [
+        str(column.pk) for column in dataset_public_link._visible_columns(dataset)
+    ]
     if len(chosen) > dataset_public_link.MAX_COLUMNS:
         sharing.fail(
             400,
@@ -598,7 +600,10 @@ def reissue(request, link):
             {"link_id": str(link.pk), "reissued_as": str(new_link.pk)},
         )
     data = SharedLinkDetailSerializer(new_link, context={"request": request}).data
-    result = {**data, **dataset_public_link.describe([new_link]).get(str(new_link.pk), {})}
+    result = {
+        **data,
+        **dataset_public_link.describe([new_link]).get(str(new_link.pk), {}),
+    }
     return Response({"status": True, "result": result}, status=201)
 
 

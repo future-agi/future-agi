@@ -143,12 +143,8 @@ def snapshot_of_state(dataset):
         list(SharedLink.no_workspace_objects.order_by("pk").values()),
         list(DatasetPublicLink.objects.order_by("pk").values()),
         list(SharedLinkAccess.no_workspace_objects.order_by("pk").values()),
-        list(
-            Row.no_workspace_objects.filter(dataset=dataset).order_by("pk").values()
-        ),
-        list(
-            Cell.no_workspace_objects.filter(dataset=dataset).order_by("pk").values()
-        ),
+        list(Row.no_workspace_objects.filter(dataset=dataset).order_by("pk").values()),
+        list(Cell.no_workspace_objects.filter(dataset=dataset).order_by("pk").values()),
         list(Dataset.no_workspace_objects.filter(pk=dataset.pk).values()),
     )
 

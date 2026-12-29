@@ -1704,8 +1704,7 @@ class TestCICDEvaluationsWorkspaceScope:
         )
         assert blue_resp.status_code == status.HTTP_400_BAD_REQUEST, blue_resp.content
         assert blue_resp.json()["errors"]["eval_data.0.eval_template"] == [
-            "Evaluation template with name 'quality-check' not found. A run can use "
-            "the evaluators of its project's workspace and the built-in ones."
+            "Evaluation template with name 'quality-check' not found."
         ]
         assert not EvaluationRun.no_workspace_objects.filter(
             project=cicd_workspaces["blue_project"]

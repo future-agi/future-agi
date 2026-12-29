@@ -9,6 +9,7 @@ import { isLegacyId } from "./workspaceModel";
 const NONE = [];
 
 /** Why this lane's answer can't be copied, in the menu's words; null = it can. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function addOutputBlocked(lane, { isViewer = false, blind = false }) {
   if (isViewer) return "You have view access. Ask an editor to add data.";
   if (lane.kind === "production") return "Use Observe to add production traces";
@@ -20,6 +21,7 @@ export function addOutputBlocked(lane, { isViewer = false, blind = false }) {
 }
 
 /** The lane menu's item. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function addOutputAction(lane, { onOpen, ...state }) {
   const reason = addOutputBlocked(lane, state);
   return {

@@ -264,7 +264,9 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             run_ids = _parse_csv(raw_run_ids)
             # Only separators name no run, which is not the same as no filter.
             queryset = (
-                queryset.filter(Q(agent_run_id__in=run_ids) | agent_q("run_id", run_ids))
+                queryset.filter(
+                    Q(agent_run_id__in=run_ids) | agent_q("run_id", run_ids)
+                )
                 if run_ids
                 else queryset.none()
             )

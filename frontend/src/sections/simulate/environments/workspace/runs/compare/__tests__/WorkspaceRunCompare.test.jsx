@@ -972,7 +972,7 @@ describe("RunCompare", () => {
 
     expect(screen.queryByText("Run 2 can't be compared")).toBeNull();
     expect(
-      screen.getAllByText("refund-double-charge · Trial 1")[0],
+      screen.getAllByText("Routine refund · Trial 1")[0],
     ).toBeInTheDocument();
   });
 

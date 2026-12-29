@@ -93,7 +93,7 @@ vi.mock("../components/TaskHeader", () => ({
 }));
 
 vi.mock("../components/TaskConfigPanel", () => ({
-  default: ({ control, getValues, setValue }) => {
+  default: function MockTaskConfigPanel({ control, getValues, setValue }) {
     const watchedFilters = useWatch({ control, name: "filters" });
     const watchedEvals = useWatch({ control, name: "evalsDetails" });
     return (

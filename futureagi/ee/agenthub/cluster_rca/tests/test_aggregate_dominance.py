@@ -852,8 +852,7 @@ class TestFailedReadsAreNotEmptyResults:
     @pytest.fixture
     def refusing_clickhouse(self):
         with patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics."
-            "execute_ch_query",
+            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
             side_effect=RuntimeError("Max query size exceeded"),
         ) as execute:
             yield execute

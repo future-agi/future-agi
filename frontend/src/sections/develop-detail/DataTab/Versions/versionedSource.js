@@ -197,6 +197,9 @@ export function versionedQueryOptions(
     page_size: pageSize,
   };
   return {
+    // The page size stays out, as in getDatasetQueryKey: the status bar finds
+    // the grid's first page by this key without knowing its size.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the key lists the parts of view and params
     queryKey: [
       "dataset-detail",
       datasetId,

@@ -36,7 +36,7 @@ const READERS = {
 // A request that named its agent before the log kept it (agent_recorded
 // false) says so: a dash would read as a request that sent none.
 const AGENT_COLUMNS = new Set(["agentId", "agentStep", "agentRunId"]);
-export const NOT_RECORDED = "Not recorded";
+const NOT_RECORDED = "Not recorded";
 
 function runName(run, runId) {
   return [run?.name, run?.label]

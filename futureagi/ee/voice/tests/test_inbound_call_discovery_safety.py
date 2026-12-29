@@ -538,6 +538,7 @@ def test_the_only_call_in_the_window_is_skipped_when_another_call_holds_it():
 
     assert matched is None
 
+
 @pytest.mark.unit
 @pytest.mark.parametrize("candidate", ONE_NUMBER_CALLS)
 def test_lone_call_attaches_with_one_matching_number(candidate):

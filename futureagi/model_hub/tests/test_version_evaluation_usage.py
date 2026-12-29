@@ -22,7 +22,9 @@ JUDGE = "gpt-4o"
 
 def pinned(*, model=JUDGE, saved_model=JUDGE, eval_type="llm"):
     """An evaluator that runs ``model`` now, and a version saved with ``saved_model``."""
-    config = {"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"}
+    # What bills a run goes by the evaluator the template names, before its type.
+    evaluator = "CustomCodeEval" if eval_type == "code" else "CustomPromptEvaluator"
+    config = {"eval_type_id": evaluator, "output": "Pass/Fail"}
     template = EvalTemplate(
         name="grounded",
         eval_type=eval_type,

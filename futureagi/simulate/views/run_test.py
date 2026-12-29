@@ -9091,6 +9091,7 @@ class CallExecutionRerunView(CallersCreditUnitMixin, APIView):
                 from simulate.services.native_run_budget import (
                     resume_native_voice_run,
                 )
+
                 if resumable_job(test_execution) is None and native_has_usage_refusal(
                     test_execution
                 ):

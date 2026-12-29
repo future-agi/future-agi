@@ -52,6 +52,7 @@ export default function AskChangeSplit({
 }) {
   const tries = changeSplits(change);
   const read = useQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- tries is read from change
     queryKey: [...askRunKeys.split(projectId, taskId), tz, change, live],
     queryFn: ({ signal }) =>
       readComparison(tries, { projectId, taskId, tz, signal }),

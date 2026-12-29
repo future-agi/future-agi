@@ -185,9 +185,9 @@ const NO_BLOCKS = "[]";
 
 /**
  * The rows on screen in blocks of REASON_BLOCK, in the grid's order:
- * `[{ids, scored}]` with the scores each block has (pure; exported for tests).
+ * `[{ids, scored}]` with the scores each block has (pure).
  */
-export function visibleReasonBlocks(api) {
+function visibleReasonBlocks(api) {
   const first = api.getFirstDisplayedRowIndex?.() ?? -1;
   const last = api.getLastDisplayedRowIndex?.() ?? -1;
   const blocks = [];

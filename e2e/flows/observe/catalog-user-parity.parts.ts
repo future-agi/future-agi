@@ -1119,7 +1119,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await page.goto(`/dashboard/users/${encodeURIComponent(shared)}`, { waitUntil: 'domcontentloaded' });
       // FixedTab renders role="tab" with aria-label="Trace" within MAIN.
       await page.getByRole('main').getByRole('tab', { name: 'Trace', exact: true }).click();
-      const traces = await pastWeek(TRACES, pickPastWeek); expect(traces.status).toBe(200);
+      const traces = await pastWeek(TRACES); expect(traces.status).toBe(200);
       expect(JSON.parse(traces.bodyJSON).result.table.map((t: { trace_id: string }) => t.trace_id).sort()).toEqual(userFacts.map(f => f.seeded.traceId).sort());
       const traceQuery = JSON.parse(traces.requestJSON) as Wire;
       expect(traceQuery.project_id).toBeUndefined();

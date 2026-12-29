@@ -32,10 +32,10 @@ async function typeExpiry(page: Page, dialog: Locator, at: number) {
   await page.keyboard.type(keys);
 }
 
-test('GW-E2E-061: Rotate ends the old secret of a gateway key at once, and a key stops working at its expiry', {
+test('GW-E2E-095: Rotate ends the old secret of a gateway key at once, and a key stops working at its expiry', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'GW-E2E-061',
+    id: 'GW-E2E-095',
     area: 'gateway',
     userGoal: 'Replace a leaked gateway key secret at once, and give a key an end date that the gateway keeps to',
     steps: [

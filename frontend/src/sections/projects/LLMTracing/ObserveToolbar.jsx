@@ -1426,6 +1426,7 @@ ObserveToolbar.propTypes = {
     filters: PropTypes.array,
     attributeKeys: PropTypes.arrayOf(PropTypes.string),
     bookmarkedOnly: PropTypes.bool,
+    topic: PropTypes.string,
   }),
   isSimulator: PropTypes.bool,
   excludeSimulationCalls: PropTypes.bool,

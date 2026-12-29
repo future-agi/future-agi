@@ -362,12 +362,13 @@ class TestExperimentRendersInSavedFormat:
             "name[0]",
         ],
     )
-    def test_mustache_list_path_without_a_value_is_refused(
+    def test_mustache_list_path_without_a_value_renders_empty(
         self, make_epc, dataset_row, upgraded, path
     ):
+        # In Mustache, a placeholder without a value (including an out-of-range
+        # list index) renders as empty text; strict=True still refuses it.
         epc = make_epc("{{" + path + "}}", "mustache", LLM_FORM_CONFIGURATION)
-        with pytest.raises(UnresolvedPromptPlaceholdersError):
-            _render_like_experiment_run(epc, dataset_row)
+        assert _render_like_experiment_run(epc, dataset_row) == ""
 
     @pytest.mark.parametrize(
         "name,expected",

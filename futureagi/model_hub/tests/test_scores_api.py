@@ -1204,8 +1204,8 @@ class TestRemoveFromDefaultQueue:
         resolve = views._resolve_queue_item
         resolved = []
 
-        def resolve_then_lose(*args):
-            found = resolve(*args)
+        def resolve_then_lose(*args, **kwargs):
+            found = resolve(*args, **kwargs)
             if not resolved:
                 self._lose_answers(found)
             resolved.append(found.pk)

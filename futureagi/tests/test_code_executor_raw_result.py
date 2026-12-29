@@ -203,7 +203,7 @@ def test_javascript_code_is_given_the_names_node_gives_a_script_file(executor):
 
     names = "require, module, exports, __filename, __dirname"
     assert f"inputData, _MARKER, {names}" in script
-    declared = script.split("new Function(", 1)[1].split("_userCode", 1)[0]
+    declared = script.split("new Function(", 1)[1].split("'\"use strict\"", 1)[0]
     assert "".join(declared.split()) == (
         "'inputData','__marker','require','module','exports','__filename','__dirname',"
     )

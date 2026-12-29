@@ -17,7 +17,7 @@ import { wsRoleCellStyles, LEVELS } from "./constant";
 import {
   MEMBER_GATEWAY_KEYS_WARNING,
   notifyMemberRemoved,
-} from "./memberGatewayKeys";
+} from "src/utils/memberGatewayKeys";
 import { useAuthContext } from "src/auth/hooks";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";

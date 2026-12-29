@@ -256,6 +256,7 @@ export function datasetListQueryConfig(
   const params = datasetQueryParams(queryArgs);
   return {
     // Every write that changes a dataset refreshes ["datasets", "list"].
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- both keys hold params; the URL is a constant
     queryKey: real
       ? ["datasets", "list", "query", params]
       : ["datasets", "query", params],

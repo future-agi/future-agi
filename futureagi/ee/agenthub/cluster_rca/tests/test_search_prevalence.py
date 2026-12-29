@@ -355,8 +355,7 @@ class TestSearchSpansPrevalence:
         agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(135), None)
 
         with patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics."
-            "execute_ch_query",
+            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
             side_effect=[
                 RuntimeError("page read failed"),
                 _ch_result(["s", "t"], [{"s": 47, "t": 20}]),
@@ -374,8 +373,7 @@ class TestSearchSpansPrevalence:
         agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(135), None)
 
         with patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics."
-            "execute_ch_query",
+            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
             side_effect=[
                 _ch_result(list(_AGENT_SPAN_KEYS), []),
                 _ch_result(["s", "t"], [{"s": 0, "t": 0}]),

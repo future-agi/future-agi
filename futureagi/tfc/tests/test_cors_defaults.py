@@ -179,6 +179,7 @@ class TestResolveCorsPolicy:
         assert _policy(
             app_base_url="http://app.example.com",
             base_url="https://api.example.com",
+            restrict_to_ui=True,
             trusted_origins=[
                 "https://app.example.com",
                 "http://app.example.com",
@@ -189,9 +190,9 @@ class TestResolveCorsPolicy:
             False,
             [
                 "http://app.example.com",
+                "https://api.example.com",
                 "https://app.example.com",
                 "https://second.example.com",
-                "https://api.example.com",
             ],
         )
 
@@ -209,7 +210,11 @@ class TestResolveCorsPolicy:
     )
     def test_trusted_origins_change_no_other_policy(self, overrides, expected):
         assert (
-            _policy(trusted_origins=["https://second.example.com"], **overrides)
+            _policy(
+                restrict_to_ui=True,
+                trusted_origins=["https://second.example.com"],
+                **overrides,
+            )
             == expected
         )
 

@@ -28,7 +28,7 @@ import { fullestVersion } from "./datasetVersionChoice";
 import { parseUploadedResults } from "./uploadResultsModel";
 
 /** What a line of the file holds, as this card reads it. */
-export const UPLOAD_CARD_LINE =
+const UPLOAD_CARD_LINE =
   "One JSON object per line. Each line names its row by number (1 is the dataset's first row), row id or example_id, and may carry trial, output, error, latency_ms, cost_usd and trace_id.";
 
 /**

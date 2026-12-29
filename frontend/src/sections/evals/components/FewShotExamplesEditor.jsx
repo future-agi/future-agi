@@ -30,6 +30,7 @@ export function isStructuredFewShotExample(item) {
 }
 
 /** An example that holds its own text, not a reference to a dataset. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const isLiteralFewShotExample = (item) =>
   isStructuredFewShotExample(item) ||
   Boolean(
@@ -56,6 +57,7 @@ const hasText = (ex) =>
   filled(ex.input) || filled(ex.output) || filled(ex.expected_output);
 
 /** Why an added example cannot be saved yet, or null. An empty one is left out. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function fewShotExamplesError(items = []) {
   const { inlineExamples } = partitionFewShotItems(items);
   for (const [index, example] of inlineExamples.entries()) {

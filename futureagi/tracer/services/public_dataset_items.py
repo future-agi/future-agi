@@ -329,7 +329,6 @@ def add_dataset_items(
                         project,
                         chunk,
                         vanished,
-                        rejected=failed_spans,
                         **import_kwargs,
                     )
                 )

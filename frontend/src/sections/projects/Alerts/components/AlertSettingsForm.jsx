@@ -56,29 +56,6 @@ import { isUUID } from "src/utils/utils";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
-export function matchPrefillEvaluation(evaluations, prefillMetric) {
-  if (!Array.isArray(evaluations) || !prefillMetric) return null;
-  const target = String(prefillMetric).trim();
-  if (!target) return null;
-  const byId = evaluations.find(
-    (evaluation) => evaluation?.id && String(evaluation.id) === target,
-  );
-  if (byId) return byId;
-  const lower = target.toLowerCase();
-  return (
-    evaluations.find((evaluation) => {
-      const candidates = [
-        evaluation?.name,
-        evaluation?.eval_template_name,
-        evaluation?.template_name,
-      ];
-      return candidates.some(
-        (val) => typeof val === "string" && val.trim().toLowerCase() === lower,
-      );
-    }) || null
-  );
-}
-
 // The metric types that watch one picked thing, whose id is the `metric`: an
 // evaluation, or a feedback label.
 const PICKED_METRIC_TYPES = ["evaluation_metrics", "annotation_score"];

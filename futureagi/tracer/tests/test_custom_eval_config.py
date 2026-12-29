@@ -737,6 +737,7 @@ class TestCustomEvalConfigRequiredMappingKeys:
         saved = CustomEvalConfig.objects.get(name="One Child Without Inputs")
         assert saved.mapping == {}
 
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestCustomEvalConfigListAPI:

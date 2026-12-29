@@ -153,8 +153,9 @@ def test_the_executor_still_allows_public_egress_on_80_and_443_by_default():
 def test_the_network_message_says_access_is_off_until_it_is_turned_on():
     server = (CODE_EXECUTOR / "server.py").read_text(encoding="utf-8")
 
-    # Runs share the container's network (-N) only with the setting on.
-    assert '["-N"] if _allow_network_setting() else []' in server
+    # Runs share the container's network (-N) only with the setting on. Without
+    # it each run has a network namespace of its own, with loopback down too.
+    assert '["-N"] if _allow_network_setting() else ["--iface_no_lo"]' in server
     message = exceptions.SANDBOX_POLICY_MESSAGES["network"]
     assert "only where this deployment turns it on" in message
 

@@ -514,7 +514,7 @@ def gather_rows(
                 group["n"],
                 None if value is None else float(value),
                 measured,
-                info.get(key),
+                info.get(key) if key is not None else None,
                 row_lens=row_lens,
                 sub=bool(topic_id),
             )

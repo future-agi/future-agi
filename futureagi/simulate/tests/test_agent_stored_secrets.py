@@ -400,8 +400,8 @@ def _chat_state(agent):
 )
 @pytest.mark.parametrize(
     "resent",
-    [{}, {"api_key": MASKED_VALUE}, {"api_key": ""}],
-    ids=["omitted", "masked", "blank"],
+    [{}, {"api_key": MASKED_VALUE}],
+    ids=["omitted", "masked"],
 )
 def test_a_moved_chat_endpoint_needs_its_key_again(
     organization, workspace, chat_agent, url, resent

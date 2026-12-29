@@ -2984,9 +2984,7 @@ class AttributeReadSelector:
     ) -> tuple[tuple[AttributeType, Any] | None, bool]:
         """An exact-key latest-state row's ``(decoded, unsupported)`` for key
         discovery, where only the decoded type is used."""
-        decoded = cls._decode_target_value(
-            row, json_attribute_mode=json_attribute_mode
-        )
+        decoded = cls._decode_target_value(row, json_attribute_mode=json_attribute_mode)
         unsupported = (
             json_attribute_mode != "none"
             and decoded is None

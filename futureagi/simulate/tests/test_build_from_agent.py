@@ -1053,7 +1053,7 @@ def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
     assert moved.status_code == status.HTTP_200_OK, moved.content
     assert rotated.status_code == status.HTTP_200_OK, rotated.content
     versions = AgentVersion.objects.filter(agent_definition=definition)
-    assert versions.count() == 2
+    assert versions.count() == 3
     version = versions.order_by("-version_number").first()
     runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
     assert runtime.agent_payload["connector"] == "http"

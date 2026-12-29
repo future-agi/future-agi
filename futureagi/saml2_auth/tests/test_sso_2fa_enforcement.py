@@ -31,6 +31,7 @@ from accounts.services.two_factor_challenge import (
     validate_challenge,
 )
 from accounts.services.two_factor_login import compute_new_org_flag
+from accounts.tests.test_webauthn_input import credential_envelope
 from saml2_auth import views
 from saml2_auth.models import (
     MicrosoftIdentityLink,
@@ -167,7 +168,7 @@ def _passkey_verify(client: APIClient, token: str):
             {
                 "challenge_token": token,
                 "session_id": _PASSKEY_SESSION,
-                "credential": {"id": "x", "type": "public-key"},
+                "credential": credential_envelope(),
             },
             format="json",
         )

@@ -1,11 +1,17 @@
+/* eslint-disable react/prop-types */
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import GatewaySnippetKey from "./GatewaySnippetKey";
+import { GATEWAY_VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
 
 const state = vi.hoisted(() => ({
   organization: "org-a",
+  orgLevel: 3,
+  orgReady: true,
+  wsRole: "workspace_member",
+  wsReady: true,
   result: { secret: "synthetic-new-key", allowedModels: [], allowedProviders: [] },
 }));
 vi.mock("src/auth/hooks/use-auth-context", () => ({
@@ -14,11 +20,18 @@ vi.mock("src/auth/hooks/use-auth-context", () => ({
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({
     currentOrganizationId: state.organization,
-    orgLevel: state.level,
+    orgLevel: state.orgLevel,
+    isReady: state.orgReady,
   }),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: "workspace-a" }),
+  useWorkspace: () => ({
+    currentWorkspaceId: "workspace-a",
+    currentWorkspaceRole: state.wsRole,
+    // As the server sends it: never below the organization level.
+    wsLevel: Math.max(state.orgLevel ?? 0, 3),
+    isReady: state.wsReady,
+  }),
 }));
 vi.mock("../keys/CreateKeyDialog", () => ({
   default: ({ onCreated, onClose }) => (
@@ -35,27 +48,10 @@ describe("Overview inline key", () => {
   beforeEach(() => {
     state.result = { secret: "synthetic-new-key", allowedModels: [], allowedProviders: [] };
     state.organization = "org-a";
-    state.level = 3;
-  });
-
-  it("keeps Create a key off for a Viewer and says why", () => {
-    state.level = 1;
-    render(<GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>);
-    expect(screen.getByRole("button", { name: "Create a key" })).toBeDisabled();
-    expect(
-      screen.getByText(
-        /Viewers have read-only access and cannot create gateway keys/,
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it.each([3, 15, null])("offers Create a key at org level %s", (level) => {
-    state.level = level;
-    render(<GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>);
-    expect(screen.getByRole("button", { name: "Create a key" })).toBeEnabled();
-    expect(
-      screen.getByText("Create a personal key to fill this snippet."),
-    ).toBeInTheDocument();
+    state.orgLevel = 3;
+    state.orgReady = true;
+    state.wsRole = "workspace_member";
+    state.wsReady = true;
   });
 
   it.each([
@@ -112,5 +108,97 @@ describe("Overview inline key", () => {
     rerender(<GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>);
     expect(screen.queryByText("synthetic-new-key")).toBeNull();
     state.organization = "org-a";
+  });
+
+  const renderSnippet = () =>
+    render(
+      <GatewaySnippetKey gatewayId="default">
+        {() => <pre data-testid="request">curl example</pre>}
+      </GatewaySnippetKey>,
+    );
+
+  it.each([
+    ["an organization Viewer", { orgLevel: 1, wsRole: "workspace_viewer" }],
+    [
+      "an organization Viewer who is a workspace Admin",
+      { orgLevel: 1, wsRole: "workspace_admin" },
+    ],
+    ["an organization Operator", { orgLevel: 2, wsRole: "workspace_operator" }],
+    [
+      "a Member with the workspace Viewer role",
+      { orgLevel: 3, wsRole: "workspace_viewer" },
+    ],
+    [
+      "a Member with the workspace Operator role",
+      { orgLevel: 3, wsRole: "workspace_operator" },
+    ],
+    ["a Viewer while the workspace loads", { orgLevel: 1, wsReady: false }],
+  ])("disables Create a key for %s and keeps the snippet", (_, access) => {
+    Object.assign(state, access);
+    renderSnippet();
+    expect(screen.getByRole("button", { name: "Create a key" })).toBeDisabled();
+    expect(screen.getByText(GATEWAY_VIEWER_KEY_REASON)).toBeInTheDocument();
+    expect(screen.queryByText(/Create a personal key/)).toBeNull();
+    expect(screen.getByTestId("request")).toHaveTextContent("curl example");
+  });
+
+  it.each([
+    ["a Member", { orgLevel: 3, wsRole: "workspace_member" }],
+    [
+      "an Admin with the workspace Viewer role",
+      { orgLevel: 8, wsRole: "workspace_viewer" },
+    ],
+    ["an Owner", { orgLevel: 15, wsRole: "Owner" }],
+    ["a Member with no workspace role", { orgLevel: 3, wsRole: null }],
+    [
+      "a Member whose workspace role is not confirmed",
+      { orgLevel: 3, wsRole: "workspace_viewer", wsReady: false },
+    ],
+    ["an organization that is not ready", { orgLevel: 1, orgReady: false }],
+    [
+      "an organization level that is not known",
+      { orgLevel: null, wsRole: "workspace_viewer" },
+    ],
+  ])("offers Create a key for %s", async (_, access) => {
+    const user = userEvent.setup();
+    Object.assign(state, access);
+    renderSnippet();
+    expect(screen.queryByText(GATEWAY_VIEWER_KEY_REASON)).toBeNull();
+    await createKey(user);
+    expect(screen.getByText("synthetic-new-key")).toBeInTheDocument();
+  });
+
+  it("closes the dialog when the role turns out to be read-only", async () => {
+    const user = userEvent.setup();
+    state.orgLevel = null;
+    const view = () => (
+      <GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>
+    );
+    const { rerender } = render(view());
+    await user.click(screen.getByRole("button", { name: "Create a key" }));
+    expect(
+      screen.getByRole("button", { name: "Finish creation" }),
+    ).toBeInTheDocument();
+    state.orgLevel = 1;
+    rerender(view());
+    expect(
+      screen.queryByRole("button", { name: "Finish creation" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Create a key" })).toBeDisabled();
+  });
+
+  it("lets a Viewer forget a key that is already shown", async () => {
+    const user = userEvent.setup();
+    const view = () => (
+      <GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>
+    );
+    const { rerender } = render(view());
+    await createKey(user);
+    state.orgLevel = 1;
+    rerender(view());
+    expect(screen.getByText("synthetic-new-key")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Forget key" }));
+    expect(screen.queryByText("synthetic-new-key")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create a key" })).toBeDisabled();
   });
 });

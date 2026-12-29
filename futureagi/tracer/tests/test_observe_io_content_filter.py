@@ -174,9 +174,9 @@ COST_SORT = [{"column_id": "cost", "direction": "desc"}]
 
 
 def test_usage_sort_accepts_an_output_filter():
-    sql, params = _usage_builder(
-        _content_filter("output")
-    ).build_usage_sorted_query(COST_SORT, include_total=True)
+    sql, params = _usage_builder(_content_filter("output")).build_usage_sorted_query(
+        COST_SORT, include_total=True
+    )
 
     assert "AS is_content_match" in sql
     assert "countIf(live.is_content_match = 1) > 0" in sql
@@ -236,9 +236,7 @@ def test_usage_sort_keeps_the_bookmarked_scope(op, operator, kwargs):
             "filter_value": [trace_id],
         },
     }
-    sql, params = _usage_builder(bookmark).build_usage_sorted_query(
-        COST_SORT, **kwargs
-    )
+    sql, params = _usage_builder(bookmark).build_usage_sorted_query(COST_SORT, **kwargs)
     (name,) = _id_params(params)
     assert f"trace_id {operator} %({name})s" in sql
     assert params[name] == (trace_id,)

@@ -234,10 +234,7 @@ def active_retention_days_by_org(
         if days is not None:
             prev = windows.get(org_id)
             windows[org_id] = days if prev is None else min(prev, days)
-    if (
-        data_type == RetentionDataTypeChoices.SIMULATION_RECORDINGS
-        and _runs_cloud()
-    ):
+    if data_type == RetentionDataTypeChoices.SIMULATION_RECORDINGS and _runs_cloud():
         cloud_org_ids = (
             PlanEntitlement.objects.filter(
                 plan="custom",
@@ -260,9 +257,7 @@ def active_retention_days_by_org(
                 continue
             if cloud_days is not None:
                 prev = windows.get(org_id)
-                windows[org_id] = (
-                    cloud_days if prev is None else min(prev, cloud_days)
-                )
+                windows[org_id] = cloud_days if prev is None else min(prev, cloud_days)
     return {
         org_id: days for org_id, days in windows.items() if org_id not in (failed or ())
     }

@@ -5,6 +5,7 @@ import EmptyState from "src/sections/common/ux/EmptyState";
 
 // The server answers 404 for a deleted queue and for one of a workspace the
 // person cannot open, so both read the same.
+// eslint-disable-next-line react-refresh/only-export-components
 export const isQueueUnavailable = (error) =>
   [403, 404].includes(error?.statusCode ?? error?.response?.status);
 
