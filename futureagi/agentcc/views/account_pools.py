@@ -441,12 +441,14 @@ def _merge_oauth_client_configs(gateway_configs, persisted_configs):
             client_id = str(item.get("client_id") or "").strip()
             if not prov or not client_id:
                 continue
+            has_secret = bool(item.get("has_client_secret") or item.get("has_secret"))
             merged[prov] = {
                 "provider": prov,
                 "client_id": client_id,
                 "redirect_uri": str(item.get("redirect_uri") or "").strip(),
                 "configured": True,
-                "has_secret": bool(item.get("has_secret")),
+                "has_secret": has_secret,
+                "has_client_secret": has_secret,
             }
     return list(merged.values())
 
@@ -835,7 +837,7 @@ def _frontend_origin() -> str | None:
 def _oauth_cookie_samesite() -> Literal["Lax", "Strict", "None"]:
     raw = str(getattr(settings, "FI_REFRESH_COOKIE_SAMESITE", "Lax") or "Lax")
     if raw == "Strict":
-        return "Strict"
+        return "Lax"
     if raw == "None":
         return "None"
     return "Lax"

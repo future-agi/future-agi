@@ -1581,6 +1581,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMutationResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -3761,8 +3762,21 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     for key in ("sessions", "tools", "resources", "prompts"):
                         if key in live:
                             payload[key] = int(live.get(key) or 0)
+                    if isinstance(live.get("access_default"), str):
+                        payload["access_default"] = live["access_default"]
                     if isinstance(live.get("servers"), list):
-                        payload["servers"] = live["servers"]
+                        live_by_id = {str(item.get("id")): item for item in live["servers"] if isinstance(item, dict) and item.get("id")}
+                        merged = []
+                        for saved_id in servers:
+                            info = live_by_id.get(str(saved_id))
+                            if info is None:
+                                merged.append({"id": saved_id, "status": "configured"})
+                            else:
+                                merged.append({**info, "id": saved_id, "status": "connected" if info.get("healthy") is True else ("error" if info.get("last_error") else "connecting")})
+                        for sid, info in live_by_id.items():
+                            if sid not in {str(v) for v in servers}:
+                                merged.append(info)
+                        payload["servers"] = merged
             except GatewayClientError as e:
                 if not (e.status_code == 404 and (e.error_code or e.plain_error_code) == "org_not_found"):
                     logger.warning("mcp_status_gateway_read_failed", org_id=str(org.id), status_code=e.status_code, error_code=e.error_code or e.plain_error_code)
@@ -4084,6 +4098,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMutationResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -4136,7 +4151,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             logger.error("update_mcp_guardrails_error", **error_log_fields(e))
             return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except SettingsRefused as e:
-            return self._gm.custom_error_response(409, str(e), code="conflict")
+            return self._gm.custom_error_response(409, str(e), code="mcp_guardrails_changed")
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_mcp_guardrails_error", e)
 

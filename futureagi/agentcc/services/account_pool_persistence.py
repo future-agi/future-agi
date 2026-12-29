@@ -492,10 +492,15 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
         if base_url:
             payload["base_url"] = base_url
         try:
+            owner_headers = dict(headers or {})
+            owner_id = str(rec.owner_user_id or "")
+            if owner_id:
+                owner_headers["X-Account-Pool-User-Id"] = owner_id
+                owner_headers["X-User-ID"] = owner_id
             gw_status, _ = client.account_pools_request(
                 "POST",
                 "/-/account-pools",
-                headers=headers,
+                headers=owner_headers,
                 json_body=payload,
                 timeout=5.0,
             )
@@ -566,10 +571,13 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
     for cfg in AgentccAccountPoolOAuthConfig.objects.filter(deleted=False):
         secret = _decrypt_payload(cfg.encrypted_client_secret)
         oauth_client_configs.append({
-            "workspace_id": str(cfg.organization_id), "provider": cfg.provider,
-            "client_id": cfg.client_id, "client_secret": secret.get("client_secret", "") if isinstance(secret, dict) else "",
-            "redirect_uri": cfg.redirect_uri, "auth_url": cfg.auth_url,
-            "token_url": cfg.token_url, "scopes": list(cfg.scopes or []),
+            "workspace_id": str(cfg.organization_id),
+            "config": {
+                "provider": cfg.provider, "client_id": cfg.client_id,
+                "client_secret": secret.get("client_secret", "") if isinstance(secret, dict) else "",
+                "redirect_uri": cfg.redirect_uri, "auth_url": cfg.auth_url,
+                "token_url": cfg.token_url, "scopes": list(cfg.scopes or []),
+            },
         })
 
     accounts: list[dict] = []

@@ -15,7 +15,7 @@ matches the token's recorded issuer client id.
 import base64
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote_plus
 
 import structlog
@@ -118,8 +118,14 @@ class ClientRef:
     client_id: str
     source: str
     _encrypted_secret: str
+    _secret_provider: object = field(default=None, repr=False, compare=False)
 
     def reveal_secret(self) -> str | None:
+        if callable(self._secret_provider):
+            try:
+                return self._secret_provider()
+            except Exception:  # noqa: BLE001 - fail closed on secret access
+                return None
         try:
             return decrypt_token(self._encrypted_secret)
         except Exception:  # noqa: BLE001 - never leak ciphertext or plaintext in frames
@@ -216,7 +222,7 @@ def resolve(
                 platform=platform, issuing_client_id=issuing_client_id,
             )
             if resolved is not None:
-                return ClientRef(resolved.client_id, resolved.source, resolved._encrypted_secret)
+                return ClientRef(resolved.client_id, resolved.source, "", resolved.token_exchange_secret)
     except (ConnectorOAuthClientError, ImportError, AttributeError, TypeError, ValueError):
         return None
     return None

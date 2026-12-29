@@ -110,9 +110,9 @@ _PERPLEXITY_HOST = "api.perplexity.ai"
 _PERPLEXITY_KEY_PATH = "/orchestrator/v1/models"
 _PRESET_DEFAULT_BASE_URLS = {
     "openai": "https://api.openai.com/v1", "anthropic": "https://api.anthropic.com",
-    "google": "https://generativelanguage.googleapis.com", "gemini": "https://generativelanguage.googleapis.com",
+    "google": "https://generativelanguage.googleapis.com", "gemini": "https://generativelanguage.googleapis.com", "google_gemini": "https://generativelanguage.googleapis.com",
     "cohere": "https://api.cohere.com", "groq": "https://api.groq.com/openai",
-    "mistral": "https://api.mistral.ai", "together": "https://api.together.xyz",
+    "mistral": "https://api.mistral.ai", "together": "https://api.together.xyz", "deepgram": _DEEPGRAM_BASE_URL,
     "fireworks": "https://api.fireworks.ai/inference", "deepinfra": "https://api.deepinfra.com",
     "perplexity": _PERPLEXITY_BASE_URL, "cerebras": "https://api.cerebras.ai", "xai": "https://api.x.ai",
     "huggingface": f"https://{_HUGGING_FACE_ROUTER_HOST}", "openrouter": _OPENROUTER_BASE_URL,
@@ -382,13 +382,17 @@ def _vercel_gateway_key_url(base_url: str) -> str:
     if not base_url:
         return _VERCEL_AI_GATEWAY_BASE_URL + _VERCEL_AI_GATEWAY_KEY_PATH
     parsed = urlsplit(base_url)
-    return urlunsplit((parsed.scheme, parsed.netloc, _VERCEL_AI_GATEWAY_KEY_PATH, "", ""))
+    if parsed.scheme and parsed.netloc:
+        return urlunsplit((parsed.scheme, parsed.netloc, _VERCEL_AI_GATEWAY_KEY_PATH, "", ""))
+    return _VERCEL_AI_GATEWAY_BASE_URL + _VERCEL_AI_GATEWAY_KEY_PATH
 
 def _perplexity_key_url(base_url: str) -> str:
     if not base_url:
         return _PERPLEXITY_BASE_URL + _PERPLEXITY_KEY_PATH
     parsed = urlsplit(base_url)
-    return urlunsplit((parsed.scheme, parsed.netloc, _PERPLEXITY_KEY_PATH, "", ""))
+    if parsed.scheme and parsed.netloc:
+        return urlunsplit((parsed.scheme, parsed.netloc, _PERPLEXITY_KEY_PATH, "", ""))
+    return _PERPLEXITY_BASE_URL + _PERPLEXITY_KEY_PATH
 
 def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
     """Return True when the credential targets OpenRouter."""
@@ -1282,6 +1286,8 @@ class AgentccProviderCredentialViewSet(
                     api_path_prefix,
                     refuse_redirects=True,
                 )
+            elif _is_perplexity_host(base_url) or (cred.provider_name or "").lower() == "perplexity":
+                self._probe_key(_perplexity_key_url(base_url), api_key, base_url=base_url, refuse_redirects=True)
             else:
                 self._refuse_key_of_public_listing(base_url, api_key, provider_name=cred.provider_name)
                 self._fetch_models_from_provider(
