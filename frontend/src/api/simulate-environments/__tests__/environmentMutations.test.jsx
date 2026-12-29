@@ -8,18 +8,22 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   renameHarnessEnvironment: vi.fn(),
   deleteAppliedEvaluation: vi.fn(),
   updateAppliedEvaluation: vi.fn(),
+  setEvaluationRequirement: vi.fn(),
 }));
 
 const {
   renameHarnessEnvironment,
   deleteAppliedEvaluation,
   updateAppliedEvaluation,
+  setEvaluationRequirement,
 } = await import("src/api/simulate-environments/harnessEnvironments");
 const {
   useRenameEnvironment,
   useRemoveAppliedEvaluation,
   useEditAppliedEvaluation,
+  useSetEvaluationRequirement,
   environmentRunTestKey,
+  myEnvironmentsListKey,
   SIMULATE_ENVIRONMENTS_KEY,
 } = await import("src/api/simulate-environments/environments");
 const { harnessEnvironmentKey } = await import(
@@ -57,9 +61,32 @@ describe("useRenameEnvironment (§8)", () => {
 describe("useRemoveAppliedEvaluation (§9)", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("invalidates the detail query so evaluations.selected is re-read", async () => {
+  it("invalidates the detail query and every run-verdict cache so stale verdicts refresh", async () => {
     deleteAppliedEvaluation.mockResolvedValue(undefined);
     const { client, wrapper } = makeWrapper();
+    client.setQueryData(harnessEnvironmentKey("env-1"), {
+      overview: { run: { run_test_id: "rt-1" } },
+    });
+    const runKeys = [
+      ["run-test-executions", "rt-1", 0, 10, null],
+      ["run-test-executions", "rt-1", "filter-index"],
+      ["simulation-run-results-v3", "exec-1", "summary"],
+      ["simulation-run-analytics-v3", "exec-1"],
+      ["simulation-run-analytics-v3", "exec-1", "reliability"],
+      ["simulation-call-detail-v3", "call-1"],
+      ["harness-run-compare", "env-1", "exec-1,exec-2", 1, 25, "", {}, "goal", "movement"],
+      ["simulation-live-run", "exec-1"],
+      ["simulation-live-trial", "exec-1", "call-1"],
+      environmentRunTestKey("rt-1"),
+      [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+    ];
+    const unrelatedKeys = [
+      ["run-test-executions", "rt-other", 0, 10, null],
+      ["harness-run-compare", "env-other", "exec-9,exec-10", 1, 25, "", {}, "goal", "movement"],
+    ];
+    [...runKeys, ...unrelatedKeys].forEach((key) =>
+      client.setQueryData(key, { cached: true }),
+    );
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
     const { result } = renderHook(() => useRemoveAppliedEvaluation(), { wrapper });
@@ -70,6 +97,144 @@ describe("useRemoveAppliedEvaluation (§9)", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: harnessEnvironmentKey("env-1"),
     });
+    runKeys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+    );
+    unrelatedKeys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false),
+    );
+  });
+
+  it("falls back to invalidating all run-test-executions when runTestId is not cached", async () => {
+    deleteAppliedEvaluation.mockResolvedValue(undefined);
+    const { client, wrapper } = makeWrapper();
+    client.setQueryData(["run-test-executions", "rt-unknown", 0, 10, null], {
+      runs: [],
+    });
+
+    const { result } = renderHook(() => useRemoveAppliedEvaluation(), { wrapper });
+    await result.current.mutateAsync({ id: "env-1", evalConfigId: "eval-1" });
+
+    expect(
+      client.getQueryState(["run-test-executions", "rt-unknown", 0, 10, null])
+        ?.isInvalidated,
+    ).toBe(true);
+  });
+});
+
+describe("useSetEvaluationRequirement", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("seeds environment detail and invalidates run-verdict, compare, call-detail, and run-test caches", async () => {
+    const updatedDetail = {
+      id: "env-1",
+      overview: { run: { run_test_id: "rt-1" } },
+      evaluations: {
+        selected: [{ id: "eval-1", required: true, pass_threshold: 0.8 }],
+      },
+    };
+    setEvaluationRequirement.mockResolvedValue(updatedDetail);
+    const { client, wrapper } = makeWrapper();
+
+    const affectedKeys = [
+      ["run-test-executions", "rt-1", 0, 10, null],
+      ["run-test-executions", "rt-1", "filter-index"],
+      ["simulation-run-results-v3", "exec-1", "summary"],
+      ["simulation-run-results-v3", "exec-1", 1, 25],
+      ["simulation-run-analytics-v3", "exec-1"],
+      ["simulation-run-analytics-v3", "exec-1", "reliability"],
+      ["simulation-call-detail-v3", "call-1"],
+      ["harness-run-compare", "env-1", "exec-1,exec-2", 1, 25, "", {}, "goal", "movement"],
+      ["simulation-live-run", "exec-1"],
+      ["simulation-live-trial", "exec-1", "call-1"],
+      ["harness-environment", "env-1", "scenarios-history", {}],
+      ["harness-environment", "env-1", "scenario-runs", "sc-1", 10],
+      environmentRunTestKey("rt-1"),
+      [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+    ];
+    const unrelatedKeys = [
+      ["run-test-executions", "rt-other", 0, 10, null],
+      ["harness-run-compare", "env-other", "exec-9,exec-10", 1, 25, "", {}, "goal", "movement"],
+    ];
+    [...affectedKeys, ...unrelatedKeys].forEach((key) =>
+      client.setQueryData(key, { cached: true }),
+    );
+
+    const { result } = renderHook(() => useSetEvaluationRequirement(), {
+      wrapper,
+    });
+    await result.current.mutateAsync({
+      id: "env-1",
+      evalConfigId: "eval-1",
+      required: true,
+      passThreshold: 0.8,
+    });
+
+    expect(setEvaluationRequirement).toHaveBeenCalledWith("env-1", "eval-1", {
+      required: true,
+      passThreshold: 0.8,
+    });
+    expect(client.getQueryData(harnessEnvironmentKey("env-1"))).toEqual(
+      updatedDetail,
+    );
+    expect(
+      client.getQueryState(harnessEnvironmentKey("env-1"))?.isInvalidated,
+    ).toBe(false);
+    affectedKeys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+    );
+    unrelatedKeys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false),
+    );
+  });
+
+  it("invalidates environment detail and all run-test-executions when response omits detail", async () => {
+    setEvaluationRequirement.mockResolvedValue(undefined);
+    const { client, wrapper } = makeWrapper();
+    client.setQueryData(harnessEnvironmentKey("env-1"), { id: "env-1" });
+    client.setQueryData(["run-test-executions", "rt-1", 0, 10, null], {
+      runs: [],
+    });
+
+    const { result } = renderHook(() => useSetEvaluationRequirement(), {
+      wrapper,
+    });
+    await result.current.mutateAsync({
+      id: "env-1",
+      evalConfigId: "eval-1",
+      required: false,
+    });
+
+    expect(
+      client.getQueryState(harnessEnvironmentKey("env-1"))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      client.getQueryState(["run-test-executions", "rt-1", 0, 10, null])
+        ?.isInvalidated,
+    ).toBe(true);
+  });
+
+  it("leaves cached run verdicts untouched when the update fails", async () => {
+    setEvaluationRequirement.mockRejectedValue({
+      statusCode: 400,
+      detail: "Invalid pass threshold",
+    });
+    const { client, wrapper } = makeWrapper();
+    const key = ["simulation-run-results-v3", "exec-1", "summary"];
+    client.setQueryData(key, { pass_rate: 50 });
+
+    const { result } = renderHook(() => useSetEvaluationRequirement(), {
+      wrapper,
+    });
+    await expect(
+      result.current.mutateAsync({
+        id: "env-1",
+        evalConfigId: "eval-1",
+        passThreshold: 2,
+      }),
+    ).rejects.toBeTruthy();
+
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
   });
 });
 

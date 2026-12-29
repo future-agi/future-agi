@@ -25,7 +25,10 @@ import {
   addRunEvaluation,
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
-import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
+import {
+  refreshEnvironmentRunVerdicts,
+  refreshGradedRun,
+} from "src/api/simulate-environments/runEvals";
 import { harnessEnvToRow } from "src/api/simulate-environments/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
@@ -289,6 +292,11 @@ export function useUpdateEnvironmentEgressDomains() {
 // This also invalidates every run test's eval list (the remove has only the
 // environment id, not the run test's), which the picker's "Added evaluations"
 // box reads, so a removed eval can be picked again.
+const runTestIdFor = (queryClient, id, detail) =>
+  detail?.overview?.run?.run_test_id ??
+  queryClient.getQueryData(harnessEnvironmentKey(id))?.overview?.run
+    ?.run_test_id;
+
 export function useRemoveAppliedEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -302,6 +310,11 @@ export function useRemoveAppliedEvaluation() {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
+      });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      refreshEnvironmentRunVerdicts(queryClient, {
+        envId: id,
+        runTestId: runTestIdFor(queryClient, id),
       });
     },
   });
@@ -548,7 +561,25 @@ export function useSetEvaluationRequirement() {
       { id, evalConfigId, ...body },
     ) => setEvaluationRequirement(id, evalConfigId, body),
     onSuccess: (detail, { id }) => {
-      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+      if (detail) {
+        queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+        queryClient.invalidateQueries({
+          queryKey: [...harnessEnvironmentKey(id), "scenarios-history"],
+        });
+        queryClient.invalidateQueries({
+          queryKey: [...harnessEnvironmentKey(id), "scenario-runs"],
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
+      }
+      queryClient.invalidateQueries({
+        queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
+      });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      refreshEnvironmentRunVerdicts(queryClient, {
+        envId: id,
+        runTestId: runTestIdFor(queryClient, id, detail),
+      });
     },
   });
 }
