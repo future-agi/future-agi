@@ -684,6 +684,19 @@ nothing to do.
 Proof: `TestFindersFindWhatTheirPatternsFind`,
 `TestATextFullOfStartsTakesTimeInProportion`, `TestMatchesAreThoseOfThePlainExpression`.
 
+### Relaying a stream of Claude takes less processor time
+
+- Reading a stream takes less processor time. This is for `POST /v1/messages` with a provider
+  that has this API itself. What the client gets, what a call costs and what the checks read
+  do not change.
+- A large event of any stream is also copied less often while it arrives.
+
+**Who notices:** nobody, apart from the processor time. **What to do:** nothing.
+
+Proof: `TestATextDeltaIsReadAsTheLongWayReadsIt`,
+`TestAStreamOfTextDeltasIsRelayedAsOneInAnotherForm`, `TestALargeEventHasMemoryOfItsSize`,
+`TestALargeEventKeepsEveryByte`.
+
 ### Reading a long error answer of a provider takes less processor time
 
 - Reading a long error answer of a provider takes less processor time. What the gateway
@@ -2729,9 +2742,10 @@ Proof: `TestBatchesRunHalfOfMaxInFlight`, `TestItemsOfBatchesTakeHalfOfMaxInFlig
   every call needs stay fast. This is for bodies over 16 KiB of chat completions,
   completions, responses, messages and embeddings.
 - The next turn goes to the organization whose bodies cost least so far, by their
-  size or their time. A body that takes longer than a quarter of a second lets the
-  next one in.
-- A body waits up to 10 seconds, then it gets `503 server_overloaded` with
+  size or their time. A body that takes longer than five seconds lets the next one
+  in. One of at most a tenth of the size of those at work gets its turn beside them
+  after a quarter of a second, at most two at once.
+- A body waits up to 30 seconds, then it gets `503 server_overloaded` with
   `Retry-After: 1`. At most 512 wait, and at most half of the most requests that
   the gateway takes at once. When all these places are taken, an
   organization with fewer waiting bodies gets the place of the newest one of the
@@ -2743,6 +2757,7 @@ Proof: `TestBatchesRunHalfOfMaxInFlight`, `TestItemsOfBatchesTakeHalfOfMaxInFlig
 Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 `TestBodyLineFullLineMakesRoom`,
 `TestBodyLineSlowBodyDoesNotBlock`,
+`TestAMuchSmallerBodyDoesNotWaitForTheEndOfALargeOne`,
 `TestBodyLineSlowBodiesCostTheirTime`,
 `TestBodyLineHowTheWaitEnds`,
 `TestBodyLineWhoWaits`,

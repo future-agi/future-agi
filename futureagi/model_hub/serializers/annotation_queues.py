@@ -1696,6 +1696,10 @@ class AutomationRuleEvaluateResultSerializer(serializers.Serializer):
     duplicates = serializers.IntegerField()
     truncated = serializers.BooleanField(required=False)
     error = serializers.CharField(required=False, allow_blank=True)
+    sampled = serializers.IntegerField(required=False)
+    failed = serializers.IntegerField(required=False)
+    deferred = serializers.IntegerField(required=False)
+    outcome = serializers.ChoiceField(choices=["complete", "partial"], required=False)
 
 
 class AutomationRuleEvaluateResponseSerializer(serializers.Serializer):

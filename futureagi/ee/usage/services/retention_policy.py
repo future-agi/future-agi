@@ -1454,9 +1454,16 @@ def _resolve_plan_config_for_org_id(
 
 def _active_contract_retention_bounds(
     org_id: str,
+    *,
+    strict: bool = True,
 ) -> tuple[PlanRetentionConfig, dict[str, int]] | None:
     """Return ``(contract_plan_cfg, per_stream_agreed_days)`` for an active,
-    non-expired billing contract, or None when no such contract exists."""
+    non-expired billing contract, or None when no such contract exists.
+
+    When ``strict`` is True (the default), lookup errors are logged and
+    re-raised so plan clamps never cut contracted retention on transient
+    database errors.
+    """
     try:
         from django.db.models import Q
 
@@ -1485,8 +1492,10 @@ def _active_contract_retention_bounds(
         )
     except ImportError:
         return None
-    except Exception:  # noqa: BLE001 - best-effort contract lookup
-        logger.debug("retention_contract_lookup_failed", exc_info=True)
+    except Exception:  # noqa: BLE001 - logged and re-raised in strict mode so clamps never cut contracted retention
+        logger.exception("retention_contract_lookup_failed", org_id=str(org_id))
+        if strict:
+            raise
         return None
     if contract is None:
         return None
@@ -1931,7 +1940,8 @@ def get_effective_retention_days(
         )
         if (
             effective < plan_floor
-            and _active_contract_retention_bounds(str(org_id)) is not None
+            and _active_contract_retention_bounds(str(org_id), strict=strict)
+            is not None
         ):
             included = _resolve_stream_included_days(
                 str(org_id), canonical, plan_cfg, strict=strict

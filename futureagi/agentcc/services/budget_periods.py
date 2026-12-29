@@ -3,6 +3,15 @@
 from agentcc.contracts.gateway_admin import BudgetsConfig
 from agentcc.services.config_push import _transform_budgets
 
+# Shortest to longest. The gateway counts a period it does not know as monthly.
+PERIOD_RANK = {"daily": 1, "weekly": 2, "monthly": 3, "total": 4}
+
+
+def canonical_period(period: object) -> str:
+    """The period the gateway counts ``period`` as (its CanonicalPeriod)."""
+    name = period.strip().lower() if isinstance(period, str) else ""
+    return name if name in PERIOD_RANK else "monthly"
+
 
 def effective_budget_periods(budgets):
     """Map gateway counter identities to periods, including disabled/zero levels.

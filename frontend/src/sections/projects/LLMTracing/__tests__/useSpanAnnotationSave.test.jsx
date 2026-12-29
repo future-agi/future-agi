@@ -35,7 +35,7 @@ const seedLabels = (queryClient) =>
     },
   );
 
-const renderSave = () => {
+const renderSave = ({ projectId = "project-1" } = {}) => {
   const queryClient = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   });
@@ -50,7 +50,7 @@ const renderSave = () => {
   const onSaved = vi.fn();
   const onWritten = vi.fn();
   const { result } = renderHook(
-    () => useSpanAnnotationSave({ projectId: "project-1", onSaved, onWritten }),
+    () => useSpanAnnotationSave({ projectId, onSaved, onWritten }),
     { wrapper: Wrapper },
   );
   return { result, onSaved, onWritten, invalidateQueries };
@@ -86,6 +86,7 @@ describe("useSpanAnnotationSave", () => {
     );
     expect(mocks.post).toHaveBeenCalledWith("/annotations/values/", {
       observation_span_id: "span-1",
+      project_id: "project-1",
       annotation_values: { "label-b": "rude" },
     });
     expect(mocks.enqueueSnackbar).not.toHaveBeenCalledWith(
@@ -114,6 +115,29 @@ describe("useSpanAnnotationSave", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(mocks.enqueueSnackbar).toHaveBeenCalledWith("Annotation saved", {
       variant: "success",
+    });
+  });
+
+  it("sends no project when the list has none (user mode)", async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: { failed_labels: [], success_labels: ["label-a"] },
+      },
+    });
+    const { result, onSaved } = renderSave({ projectId: null });
+
+    act(() => {
+      result.current.mutate({
+        observation_span_id: "span-1",
+        annotation_values: { "label-a": "good" },
+      });
+    });
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(mocks.post).toHaveBeenCalledWith("/annotations/values/", {
+      observation_span_id: "span-1",
+      annotation_values: { "label-a": "good" },
     });
   });
 

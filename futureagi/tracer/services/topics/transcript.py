@@ -29,6 +29,7 @@ from urllib.parse import quote as in_path
 import structlog
 from django.conf import settings
 
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -117,7 +118,9 @@ CHIP_LABELS = {
 }
 # Whose it is and which it is are shown elsewhere, or not at all; and what a
 # tracing library says of its own spans says nothing of the conversation.
-_SKIPPED_KEYS = frozenset({"user_id", "user.id", "session.id", "session_id"})
+_SKIPPED_KEYS = frozenset(
+    {"user_id", "user.id", "session.id", "session_id", *LINKED_ID_KEYS}
+)
 _SKIPPED_PREFIX = "gen_ai."
 
 # What the user did, as a reading notes it, in the order a person reads it.

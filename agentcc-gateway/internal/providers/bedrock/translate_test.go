@@ -2050,3 +2050,38 @@ func TestAskedModelID(t *testing.T) {
 		}
 	}
 }
+
+// The body of a call is what json.Marshal gives for the request, also when its system text
+// goes as blocks.
+func TestInvokeBodyIsWhatJSONMarshalGives(t *testing.T) {
+	for name, c := range map[string]struct {
+		system string
+		blocks int
+	}{
+		"system text":   {`"a < b & c \u2028"`, 0},
+		"system blocks": {`[{"type":"text","text":"a < b & c \u2028","cache_control":{ "type": "ephemeral" }},{"type":"text","text":"d"}]`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{Model: "anthropic.claude-haiku-4-5-20251001-v1:0", Messages: []models.Message{
+				{Role: "system", Content: json.RawMessage(c.system)},
+				{Role: "user", Content: json.RawMessage(`"<b>hi</b>"`)},
+			}}
+			br, _ := translateRequest(req)
+			if len(br.SystemBlocks) != c.blocks {
+				t.Fatalf("%d system blocks, want %d", len(br.SystemBlocks), c.blocks)
+			}
+			want, err := json.Marshal(br)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := newInvokeBody(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.close()
+			if string(body.data) != string(want) {
+				t.Errorf("body\n%s\nwant\n%s", body.data, want)
+			}
+		})
+	}
+}

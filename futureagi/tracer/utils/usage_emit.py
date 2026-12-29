@@ -3,11 +3,27 @@ from __future__ import annotations
 import importlib.util
 
 import structlog
+from django.http.request import RawPostDataException
 
 logger = structlog.get_logger(__name__)
 
 
 _MODE_CACHE_TTL = 300
+
+
+def request_payload_bytes(request) -> int:
+    """Size of the request payload, for usage metering.
+
+    DRF has already read the stream by the time a span is stored, so the raw
+    body is gone; the declared length is what was parsed then.
+    """
+    try:
+        return len(request.body or b"")
+    except RawPostDataException:
+        try:
+            return max(0, int(request.META.get("CONTENT_LENGTH") or 0))
+        except (TypeError, ValueError):
+            return 0
 
 
 def _tracing_billing_mode(org_id_str: str) -> str:

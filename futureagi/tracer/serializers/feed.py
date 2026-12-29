@@ -8,6 +8,7 @@ Two roles:
 """
 
 import uuid
+from zoneinfo import ZoneInfo
 
 from rest_framework import serializers
 
@@ -220,7 +221,6 @@ class FeedStatsSerializer(serializers.Serializer):
     reopened = serializers.IntegerField()
     acknowledged = serializers.IntegerField()
     resolved = serializers.IntegerField()
-    affected_users = serializers.IntegerField()
 
 
 class FeedStatsApiResponseSerializer(serializers.Serializer):
@@ -501,6 +501,7 @@ class TrendsTabResponseSerializer(serializers.Serializer):
     activity_heatmap = serializers.ListField(
         child=HeatmapCellSerializer(many=True),
     )
+    time_zone = serializers.CharField()
 
 
 class TrendsTabApiResponseSerializer(serializers.Serializer):
@@ -514,6 +515,16 @@ class TrendsTabQuerySerializer(serializers.Serializer):
     days = serializers.IntegerField(
         required=False, default=14, min_value=1, max_value=90
     )
+    # The viewer's IANA time zone: day and hour buckets are local to it.
+    tz = serializers.CharField(max_length=64, required=False)
+
+    def validate_tz(self, value: str) -> ZoneInfo:
+        from tracer.services.instant_eval_summary import BadFilter, zone
+
+        try:
+            return zone(value)
+        except BadFilter as exc:
+            raise serializers.ValidationError(str(exc)) from None
 
 
 # ---------------------------------------------------------------------------

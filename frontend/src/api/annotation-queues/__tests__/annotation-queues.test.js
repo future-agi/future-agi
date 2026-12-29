@@ -2394,6 +2394,10 @@ describe("Annotation Queues API", () => {
       expect(queryClient.getQueryState(keys.otherRows)?.isInvalidated).toBe(
         false,
       );
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Rule evaluated: 1 items added, 0 duplicates skipped",
+        { variant: "success" },
+      );
       expect(axios.post).toHaveBeenLastCalledWith(
         annotationQueueEndpoints.automationRuleEvaluate("queue-1", "rule-1"),
         {},
@@ -2425,6 +2429,46 @@ describe("Annotation Queues API", () => {
         false,
       );
     });
+
+    it.each([
+      [
+        "failed deliveries",
+        { added: 0, duplicates: 0, failed: 3, outcome: "partial" },
+        "Rule evaluated: 0 items added, 0 duplicates skipped, 3 failed",
+        "warning",
+      ],
+      [
+        "deferred deliveries",
+        { added: 1, duplicates: 0, failed: 0, deferred: 2, outcome: "partial" },
+        "Rule evaluated: 1 items added, 0 duplicates skipped, 2 deferred to the next run",
+        "warning",
+      ],
+      [
+        "a complete run",
+        { added: 2, duplicates: 1, failed: 0, outcome: "complete" },
+        "Rule evaluated: 2 items added, 1 duplicates skipped",
+        "success",
+      ],
+    ])(
+      "shows the run outcome toast for %s",
+      async (_label, runResult, message, variant) => {
+        axios.post.mockResolvedValueOnce({
+          status: 200,
+          data: { result: runResult },
+        });
+
+        const { result } = renderHook(() => useEvaluateRule(), {
+          wrapper: createQueryWrapper(),
+        });
+        result.current.mutate({ queueId: "queue-1", ruleId: "rule-1" });
+
+        await waitFor(() => {
+          expect(result.current.isSuccess).toBe(true);
+        });
+        expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, { variant });
+      },
+    );
   });
 
   describe("useExportToDataset", () => {
