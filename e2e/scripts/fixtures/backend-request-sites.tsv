@@ -167,6 +167,8 @@ flows/observe/catalog-user-parity.parts.ts	factory context=browser	1	browser; no
 flows/observe/catalog-user-parity.parts.ts	factory requestContext=request	1	collector
 flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/custom-date-picker-future-dates.spec.ts	factory req=request	1	collector
+flows/observe/downloads-tab-export.spec.ts	factory req=request	1	collector + ApiClient
+flows/observe/downloads-tab-export.spec.ts	send req.get link	1	managed storage
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
 flows/observe/input-output-search.spec.ts	factory req=request	1	collector
