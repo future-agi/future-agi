@@ -155,12 +155,12 @@ def test_privacy_checks_bypass_replica_routing(observe_project, monkeypatch):
     assert pipeline.stop_requested(str(running.id)) is False
     monkeypatch.setattr(
         entitlements,
-        "get_redis",
+        "get_request_redis",
         mock.Mock(side_effect=AssertionError("privacy Redis access")),
     )
     monkeypatch.setattr(
         metering,
-        "get_redis",
+        "get_request_redis",
         mock.Mock(side_effect=AssertionError("privacy plan Redis access")),
     )
     monkeypatch.setattr(
@@ -303,8 +303,8 @@ def test_a_pair_whose_trace_is_deleted_while_it_is_saved_is_never_served(
     module = explanations._behaviour()
     read = module.summarise
 
-    def summarise(project, start, end, candidate, run=None):
-        found = read(project, start, end, candidate, run)
+    def summarise(project, start, end, candidate, run=None, *, outcome=None):
+        found = read(project, start, end, candidate, run, outcome=outcome)
         pair = unquoted
         if project.id == observe_project.id:
             pair = quoting

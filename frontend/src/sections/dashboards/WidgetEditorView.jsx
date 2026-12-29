@@ -1070,6 +1070,8 @@ export function getWidgetMetricCatalogRequest({
     // "302 results" while rendering none and offer an effectively endless
     // Load more cursor through rows the picker intentionally hides.
     role: pickerMode === "metric" ? "metric" : "",
+    // Same reason: page and count only sources the dashboard query accepts.
+    dashboardQuery: pickerMode === "metric",
     pageSize: PROPERTY_CATALOG_SEARCH_PAGE_SIZE,
     // Only the legacy fallback reads this flag. The activated catalog always
     // includes custom attributes; the fallback must never rescan the large
@@ -2950,6 +2952,7 @@ function WidgetEditorBody() {
     source: baseWidgetCatalogRequest.source,
     search: baseWidgetCatalogRequest.search,
     role: baseWidgetCatalogRequest.role,
+    dashboardQuery: baseWidgetCatalogRequest.dashboardQuery,
     pageSize: baseWidgetCatalogRequest.pageSize,
     enabled: baseWidgetCatalogRequest.enabled,
     allowLegacyNotReadyFallback: true,
@@ -2961,6 +2964,7 @@ function WidgetEditorBody() {
     source: scopedWidgetCatalogRequest.source,
     search: scopedWidgetCatalogRequest.search,
     role: scopedWidgetCatalogRequest.role,
+    dashboardQuery: scopedWidgetCatalogRequest.dashboardQuery,
     pageSize: scopedWidgetCatalogRequest.pageSize,
     enabled: scopedWidgetCatalogRequest.enabled && scopedWidgetCatalogActive,
     allowLegacyNotReadyFallback: true,
@@ -2976,6 +2980,7 @@ function WidgetEditorBody() {
     source: allSearchWidgetCatalogRequest.source,
     search: allSearchWidgetCatalogRequest.search,
     role: allSearchWidgetCatalogRequest.role,
+    dashboardQuery: allSearchWidgetCatalogRequest.dashboardQuery,
     pageSize: allSearchWidgetCatalogRequest.pageSize,
     enabled: Boolean(
       allSearchWidgetCatalogRequest.enabled && trimmedDebouncedPickerSearch,

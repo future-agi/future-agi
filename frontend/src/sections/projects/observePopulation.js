@@ -1,4 +1,5 @@
 import { endpoints, readQuery } from "src/utils/axios";
+import { requestListWithLegacyAttributeKeysFallback } from "src/utils/listCursorPagination";
 
 // What Instant eval and Insights run over: the rows a Traces, Spans, Sessions
 // or Users view is showing. Each unit is read through the same list endpoint
@@ -73,6 +74,7 @@ const SOURCES = {
       page_number: page,
       page_size: pageSize,
       filters: JSON.stringify(filters || []),
+      attribute_keys: "[]",
     }),
     item: (row) => ({
       id: row.span_id,
@@ -145,9 +147,9 @@ export async function collectPopulation({
   for (let page = 0; items.length < limit; page += 1) {
     const pageSize = Math.min(PAGE_SIZE, limit - items.length);
     // eslint-disable-next-line no-await-in-loop
-    const response = await readQuery(source.endpoint(), {
+    const response = await requestListWithLegacyAttributeKeysFallback({
+      request: (params) => readQuery(source.endpoint(), { params, signal }),
       params: source.params({ projectId, filters, page, pageSize, search }),
-      signal,
     });
     const result = response?.data?.result || {};
     if (page === 0) ({ total, lowerBound } = source.total(result));

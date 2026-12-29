@@ -8,6 +8,7 @@ Two roles:
 """
 
 import uuid
+from zoneinfo import ZoneInfo
 
 from rest_framework import serializers
 
@@ -195,8 +196,14 @@ class FeedListRowSerializer(serializers.Serializer):
     external_issue_id = serializers.CharField(allow_null=True)
 
 
+class FeedListItemSerializer(FeedListRowSerializer):
+    """List row: `trends` holds 7 UTC days and `events_7d` is their sum."""
+
+    events_7d = serializers.IntegerField(min_value=0)
+
+
 class FeedListResponseSerializer(serializers.Serializer):
-    data = FeedListRowSerializer(many=True)
+    data = FeedListItemSerializer(many=True)
     total = serializers.IntegerField()
     limit = serializers.IntegerField()
     offset = serializers.IntegerField()
@@ -214,7 +221,6 @@ class FeedStatsSerializer(serializers.Serializer):
     reopened = serializers.IntegerField()
     acknowledged = serializers.IntegerField()
     resolved = serializers.IntegerField()
-    affected_users = serializers.IntegerField()
 
 
 class FeedStatsApiResponseSerializer(serializers.Serializer):
@@ -439,6 +445,7 @@ class TracesTabResponseSerializer(serializers.Serializer):
     aggregates = TracesAggregatesSerializer()
     traces = TracesListRowSerializer(many=True)
     total = serializers.IntegerField()
+    total_exact = serializers.BooleanField()
 
 
 class TracesTabApiResponseSerializer(serializers.Serializer):
@@ -453,6 +460,7 @@ class TracesTabQuerySerializer(serializers.Serializer):
         required=False, default=50, min_value=1, max_value=500
     )
     offset = serializers.IntegerField(required=False, default=0, min_value=0)
+    search = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
 
 class OverviewQuerySerializer(serializers.Serializer):
@@ -495,6 +503,7 @@ class TrendsTabResponseSerializer(serializers.Serializer):
     activity_heatmap = serializers.ListField(
         child=HeatmapCellSerializer(many=True),
     )
+    time_zone = serializers.CharField()
 
 
 class TrendsTabApiResponseSerializer(serializers.Serializer):
@@ -508,6 +517,16 @@ class TrendsTabQuerySerializer(serializers.Serializer):
     days = serializers.IntegerField(
         required=False, default=14, min_value=1, max_value=90
     )
+    # The viewer's IANA time zone: day and hour buckets are local to it.
+    tz = serializers.CharField(max_length=64, required=False)
+
+    def validate_tz(self, value: str) -> ZoneInfo:
+        from tracer.services.instant_eval_summary import BadFilter, zone
+
+        try:
+            return zone(value)
+        except BadFilter as exc:
+            raise serializers.ValidationError(str(exc)) from None
 
 
 # ---------------------------------------------------------------------------

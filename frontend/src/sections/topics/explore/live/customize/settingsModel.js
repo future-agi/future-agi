@@ -1,4 +1,4 @@
-import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { creditsAsUsd } from "../creditUnit";
 
 // Topics settings: the reading models and languages offered, what a week
 // costs under a choice, and the lens list a save sends back.
@@ -96,7 +96,7 @@ export const coverageText = (rate, many) =>
 /** What Save says once the settings are saved. */
 export function savedText({ minutes, rate, many, credits }) {
   const cost = Number.isFinite(credits)
-    ? `, about ${formatCount(credits)} credits a week`
+    ? `, about ${creditsAsUsd(credits)} a week`
     : "";
   return `Settings saved. New ${many} use them within about ${minutes} minutes: ${coverageText(rate, many)}${cost}.`;
 }
@@ -202,7 +202,7 @@ export function alertsText(alerts, many) {
     );
   if (on("volume_jump"))
     parts.push(
-      `a topic grows more than ${Math.round(kinds.volume_jump.threshold ?? 0)}% in a day`,
+      `${many} grow more than ${Math.round(kinds.volume_jump.threshold ?? 0)}% in a day`,
     );
   if (!parts.length)
     return `No Topics alerts are on. Turn them on in Settings to hear when your ${many} change.`;

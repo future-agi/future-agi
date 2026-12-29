@@ -977,7 +977,7 @@ def _cards_body(
     volume_of = context["volume"]
     all_words = growth.all_words(context["all_change"], words["many"])
     meanwhile = f", {all_words}" if all_words else ""
-    project_rates = context.get("base_rates") or analytics.project_rates(now)
+    project_rates = analytics.silent_base(context.get("base_rates"), now)
     goal_before = goal_before_words(window, compared)
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
@@ -1264,9 +1264,11 @@ def _cards_body(
                 action={"id": "copy_request", "label": "Open topic"},
             )
 
-    # Silent failures: users struggle, nothing is logged (F032).
+    # Silent failures: users struggle, few errors are logged (F032).
     for tid, row in by_id.items():
-        signal = analytics.silent_signal(now.get(tid) or {}, project_rates)
+        signal = analytics.silent_signal(
+            now.get(tid) or {}, project_rates, expected_handoff=tid in handoffs
+        )
         if not signal:
             continue
         rate = share(tid, f"s_{signal}")
@@ -1275,10 +1277,10 @@ def _cards_body(
             "silent",
             tid,
             (rate - base) * n_of(tid),
-            title=f"{row['name']}: users struggle, no error logged",
+            title=f"{row['name']}: users struggle, few errors logged",
             tooltip=(
                 f"{_pct(rate)} of users {SIGNAL_WORDS[signal]} ({_pct(base)} overall). "
-                "Error Feed shows nothing."
+                "Error Feed shows little."
             ),
             value={
                 "now": rate,
@@ -1576,6 +1578,7 @@ def _cards_body(
                     window,
                     measure_id,
                     unit_ids,
+                    m_unit,
                 )
             take(kind)
     else:
@@ -1694,11 +1697,38 @@ def _shown_points(why: str, group_value: float, rest_value: float) -> str:
     return re.sub(r" is \d+ points? ", f" is {points} points ", why, count=1)
 
 
+def _worst_group(item: dict) -> str:
+    """The group a topic is worst on, in words: "worst on English", and for a
+    range of numbers "worst where Turn number is 4 or more"."""
+    label = str(item.get("label") or "")
+    group = str(item.get("why") or "").split(" is ", 1)[0]
+    if " = " in group:
+        return f"worst on {group.split(' = ', 1)[1]}"
+    if not label or not group.startswith(f"{label} "):
+        return f"worst on {group or label}"
+    range_ = group[len(label) + 1 :]
+    if range_.startswith("≥ "):
+        range_ = f"{range_[2:]} or more"
+    elif range_.startswith("< "):
+        range_ = f"under {range_[2:]}"
+    return f"worst where {label} is {range_}"
+
+
 def _concentration_cards(
-    candidates, by_id, frame, used, project, lens, window, measure_id, unit_ids
+    candidates,
+    by_id,
+    frame,
+    used,
+    project,
+    lens,
+    window,
+    measure_id,
+    unit_ids,
+    m_unit: str,
 ):
     """Up to 2 bad topics whose worst value of one property sits 8 points
-    (or 8%) under the rest of the topic."""
+    (or 8%) under the rest of the topic. ``m_unit`` is the measure's
+    catalog unit."""
     if candidates.get("concentration") is not None:
         return
     candidates["concentration"] = []
@@ -1730,10 +1760,6 @@ def _concentration_cards(
         if not item:
             continue
         why = str(item.get("why") or "")
-        group = why.split(" is ", 1)[0]
-        value = (
-            group.split(" = ", 1)[1] if " = " in group else group or item.get("label")
-        )
         # The card draws the group against the rest of its topic ("47% vs
         # 80% for the rest"), as a peak draws its ask against all; without
         # the group's own values it keeps the topic's.
@@ -1744,7 +1770,7 @@ def _concentration_cards(
             group_value is not None
             and rest_value is not None
             and why
-            and measures.unit_of(measure_id) == measures.PCT
+            and m_unit == measures.PCT
         ):
             why = _shown_points(why, group_value, rest_value)
         candidates["concentration"].append(
@@ -1752,12 +1778,12 @@ def _concentration_cards(
                 "kind": "concentration",
                 "topic_id": tid,
                 "score": abs(float(item.get("gap") or 0)),
-                "title": f"{by_id[tid]['name']}: worst on {value}",
+                "title": f"{by_id[tid]['name']}: {_worst_group(item)}",
                 "tooltip": why or item.get("gap_label") or "",
                 "value": {
                     "now": group_value if compared else by_id[tid]["measure"]["value"],
                     "before": rest_value if compared else None,
-                    "unit": measures.unit_of(measure_id) if compared else measures.PCT,
+                    "unit": m_unit,
                     "delta": item.get("gap"),
                 },
                 "volume": False,

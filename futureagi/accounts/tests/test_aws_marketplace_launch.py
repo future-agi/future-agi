@@ -418,8 +418,10 @@ class TestClaimLaunchLink:
         client = _bearer_client(user)
 
         with (
-            patch.object(metering_svc, "get_redis", return_value=fake_redis),
-            patch.object(entitlements_svc, "get_redis", return_value=fake_redis),
+            patch.object(metering_svc, "get_request_redis", return_value=fake_redis),
+            patch.object(
+                entitlements_svc, "get_request_redis", return_value=fake_redis
+            ),
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = _post_claim(client, {"code": code}, service)
@@ -434,7 +436,7 @@ class TestClaimLaunchLink:
         assert subscription.plan == "payg"
         assert subscription.billing_method == BillingMethodChoices.AWS_MARKETPLACE
         # Normal cached metering read observes the newly committed plan immediately.
-        with patch.object(metering_svc, "get_redis", return_value=fake_redis):
+        with patch.object(metering_svc, "get_request_redis", return_value=fake_redis):
             assert (
                 metering_svc.get_cached_plan(str(user.organization_id), use_cache=True)
                 == "payg"

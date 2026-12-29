@@ -578,6 +578,7 @@ class TestUsageSortedSingleQuery:
             content_rows: list[dict] | None = None,
             fallback_total: int = 0,
             raise_deadline: bool = False,
+            bounded_export: bool = False,
         ):
             view = TraceView.__new__(TraceView)
             view._gm = SimpleNamespace(
@@ -643,6 +644,7 @@ class TestUsageSortedSingleQuery:
                     analytics=analytics,
                     org_project_ids=None,
                     org=org,
+                    bounded_export=bounded_export,
                 )
             return resp, calls
 
@@ -677,6 +679,7 @@ class TestUsageSortedSingleQuery:
             "_root_start_hour": start_hour,
             "_root_version": 1,
         }
+        session_id = str(uuid.uuid4())
         page_row = {
             **root_identity,
             "observation_type": "AGENT",
@@ -687,7 +690,7 @@ class TestUsageSortedSingleQuery:
             "latency_ms": 120.0,
             "model": "gpt-4o",
             "provider": "openai",
-            "trace_session_id": "",
+            "trace_session_id": session_id,
             "cost": 0.042,
             "total_tokens": 100,
             "prompt_tokens": 60,
@@ -725,6 +728,19 @@ class TestUsageSortedSingleQuery:
         table_rows = resp_nonempty[1]["table"]
         assert len(table_rows) == 1
         assert "_total_rows" not in table_rows[0]
+        # The row carries its session's id under the grid column's key.
+        assert table_rows[0]["session_id"] == session_id
+        assert "trace_session_id" not in table_rows[0]
+
+        # The CSV export keeps its columns: no session id cell.
+        resp_export, _ = run_case(
+            page_number=0,
+            page_rows=[page_row],
+            content_rows=[content_row],
+            bounded_export=True,
+        )
+        assert resp_export[0] == "ok"
+        assert "session_id" not in resp_export[1]["table"][0]
 
         # Case 4: server execution cap timeout propagates ReadDeadlineExceeded.
         with pytest.raises(ReadDeadlineExceeded):
@@ -802,3 +818,24 @@ class TestUsageSortedSingleQuery:
         ]
         assert "observe_trace_list_query_unavailable" in warning_events
         assert "observe_trace_list_request_failed" not in exception_events
+
+
+_SESSION = uuid.UUID("5b0e6a5e-6f0a-5c1e-9d0c-3a7b6f2f7e11")
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        ({"trace_session_id": _SESSION}, str(_SESSION)),
+        ({"trace_session_id": str(_SESSION)}, str(_SESSION)),
+        ({"trace_session_id": "00000000-0000-0000-0000-000000000000"}, None),
+        ({"trace_session_id": ""}, None),
+        ({"trace_session_id": None}, None),
+        ({}, None),
+    ],
+    ids=["uuid", "uuid-string", "nil-uuid", "empty", "none", "missing"],
+)
+def test_trace_row_session_id(row, expected):
+    from tracer.views.trace import _trace_row_session_id
+
+    assert _trace_row_session_id(row) == expected

@@ -13,10 +13,15 @@ import pytest
 from django.core.cache import cache
 from rest_framework import status
 
-from tracer.models.topics import TopicConfig, TopicConfigStatus
+from tracer.models.topics import (
+    TopicConfig,
+    TopicConfigStatus,
+    TopicReviewItem,
+    TopicReviewState,
+)
 from tracer.serializers.topics_map_explain import TopicMapExplainResponseSerializer
 from tracer.services.topics import map_explain as service
-from tracer.tests._topics import elsewhere, live, switch_on, viewer
+from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
@@ -251,6 +256,15 @@ def test_needs_live_topics(auth_client, observe_project, config_status, calls):
     assert calls == []
 
 
+def test_explains_while_paused_for_credits(auth_client, observe_project, calls):
+    TopicConfig.objects.create(
+        project=observe_project, enabled=True, status=TopicConfigStatus.PAUSED_CREDITS
+    )
+    response = ask(auth_client, observe_project)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -349,8 +363,43 @@ def test_a_cached_answer_costs_no_look_up(
     assert len(calls) == 2
 
 
+def test_a_topic_edit_is_a_fresh_look_up(auth_client, observe_project, calls):
+    live(observe_project)
+    ask(auth_client, observe_project)
+    ask(auth_client, observe_project)
+    assert len(calls) == 1
+    topic(observe_project, "Refund status")
+    ask(auth_client, observe_project)
+    assert len(calls) == 2
+
+
+def test_a_decided_suggestion_is_a_fresh_look_up(auth_client, observe_project, calls):
+    live(observe_project)
+    item = TopicReviewItem.objects.create(
+        project=observe_project, lens="want", proposed_name="Price match"
+    )
+    ask(auth_client, observe_project)
+    ask(auth_client, observe_project)
+    assert len(calls) == 1
+    item.state = TopicReviewState.IGNORED
+    item.save(update_fields=["state"])
+    ask(auth_client, observe_project)
+    assert len(calls) == 2
+
+
 def test_a_viewer_may_explain(organization, workspace, observe_project, calls):
     live(observe_project)
     assert TopicMapExplainView.workspace_write_exempt is True
     response = ask(viewer(organization, workspace), observe_project)
     assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def test_a_viewer_may_explain_while_paused_for_credits(
+    organization, workspace, observe_project, calls
+):
+    TopicConfig.objects.create(
+        project=observe_project, enabled=True, status=TopicConfigStatus.PAUSED_CREDITS
+    )
+    response = ask(viewer(organization, workspace), observe_project)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert len(calls) == 1

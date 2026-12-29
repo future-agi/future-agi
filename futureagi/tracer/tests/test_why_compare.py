@@ -339,7 +339,7 @@ def test_a_stretch_neither_the_change_nor_what_it_replaced_ran_in_is_not_read():
         ]
         switched = {**MODEL, "replaces": "openai/gpt-4o"}
         found, seen = run_compare(cells, candidate=switched, after=saturday)
-        assert seen[0][1]["replaces"] == "openai/gpt-4o"
+        assert "openai/gpt-4o" in seen[0][1]["own_models"]
         assert found["share"] == pytest.approx(0.5)
         return found["later_share"]
 
@@ -1087,9 +1087,12 @@ def test_a_score_eval_counts_each_finite_score_in_points():
     metric = {"type": "eval_metric", "id": "c1", "output": SCORE}
     query, _ = sql.compare_query("p1", metric, START, END, MODEL, [])
     # A score counts times 100, in the points its series reads; a NaN or
-    # infinite score is left out, so no sum is ever non-finite.
-    assert "ifNull(output_float, 0) * 100 AS item" in query
-    assert "output_float IS NOT NULL AND isFinite(output_float)" in query
+    # infinite score, or an errored or pending row, is left out, so no sum is
+    # ever non-finite.
+    assert "assumeNotNull(output_float) * 100 AS item" in query
+    assert (
+        "output_float IS NOT NULL AND isFinite(output_float) AND row_completed" in query
+    )
     assert "output_bool" not in query
 
 
@@ -1187,7 +1190,7 @@ def test_compare_api_compares_a_score_eval_in_points(
     assert result["with"]["value"] == 60.0 and result["without"]["value"] == 50.0
     assert result["unit"] == "%"
     # The statement reads the score, times 100, not a pass/fail verdict.
-    assert "ifNull(output_float, 0) * 100 AS item" in seen[0][0]
+    assert "assumeNotNull(output_float) * 100 AS item" in seen[0][0]
     assert "output_bool" not in seen[0][0]
 
 

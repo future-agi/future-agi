@@ -4,6 +4,7 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { topicWaits } from "../../workspace/__tests__/topicWaits";
 import { readReturnToTopic } from "../../workspace/returnToTopic";
 import {
+  act,
   render as baseRender,
   fireEvent,
   screen,
@@ -105,7 +106,7 @@ const render = () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  baseRender(
+  return baseRender(
     <QueryClientProvider client={client}>
       <ReadyEnvironmentPanel item={{ world, initialTab: "customize" }} />
     </QueryClientProvider>,
@@ -175,6 +176,23 @@ describe("Customize a private copy", () => {
     });
   });
 
+  it("does not pull someone who already left to the new copy", async () => {
+    let resolve;
+    createHarnessCustomization.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const { unmount } = render();
+    fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
+    fireEvent.click(build());
+    await waitFor(() => expect(createHarnessCustomization).toHaveBeenCalled());
+    unmount();
+    await act(async () => resolve({ job: { job_id: "copy-job" } }));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("reuses a failed request key until the change is edited", async () => {
     nextKey.mockReturnValueOnce("first").mockReturnValueOnce("second");
     createHarnessCustomization.mockRejectedValue({
@@ -201,6 +219,25 @@ describe("Customize a private copy", () => {
         ([body]) => body.idempotency_key,
       ),
     ).toEqual(["first", "first", "second"]);
+  });
+
+  it("takes a new request key when the first was used for another request", async () => {
+    nextKey.mockReturnValueOnce("first").mockReturnValueOnce("second");
+    createHarnessCustomization.mockRejectedValueOnce({
+      error: "idempotency_conflict",
+      message: "This key was used for another request.",
+    });
+    render();
+    fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
+    fireEvent.click(build());
+    await waitFor(() => expect(build()).toBeEnabled());
+    fireEvent.click(build());
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(
+      createHarnessCustomization.mock.calls.map(
+        ([body]) => body.idempotency_key,
+      ),
+    ).toEqual(["first", "second"]);
   });
 
   it("says why a copy wasn't started and keeps the change", async () => {

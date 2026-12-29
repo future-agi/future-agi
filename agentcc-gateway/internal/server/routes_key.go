@@ -122,9 +122,15 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key.IsManaged() {
-		info.Credits = &callerKeyCredits{
-			BalanceUSD:    key.BalanceUSD(),
-			BalanceMicros: key.BalanceMicros(),
+		balance, known := key.BalanceMicros(), true
+		if s.keyHandlers != nil {
+			balance, known = s.keyHandlers.balanceMicros(key)
+		}
+		if known {
+			info.Credits = &callerKeyCredits{
+				BalanceUSD:    auth.MicrosToUSD(balance),
+				BalanceMicros: balance,
+			}
 		}
 	}
 

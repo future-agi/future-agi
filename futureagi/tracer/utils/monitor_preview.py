@@ -21,8 +21,15 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_read_budget_error,
 )
-from tracer.utils.monitor import MONITOR_CH_SETTINGS, _compare
-from tracer.utils.monitor_earlier_rule import get_interval_kind
+from tracer.utils.monitor import (
+    MONITOR_CH_SETTINGS,
+    _compare,
+    get_baseline_bucket_seconds,
+    get_interval_kind,
+)
+from tracer.utils.monitor_earlier_rule import (
+    get_interval_kind as earlier_rule_interval_kind,
+)
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_CH_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -30,7 +37,6 @@ from tracer.utils.monitor_graphs import (
     start_monitor_graph_deadline,
 )
 
-baseline_periods: Any = getattr(_monitor_utils, "baseline_periods", None)
 uses_earlier_rule: Any = getattr(_monitor_utils, "uses_earlier_rule", None)
 
 MAX_PREVIEW_DAYS = 7
@@ -202,19 +208,15 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
                             monitor.metric_type,
                             history_start,
                             history_end,
-                            interval_kind=get_interval_kind(monitor),
+                            interval_kind=earlier_rule_interval_kind(monitor),
                         )
                     else:
-                        periods = (
-                            baseline_periods(monitor, history_end - history_start)
-                            if baseline_periods is not None
-                            else None
-                        )
                         query = builder.build_historical_stats_query(
                             monitor.metric_type,
                             history_start,
                             history_end,
-                            periods=periods,
+                            interval_kind=get_interval_kind(monitor),
+                            bucket_seconds=get_baseline_bucket_seconds(monitor),
                         )
                     stats = execute(query)
                     mean = stats[0].get("mean") if stats else None

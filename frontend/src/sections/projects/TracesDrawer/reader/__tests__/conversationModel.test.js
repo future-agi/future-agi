@@ -65,7 +65,7 @@ describe("the turns of a conversation", () => {
     expect(model.at(7).before).toBeNull();
     expect(model.at(3)).toBeNull();
     expect(turnName(model.at(7), model.of)).toMatch(
-      /^Turn 8 of 40, \d\d:\d\d$/,
+      /^Turn 8 of 40, \d{1,2}:\d\d(\s[AP]M)?$/,
     );
     const tag = { text: "broke", red: true };
     expect(turnName(model.at(7), model.of, { tag })).toMatch(/, broke$/);

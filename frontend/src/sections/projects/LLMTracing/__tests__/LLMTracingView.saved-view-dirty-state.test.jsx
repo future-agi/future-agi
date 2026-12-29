@@ -17,6 +17,7 @@ import { savedViewStorageKeys } from "../savedViewStorage";
 
 const harness = vi.hoisted(() => ({
   updateSavedView: vi.fn(),
+  customViews: [],
   toolbarProps: null,
   filterChipsProps: null,
   filterSetters: {},
@@ -224,7 +225,7 @@ vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   useCreateSavedView: () => ({ mutate: vi.fn() }),
   useUpdateSavedView: () => ({ mutate: harness.updateSavedView }),
   useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn() }),
-  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetSavedViews: () => ({ data: { custom_views: harness.customViews } }),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -307,6 +308,7 @@ beforeEach(() => {
   harness.observeHeader.registerGetViewConfig.mockClear();
   harness.observeHeader.setActiveViewConfig.mockReset();
   harness.updateSavedView.mockReset();
+  harness.customViews = [];
   harness.filterSetters = {};
   harness.filterChipsProps = null;
   harness.selectedTab = "trace";
@@ -351,8 +353,12 @@ const viewConfig = () =>
 const saveViewButton = () =>
   screen.queryByRole("button", { name: "Save view" });
 
+// The year stands there in every other year.
+const rangeButton = () =>
+  screen.getByRole("button", { name: /^1 Sep( 2026)? to 9 Sep( 2026)?$/ });
+
 async function editCustomRange() {
-  fireEvent.click(screen.getByRole("button", { name: "9/1/2026 - 9/9/2026" }));
+  fireEvent.click(rangeButton());
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Custom range" }),
   );
@@ -473,9 +479,7 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
 
   it("keeps the exact stored bounds and stays clean after opening and accepting the calendar", async () => {
     await mountView();
-    fireEvent.click(
-      screen.getByRole("button", { name: "9/1/2026 - 9/9/2026" }),
-    );
+    fireEvent.click(rangeButton());
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Custom range" }),
     );
@@ -512,9 +516,7 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
 
   it("switching to a preset still reveals Save view and updates the existing view id", async () => {
     await mountView();
-    fireEvent.click(
-      screen.getByRole("button", { name: "9/1/2026 - 9/9/2026" }),
-    );
+    fireEvent.click(rangeButton());
     fireEvent.click(await screen.findByRole("menuitem", { name: "Past 7D" }));
     fireEvent.click(await screen.findByRole("button", { name: "Save view" }));
     expect(harness.updateSavedView).toHaveBeenCalledWith(
@@ -715,6 +717,45 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
     expect(enqueueSnackbar).toHaveBeenCalledWith("Forbidden", {
       variant: "error",
     });
+  });
+});
+
+describe("LLMTracingView saved display template scope", () => {
+  const storedTemplate = {
+    enabled: true,
+    mode: "template",
+    template: "{{name}}",
+  };
+
+  it.each([
+    ["spans", "spans"],
+    ["voice", "trace"],
+  ])(
+    "a %s view drops its stored template on save",
+    async (tabType, selectedTab) => {
+      harness.selectedTab = selectedTab;
+      harness.customViews = [{ id: "saved-view-1", tab_type: tabType }];
+      harness.observeHeader.activeViewConfig = savedView({
+        display_template: storedTemplate,
+      });
+      await mountView();
+      expect(viewConfig()).not.toHaveProperty("display_template");
+      await act(async () => harness.filterChipsProps.onSave());
+      const [payload] = harness.updateSavedView.mock.calls[0];
+      expect(payload.id).toBe("saved-view-1");
+      expect(payload.config).not.toHaveProperty("display_template");
+    },
+  );
+
+  it("a traces view keeps its template on save", async () => {
+    harness.customViews = [{ id: "saved-view-1", tab_type: "traces" }];
+    harness.observeHeader.activeViewConfig = savedView({
+      display_template: storedTemplate,
+    });
+    await mountView();
+    await act(async () => harness.filterChipsProps.onSave());
+    const [payload] = harness.updateSavedView.mock.calls[0];
+    expect(payload.config.display_template).toMatchObject(storedTemplate);
   });
 });
 

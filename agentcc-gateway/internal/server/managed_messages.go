@@ -6,6 +6,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing/reqopts"
 	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
+	responsestrans "github.com/futureagi/agentcc-gateway/internal/translation/responses"
 )
 
 // managedMessagesRouting enforces the credit-funded routing contract before
@@ -24,11 +25,23 @@ import (
 // The body's session_id is kept on rc.Routing, as chat keeps it. A body
 // that is not a JSON object is left to the translator to refuse.
 func (h *Handlers) managedMessagesRouting(rc *models.RequestContext, body []byte) *models.APIError {
+	return h.canonicalEndpointRouting(rc, body, anthropictrans.KnownRequestFields(), "/v1/messages")
+}
+
+// managedResponsesRouting enforces the same non-silent-drop routing contract
+// before canonical /v1/responses translation so gateway routing controls
+// (provider, providerOptions, models, fallbacks, plugins, route, transforms,
+// preset, caching, extra_body) are never silently ignored when translating to
+// a non-native provider.
+func (h *Handlers) managedResponsesRouting(rc *models.RequestContext, body []byte) *models.APIError {
+	return h.canonicalEndpointRouting(rc, body, responsestrans.KnownRequestFields(), "/v1/responses")
+}
+
+func (h *Handlers) canonicalEndpointRouting(rc *models.RequestContext, body []byte, known map[string]struct{}, endpoint string) *models.APIError {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(body, &top) != nil {
 		return nil
 	}
-	known := anthropictrans.KnownRequestFields()
 	extra := make(map[string]json.RawMessage, len(top))
 	for k, v := range top {
 		if _, ok := known[k]; !ok {
@@ -46,12 +59,12 @@ func (h *Handlers) managedMessagesRouting(rc *models.RequestContext, body []byte
 	if apiErr := reqopts.CheckManaged(nil, &rc.Routing, nil); apiErr != nil {
 		return apiErr
 	}
-	return messagesRoutingNotHonoured(&rc.Routing, fromFallbacks)
+	return canonicalRoutingNotHonoured(&rc.Routing, fromFallbacks, endpoint)
 }
 
-// messagesRoutingNotHonoured refuses the first routing field o carries that
-// /v1/messages cannot honour for a managed request, nil when there is none.
-func messagesRoutingNotHonoured(o *models.RoutingOptions, fromFallbacks bool) *models.APIError {
+// canonicalRoutingNotHonoured refuses the first routing field o carries that a
+// canonical translated endpoint cannot honour, nil when there is none.
+func canonicalRoutingNotHonoured(o *models.RoutingOptions, fromFallbacks bool, endpoint string) *models.APIError {
 	var param string
 	switch {
 	case o.Provider != nil:
@@ -70,6 +83,6 @@ func messagesRoutingNotHonoured(o *models.RoutingOptions, fromFallbacks bool) *m
 		return nil
 	}
 	e := models.ErrRoutingField(reqopts.CodeUnsupportedRoutingField, param)
-	e.Message = param + " is not available on /v1/messages with canonical routing; send the request to /v1/chat/completions to use it"
+	e.Message = param + " is not available on " + endpoint + " with canonical routing; send the request to /v1/chat/completions to use it"
 	return e
 }

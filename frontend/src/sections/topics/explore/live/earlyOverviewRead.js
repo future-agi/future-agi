@@ -24,6 +24,8 @@ const OWN_CHOICES = [
   "measure",
   "compare",
   "days",
+  "start",
+  "end",
   "map",
 ];
 

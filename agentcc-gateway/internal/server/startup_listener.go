@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
@@ -50,6 +51,7 @@ func StartEarlyHTTPListener(cfg *config.Config) (*EarlyHTTPListener, error) {
 		WriteTimeout:      cfg.Server.WriteTimeout,
 		IdleTimeout:       cfg.Server.IdleTimeout,
 		MaxHeaderBytes:    cfg.Server.MaxHeaderBytes,
+		ConnContext:       answer.ToClient,
 	}
 	go func() {
 		e.done <- e.srv.Serve(ln)

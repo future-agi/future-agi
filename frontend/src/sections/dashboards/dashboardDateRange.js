@@ -34,6 +34,9 @@ export function getDateRange(preset, reference = new Date()) {
   const now = new Date(reference);
   const start = new Date(reference);
   // Rolling presets measure elapsed time across DST. Calendar presets use local dates.
+  // TODO: today/yesterday copy the backend's resolve_calendar_preset for the
+  // date bar and the skill lookup window. Move both onto {preset, timezone,
+  // reference} so the backend owns the local day, then drop these branches.
   switch (preset) {
     case "30m":
       start.setUTCMinutes(start.getUTCMinutes() - 30);
@@ -44,12 +47,16 @@ export function getDateRange(preset, reference = new Date()) {
     case "today":
       start.setHours(0, 0, 0, 0);
       break;
-    case "yesterday":
+    case "yesterday": {
+      // Ends 1 µs before today's local midnight, the backend's
+      // resolve_calendar_preset bound. A Date holds only milliseconds.
+      start.setHours(0, 0, 0, 0);
+      const lastMs = new Date(start.getTime() - 1).toISOString();
+      const end = `${lastMs.slice(0, -1)}999Z`;
       start.setDate(start.getDate() - 1);
       start.setHours(0, 0, 0, 0);
-      now.setDate(now.getDate() - 1);
-      now.setHours(23, 59, 59, 999);
-      break;
+      return { start: start.toISOString(), end };
+    }
     case "7D":
       start.setUTCDate(start.getUTCDate() - 7);
       break;

@@ -272,7 +272,8 @@ export default function Router() {
   if (
     isDeploymentModeLoading &&
     location.pathname !== paths.auth.jwt.login &&
-    location.pathname !== paths.auth.jwt.register
+    location.pathname !== paths.auth.jwt.register &&
+    location.pathname.replace(/\/+$/, "") !== "/auth/jwt/unlock-account"
   ) {
     return <SplashScreen />;
   }

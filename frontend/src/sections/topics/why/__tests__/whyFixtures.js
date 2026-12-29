@@ -692,6 +692,7 @@ export function explanation({ result = {}, ...rest } = {}) {
           origin: "span attribute prompt_version",
           ref: "3f1c9a52-0000-4000-8000-000000000024",
           diff: null,
+          splits_traces: true,
         },
         {
           id: MODEL_EVENT,
@@ -702,6 +703,7 @@ export function explanation({ result = {}, ...rest } = {}) {
           origin: "span attribute model",
           ref: "claude-haiku-5-5",
           diff: null,
+          splits_traces: true,
         },
       ],
       comparisons: {

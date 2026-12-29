@@ -1,5 +1,6 @@
 import { count, grouped, letters, same, tidy } from "../reader/readerText";
 import { dot, inWords } from "../reader/words";
+import { readSessionEval } from "../sessionEvalRead";
 import {
   endingOf,
   missedOf,
@@ -246,44 +247,83 @@ export function judged(result) {
   return value < FAILS ? false : null;
 }
 
-const readOutput = (value) => {
-  if (value && typeof value === "object") return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-};
-const RUNS = /^(pending|running)$/i;
-/** The results of the whole session, from the pages the Evals tab reads:
- * `[{name, passed, scored, reason}]`; those that still run are left out. Where
- * a score judges nothing the word counts that the tab writes beside it. */
+/** The results of the whole session, from the pages the Evals tab reads and as
+ * it reads them: `[{name, passed, score, label, reason, state}]`. `score` and
+ * `label` are what it answered; `state` says why there is no answer, null where
+ * there is one or nobody knows. `asked`: it answers a question. */
 export function sessionResults(pages) {
   return (pages ?? [])
     .flatMap((page) => page?.items ?? [])
     .map((item) => {
       const detail = item.detail ?? {};
-      const output = readOutput(detail.output_str) ?? readOutput(item.result);
-      const score = item.score ?? output?.score ?? detail.output_float ?? null;
+      const read = readSessionEval(item);
+      const name = item.eval_name || "Eval";
+      const reason = Boolean(item.reason);
+      const state = read.lifecycle ?? (read.errored ? "errored" : null);
+      if (state) {
+        return { name, passed: null, score: null, label: "", reason, state };
+      }
+      const label = read.label ?? "";
+      if (item.asked) {
+        // Its score only says which answer it is, so it judges only where the
+        // question names the one that is bad.
+        const bad = item.asked.problem_answer;
+        const passed = label && bad ? label !== bad : null;
+        return { name, passed, score: null, label, reason, state, asked: true };
+      }
+      const score = read.score ?? detail.output_float ?? null;
       // The store has 1 and 0 for it.
       const verdict = detail.output_bool ?? null;
       let passed = verdict === null ? null : Boolean(verdict);
       if (passed === null && typeof score === "number") {
         passed = judged(`${score * 100}%`);
       }
-      passed ??= judged(output?.choice ?? item.result);
-      const errored = item.status === "error" || item.eval_status === "errored";
-      const runs = RUNS.test(item.status) || RUNS.test(item.eval_status);
-      const says = score !== null || passed !== null || detail.output_str;
-      return {
-        name: item.eval_name || "Eval",
-        passed: errored ? null : passed,
-        scored: score !== null,
-        reason: Boolean(item.reason),
-        settled: !runs && Boolean(errored || says || item.reason),
-      };
-    })
-    .filter((one) => one.settled);
+      passed ??= judged(label);
+      return { name, passed, score, label, reason, state };
+    });
+}
+
+// The same words once, and how often: every result counts, as in the tab.
+function tally(list) {
+  const times = new Map();
+  list.forEach((words) => times.set(words, (times.get(words) ?? 0) + 1));
+  return [...times].map(([words, n]) =>
+    n > 1 ? `${words} (${n} times)` : words,
+  );
+}
+
+const isComing = ({ state }) => state === "pending" || state === "running";
+// Results without a pass or a fail are named with their answer; where there
+// are more of them than this the tab has the others.
+const MOST_NAMED = 3;
+const HAPPENED = [
+  ["errored", "ended in an error"],
+  ["timed_out", "timed out"],
+  ["skipped", "was skipped", "were skipped"],
+  ["running", "still running"],
+  ["pending", "queued"],
+];
+// "Was it resolved? No." and "Reason: Refund."
+const answerOf = (v) =>
+  v.asked && !v.name.endsWith("?") ? `${v.name}: ${v.label}` : scored(v);
+// What is said of the results of the whole session that judge nothing.
+function unjudged(results, one) {
+  const rest = results.filter((v) => !v.state);
+  const answered = rest.filter((v) => Number.isFinite(v.score) || v.label);
+  const bare = rest.filter((v) => !answered.includes(v));
+  const said = tally(answered.map(answerOf)).map((words) => `${words}.`);
+  const more = said.length - MOST_NAMED;
+  return [
+    ...said.slice(0, MOST_NAMED),
+    more > 0 &&
+      `${more} more ${more === 1 ? "answer is" : "answers are"} in the Evals tab.`,
+    bare.length > 0 &&
+      `${bare.length} of the whole ${one} gave ${bare.every((v) => v.reason) ? "a reason but " : ""}no score.`,
+    ...HAPPENED.map(([state, was, were = was]) => {
+      const n = results.filter((v) => v.state === state).length;
+      return n > 0 && `${n} ${n === 1 ? was : were}.`;
+    }),
+  ];
 }
 
 // The results stored with a reading. Those of a session are of its traces, put
@@ -348,30 +388,29 @@ export function evalsRow({
   );
   // Until those are there, and for a run or a call, which has no list of its
   // own: what was stored with the reading.
-  const isStored = !turns.length && !results.length;
+  const isStored = !turns.length && results.every(isComing);
   const said = isStored ? reading.diagnosis.evals : [...turns, ...results];
   const failed = said.filter((v) => v.passed === false);
   if (isUnread && !failed.length) return null;
-  if (isStored) return storedRow({ over, reading, one });
+  if (isStored) {
+    const stored = storedRow({ over, reading, one });
+    if (!results.length) return stored;
+    const text = [stored?.text, ...unjudged(results, one)];
+    return { missed: false, text: text.filter(Boolean).join(" ") };
+  }
   const good = turns.filter((v) => v.passed);
   const whole = results.filter((v) => v.passed);
-  const isOpen = (v) => v.passed === null;
-  const mute = results.filter((v) => isOpen(v) && !v.scored);
-  const open = [
-    ...turns.filter(isOpen),
-    ...results.filter((v) => isOpen(v) && v.scored),
-  ];
+  const mute = results.filter((v) => v.passed === null);
+  const open = turns.filter((v) => v.passed === null);
   const at = [...new Set(good.map((v) => v.index + 1))];
   const text = [
-    failed.length > 0 &&
-      `${inWords([...new Set(failed.map((v) => v.name))])} failed.`,
+    failed.length > 0 && `${inWords(tally(failed.map((v) => v.name)))} failed.`,
     good.length > 0 &&
       `${good.length} passed, in ${at.length === 1 ? `turn ${at[0]}` : `${at.length} turns`}.`,
     open.length > 0 && `${open.length} gave no clear result.`,
     whole.length > 0 &&
       `${count(whole.length, "eval")} of the whole ${one} passed.`,
-    mute.length > 0 &&
-      `${mute.length} of the whole ${one} gave ${mute.every((v) => v.reason) ? "a reason but " : ""}no score.`,
+    ...unjudged(mute, one),
   ].filter(Boolean);
   const saw = whole.length > 0 || good.some((v) => v.index === over.brokeAt);
   return {

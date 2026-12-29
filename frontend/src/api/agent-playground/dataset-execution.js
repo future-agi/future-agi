@@ -46,7 +46,10 @@ export const fetchGraphDataset = async (graphId, versionId) => {
  */
 export const useUpdateDatasetCell = (options = {}) => {
   const queryClient = useQueryClient();
+  const { onSuccess, ...restOptions } = options;
+
   return useMutation({
+    ...restOptions,
     mutationFn: ({ graphId, cellId, value }) =>
       axios.put(endpoints.agentPlayground.datasetCell(graphId, cellId), {
         value,
@@ -55,9 +58,8 @@ export const useUpdateDatasetCell = (options = {}) => {
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph-dataset", variables.graphId],
       });
-      options.onSuccess?.(res, variables, context);
+      return onSuccess?.(res, variables, context);
     },
-    ...options,
   });
 };
 
@@ -68,6 +70,7 @@ export const useUpdateDatasetCell = (options = {}) => {
  */
 export const useExecuteDataset = (options = {}) =>
   useMutation({
+    ...options,
     mutationFn: ({ graphId, maxConcurrentNodes }) =>
       axios.post(
         endpoints.agentPlayground.executeDataset(graphId),
@@ -75,7 +78,6 @@ export const useExecuteDataset = (options = {}) =>
           ? { max_concurrent_nodes: maxConcurrentNodes }
           : {},
       ),
-    ...options,
   });
 
 /**

@@ -1432,14 +1432,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.graph_dispatch": {
-        "_fetch_direct_raw_system_metric_graph": filed(
-            PROJECT_SET,
-            why="trace traffic counts live roots for the requested project and time window",
-        ),
         "_finite_eval_rows": filed(
             NO_SPAN_TABLE,
             why="dead code: reached only from _finite_eval_graph, which nothing calls",
             table="tracer_eval_logger",
+        ),
+        "_root_traffic_query": filed(
+            PROJECT_SET,
+            why="trace traffic counts live roots for the requested project and time window",
         ),
         "_finite_trace_span_candidates": _NO_LIVE_CALLER_TRACE_GRAPH,
         "_finite_trace_span_ids": filed(
@@ -2138,6 +2138,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "rescore_sample_query": _EVAL_ROWS_OF_A_CONFIG,
         "_scored_rows": _EVAL_ROWS_OF_A_CONFIG,
         "rescore_targets_query": _EVAL_ROWS_OF_A_CONFIG,
+        "SHARED_MODELS": filed(
+            PROJECT_SET,
+            why=(
+                "the models two providers serve, a part of the change comparisons "
+                "and of a report's split: reads the LLM spans of the statement's own "
+                "project, the one the view took from project_queryset_for_request or "
+                "request_project_queryset, which use Project.no_workspace_objects"
+            ),
+        ),
         "model_ramp_query": filed(
             PROJECT_SET,
             why=(
@@ -2373,6 +2382,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+        "SessionListQueryBuilderV2.build_session_span_attributes_query": filed(
+            PROJECT_SET,
+            why=(
+                "requested custom-column values of a page's live member spans, for "
+                "the (project, session) pairs the list view passes in, each project "
+                "checked against the builder's project ids"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
         "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
@@ -2601,6 +2618,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.EvalTask",
         ),
         "CHSpanReader.earliest_start": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.first_hour": filed(
+            PROJECT_SET,
+            why=(
+                "when the project of an Annotation scores page began; the view "
+                "takes that project from a project manager"
+            ),
+        ),
         "CHSpanReader.first_span_by_type": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.get": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.has_root_spans_of_type": _DEAD_SPAN_READER,
@@ -2700,6 +2724,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "SQL builder of export_fields_by_ids, which reads the span ids it is "
                 "given; the caller supplies the where clause, and a project or "
                 "organization only narrows it"
+            ),
+        ),
+        "_root_search_column_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the input column; the project "
+                "only narrows them"
+            ),
+        ),
+        "_root_search_logical_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the logical input text; the "
+                "project only narrows them"
             ),
         ),
     },
@@ -3666,6 +3706,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.trace_delete": {
+        "_span_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "span ids, and nothing else, of the traces of deleted sessions in "
+                "the one project the session delete took from "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.topics.change_dimensions": {
         "deployment_query": filed(
             PROJECT_SET,
@@ -4052,6 +4102,12 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_column_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_logical_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
     ),
     "tracer.services.clickhouse.v2.span_reader:CHSpanReader._newest_copies": (
         "takes the ids from the rows it is given and adds them to the where clause "

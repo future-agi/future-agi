@@ -359,7 +359,14 @@ const worded = (list) =>
   list.filter((line) => letters(line).s.length >= 3).length;
 
 const RANK = { reply: 5, code: 4, indent: 3, all: 2, part: 1 };
+// A shorter reply counts from this many words on, so that "OK, thank you!" is
+// not called a repetition and "Is there anything else?" is.
 const SAME_REPLY_CHARS = 40;
+const SHORT_REPLY = { chars: 20, words: 4 };
+const isTelling = (reply) =>
+  reply.length >= SAME_REPLY_CHARS ||
+  (reply.length >= SHORT_REPLY.chars &&
+    reply.split(/\s+/).length >= SHORT_REPLY.words);
 const SAME_CODE_CHARS = 200;
 const FEWEST_LINES = 5;
 const MOST_LINES = 0.8;
@@ -384,7 +391,7 @@ export function repeats(text, earlier) {
   const long = mine.join("\n").length > SAME_CODE_CHARS;
   const whole = text.trim();
   for (const e of earlier) {
-    if (whole.length >= SAME_REPLY_CHARS && whole === e.text.trim()) {
+    if (isTelling(whole) && whole === e.text.trim()) {
       better({ of: e.n, kind: "reply" });
       continue;
     }

@@ -10,7 +10,7 @@ import useRunCallIndex from "../evaluate/useRunCallIndex";
 import NewRunReport from "./NewRunReport";
 import RunReportRail from "./RunReportRail";
 import RunReportView from "./RunReportView";
-import { useRunInsightsConfigs } from "./runInsightsApi";
+import { useRunInsightsConfigs } from "src/api/simulate-environments/runInsights";
 import { templateOfReport } from "./runInsightsModel";
 
 /*

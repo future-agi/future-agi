@@ -42,4 +42,15 @@ describe("normalizeFilterRowOperator sanitizes legacy is/is_not", () => {
       });
     }
   }
+
+  for (const fc of FIELD_CASES) {
+    it(`${fc.label}: "is_not" keeps its negation`, () => {
+      const out = normalizeFilterRowOperator({
+        field: fc.field,
+        fieldType: fc.fieldType,
+        operator: "is_not",
+      });
+      expect(out.operator).toMatch(/^not_/);
+    });
+  }
 });

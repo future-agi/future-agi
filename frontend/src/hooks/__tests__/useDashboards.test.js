@@ -43,6 +43,11 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+vi.mock("src/sections/common/format/fmt", async (importOriginal) => ({
+  ...(await importOriginal()),
+  viewerTimeZone: () => "America/Los_Angeles",
+}));
+
 import {
   useDashboardList,
   useCreateWidget,
@@ -1148,6 +1153,30 @@ describe("usePropertyCatalog", () => {
     });
     expect(result.current.categoryCountsExact).toBe(true);
     expect(result.current.cursorChainStopped).toBe(false);
+  });
+
+  it("sends dashboard_query only when the caller scopes to dashboard sources", async () => {
+    mocks.get.mockResolvedValue({ data: { result: page() } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result, rerender } = renderHook(
+      ({ dashboardQuery }) =>
+        usePropertyCatalog({ role: "metric", dashboardQuery }),
+      {
+        initialProps: { dashboardQuery: false },
+        wrapper: createQueryWrapper(queryClient),
+      },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mocks.get.mock.calls[0][1].params).not.toHaveProperty(
+      "dashboard_query",
+    );
+    rerender({ dashboardQuery: true });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    expect(mocks.get.mock.calls[1][1].params).toEqual(
+      expect.objectContaining({ role: "metric", dashboard_query: true }),
+    );
   });
 
   it("starts a fresh first page when a picker cache scope changes", async () => {
@@ -2722,6 +2751,155 @@ describe("useDashboardQuery error boundary", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mocks.post).toHaveBeenCalledWith("/tracer/dashboard/query/", {
       metrics: [{ name: "Latency" }],
+    });
+  });
+
+  const renderDashboardQuery = () => {
+    mocks.post.mockResolvedValue({ data: { result: { metrics: [] } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    return renderHook(() => useDashboardQuery(), {
+      wrapper: createQueryWrapper(queryClient),
+    });
+  };
+
+  it.each(["today", "yesterday"])(
+    "sends the viewer zone with a saved %s preset, plain and refreshed",
+    async (preset) => {
+      const config = {
+        metrics: [{ name: "Latency" }],
+        time_range: { preset },
+      };
+      const { result } = renderDashboardQuery();
+
+      await act(async () => {
+        await result.current.mutateAsync(config);
+      });
+      await act(async () => {
+        await result.current.mutateAsync({ queryConfig: config, refresh: true });
+      });
+
+      const sent = {
+        metrics: [{ name: "Latency" }],
+        time_range: { preset, timezone: "America/Los_Angeles" },
+      };
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", sent],
+        ["/tracer/dashboard/query/", sent, { params: { refresh: true } }],
+      ]);
+      expect(config).toStrictEqual({
+        metrics: [{ name: "Latency" }],
+        time_range: { preset },
+      });
+    },
+  );
+
+  it.each([
+    ["a rolling preset", { preset: "7D" }],
+    [
+      "custom bounds",
+      {
+        custom_start: "2026-01-14T08:00:00.000Z",
+        custom_end: "2026-01-15T01:00:00.000Z",
+      },
+    ],
+    [
+      "today with custom bounds",
+      {
+        preset: "today",
+        custom_start: "2026-01-14T08:00:00.000Z",
+        custom_end: "2026-01-15T01:00:00.000Z",
+      },
+    ],
+  ])("sends %s unchanged, without a zone", async (_, timeRange) => {
+    const config = { metrics: [{ name: "Latency" }], time_range: timeRange };
+    const { result } = renderDashboardQuery();
+
+    await act(async () => {
+      await result.current.mutateAsync(config);
+    });
+
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    const [, body] = mocks.post.mock.calls[0];
+    expect(body.time_range).toStrictEqual(timeRange);
+    expect(body.time_range).not.toHaveProperty("timezone");
+  });
+
+  describe("a rejected request", () => {
+    const today = {
+      metrics: [{ name: "Latency" }],
+      time_range: { preset: "today" },
+    };
+    const zoned = {
+      metrics: [{ name: "Latency" }],
+      time_range: { preset: "today", timezone: "America/Los_Angeles" },
+    };
+
+    it.each([
+      ["plain", today, []],
+      [
+        "refreshed",
+        { queryConfig: today, refresh: true },
+        [{ params: { refresh: true } }],
+      ],
+    ])(
+      "surfaces a refused zone on a %s request and never resends it as the UTC day",
+      async (_, request, options) => {
+        const { result } = renderDashboardQuery();
+        mocks.post.mockRejectedValueOnce({ statusCode: 400 });
+
+        await act(async () => {
+          await expect(result.current.mutateAsync(request)).rejects.toEqual({
+            statusCode: 400,
+          });
+        });
+
+        expect(mocks.post.mock.calls).toEqual([
+          ["/tracer/dashboard/query/", zoned, ...options],
+        ]);
+      },
+    );
+
+    it("does not retry a zoned request that failed for another reason", async () => {
+      const { result } = renderDashboardQuery();
+      mocks.post.mockRejectedValueOnce({ statusCode: 503 });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync(today)).rejects.toEqual({
+          statusCode: 503,
+        });
+      });
+
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", zoned],
+      ]);
+    });
+
+    it.each([
+      ["a rolling preset", { preset: "7D" }],
+      [
+        "custom bounds",
+        {
+          preset: "today",
+          custom_start: "2026-01-14T08:00:00.000Z",
+          custom_end: "2026-01-15T01:00:00.000Z",
+        },
+      ],
+    ])("does not retry a rejected request with %s", async (_, timeRange) => {
+      const config = { metrics: [{ name: "Latency" }], time_range: timeRange };
+      const { result } = renderDashboardQuery();
+      mocks.post.mockRejectedValueOnce({ statusCode: 400 });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync(config)).rejects.toEqual({
+          statusCode: 400,
+        });
+      });
+
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", config],
+      ]);
     });
   });
 
