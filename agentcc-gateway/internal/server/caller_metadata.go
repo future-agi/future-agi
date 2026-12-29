@@ -362,7 +362,7 @@ var reservedMetadataKeys = setOf(
 	"outcome_class",  // The gateway's outcome class
 	"stream_outcome", // Gateway-written cancelled stream marker
 	metadataErrorKey, // a malformed x-agentcc-metadata header's flag (parseMetadataHeader)
-	"endpoint_type", "endpoint_format", "translation_drops",
+	"endpoint_type", "endpoint_format", "translation_drops", "messages_effort",
 	"responses_store",                            // canonical /v1/responses streaming store opt-out flag set by the handler
 	"decision_format", "decision_question_count", // the decision handler's format and question count
 	"privacy_mode", "privacy_redacted", // the request's redaction mode comes from the org and the gateway, never the caller

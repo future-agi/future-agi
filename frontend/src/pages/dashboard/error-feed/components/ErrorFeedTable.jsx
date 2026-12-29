@@ -612,6 +612,9 @@ export default function ErrorFeedTable({
       (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
+  const selectedOnPage = rows.filter((r) =>
+    selected?.includes(r.cluster_id),
+  ).length;
   const allVoiceRows = useMemo(
     () => rows.length > 0 && rows.every((r) => r.modality === "voice"),
     [rows],
@@ -677,9 +680,9 @@ export default function ErrorFeedTable({
                   <Checkbox
                     size="small"
                     indeterminate={
-                      selected.length > 0 && selected.length < rows.length
+                      selectedOnPage > 0 && selectedOnPage < rows.length
                     }
-                    checked={rows.length > 0 && selected.length === rows.length}
+                    checked={rows.length > 0 && selectedOnPage === rows.length}
                     onChange={(e) =>
                       onSelectAll(
                         e.target.checked,
@@ -948,8 +951,7 @@ export default function ErrorFeedTable({
                     <TableCell>
                       <ErrorTrendSparkline
                         data={row.trends}
-                        days={7}
-                        totalEvents={row.trace_count}
+                        total={row.events_7d}
                       />
                     </TableCell>
 

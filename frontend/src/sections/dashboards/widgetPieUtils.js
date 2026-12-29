@@ -27,8 +27,10 @@ export const MIN_WIDTH_FOR_CONNECTORS = 340;
 
 // The number shown in the donut hole, or null when there isn't an honest one.
 // A single slice is its own total whatever the aggregation; beyond that, only
-// additive aggregations add up to a real quantity.
-export const getCenterValue = ({ aggregation, slices }) => {
+// additive aggregations add up to a real quantity. A capped breakdown holds
+// only part of the values, so no slice sum is its total.
+export const getCenterValue = ({ aggregation, slices, seriesTruncated }) => {
+  if (seriesTruncated) return null;
   if (!slices?.length) return null;
   if (slices.length === 1) return slices[0].value;
   if (!isAdditiveAggregation(aggregation)) return null;

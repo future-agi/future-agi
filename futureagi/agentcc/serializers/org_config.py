@@ -86,6 +86,7 @@ _Identity = TypeVar("_Identity")
 # Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
 # and the console dialog validator.
 _MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_ALERT_CHANNEL_TYPES = frozenset(("webhook", "slack", "teams", "log"))
 
 
 def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None:
@@ -1358,6 +1359,26 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_alerting(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
+        channels = value.get("channels")
+        entries: Iterable[tuple[object, object]]
+        if isinstance(channels, dict):
+            entries = channels.items()
+        elif isinstance(channels, list):
+            entries = enumerate(channels)
+        else:
+            entries = ()
+        for key, channel in entries:
+            if not isinstance(channel, dict):
+                continue
+            channel_type = channel.get("type", "webhook")
+            if (
+                not isinstance(channel_type, str)
+                or channel_type not in _ALERT_CHANNEL_TYPES
+            ):
+                raise serializers.ValidationError(
+                    f"alerting.channels[{key}].type must be one of: "
+                    f"{', '.join(sorted(_ALERT_CHANNEL_TYPES))}"
+                )
         lookups = self.context.get("lookups")
         reason = alerting_settings_error(value, lookups=lookups)
         reason = reason or alert_rule_windows_error(value)

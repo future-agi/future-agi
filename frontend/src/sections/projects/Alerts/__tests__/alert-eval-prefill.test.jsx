@@ -2,13 +2,21 @@ import React from "react";
 import PropTypes from "prop-types";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { SnackbarProvider } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { matchPrefillEvaluation } from "../components/AlertSettingsForm";
+import { renderWithRouter, waitFor } from "src/utils/test-utils";
+import axios, { endpoints } from "src/utils/axios";
+import AlertSettingsForm from "../components/AlertSettingsForm";
 import { parsePrefillFilters, parsePrefillNotices } from "../AlertsView";
 import {
   resetAlertStoreState,
   useAlertStore,
 } from "../store/useAlertStore";
+import {
+  resetAlertSheetStoreState,
+  useAlertSheetStore,
+} from "../store/useAlertSheetStore";
 import Alerts from "src/sections/alerts/Alerts";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
@@ -71,34 +79,153 @@ vi.mock("src/sections/alerts/component/SelectProject", () => {
   return { default: SelectProjectStub };
 });
 
-describe("matchPrefillEvaluation", () => {
-  const evaluations = [
-    { id: "eval-cfg-1", name: "Tone Check" },
-    {
-      id: "eval-cfg-2",
-      name: "Groundedness",
-      eval_template_name: "Faithfulness",
-    },
-  ];
+describe("AlertSettingsForm prefills the eval metric by id", () => {
+  const PROJECT_ID = "proj-1";
+  const TEMPLATE_ID = "22222222-2222-4222-8222-222222222222";
+  const CONFIG_C = {
+    id: "33333333-3333-4333-8333-333333333333",
+    name: "toxicity_23_Dec_2026",
+    output_type: "score",
+    choices: null,
+  };
+  const CONFIG_D = {
+    id: "44444444-4444-4444-8444-444444444444",
+    name: "toxicity_24_Dec_2026",
+    output_type: "score",
+    choices: null,
+  };
 
-  it("matches by exact evaluation id first", () => {
-    expect(matchPrefillEvaluation(evaluations, "eval-cfg-2")).toEqual(
-      evaluations[1],
+  const isEvalNamesCall = ([url]) => url === endpoints.project.getTraceEvals();
+  const refCalls = (get) =>
+    get.mock.calls.filter(
+      (call) => isEvalNamesCall(call) && call[1]?.params?.eval_ref,
     );
+
+  const renderCreateForm = ({ prefillMetric, refAnswer = [] }) => {
+    const get = vi.spyOn(axios, "get").mockImplementation((url, config) => {
+      if (url !== endpoints.project.getTraceEvals()) {
+        return Promise.resolve({ data: { result: [] } });
+      }
+      const result = config?.params?.eval_ref
+        ? refAnswer
+        : [CONFIG_C, CONFIG_D];
+      return Promise.resolve({ data: { result } });
+    });
+
+    useAlertStore.setState({
+      selectedProject: PROJECT_ID,
+      alertType: "evaluation_metrics",
+      prefillMetric,
+    });
+    useAlertSheetStore.setState({
+      alertRuleDetails: null,
+      gridRef: { current: null },
+    });
+
+    renderWithRouter(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <SnackbarProvider>
+          <AlertSettingsForm
+            onThresholdTypeChange={vi.fn()}
+            setThresholdOperator={vi.fn()}
+            setWarningValue={vi.fn()}
+            setCriticalValue={vi.fn()}
+            setFormIsDirty={vi.fn()}
+            onPayloadChange={vi.fn()}
+          />
+        </SnackbarProvider>
+      </QueryClientProvider>,
+    );
+    return get;
+  };
+
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+
+  beforeEach(() => {
+    resetAlertStoreState();
+    resetAlertSheetStoreState();
   });
 
-  it("matches by case-insensitive evaluation or template name", () => {
-    expect(matchPrefillEvaluation(evaluations, "  tone check ")).toEqual(
-      evaluations[0],
-    );
-    expect(matchPrefillEvaluation(evaluations, "faithfulness")).toEqual(
-      evaluations[1],
-    );
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetAlertStoreState();
+    resetAlertSheetStoreState();
   });
 
-  it("returns null when no evaluation matches", () => {
-    expect(matchPrefillEvaluation(evaluations, "Missing Eval")).toBeNull();
-    expect(matchPrefillEvaluation([], "Tone Check")).toBeNull();
+  it("asks for a config id and selects the one config returned", async () => {
+    const get = renderCreateForm({
+      prefillMetric: CONFIG_C.id,
+      refAnswer: [CONFIG_C],
+    });
+
+    await waitFor(() =>
+      expect(screen.getByDisplayValue(CONFIG_C.name)).toBeInTheDocument(),
+    );
+    expect(refCalls(get)[0][1].params).toEqual({
+      project_id: PROJECT_ID,
+      eval_ref: CONFIG_C.id,
+    });
+    expect(useAlertStore.getState().prefillMetric).toBe("");
+  });
+
+  it("asks for a template id and selects the one config of it returned", async () => {
+    const get = renderCreateForm({
+      prefillMetric: TEMPLATE_ID,
+      refAnswer: [CONFIG_C],
+    });
+
+    await waitFor(() =>
+      expect(screen.getByDisplayValue(CONFIG_C.name)).toBeInTheDocument(),
+    );
+    expect(refCalls(get)[0][1].params).toEqual({
+      project_id: PROJECT_ID,
+      eval_ref: TEMPLATE_ID,
+    });
+  });
+
+  it("leaves the metric empty when two configs come back", async () => {
+    const get = renderCreateForm({
+      prefillMetric: TEMPLATE_ID,
+      refAnswer: [CONFIG_C, CONFIG_D],
+    });
+
+    await waitFor(() => expect(refCalls(get)).toHaveLength(1));
+    await settle();
+    expect(screen.queryByDisplayValue(CONFIG_C.name)).toBeNull();
+    expect(screen.queryByDisplayValue(CONFIG_D.name)).toBeNull();
+  });
+
+  it("leaves the metric empty when nothing comes back", async () => {
+    const get = renderCreateForm({
+      prefillMetric: TEMPLATE_ID,
+      refAnswer: [],
+    });
+
+    await waitFor(() => expect(refCalls(get)).toHaveLength(1));
+    await settle();
+    expect(screen.queryByDisplayValue(CONFIG_C.name)).toBeNull();
+    expect(screen.queryByDisplayValue(CONFIG_D.name)).toBeNull();
+  });
+
+  it("sends no eval_ref request for a non-UUID target and leaves the metric empty", async () => {
+    const get = renderCreateForm({
+      prefillMetric: CONFIG_C.name,
+      refAnswer: [CONFIG_C],
+    });
+
+    await waitFor(() =>
+      expect(get.mock.calls.some(isEvalNamesCall)).toBe(true),
+    );
+    await settle();
+    expect(refCalls(get)).toHaveLength(0);
+    expect(screen.queryByDisplayValue(CONFIG_C.name)).toBeNull();
   });
 });
 

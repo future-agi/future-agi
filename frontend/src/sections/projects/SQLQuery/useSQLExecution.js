@@ -3,14 +3,17 @@ import { errorMessage, sqlApi } from "./api";
 
 const isActive = (job) => job && ["queued", "running"].includes(job.state);
 
+const cancelledError = () =>
+  new DOMException("Submission cancelled", "AbortError");
+
 function admissionDelay(milliseconds, signal) {
   return new Promise((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer);
-      reject(new DOMException("Submission cancelled", "AbortError"));
+      reject(cancelledError());
     };
     if (signal.aborted) {
-      reject(new DOMException("Submission cancelled", "AbortError"));
+      reject(cancelledError());
       return;
     }
     const timer = setTimeout(() => {
@@ -18,6 +21,54 @@ function admissionDelay(milliseconds, signal) {
       resolve();
     }, milliseconds);
     signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+const SLOT_BUSY_CODE = "sql_slot_busy";
+
+// One submission per tab holds the user's server slot at a time, in FIFO
+// order. This only schedules; the server still decides admission.
+// TODO: widen if the server's per-user slot limit is raised
+let turnHeld = false;
+const turnWaiters = [];
+
+function grantTurn() {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = turnWaiters.shift();
+    if (next) next();
+    else turnHeld = false;
+  };
+}
+
+// Synchronous grant when the queue is free, so an uncontended run POSTs
+// without yielding first.
+function tryTurn() {
+  if (turnHeld) return null;
+  turnHeld = true;
+  return grantTurn();
+}
+
+// Queues behind the current holder; call only after tryTurn() returned null.
+function takeTurn(signal, onQueued) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(cancelledError());
+      return;
+    }
+    const waiter = () => {
+      signal.removeEventListener("abort", abort);
+      resolve(grantTurn());
+    };
+    const abort = () => {
+      turnWaiters.splice(turnWaiters.indexOf(waiter), 1);
+      reject(cancelledError());
+    };
+    turnWaiters.push(waiter);
+    signal.addEventListener("abort", abort, { once: true });
+    onQueued();
   });
 }
 
@@ -36,13 +87,21 @@ export default function useSQLExecution(
   const generation = useRef(0);
   const submission = useRef(null);
   const activeJob = useRef(null);
+  const turn = useRef(null);
   const active = isActive(job);
+  // Frees only the given acquisition, so a late cleanup never frees a newer
+  // run's turn.
+  const releaseTurn = useCallback((held = turn.current) => {
+    held?.();
+    if (turn.current === held) turn.current = null;
+  }, []);
   const updateJob = useCallback(
     (value) => {
       activeJob.current = isActive(value) ? { projectId, id: value.id } : null;
+      if (!isActive(value)) releaseTurn();
       setJob(value);
     },
-    [projectId],
+    [projectId, releaseTurn],
   );
 
   useEffect(() => {
@@ -59,8 +118,9 @@ export default function useSQLExecution(
       if (cancelOnUnmount && current) {
         void sqlApi.cancel(current.projectId, current.id).catch(() => {});
       }
+      releaseTurn();
     };
-  }, [projectId, cancelOnUnmount]);
+  }, [projectId, cancelOnUnmount, releaseTurn]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -83,6 +143,7 @@ export default function useSQLExecution(
             // Local status only: losing contact does not cancel the server job.
             // Retain its id for diagnostics, but release Run/Retry.
             activeJob.current = null;
+            releaseTurn();
             setJob((value) => ({ ...value, state: "unavailable" }));
             setError(
               inaccessible
@@ -101,7 +162,7 @@ export default function useSQLExecution(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [active, job?.id, projectId, updateJob]);
+  }, [active, job?.id, projectId, updateJob, releaseTurn]);
 
   const run = useCallback(
     async (body, saved = false) => {
@@ -110,24 +171,41 @@ export default function useSQLExecution(
       const controller = new AbortController();
       submission.current = controller;
       const previous = activeJob.current;
+      const heldBefore = turn.current;
       activeJob.current = null;
       setSubmitting(true);
       setWaitingForAdmission(false);
       setJob(null);
       setError("");
-      const deadline =
-        Date.now() + Math.min(90_000, Math.max(1, admissionTimeoutMs));
+      let release = null;
+      let holdsSlot = false;
       try {
-        if (previous) await sqlApi.cancel(previous.projectId, previous.id);
+        try {
+          if (previous) await sqlApi.cancel(previous.projectId, previous.id);
+        } finally {
+          releaseTurn(heldBefore);
+        }
+        if (retryAdmission) {
+          release =
+            tryTurn() ||
+            (await takeTurn(controller.signal, () =>
+              setWaitingForAdmission(true),
+            ));
+          turn.current = release;
+        }
+        // The budget times the server wait, not the wait behind siblings.
+        const deadline =
+          Date.now() + Math.min(90_000, Math.max(1, admissionTimeoutMs));
         for (let attempt = 0; ; attempt += 1) {
           if (controller.signal.aborted) return;
+          setWaitingForAdmission(false);
           try {
             const result = await (saved ? sqlApi.runSaved : sqlApi.run)(
               { ...body, project_id: projectId },
               { signal: controller.signal },
             );
             if (generation.current === current && !controller.signal.aborted) {
-              setWaitingForAdmission(false);
+              holdsSlot = isActive(result);
               updateJob(result);
             } else if (
               isActive(result) &&
@@ -138,11 +216,11 @@ export default function useSQLExecution(
             }
             return;
           } catch (e) {
-            const status = e?.statusCode;
             const remaining = deadline - Date.now();
             if (
               !retryAdmission ||
-              status !== 429 ||
+              e?.statusCode !== 429 ||
+              e?.code !== SLOT_BUSY_CODE ||
               remaining <= 0 ||
               controller.signal.aborted
             )
@@ -164,13 +242,21 @@ export default function useSQLExecution(
         if (!controller.signal.aborted && generation.current === current)
           setError(errorMessage(e));
       } finally {
+        if (!holdsSlot && release) releaseTurn(release);
         if (generation.current === current) {
           setSubmitting(false);
           setWaitingForAdmission(false);
         }
       }
     },
-    [projectId, updateJob, retryAdmission, cancelOnUnmount, admissionTimeoutMs],
+    [
+      projectId,
+      updateJob,
+      releaseTurn,
+      retryAdmission,
+      cancelOnUnmount,
+      admissionTimeoutMs,
+    ],
   );
 
   const cancel = useCallback(async () => {
@@ -181,9 +267,11 @@ export default function useSQLExecution(
     if (!target) {
       // Invalidate a submission that has not produced a cancellable job yet.
       generation.current += 1;
+      releaseTurn();
       return;
     }
     const current = generation.current;
+    const held = turn.current;
     try {
       const result = await sqlApi.cancel(target.projectId, target.id);
       if (generation.current === current) updateJob(result);
@@ -191,8 +279,10 @@ export default function useSQLExecution(
       // Keep the polling generation alive when cancellation fails transiently.
       // The job may still complete, and its result must not leave the UI busy.
       if (generation.current === current) setError(errorMessage(e));
+    } finally {
+      releaseTurn(held);
     }
-  }, [updateJob]);
+  }, [updateJob, releaseTurn]);
 
   return {
     job,

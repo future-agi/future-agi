@@ -427,6 +427,64 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             params, statements, sentinel=limit + 1, merge=merge, unpaged_first=True
         )
 
+    def build_loaded_version_ids(self, *, limit: int):
+        """Distinct canonical version ids of live loads; limit + 1 rows mean excess.
+
+        Unfenced: the caller intersects the ids with its own catalogue. The SQL
+        embeds the one-batch replay (1024 keys, then 503); RuntimeReadSession
+        sends it first and pages only when it overflows. Key pages skip loads
+        of ids already found (``loaded_version_found``). This is the one place
+        a ClickHouse value is bound back into SQL: only ids this statement
+        already restricted to ``_UUID_TEXT``, at most limit + 1 of them.
+        """
+        source = self._live_source()
+        params = {
+            **self.params,
+            "version_id_text": f"^{_UUID_TEXT.pattern}$",
+            "loaded_version_found": [],
+            "version_limit": limit + 1,
+        }
+        # A key is skipped only when every in-window revision carries an id
+        # already found, so its winner's id is already in the result.
+        unfound = (
+            "attrs_string['fi.skill.version_id'] NOT IN (SELECT arrayJoin("
+            "CAST(%(loaded_version_found)s AS Array(String))))"
+        )
+        page_window = replace(
+            self.skill_window, bounds=f"{self.skill_window.bounds} AND {unfound}"
+        )
+        found: set[str] = set()
+
+        def version_ids(replay):
+            return (
+                f"SELECT DISTINCT skill_version_id FROM ({replay}) "  # noqa: S608
+                "WHERE match(skill_version_id, %(version_id_text)s) "
+                "LIMIT %(version_limit)s"
+            )
+
+        def statements(_sql, read_keys):
+            # Each execution starts fresh; a statement can be read again.
+            found.clear()
+
+            def nominate(sql, binds):
+                return read_keys(sql, {**binds, "loaded_version_found": sorted(found)})
+
+            for replay, binds in iter_runtime_load_replays(
+                self.compiler, nominate, skill_window=page_window, params=params
+            ):
+                yield _append_v2_settings(version_ids(replay)), binds
+
+        def merge(rows, page):
+            merged = {str(row["skill_version_id"]): row for row in rows}
+            for row in page:
+                merged.setdefault(str(row["skill_version_id"]), row)
+            found.update(merged)
+            return list(merged.values())
+
+        return version_ids(source), _FactPages(
+            params, statements, sentinel=limit + 1, merge=merge, unpaged_first=True
+        )
+
     def build_usage_loads(
         self,
         *,

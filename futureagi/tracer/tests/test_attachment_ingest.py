@@ -29,8 +29,10 @@ from tracer.services.attachments.references import (
     SCHEMA,
     SESSION,
     InvalidReference,
+    attributes_as_sent,
     canonical_trace_id,
     extract_projection,
+    is_attachment_key,
     is_attachment_media,
     normalize_attributes,
     parse_references,
@@ -63,21 +65,18 @@ class AttachmentReferencesTests(TestCase):
                 if case["valid"]:
                     refs = parse_references(case["version"], case["raw"])
                     self.assertEqual(list(refs), json.loads(case["raw"]))
-                    normalized = normalize_attributes(
-                        {SCHEMA: case["version"], REFS: case["raw"]}
-                    )
-                    self.assertEqual(json.loads(normalized[REFS]), list(refs))
                 else:
                     with self.assertRaisesRegex(
                         InvalidReference, "^invalid_attachment_reference$"
                     ):
                         parse_references(case["version"], case["raw"])
-                    self.assertNotIn(
-                        REFS,
-                        normalize_attributes(
-                            {SCHEMA: case["version"], REFS: case["raw"]}
-                        ),
-                    )
+                # Valid or not, a span keeps no reference attribute.
+                self.assertEqual(
+                    normalize_attributes(
+                        {SCHEMA: case["version"], REFS: case["raw"], "safe": 2}
+                    ),
+                    {"safe": 2},
+                )
 
     def test_shared_identity_fixtures(self):
         for case in json.loads(FIXTURES.read_text())["identities"]:
@@ -134,15 +133,75 @@ class AttachmentReferencesTests(TestCase):
                     {"safe": 2},
                 )
 
-    def test_carriers_removed_and_forged_stamps_discard_projection(self):
-        clean = normalize_attributes(ATTRS)
-        self.assertEqual(set(clean), {SCHEMA, REFS})
-        self.assertEqual(normalize_attributes(clean), clean)
+    def test_a_span_keeps_no_attachment_attribute(self):
+        sent = dict(ATTRS, safe=2)
+        self.assertEqual(normalize_attributes(sent), {"safe": 2})
+        self.assertEqual(normalize_attributes({"safe": 2}), {"safe": 2})
         self.assertEqual(
-            normalize_attributes(dict(ATTRS, **{"fi.attachment.verified": True})), {}
+            normalize_attributes(dict(sent, **{"fi.attachment.verified": True})),
+            {"safe": 2},
         )
+        # The binding hook reads the attributes as they were sent.
+        self.assertEqual(extract_projection(sent).refs, (REF,))
         with self.assertRaises(InvalidReference):
             extract_projection({SCHEMA: 1, REFS: "[]", SESSION: A})
+
+    def test_attachment_keys_are_matched_as_stored(self):
+        # The same keys are checked in
+        # fi-collector/pkg/normalization/attachments_test.go.
+        in_namespace = (
+            "fi.attachment.refs",
+            "fi.attachment.anything",
+            "FI.Attachment.refs",
+            " fi.attachment.refs ",
+            "\x1ffi.attachment.refs",
+            "fi.\x00attachment.refs",
+            "\x00 fi.attachment.refs",
+        )
+        generic = (
+            "",
+            "fi.attachment",
+            "fi.attachments.v1",
+            "x.fi.attachment.refs",
+            "turn.audio",
+        )
+        for key in in_namespace:
+            with self.subTest(key=key):
+                self.assertTrue(is_attachment_key(key))
+        for key in generic:
+            with self.subTest(key=key):
+                self.assertFalse(is_attachment_key(key))
+        self.assertEqual(
+            normalize_attributes(dict.fromkeys(in_namespace + generic, 1)),
+            dict.fromkeys(generic, 1),
+        )
+
+    def test_row_attributes_keep_the_form_they_were_sent_in(self):
+        sent = dict(ATTRS, safe="é")
+        self.assertEqual(attributes_as_sent(sent), {"safe": "é"})
+        text = sent
+        for layers in (1, 2, 3):
+            text = json.dumps(text)
+            with self.subTest(layers=layers):
+                self.assertEqual(attributes_as_sent(text), '{"safe": "é"}')
+        # A lone surrogate has no UTF-8 form, so the text is escaped instead.
+        self.assertEqual(
+            attributes_as_sent(json.dumps(dict(ATTRS, safe="\ud800"))),
+            '{"safe": "\\ud800"}',
+        )
+        for kept in (
+            {"safe": 1},
+            '{"safe":  1}',
+            '"{\\"safe\\":  1}"',
+            "[1]",
+            "not json",
+            "",
+            None,
+            3,
+            ["x"],
+        ):
+            with self.subTest(kept=kept):
+                self.assertEqual(attributes_as_sent(kept), kept)
 
     def test_new_scheme_never_legacy_including_malformed(self):
         for value in (

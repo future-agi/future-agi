@@ -89,6 +89,27 @@ func operatorAlerting(url string) config.AlertingConfig {
 	return config.AlertingConfig{Enabled: true, Channels: []config.AlertChannelConfig{{Name: "ops", Type: "webhook", URL: url}}}
 }
 
+func TestSpendAnomalyChannelsIncludeTeams(t *testing.T) {
+	operator := config.AlertingConfig{
+		Enabled:  true,
+		Channels: []config.AlertChannelConfig{{Name: "ops-teams", Type: "teams", URL: "https://teams.example/ops"}},
+	}
+	store := anomalyTenants(&tenant.AlertChannelConfig{
+		Name: "org-teams", Type: "teams", URL: "https://teams.example/org",
+	})
+
+	channels, names := anomalyChannels(operator, store, anomalyEgress(t), "org-a")
+	if !slices.Contains(names, "ops-teams") || !slices.Contains(names, "org:org-teams") {
+		t.Fatalf("Teams channels %v missing operator or org target", names)
+	}
+	if _, ok := channels["ops-teams"].(*alertpkg.TeamsChannel); !ok {
+		t.Fatalf("operator Teams channel has type %T", channels["ops-teams"])
+	}
+	if _, ok := channels["org:org-teams"].(*alertpkg.TeamsChannel); !ok {
+		t.Fatalf("org Teams channel has type %T", channels["org:org-teams"])
+	}
+}
+
 func testAnomalyAlert() alertpkg.Alert {
 	return alertpkg.Alert{Name: spendguard.EventKindAnomaly, Metric: "managed_spend_usd_1h", Value: 2, Threshold: 1,
 		Condition: ">", Window: "5m0s", FiredAt: time.Now(), Service: "agentcc-gateway"}
