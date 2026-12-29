@@ -314,6 +314,85 @@ def test_long_strings_are_not_kept():
     assert attrs == {"short": "ok"}
 
 
+RECORDING = "https://recordings.example.test/call.wav"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "conversation.recording.mono.combined",
+        "conversation.recording.stereo",
+        "recording_url",
+        "stereo_recording_url",
+        "voice_recording_customer_url",
+        "gen_ai.voice.recording.url",
+        "gen_ai.voice.recording.stereo_url",
+        "recordingUrl",
+        "audio_url",
+        "recording",
+    ],
+)
+@pytest.mark.parametrize("value", [RECORDING, "call-recordings/p/vapi/c/mono.wav"])
+def test_a_recording_link_is_never_kept(key, value):
+    # A storage key has no scheme: the attribute's key/path shape says what it is.
+    attrs = unit_data.scalar_attrs(
+        span("t1", attrs_string={key: value, "plan": "business"})
+    )
+    assert attrs == {"plan": "business"}
+
+
+def test_a_recording_link_is_not_kept_under_another_key():
+    # The recording's own entry is too long to keep; its short copies are not.
+    signed = f"{RECORDING}?signature={'s' * 300}"
+    attrs = unit_data.scalar_attrs(
+        span(
+            "t1",
+            attrs_string={
+                "conversation.recording.stereo": signed,
+                "gen_ai.audio.link": RECORDING,
+                "note": f"listen at {RECORDING} first",
+                "recording": RECORDING,
+                "docs": "https://docs.example.test/refunds",
+            },
+        )
+    )
+    assert "recordings.example.test" not in json.dumps(attrs)
+    assert set(attrs) == {"note", "docs"}
+    assert attrs["docs"] == "https://docs.example.test/refunds"
+
+
+def test_recording_attributes_that_hold_no_link_are_kept():
+    attrs = unit_data.scalar_attrs(
+        span(
+            "t1",
+            attrs_string={
+                "recording_enabled": "true",
+                "recording_disclosed": "yes",
+                "conversation.recording.enabled": "true",
+            },
+            attrs_number={"recording_duration_ms": 1200.0},
+            attrs_bool={"recording_available": True},
+        )
+    )
+    assert attrs == {
+        "recording_enabled": "true",
+        "recording_disclosed": "yes",
+        "conversation.recording.enabled": "true",
+        "recording_duration_ms": 1200,
+        "recording_available": True,
+    }
+
+
+def test_no_recording_link_reaches_a_units_attrs(reader):
+    reader(
+        [span("t1", "s1", attrs_string={"recording_url": RECORDING, "plan": "free"})]
+    )
+    attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert attrs["plan"] == "free"
+    assert "recording_url" not in attrs
+    assert RECORDING not in json.dumps(attrs)
+
+
 def test_skill_file_read_evidence_is_never_kept():
     skill = {
         "name": "pdf-tools",

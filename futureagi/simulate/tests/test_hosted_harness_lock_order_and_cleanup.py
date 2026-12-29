@@ -95,3 +95,26 @@ def test_record_cleanup_preserves_queued_rerun_job_state():
     job.refresh_from_db()
     assert returned_job.state == HostedHarnessJob.State.QUEUED
     assert job.state == HostedHarnessJob.State.QUEUED
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("requeued", [False, True], ids=["current", "requeued"])
+@pytest.mark.parametrize(
+    "waiting",
+    [HostedHarnessJob.State.WAITING_FOR_CAPACITY, HostedHarnessJob.State.ADMITTED],
+)
+def test_record_cleanup_ends_a_waiting_job_only_from_its_current_attempt(
+    waiting, requeued
+):
+    job, attempt = _create_job_and_attempt(job_state=waiting)
+    if requeued:
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            credentials_revoked_through=attempt.attempt_number
+        )
+
+    record_cleanup(attempt.id, provider_ref=attempt.provider_ref, verified_absent=True)
+
+    job.refresh_from_db()
+    attempt.refresh_from_db()
+    assert job.state == (waiting if requeued else HostedHarnessJob.State.FAILED)
+    assert attempt.cleanup_verified_at is not None
