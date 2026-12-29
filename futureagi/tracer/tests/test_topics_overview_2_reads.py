@@ -987,7 +987,8 @@ def looked(world, monkeypatch):
 
 def vote(world):
     for row in store.facts(world["project"]).filter(started_at__in=list(VOTES)):
-        row.attrs = {"annotation.thumbs": VOTES[row.started_at]}
+        # As the annotate drawer stores a thumbs vote: a word, not true for down.
+        row.attrs = {"annotation.thumbs": "down" if VOTES[row.started_at] else "up"}
         row.save(update_fields=["attrs"])
 
 
@@ -1076,7 +1077,7 @@ def test_a_week_with_no_vote_still_draws_the_votes_before_it(world, looked, page
     """The 14 days drawn reach back past the week: votes only there are
     looked for on their own, the one time more a page ever looks."""
     [row] = store.facts(world["project"]).filter(started_at=at(days=10))
-    row.attrs = {"annotation.thumbs": True}
+    row.attrs = {"annotation.thumbs": "down"}
     row.save(update_fields=["attrs"])
     if page == "list":
         result = overview(world, measure="thumbs_down_rate", daily_measure=True)
@@ -1110,7 +1111,7 @@ def test_no_vote_at_all_is_found_once_too(world, looked):
     assert looked == [1]
     # A session read since may hold the first vote.
     row = fact(world["project"], world["new"], at(minutes=20))
-    row.attrs, row.read_at = {"annotation.thumbs": True}, at(minutes=-1)
+    row.attrs, row.read_at = {"annotation.thumbs": "down"}, at(minutes=-1)
     row.save(update_fields=["attrs", "read_at"])
     rows = by_name(overview(world, measure="thumbs_down_rate"))
     assert rows["New thing"]["measure"]["value"] == 1.0

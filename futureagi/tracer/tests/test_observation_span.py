@@ -25,6 +25,7 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.services.attachments.references import is_attachment_key
 from tracer.utils import pii_scrubber
 from tracer.utils.skill_attributes import MARKER_PREFIX, NATIVE_AVAILABILITY
 
@@ -906,6 +907,54 @@ class TestObservationSpanBulkCreateAPI:
             assert isinstance(stored, str)
             decoded = json.loads(stored)
             assert decoded == {"fi.span.kind": "CHAIN"}
+
+    @pytest.mark.parametrize("text_layers", [0, 1, 2])
+    def test_bulk_create_stores_no_attachment_attribute(
+        self, auth_client, project, trace, text_layers
+    ):
+        """A bulk row keeps its generic attributes and no attachment reference,
+        whether they were sent as an object, as JSON text or as quoted JSON text."""
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            "turn.audio": "fi-attachment:87654321-4321-4321-4321-cba987654321",
+            "fi.attachment.schema_version": 1,
+            "fi.attachment.refs": "[]",
+            "fi.attachment.capture_session_id": "12345678-1234-1234-1234-123456789abc",
+            "fi.attachment.correlation_nonce": "87654321-4321-4321-4321-cba987654321",
+            "fi.\x00attachment.refs": "[]",
+            "FI.Attachment.anything": True,
+        }
+        sent = attributes
+        for _ in range(text_layers):
+            sent = json.dumps(sent)
+        span_id = uuid.uuid4().hex[:15] + "a"
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/",
+            {
+                "observation_spans": [
+                    {
+                        "id": span_id,
+                        "project": str(project.id),
+                        "trace": str(trace.id),
+                        "name": "Bulk Attachment Span",
+                        "observation_type": "chain",
+                        "span_attributes": sent,
+                        "eval_attributes": sent,
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert isinstance(stored, str) is bool(text_layers)
+            kept = json.loads(stored) if text_layers else stored
+            # Content that names an attachment is content, not a reference.
+            for key in ("fi.span.kind", "turn.audio"):
+                assert kept.pop(key) == attributes[key]
+            assert not [key for key in kept if is_attachment_key(key)]
 
 
 @pytest.mark.integration

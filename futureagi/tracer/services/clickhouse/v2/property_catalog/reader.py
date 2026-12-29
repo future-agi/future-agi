@@ -31,6 +31,7 @@ from .source_adapters import (
     definition_metric,
     definition_order,
     resolve_span_attribute_type,
+    source_allowed,
     source_matches,
 )
 
@@ -204,6 +205,7 @@ class PropertyCatalogReader:
             and query.get("category") in {"", "custom_attribute"}
             and query.get("property_kind") in {"", "custom_attribute"}
             and source_matches(query.get("source", ""), "traces", ())
+            and source_allowed(query.get("sources", ()), "traces")
         )
 
     def _category_counts(self, scope, query):

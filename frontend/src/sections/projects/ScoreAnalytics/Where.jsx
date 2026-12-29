@@ -35,6 +35,7 @@ import {
   measureName,
   measureValue,
   plural,
+  whereCounted,
   whereMissing,
   whereNote,
   whereSentence,
@@ -128,7 +129,7 @@ const WIDE = { display: { xs: "none", md: "block" } };
 const LEFT_OUT =
   "What is said beside a group is more than chance explains. Groups of fewer than 20 answers are left out.";
 
-function Groups({ entry, report, linksOfGroup }) {
+function Groups({ entry, report, counted, linksOfGroup }) {
   const { distribution, details } = report;
   const { scale, headline } = details;
   const say = (value) => measureValue(distribution, value, scale);
@@ -246,6 +247,7 @@ function Groups({ entry, report, linksOfGroup }) {
       <Notes
         notes={[
           !isNamed && "No group is further from the rest than chance explains.",
+          counted,
         ]}
       />
     </>
@@ -254,6 +256,7 @@ function Groups({ entry, report, linksOfGroup }) {
 Groups.propTypes = {
   entry: PropTypes.object.isRequired,
   report: PropTypes.object.isRequired,
+  counted: PropTypes.string.isRequired,
   linksOfGroup: PropTypes.func.isRequired,
 };
 
@@ -315,7 +318,12 @@ export default function Where({ found, report, linksOfGroup }) {
         </Typography>
       )}
       {entry && (
-        <Groups entry={entry} report={report} linksOfGroup={linksOfGroup} />
+        <Groups
+          entry={entry}
+          report={report}
+          counted={whereCounted(where)}
+          linksOfGroup={linksOfGroup}
+        />
       )}
     </Part>
   );

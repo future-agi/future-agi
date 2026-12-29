@@ -651,6 +651,48 @@ if (-not (Test-Path $ComposePath)) {
   Die "$ComposePath missing -- are you running this from a complete checkout?"
 }
 
+# ---- source image tags (-FromSource) ----
+# They reach the telemetry notice through the environment: a compose override
+# can compute a project name or a telemetry setting from them (name:
+# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads and the
+# project check see the configuration the stack will start with. They are
+# written to .env only once the build has succeeded, so a failed build or an
+# interrupt (Ctrl+C at the account prompt) leaves .env's tags as they were. A
+# tag the shell already sets wins, as it does for Compose.
+$SourceTagKeys = @()
+if ($FromSource) {
+  $SourceTagKeys = @('FUTURE_AGI_VERSION', 'CODE_EXECUTOR_VERSION')
+  if ($IsDistributed) {
+    # The distributed stack tags these images separately.
+    $SourceTagKeys += @('FRONTEND_VERSION', 'AGENTCC_GATEWAY_VERSION', 'FI_COLLECTOR_VERSION')
+  }
+  # Refuse now, not after the build, when .env cannot take a tag.
+  foreach ($key in $SourceTagKeys) {
+    $refusal = Get-EnvWriteRefusal $key
+    if ($refusal) { Die "Cannot write $key to .env: $refusal" }
+  }
+}
+
+# Runs Command with each source tag set to `local` in the environment, unless
+# the shell sets it already; those are removed again when Command ends.
+function Invoke-WithSourceTags {
+  param([scriptblock]$Command)
+  $added = @()
+  try {
+    foreach ($key in $SourceTagKeys) {
+      if ($null -eq [Environment]::GetEnvironmentVariable($key)) {
+        [Environment]::SetEnvironmentVariable($key, 'local')
+        $added += $key
+      }
+    }
+    & $Command
+  } finally {
+    foreach ($key in $added) {
+      Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 # ---- the configuration Compose will use ----
 # Rendered as the final `up` will see it: this directory, the shell and .env,
 # and the stack chosen above (COMPOSE_FILE from the shell when it is set
@@ -660,7 +702,7 @@ if (-not (Test-Path $ComposePath)) {
 # so a pending wipe stops here.
 $renderComposeFile = ''
 if ($null -eq $shellComposeFile) { $renderComposeFile = $newComposeSetting }
-$installRender = Get-ComposeRender $renderComposeFile
+$installRender = Invoke-WithSourceTags { Get-ComposeRender $renderComposeFile }
 if ($null -ne $installRender.Records) {
   if ($installRender.Project -cne $projectName) {
     Die "Docker Compose would run this install as project $($installRender.Project), but the installer checked project $projectName for existing volumes and secrets (COMPOSE_PROJECT_NAME from your shell or .env, else futureagi). Nothing was wiped and no secrets were written. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(Get-InstallRetryCommand)"
@@ -850,46 +892,6 @@ if ($vmProbeRan) {
 # Every preflight check passed, so -Distributed can be recorded now.
 Save-Mode
 
-# ---- source image tags (-FromSource) ----
-# They reach the telemetry notice through the environment: a compose override
-# can compute a project name or a telemetry setting from them (name:
-# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads and the
-# project check see the configuration the stack will start with. They are
-# written to .env only once the build has succeeded, so a failed build or an
-# interrupt (Ctrl+C at the account prompt) leaves .env's tags as they were. A
-# tag the shell already sets wins, as it does for Compose.
-$SourceTagKeys = @()
-if ($FromSource) {
-  $SourceTagKeys = @('FUTURE_AGI_VERSION', 'CODE_EXECUTOR_VERSION')
-  if ($IsDistributed) {
-    # The distributed stack tags these images separately.
-    $SourceTagKeys += @('FRONTEND_VERSION', 'AGENTCC_GATEWAY_VERSION', 'FI_COLLECTOR_VERSION')
-  }
-  # Refuse now, not after the build, when .env cannot take a tag.
-  foreach ($key in $SourceTagKeys) {
-    $refusal = Get-EnvWriteRefusal $key
-    if ($refusal) { Die "Cannot write $key to .env: $refusal" }
-  }
-}
-
-# Runs Command with each source tag set to `local` in the environment, unless
-# the shell sets it already; those are removed again when Command ends.
-function Invoke-WithSourceTags {
-  param([scriptblock]$Command)
-  $added = @()
-  try {
-    foreach ($key in $SourceTagKeys) {
-      if ($null -eq [Environment]::GetEnvironmentVariable($key)) {
-        [Environment]::SetEnvironmentVariable($key, 'local')
-        $added += $key
-      }
-    }
-    & $Command
-  } finally {
-    foreach ($key in $added) { [Environment]::SetEnvironmentVariable($key, $null) }
-  }
-}
-
 # ---- collect first-user creds (up-front so the rest runs unattended) ----
 # The telemetry notice comes first: the first account's email is part of the
 # registration.
@@ -994,18 +996,31 @@ Step "Pulling images"
 # services with a `build:` section, in its order.
 $serviceImages = @()
 $buildableServices = @()
-$inServices = $false
-$service = $null
-foreach ($line in @(Invoke-Probe { & $DcCmd @DcArgs config })) {
-  if ($line -match '^services:') { $inServices = $true; continue }
-  if ($line -match '^\S') { $inServices = $false }
-  if (-not $inServices) { continue }
-  if ($line -match '^  ([^\s:][^:]*):\s*$') {
-    $service = $matches[1]
-  } elseif ($service -and $line -match '^    image: (.+)$') {
-    $serviceImages += [pscustomobject]@{ Service = $service; Image = $matches[1].Trim().Trim('"') }
-  } elseif ($service -and $line -match '^    build:') {
-    $buildableServices += $service
+if ($null -ne $installRender.Records) {
+  foreach ($record in @($installRender.Records)) {
+    $fields = "$record" -split ' '
+    if ($fields.Count -lt 4 -or $fields[0] -cne 'S') { continue }
+    # A build-only service has no image to pull.
+    if ($fields[2] -cne '-') {
+      $serviceImages += [pscustomobject]@{ Service = $fields[1]; Image = $fields[2] }
+    }
+    if ($fields[3] -ceq '1') { $buildableServices += $fields[1] }
+  }
+}
+if ($serviceImages.Count -eq 0 -and $buildableServices.Count -eq 0) {
+  $inServices = $false
+  $service = $null
+  foreach ($line in @(Invoke-Probe { & $DcCmd @DcArgs config })) {
+    if ($line -match '^services:') { $inServices = $true; continue }
+    if ($line -match '^\S') { $inServices = $false }
+    if (-not $inServices) { continue }
+    if ($line -match '^  ([^\s:][^:]*):\s*$') {
+      $service = $matches[1]
+    } elseif ($service -and $line -match '^    image: (.+)$') {
+      $serviceImages += [pscustomobject]@{ Service = $service; Image = $matches[1].Trim().Trim('"') }
+    } elseif ($service -and $line -match '^    build:') {
+      $buildableServices += $service
+    }
   }
 }
 

@@ -38,9 +38,10 @@ import {
 // Where in the traffic the change sits: the saved split by service, its
 // answer in numbers ("checkout −37 · overall −31", or "Even across
 // services"), and up to four rows, each a dumbbell on one shared scale
-// (hollow dot before, filled dot after) and the row's change. Only the
-// worst row of an uneven split carries colour. The full name, the before
-// and after values and the counts sit in each row's tooltip; each row is
+// (hollow dot before, filled dot after, as the line above them says) and the
+// row's change. Only the worst row of an uneven split carries colour. The
+// full name, the before and after values and the counts sit in each row's
+// tooltip; each row is
 // named by its value and its change, for the keyboard and screen readers.
 // "Split by: Auto" on the right picks another key: the page reads that
 // split once, over the same windows, and draws it instead; Auto goes back
@@ -104,15 +105,44 @@ function rowTip(row, unit) {
   return [row.label, values, n, range].filter(Boolean).join(" · ");
 }
 
+// The two dots: hollow before, filled after.
+const DOT_SX = { width: DOT, height: DOT, borderRadius: "50%" };
+const hollow = (color) => ({
+  ...DOT_SX,
+  border: "1.5px solid",
+  borderColor: color,
+  bgcolor: "background.paper",
+});
+const filled = (color) => ({ ...DOT_SX, bgcolor: color });
+
+/** What the dots of the rows below it are. */
+function DotLegend() {
+  return (
+    <Stack
+      direction="row"
+      gap={1.5}
+      data-testid="why-where-legend"
+      sx={{ mb: 0.5, color: "text.secondary" }}
+    >
+      {[
+        ["Before", hollow],
+        ["After", filled],
+      ].map(([name, dot]) => (
+        <Stack key={name} direction="row" alignItems="center" gap={0.5}>
+          <Box aria-hidden sx={dot("text.secondary")} />
+          <Typography variant="s3">{name}</Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
 function Dumbbell({ row, x, color }) {
-  const dot = (value) => ({
+  const at = (value) => ({
     position: "absolute",
     top: 1,
     left: `${x(value)}%`,
     transform: "translateX(-50%)",
-    width: DOT,
-    height: DOT,
-    borderRadius: "50%",
   });
   const both = row.before !== null && row.after !== null;
   const from = both ? Math.min(x(row.before), x(row.after)) : 0;
@@ -135,16 +165,11 @@ function Dumbbell({ row, x, color }) {
         />
       )}
       {row.before !== null && (
-        <Box
-          sx={{
-            ...dot(row.before),
-            border: "1.5px solid",
-            borderColor: color,
-            bgcolor: "background.paper",
-          }}
-        />
+        <Box sx={{ ...at(row.before), ...hollow(color) }} />
       )}
-      {row.after !== null && <Box sx={{ ...dot(row.after), bgcolor: color }} />}
+      {row.after !== null && (
+        <Box sx={{ ...at(row.after), ...filled(color) }} />
+      )}
     </Box>
   );
 }
@@ -189,7 +214,7 @@ Shell.propTypes = {
 function Rows({ model, request = null }) {
   const x = scaleOf(model.rows, model.unit);
   if (!x || !model.rows.length) return null;
-  return (
+  const list = (
     <Stack role="list" aria-label={model.title}>
       {model.rows.map((row) => {
         // The worst row's colour is its own change, read for the metric: the
@@ -253,6 +278,12 @@ function Rows({ model, request = null }) {
         );
       })}
     </Stack>
+  );
+  return (
+    <>
+      <DotLegend />
+      {list}
+    </>
   );
 }
 

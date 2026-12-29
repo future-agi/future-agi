@@ -32,6 +32,7 @@ describe("frontend import and export integrity (OME-2019)", () => {
       expect(result.unresolvedImports).toEqual([]);
       expect(result.missingExports).toEqual([]);
       expect(result.staticTestFixtureImports).toEqual([]);
+      expect(result.upwardApiImports).toEqual([]);
       expect(result.unresolvedTestImports).toEqual([]);
       expect(result.unresolvedTestMocks).toEqual([]);
     },
@@ -110,6 +111,48 @@ describe("frontend import and export integrity (OME-2019)", () => {
       const result = checkFrontendImports(tmp);
       expect(result.staticTestFixtureImports).toEqual([
         "multiLineProd.js statically imports test-fixtures module \"./test-fixtures/preset\"",
+      ]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("flags imports from sections, pages and components in the one-way API folders", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fe-api-layer-"));
+    const write = (file, lines) => {
+      const full = path.join(tmp, file);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, `${lines.join("\n")}\n`);
+    };
+    const uiImport = "import { X } from \"src/sections/simulate/x\";";
+    try {
+      write("sections/simulate/x.js", ["export const X = 1;"]);
+      write("pages/y.js", ["export const Y = 1;"]);
+      write("components/z.js", ["export const Z = 1;"]);
+      write("utils/w.js", ["export const W = 1;"]);
+      write("api/simulate-environments/runs.js", [
+        "import {",
+        "  X,",
+        "} from \"src/sections/simulate/x\";",
+        "import { Y } from \"../../pages/y\";",
+        "import { W } from \"src/utils/w\";",
+        "// import { Z } from \"src/components/z\";",
+        "export { X, Y, W };",
+      ]);
+      write("api/simulate-environments/_fixtures/sample.js", [
+        "export { Z } from \"src/components/z\";",
+      ]);
+      write("api/rl-training/rlTraining.ts", [
+        "export const load = () => import(\"src/sections/simulate/x\");",
+      ]);
+      write("api/simulate-environments/__tests__/runs.test.js", [uiImport]);
+      write("api/other/free.js", [uiImport, "export default X;"]);
+
+      expect(checkFrontendImports(tmp).upwardApiImports.sort()).toEqual([
+        "api/rl-training/rlTraining.ts imports \"src/sections/simulate/x\"",
+        "api/simulate-environments/_fixtures/sample.js imports \"src/components/z\"",
+        "api/simulate-environments/runs.js imports \"../../pages/y\"",
+        "api/simulate-environments/runs.js imports \"src/sections/simulate/x\"",
       ]);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

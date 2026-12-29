@@ -3,6 +3,14 @@ import { formatAgo, formatSeconds } from "../instantEvalUnits";
 
 // Words and numbers the Ask page shows.
 
+// The props that say a clipped text whole on hover, and nothing where all of
+// it is there to read: the browser's hint would only cover what lies beside.
+export const hintWhenCut = (text) => ({
+  onMouseEnter: ({ currentTarget: box }) => {
+    box.title = box.scrollHeight > box.clientHeight ? text : "";
+  },
+});
+
 // What a rail card's first line says in the hub: the rows it read and when,
 // "Random 1,000 · just now" for a sample, "49 sessions · 2 h ago" otherwise.
 export function hubCardMeta(runItem, now = Date.now()) {

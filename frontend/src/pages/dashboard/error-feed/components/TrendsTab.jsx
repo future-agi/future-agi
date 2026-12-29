@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   Box,
   Stack,
@@ -37,13 +37,14 @@ function EventsLineChart({ eventsData }) {
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
 
+    // Buckets are calendar days: parse them as local midnight, not UTC.
     const areaData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: d.errors,
     }));
     // "Traffic" = total attempted = errors + passing (scanner-wide context).
     const trafficData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: (d.errors ?? 0) + (d.passing ?? 0),
     }));
 

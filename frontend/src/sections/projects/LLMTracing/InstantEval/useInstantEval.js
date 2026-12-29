@@ -50,6 +50,8 @@ export function itemFromConfig(config) {
     reads: meta.reads,
     // The answer you want less of, when the question names one.
     ...(meta.problem_answer ? { problemAnswer: meta.problem_answer } : {}),
+    // A topic's Create eval asked it.
+    ...(meta.for_topic ? { forTopic: true } : {}),
     // Questions saved before sessions and users had Instant eval were all
     // asked about traces.
     unit: meta.unit || "traces",
@@ -116,7 +118,10 @@ async function listProjectConfigs(projectId) {
 
 // Asking a question that already has an evaluator in this project (same
 // wording, answers, inputs and unit) reuses it, so its grid column and history
-// stay one series. Only new questions create a Jev template and an eval config.
+// stay one series and a live task already answering it is found. Only new
+// questions create a Jev template and an eval config. The answer you want less
+// of is no reason for a second one: where the saved question doesn't name it,
+// the run's origin does, for the question handed over (the run's first).
 export async function resolveEvaluators({ projectId, questions, reads, unit }) {
   // The list comes back newest first, so the first match is the newest
   // evaluator for a question.
@@ -155,6 +160,14 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
       const templateId = result(template)?.id;
       // Named by its question, or by a short name the asker gives it.
       const name = configName(question.name || text, taken);
+      // What the asker knows of it: the answer you want less of, and that a
+      // topic's Create eval asked it.
+      const named = {
+        ...(question.problemAnswer
+          ? { problem_answer: question.problemAnswer }
+          : {}),
+        ...(question.forTopic ? { for_topic: true } : {}),
+      };
       const config = await axios.post(
         endpoints.project.createEvalTaskConfig(),
         {
@@ -174,6 +187,7 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
               ...(Object.keys(definitions).length ? { definitions } : {}),
               reads,
               unit,
+              ...named,
             },
           },
         },
@@ -188,6 +202,9 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
         definitions,
         reads,
         unit,
+        ...(question.problemAnswer
+          ? { problemAnswer: question.problemAnswer }
+          : {}),
       };
     }),
   );
@@ -530,19 +547,36 @@ export class LiveTaskUnchecked extends Error {
 
 // The task list names a task's evaluators by config name, which is unique in
 // a project. The names are read fresh by config id, so a question shown
-// without its name, or renamed since, still finds its task.
+// without its name, or renamed since, still finds its task. One set of names
+// per question: a project can hold several evaluators of the same question,
+// and a live task on any of them already answers it.
 async function liveTaskNames(projectId, items) {
-  const ids = items.map((item) => item.configId);
+  const ids = [...new Set(items.map((item) => item.configId))];
   if (!ids.length || ids.some((id) => !id)) throw new LiveTaskUnchecked();
   const configs = await listProjectConfigs(projectId);
   const byId = new Map(configs.map((config) => [String(config.id), config]));
-  const names = ids.map((id) => byId.get(String(id))?.name);
-  if (names.some((name) => !name))
+  const asked = ids.map((id) => byId.get(String(id)));
+  if (asked.some((config) => !config?.name))
     throw new LiveTaskUnchecked(
       "One of these questions' evaluators is gone, so it can't be answered live.",
     );
-  return new Set(names);
+  const saved = configs.map(itemFromConfig).filter(Boolean);
+  return asked.map((config) => {
+    const item = itemFromConfig(config);
+    const same = item
+      ? saved.filter((other) =>
+          matchesSavedQuestion(other, { ...item, text: item.question }),
+        )
+      : [];
+    return new Set([config.name, ...same.map((other) => other.name)]);
+  });
 }
+
+// Whether a task's evaluators (by name) ask these questions and no others.
+const asksExactly = (applied, questions) =>
+  applied.length === questions.length &&
+  applied.every((name) => questions.some((names) => names.has(name))) &&
+  questions.every((names) => applied.some((name) => names.has(name)));
 
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -740,8 +774,7 @@ export async function findContinuousTask({
     task.run_type === "continuous" &&
     task.row_type === rowType &&
     !["deleted", "failed"].includes(task.status) &&
-    (task.evals_applied || []).length === wanted.size &&
-    (task.evals_applied || []).every((name) => wanted.has(name)) &&
+    asksExactly(task.evals_applied || [], wanted) &&
     scopedByFiltersOnly(task.filters_applied) &&
     filtersKey(task.filters_applied?.filters) === view;
   // `preferActive`: a matching task already answering wins over a stopped one
@@ -901,27 +934,19 @@ export function useLiveSplits(projectId, { enabled = true } = {}) {
   return query.data || {};
 }
 
-// The server refuses to pause a task that has not started yet: "Cannot
-// pause eval task with status 'pending'".
-const notStarted = (failure) =>
-  failure?.response?.status === 400 &&
-  /status '?pending'?/i.test(JSON.stringify(failure?.response?.data ?? ""));
+// The server pauses only a running task; a pending one (new, or resumed)
+// is refused, so Stop waits until it starts.
+export const canStopLiveTask = (task) => task?.status === "running";
+export const STOP_ONCE_STARTED = "It can be stopped once it starts";
 
 /**
  * Stop a live task answering new rows. Its answers so far are kept (they
- * are the run's). A task stopped before it started has answered nothing
- * and cannot be paused, so it is removed instead.
+ * are the run's). A task the server can't pause (e.g. still pending after
+ * a resume) is reported to the caller, never removed.
  */
 export async function stopLiveTask(taskId) {
-  try {
-    // A body is required: a bodyless POST is dropped on the way out.
-    await axios.post(endpoints.project.pauseEvalTask(taskId), {});
-  } catch (failure) {
-    if (!notStarted(failure)) throw failure;
-    await axios.post(endpoints.project.markEvalsDeleted(), {
-      eval_task_ids: [taskId],
-    });
-  }
+  // A body is required: a bodyless POST is dropped on the way out.
+  await axios.post(endpoints.project.pauseEvalTask(taskId), {});
 }
 
 /**

@@ -251,9 +251,11 @@ describe("first experiment evaluations (JRN-EXP-NO-PROMPT-DEADEND)", () => {
       within(starter).getByRole("button", { name: "Add Answers the request" }),
     );
 
-    expect(
-      await screen.findByTestId("eval-card-Answers the request"),
-    ).toBeInTheDocument();
+    const card = await screen.findByTestId("eval-card-Answers the request");
+    // What it reads is made by the run: no row of the dataset lacks it.
+    expect(card).toHaveTextContent("The prompt each run sends");
+    expect(card).toHaveTextContent("Produced by each run");
+    expect(card).not.toHaveTextContent("empty on");
     expect(axios.post).toHaveBeenCalledTimes(1);
     expect(axios.post.mock.calls[0][0]).toBe(
       endpoints.develop.eval.createEvalTemplateV2,

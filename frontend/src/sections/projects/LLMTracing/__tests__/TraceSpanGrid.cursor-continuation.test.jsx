@@ -158,7 +158,7 @@ vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 
 import SpanGrid from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
-import * as listCursorPagination from "../listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import { paintedGridRowSignature } from "../useCursorGridPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
@@ -337,6 +337,44 @@ describe("row click detail pin", () => {
       projectId: "project-b",
       filters: props.filters,
     });
+  });
+
+  it("asks once more for a trace page the server refused as unavailable", async () => {
+    getMock.mockReset();
+    render(<TraceGrid {...baseProps()} />);
+    const rows = [{ trace_id: "trace-1", project_id: "project-1" }];
+    getMock
+      .mockRejectedValueOnce({ statusCode: 503 })
+      .mockResolvedValueOnce(listResponse({ rows }));
+    const params = makeParams();
+
+    await getRows(params);
+
+    expect(getMock).toHaveBeenCalledTimes(2);
+    expect(params.success).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rowData: [expect.objectContaining({ trace_id: "trace-1" })],
+      }),
+    );
+    expect(params.fail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["any other failure", [500]],
+    ["a second refusal", [503, 503]],
+  ])("says at once that %s left the page unread", async (_, answers) => {
+    getMock.mockReset();
+    render(<TraceGrid {...baseProps()} />);
+    answers.forEach((statusCode) =>
+      getMock.mockRejectedValueOnce({ statusCode }),
+    );
+    const params = makeParams();
+
+    await getRows(params);
+
+    expect(getMock).toHaveBeenCalledTimes(answers.length);
+    expect(params.fail).toHaveBeenCalled();
+    expect(params.success).not.toHaveBeenCalled();
   });
 
   it("publishes each visible trace row with its project for prev/next", async () => {
