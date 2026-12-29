@@ -482,7 +482,8 @@ const WorkbenchProvider = ({ children }) => {
   const getStreamingIds = useCallback((versions) => {
     return Object.entries(streamingIds.current || {}).reduce(
       (acc, [version, id]) => {
-        if (versions.includes(version)) {
+        // A version whose run is over keeps a null id: it has no session.
+        if (id && versions.includes(version)) {
           acc.push(id);
         }
         return acc;
@@ -711,7 +712,10 @@ const WorkbenchProvider = ({ children }) => {
               isAnimating: false,
             }));
 
-            streamingIds.current[version] = null;
+            // One row of a run over several rows is done; the run goes on
+            // under the same session until `all_completed`. Dropping the id
+            // here left Stop Generating nothing to stop.
+            if (noOfResult === 1) streamingIds.current[version] = null;
             queryClient.invalidateQueries({
               queryKey: ["prompt-versions", id],
             });
