@@ -1227,3 +1227,58 @@ class TestAgentWebsocketUrlSchemeValidation:
             data={"websocket_url": empty_value}
         )
         assert edit_serializer.is_valid(), edit_serializer.errors
+
+    def test_mask_websocket_url_masks_unreadable_url_without_raising(self):
+        from simulate.services.agent_definition import MASKED_VALUE, mask_websocket_url
+
+        unreadable = "https://user:secret@[::1/v1/chat/completions?token=abc"
+        masked = mask_websocket_url(unreadable)
+        assert masked == MASKED_VALUE
+        assert "secret" not in masked
+        assert "abc" not in masked
+
+    @pytest.mark.parametrize(
+        ("stored_url", "valid_url", "invalid_url"),
+        [
+            (
+                "https://[::1/v1/chat/completions",
+                "https://elsewhere.example.test/v1/chat/completions",
+                "wss://elsewhere.example.test/chat",
+            ),
+            (
+                "wss://[::1/chat",
+                "wss://elsewhere.example.test/chat",
+                "https://elsewhere.example.test/chat",
+            ),
+        ],
+    )
+    def test_edit_change_validation_handles_unreadable_stored_websocket_url(
+        self, stored_url, valid_url, invalid_url
+    ):
+        from types import SimpleNamespace
+
+        from rest_framework import serializers as drf_serializers
+
+        from simulate.serializers.requests.agent_definition import (
+            validate_agent_edit_changes,
+        )
+        from simulate.services.agent_definition import MASKED_VALUE
+
+        agent = SimpleNamespace(
+            provider="others",
+            agent_type="text",
+            websocket_url=stored_url,
+            active_version=None,
+            latest_version=None,
+        )
+
+        validate_agent_edit_changes(agent, {"websocket_url": valid_url})
+
+        with pytest.raises(drf_serializers.ValidationError) as exc:
+            validate_agent_edit_changes(agent, {"websocket_url": invalid_url})
+        assert "websocket_url" in exc.value.detail
+
+        if stored_url.startswith("wss://"):
+            with pytest.raises(drf_serializers.ValidationError) as masked_exc:
+                validate_agent_edit_changes(agent, {"websocket_url": MASKED_VALUE})
+            assert "websocket_url" in masked_exc.value.detail

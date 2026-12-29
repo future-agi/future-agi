@@ -25,7 +25,7 @@ from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
 )
 from simulate.serializers.websocket_fields import ChatEndpointUrlField
-from simulate.services.agent_definition import mask_websocket_url
+from simulate.services.agent_definition import MASKED_VALUE, mask_websocket_url
 from simulate.services.connected_agent_config import (
     PROCESS_NEEDS_CODE,
     ChatTransportError,
@@ -137,20 +137,37 @@ def _check_url_fits_transport(url: Any, websocket: bool) -> None:
         )
 
 
+def _unchanged_websocket_url(url: object, stored: object) -> bool:
+    if url == stored:
+        return True
+    if not isinstance(stored, str) or not stored:
+        return False
+    masked = mask_websocket_url(stored)
+    return masked != MASKED_VALUE and url == masked
+
+
 def _check_edited_chat_url(agent: Any, validated: dict[str, Any]) -> None:
     from simulate.services.harness_releases import chat_endpoint_config
 
     url = validated["websocket_url"]
-    if url in (agent.websocket_url, mask_websocket_url(agent.websocket_url)):
+    stored_url = getattr(agent, "websocket_url", None)
+    if _unchanged_websocket_url(url, stored_url):
         return
     provider = _text(validated.get("provider", agent.provider)).lower()
     agent_type = validated.get("agent_type", agent.agent_type)
     if provider != "others" or agent_type != AgentTypeChoices.TEXT:
         return
-    version = agent.active_version or agent.latest_version
+    version = getattr(agent, "active_version", None) or getattr(
+        agent, "latest_version", None
+    )
     config = chat_endpoint_config(version) if version else None
-    current = config["url"] if config else agent.websocket_url
-    _check_url_fits_transport(url, is_websocket_url(current))
+    current = config["url"] if config else stored_url
+    websocket = (
+        chat_transport_of(config) == "websocket"
+        if config and "transport" in config
+        else is_websocket_url(current)
+    )
+    _check_url_fits_transport(url, websocket)
 
 
 def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
