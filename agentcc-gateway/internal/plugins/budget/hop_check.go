@@ -93,16 +93,12 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 	if orgID == "" {
 		return nil
 	}
-	orgCfg := p.tenantStore.Get(orgID)
+	orgCfg, isProvider, _ := p.tenantStore.GetWithProviderIndex(orgID)
 	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
 		return nil
 	}
 	budgets := orgCfg.Budgets
-	isProvider := orgProviderMatcher(orgCfg)
-	canon := func(m string) string {
-		return budgetpkg.CanonicalModelWithProviders(m, isProvider)
-	}
-	orgModel := canon(sent)
+	orgModel := budgetpkg.CanonicalModelWithProviders(sent, isProvider)
 	defaultPeriod := budgets.DefaultPeriod
 	if defaultPeriod == "" {
 		defaultPeriod = "monthly"
@@ -138,7 +134,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 			return nil
 		}
 		_, modelSpend := p.getCounterSpendWithRedis(hc.getOrCreateCounter(counted, key), orgID, counted, key, period, now)
-		if canonicalModelSpend(modelSpend, canon, orgModel) < limit {
+		if canonicalModelSpend(modelSpend, orgModel, isProvider) < limit {
 			return nil
 		}
 		detail := fmt.Sprintf("%s '%s' per-model budget exceeded for model '%s' as routed", name, key, rc.Model)

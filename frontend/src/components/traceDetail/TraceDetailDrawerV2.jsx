@@ -7,8 +7,8 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import { getRequestErrorMessage } from "src/utils/errorUtils";
 import PropTypes from "prop-types";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import {
   Alert,
   AlertTitle,
@@ -53,7 +53,6 @@ import {
   useUpdateSavedView,
   useDeleteSavedView,
   useReorderSavedViews,
-  getOwnViewNames,
   defaultViewNameFor,
   findOwnDefaultView,
 } from "src/api/project/saved-views";
@@ -91,7 +90,6 @@ import AnnotationSidebarContent from "src/components/traceDetailDrawer/Annotatio
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
 import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSources";
 import AddTagsPopover from "./AddTagsPopover";
-import SaveViewPopover from "./SaveViewDialog";
 import { buildPromptConfigFromSpan } from "./promptFromSpan";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
 import {
@@ -177,6 +175,7 @@ const ACTION_ITEMS = [
     id: "dataset",
     label: "Move to dataset",
     icon: "solar:database-linear",
+    write: true,
   },
   {
     id: "workbench",
@@ -188,13 +187,20 @@ const ACTION_ITEMS = [
     id: "playground",
     label: "Iterate in agent playground",
     icon: "solar:gamepad-linear",
+    write: true,
   },
-  { id: "tags", label: "Add Tags", icon: "solar:tag-linear" },
-  { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
+  { id: "tags", label: "Add Tags", icon: "solar:tag-linear", write: true },
+  {
+    id: "annotate",
+    label: "Annotate",
+    icon: "solar:chat-round-line-linear",
+    write: true,
+  },
   {
     id: "queue",
     label: "Add to annotation queue",
     icon: "solar:list-plus-linear",
+    write: true,
   },
 ];
 
@@ -789,9 +795,6 @@ const TraceDetailDrawerV2 = ({
     [savedViewsData],
   );
   const { user } = useAuthContext();
-  // Inline duplicate-guard input: the current user's own view names.
-  const ownViewNames = getOwnViewNames(customViews, user?.id);
-
   const [activeDrawerTab, setActiveDrawerTab] = useState("trace");
   const [deleteTabId, setDeleteTabId] = useState(null);
   // The Conversation view is layered over the Trace tab: saved views, their
@@ -920,42 +923,23 @@ const TraceDetailDrawerV2 = ({
     [drawerTabs, storageKey, applyDrawerView],
   );
 
-  // Auto-save display settings when they change (debounced)
-  const autoSaveTimerRef = React.useRef(null);
+  // Persist the Trace tab's display settings to localStorage; Imagine views
+  // save through their own Save View button.
   useEffect(() => {
-    if (activeDrawerTab === "trace") {
-      // For default tab, persist to localStorage (display + filters)
-      const config = {
-        viewMode,
-        spanTypeFilter,
-        visibleMetrics,
-        showAgentGraph,
-        filters: spanFilters,
-      };
-      traceViewStateRef.current = { key: storageKey, config };
-      try {
-        localStorage?.setItem(storageKey, JSON.stringify(config));
-      } catch {
-        // Storage can be unavailable in restricted/private environments.
-      }
-      return;
-    }
-    // Skip auto-save for imagine tabs (they save via their own Save View button)
-    if (isImagineActive || viewsReadOnly) return;
-    const activeView = customViews.find((v) => v.id === activeDrawerTab);
-    if (activeView && activeView.can_edit === false) return;
-    // For custom tabs, auto-save to backend (debounced)
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => {
-      const config = {
-        display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-        filters: spanFilters,
-      };
-      updateSavedView({ id: activeDrawerTab, config });
-    }, 1000);
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (activeDrawerTab !== "trace") return;
+    const config = {
+      viewMode,
+      spanTypeFilter,
+      visibleMetrics,
+      showAgentGraph,
+      filters: spanFilters,
     };
+    traceViewStateRef.current = { key: storageKey, config };
+    try {
+      localStorage?.setItem(storageKey, JSON.stringify(config));
+    } catch {
+      // Storage can be unavailable in restricted/private environments.
+    }
   }, [
     viewMode,
     spanTypeFilter,
@@ -964,7 +948,6 @@ const TraceDetailDrawerV2 = ({
     spanFilters,
     activeDrawerTab,
     storageKey,
-    updateSavedView,
   ]);
 
   // Reset view to the default for everyone, or the built-in one
@@ -1065,60 +1048,6 @@ const TraceDetailDrawerV2 = ({
     createSavedView,
     viewsReadOnly,
   ]);
-
-  // Create new view from current config (called from "+" button or filter save)
-  // Save View popover state
-  const [saveViewAnchor, setSaveViewAnchor] = useState(null);
-  const [isSavingView, setIsSavingView] = useState(false);
-
-  const handleCreateView = useCallback((e) => {
-    setSaveViewAnchor(e?.currentTarget || e || document.body);
-  }, []);
-
-  const handleSaveViewConfirm = useCallback(
-    (name) => {
-      setIsSavingView(true);
-      const config = {
-        display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-        filters: spanFilters,
-      };
-      createSavedView(
-        {
-          project_id: projectId,
-          name,
-          tab_type: "traces",
-          config,
-        },
-        {
-          onSuccess: (res) => {
-            enqueueSnackbar("View created", { variant: "success" });
-            const newId = res?.data?.result?.id;
-            if (newId) setActiveDrawerTab(newId);
-            setSaveViewAnchor(null);
-            setIsSavingView(false);
-          },
-          onError: (err) => {
-            enqueueSnackbar(
-              getRequestErrorMessage(err, "Failed to create view"),
-              {
-                variant: "error",
-              },
-            );
-            setIsSavingView(false);
-          },
-        },
-      );
-    },
-    [
-      viewMode,
-      spanTypeFilter,
-      visibleMetrics,
-      showAgentGraph,
-      spanFilters,
-      projectId,
-      createSavedView,
-    ],
-  );
 
   // Close (delete) a custom view tab
   const handleCloseTab = useCallback((tabId) => {
@@ -1689,7 +1618,6 @@ const TraceDetailDrawerV2 = ({
           canManageViews={!viewsReadOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
-          onCreateTab={isViewer ? undefined : handleCreateView}
           createTabDisabledReason={viewReason}
           onCreateImagineTab={handleCreateImagineTab}
           onReorderTabs={
@@ -2526,16 +2454,6 @@ const TraceDetailDrawerV2 = ({
             }
           />
         )}
-
-        {/* Save View Popover */}
-        <SaveViewPopover
-          anchorEl={saveViewAnchor}
-          open={Boolean(saveViewAnchor)}
-          onClose={() => setSaveViewAnchor(null)}
-          onSave={handleSaveViewConfirm}
-          isLoading={isSavingView}
-          existingNames={ownViewNames}
-        />
 
         {/* Delete tab confirmation dialog */}
         <ConfirmDialog

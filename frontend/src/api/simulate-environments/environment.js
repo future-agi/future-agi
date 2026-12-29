@@ -272,7 +272,11 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
 // when the job poll crosses `validating_scenarios` (sections appear) or reaches
 // a terminal stage (results appear) — the detail endpoint carries no live
 // progress of its own (§7), so the ["harness-job", id] poll stays the heartbeat.
-export const harnessEnvironmentKey = (envId) => ["harness-environment", envId];
+export const HARNESS_ENVIRONMENTS_KEY = ["harness-environment"];
+export const harnessEnvironmentKey = (envId) => [
+  ...HARNESS_ENVIRONMENTS_KEY,
+  envId,
+];
 
 export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),

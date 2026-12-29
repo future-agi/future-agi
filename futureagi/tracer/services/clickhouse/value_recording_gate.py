@@ -42,9 +42,8 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from clickhouse_driver.errors import ErrorCodes
 
-from tracer.services.clickhouse.read_budget import ReadDeadline, clickhouse_error_code
+from tracer.services.clickhouse.read_budget import ReadDeadline, is_time_limit_error
 
 if TYPE_CHECKING:
     from tracer.services.simulation_recordings import (
@@ -63,12 +62,9 @@ DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
 # The first and the smallest slice of a window one statement cannot read whole.
 # ``spans`` is sorted by the clock hour, so a shorter slice would read no less.
 _SLICE = timedelta(hours=1)
-_TIME_LIMIT_CODES = frozenset({ErrorCodes.TIMEOUT_EXCEEDED, ErrorCodes.SOCKET_TIMEOUT})
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-# The first and the smallest slice of a window one statement cannot read whole.
-# ``spans`` is sorted by the clock hour, so a shorter slice would read no less.
-_SLICE = timedelta(hours=1)
-_TIME_LIMIT_CODES = frozenset({ErrorCodes.TIMEOUT_EXCEEDED, ErrorCodes.SOCKET_TIMEOUT})
+# Memo key prefix of a window one statement could not read whole.
+_WINDOW_OVERRUN = "url_window_overrun"
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
 # ``{held}`` are fixed code-owned expressions; every value, key, project, and
@@ -150,11 +146,7 @@ def is_over_budget(exc: BaseException) -> bool:
 
     cause: BaseException | None = exc
     while cause is not None:
-        if (
-            isinstance(cause, TimeoutError)
-            or clickhouse_error_code(cause) in _TIME_LIMIT_CODES
-            or is_cap_overrun(cause)
-        ):
+        if is_time_limit_error(cause) or is_cap_overrun(cause):
             return True
         cause = cause.__cause__
     return False
@@ -453,7 +445,10 @@ def decide_url_values(
     as long as the one before while the limits hold. A value is decided by the
     same ``source_trace_limit`` most recent traces as from one statement, and
     leaves the older slices as soon as it is decided. When the time is up, or
-    one hour alone is over the limit, the open values are ``omitted``.
+    one hour alone is over the limit, the open values are ``omitted``. ``memo``
+    remembers such a window, so a later lookup of the same source starts with
+    the slices. When the all-time pass is over the limit too, a value the window
+    has withheld traces of stays ``withheld``.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -484,6 +479,16 @@ def decide_url_values(
             passes.append((None, None))
     else:
         passes = [(None, None)]
+    overrun_key = (
+        _WINDOW_OVERRUN,
+        projects,
+        window_start,
+        window_end,
+        value_sql,
+        held_sql,
+        attribute_key,
+        use_tag_array,
+    )
 
     served: set[str] = set()
     withheld_values: set[str] = set()
@@ -548,20 +553,28 @@ def decide_url_values(
     for pass_start, pass_end in passes:
         if not todo:
             break
+        # What the pass before found: the window's, in the all-time pass.
+        seen_before = dict(seen)
         seen.clear()
         may_slice = (
             slice_over_budget and pass_start is not None and pass_end is not None
         )
         try:
-            try:
-                todo = decide(todo, pass_start, pass_end, may_slice)
-            except Exception as exc:  # noqa: BLE001 - only a limit is asked in slices
-                if not may_slice or not is_over_budget(exc):
-                    raise
-                # may_slice: both ends are set.
-                bottom, top = _aware(pass_start), _aware(pass_end)  # type: ignore[arg-type]
-                if top - bottom <= _SLICE:
-                    raise
+            in_slices = may_slice and overrun_key in active_memo
+            if not in_slices:
+                try:
+                    todo = decide(todo, pass_start, pass_end, may_slice)
+                except Exception as exc:  # noqa: BLE001 - only a limit is asked in slices
+                    if (
+                        not may_slice
+                        or not is_over_budget(exc)
+                        or _aware(pass_end) - _aware(pass_start) <= _SLICE  # type: ignore[arg-type]  # may_slice: both are set
+                    ):
+                        raise
+                    in_slices = True
+                    active_memo[overrun_key] = True
+            if in_slices:
+                bottom, top = _aware(pass_start), _aware(pass_end)  # type: ignore[arg-type]  # as above
                 width, widest = _SLICE, (top - bottom) / 2
                 while todo and top > bottom:
                     start = max(
@@ -588,7 +601,9 @@ def decide_url_values(
             errored = not over_budget and not isinstance(
                 exc, recordings.TraceEvidenceLaneDeclined
             )
-            omitted.update(todo)
+            for value in todo:
+                kept_from_window = over_budget and seen_before.get(value)
+                (withheld_values if kept_from_window else omitted).add(value)
             todo = []
             break
 

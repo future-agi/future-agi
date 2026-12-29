@@ -27,6 +27,7 @@ from simulate.services.hosted_harness_gateway import (
     _SIMULATOR_SECRETS_PATH,
     HostedHarnessGateway,
 )
+from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.tests.hosted_job_payloads import hosted_job_payload
 
 _GATEWAY = "simulate.services.hosted_harness_gateway"
@@ -351,6 +352,56 @@ def test_launch_with_slot_reading_and_reviewed_never_inject_shared_key_when_ephe
     hosted_harness_gateway._revoke_sandbox_credentials(f"job-{job.id}")
     with pytest.raises(HostedHarnessError):
         reading_model_credentials.authorize(token)
+
+
+@pytest.mark.django_db
+def test_cleanup_revokes_the_launched_attempts_token_and_not_its_replacements(
+    organization, monkeypatch
+):
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
+        lambda **_kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {"connector": "retell_chat", "config": {}, "secret_refs": {}}
+    payload["metadata"] = {"certify_only": True, "agent_reading": "only"}
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="cleanup-own-token"
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+    gateway = _make_gateway(client)
+    attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+    [sim_body] = [b for p, b in sandbox.fs.uploads if p == _SIMULATOR_SECRETS_PATH]
+    own = json.loads(sim_body)["AGENTCC_API_KEY"]
+    assert reading_model_credentials.authorize(own)
+    # A replacement's launch mints for the same job ahead of registering its attempt.
+    replacing, _expires_at = reading_model_credentials.mint(
+        organization_id=organization.id,
+        models=["openai/gpt-4o-mini"],
+        run_seconds=600,
+        label=f"job-{job.id}",
+    )
+    reading_model_credentials.remember_run_token(f"job-{job.id}", replacing, 600)
+
+    def gone(*_args, **_kwargs):
+        raise SandboxNotFoundError("gone")
+
+    monkeypatch.setattr(client, "get", gone)
+    gateway._delete_and_record(attempt, retry_pending=True)
+
+    with pytest.raises(HostedHarnessError):
+        reading_model_credentials.authorize(own)
+    assert reading_model_credentials.authorize(replacing)
 
 
 @pytest.mark.django_db
@@ -683,7 +734,7 @@ def _configure_launch_mode(monkeypatch, mode: str) -> tuple[dict[str, Any], str]
         payload["metadata"] = {"certify_only": True}
         monkeypatch.setattr(
             f"{_GATEWAY}._prepare_assembly",
-            lambda _job: (
+            lambda _job, _launch: (
                 LaunchAssembly(
                     outcome="miss",
                     key="assembled/test",

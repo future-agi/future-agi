@@ -1,32 +1,68 @@
-/* eslint-disable react/prop-types */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import React from "react";
+import PropTypes from "prop-types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { Link, Route, Routes } from "react-router-dom";
-import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { Route, Routes } from "react-router-dom";
+import {
+  fireEvent,
+  renderWithRouter,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
+import {
+  resetAgentPlaygroundStore,
+  useAgentPlaygroundStore,
+} from "../../store";
 import AgentBuilder from "../AgentBuilder";
-import { useAgentPlaygroundStore } from "../../store";
 
-// Only the panels around the canvas are replaced: the version query, its cache
-// and the store are the real ones.
+vi.mock("@xyflow/react", () => {
+  function MockReactFlowProvider({ children }) {
+    return <div>{children}</div>;
+  }
+  MockReactFlowProvider.propTypes = { children: PropTypes.node };
+  return { ReactFlowProvider: MockReactFlowProvider };
+});
+
 vi.mock("../NodeSelectionPanel", () => ({
-  default: ({ disabled }) => (
-    <button type="button" disabled={disabled}>
-      Add step
-    </button>
+  default: (props) => (
+    <div
+      data-testid="node-selection-panel"
+      data-disabled={String(props.disabled)}
+    />
   ),
 }));
-vi.mock("../GraphView", () => ({ default: () => <div>Canvas</div> }));
-vi.mock("../EmptyView", () => ({ default: () => null }));
-vi.mock("../NodeDrawer", () => ({ NodeDrawer: () => null }));
+
+vi.mock("../GraphView", () => ({
+  default: () => <div data-testid="graph-view" />,
+}));
+
+vi.mock("../EmptyView", () => ({
+  default: () => <div data-testid="empty-view" />,
+}));
+
+vi.mock("../TemplateLoadingOverlay", () => ({
+  default: () => <div data-testid="template-loading" />,
+}));
+
+vi.mock("../NodeDrawer", () => ({
+  NodeDrawer: () => null,
+}));
+
 vi.mock("../GlobalVariablesPanel/GlobalVariablePanel", () => ({
   default: () => null,
 }));
-vi.mock("../BuilderActions", () => ({ default: () => null }));
-vi.mock("../RunAgentPanel/RunAgentPanel", () => ({ default: () => null }));
 
-vi.mock("../../hooks/useCanEditAgent", () => ({
-  default: () => ({ canEditAgent: true, isReadOnly: false }),
+vi.mock("../SaveDraftProvider", () => ({
+  default: (props) => <div>{props.children}</div>,
+}));
+
+vi.mock("../BuilderActions", () => ({
+  default: () => <div data-testid="builder-actions" />,
+}));
+
+vi.mock("../RunAgentPanel/RunAgentPanel", () => ({
+  default: () => null,
 }));
 
 vi.mock("../../hooks/useExecutionSync", () => ({
@@ -37,224 +73,225 @@ vi.mock("../../hooks/useExecutionSync", () => ({
   }),
 }));
 
-const OLD_URL = "https://api.example.com/users";
-const NEW_URL = "https://api.example.com/v2/users";
+vi.mock("../../hooks/useCanEditAgent", () => ({
+  default: () => ({ isReadOnly: false }),
+}));
 
-// GraphVersionDetailSerializer (futureagi/agent_playground/serializers), wrapped
-// by success_response (futureagi/tfc/utils/general_methods.py).
-const versionAnswer = (id, url) => ({
+const GRAPH_ID = "graph-1";
+const VERSION_ID = "v-1";
+
+const versionResponse = (id = VERSION_ID, versionNumber = 1) => ({
   data: {
-    status: true,
     result: {
       id,
-      version_number: 1,
-      status: "draft",
-      tags: [],
-      commit_message: null,
-      created_at: "2026-01-01T00:00:00Z",
-      nodes: [
-        {
-          id: "http-1",
-          type: "atomic",
-          name: "fetch_users",
-          config: {
-            method: "GET",
-            url,
-            headers: {},
-            body: null,
-            auth: { type: "none" },
-            timeout: 30,
-            retries: 0,
-          },
-          position: { x: 0, y: 0 },
-          node_template_id: "tpl-http",
-          node_template_name: "http_request",
-          ref_graph_version_id: null,
-          ref_graph_name: null,
-          ref_graph_id: null,
-          prompt_template: null,
-          node_connection: null,
-          input_mappings: null,
-          ports: [
-            {
-              id: "port-out",
-              key: "response",
-              display_name: "response_1",
-              direction: "output",
-              data_schema: { type: "object" },
-              required: true,
-              default_value: null,
-              metadata: {},
-              ref_port_id: null,
-            },
-          ],
-        },
-      ],
-      node_connections: [],
+      version_number: versionNumber,
+      status: "active",
+      nodes: [],
+      edges: [],
     },
   },
 });
 
-const canvasUrl = () =>
-  useAgentPlaygroundStore.getState().nodes[0]?.data.config.url;
+const versionsResponse = (versions) => ({
+  data: { result: { versions, metadata: { next_page: null } } },
+});
 
-describe("AgentBuilder — reading the version", () => {
-  let client;
-  let request;
-  let serverUrl;
+const SERVER_ERROR = {
+  status: false,
+  result: "Internal server error",
+  statusCode: 500,
+};
 
-  const openBuilder = () =>
-    render(
-      <>
-        <Link to="/agents/agent-1/build?version=version-2">New draft</Link>
-        <Routes>
-          <Route path="/agents/:agentId/build" element={<AgentBuilder />} />
-        </Routes>
-      </>,
-      { queryClient: client },
-    );
+function renderBuilder(route) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = renderWithRouter(
+    <Routes>
+      <Route
+        path="/dashboard/agents/playground/:agentId/build"
+        element={<AgentBuilder />}
+      />
+      <Route
+        path="/dashboard/agents/playground"
+        element={<div data-testid="agents-list-page" />}
+      />
+    </Routes>,
+    { route, queryClient },
+  );
+  return { view, queryClient };
+}
 
+describe("AgentBuilder", () => {
   beforeEach(() => {
-    useAgentPlaygroundStore.getState().reset();
-    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    serverUrl = OLD_URL;
-    request = vi.spyOn(axios, "get").mockImplementation((url) => {
-      if (
-        url !== endpoints.agentPlayground.versionDetail("agent-1", "version-1")
-      ) {
-        throw new Error(`Unexpected request: ${url}`);
+    vi.restoreAllMocks();
+    resetAgentPlaygroundStore();
+  });
+
+  it("renders an error state with retry instead of an infinite skeleton when version detail fails", async () => {
+    useAgentPlaygroundStore.getState().setCurrentAgent({
+      id: GRAPH_ID,
+      name: "Support Agent",
+      version_id: VERSION_ID,
+      version_name: "Version 1",
+    });
+
+    let versionCalls = 0;
+    vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(versionsResponse([]));
       }
-      return Promise.resolve(versionAnswer("version-1", serverUrl));
+      versionCalls += 1;
+      if (versionCalls === 1) return Promise.reject(SERVER_ERROR);
+      return Promise.resolve(versionResponse());
     });
-    window.history.replaceState(
-      {},
-      "",
-      "/agents/agent-1/build?version=version-1",
+
+    const { view, queryClient } = renderBuilder(
+      `/dashboard/agents/playground/${GRAPH_ID}/build?version=${VERSION_ID}`,
     );
+
+    try {
+      expect(
+        await screen.findByText("Couldn't load this version"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Try again in a moment.",
+      );
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.getByTestId("node-selection-panel")).toHaveAttribute(
+        "data-disabled",
+        "true",
+      );
+      expect(screen.queryByTestId("builder-actions")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+      expect(await screen.findByTestId("graph-view")).toBeInTheDocument();
+      expect(versionCalls).toBe(2);
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
   });
 
-  afterEach(() => {
-    client.clear();
-    request.mockRestore();
-  });
-
-  it("shows a step's saved settings after leaving the tab and coming back", async () => {
-    const firstVisit = openBuilder();
-    await waitFor(() => expect(canvasUrl()).toBe(OLD_URL));
-
-    // The step is saved with its own request, so the cached version stays old.
-    serverUrl = NEW_URL;
-    firstVisit.unmount();
-
-    openBuilder();
-    await waitFor(() => expect(canvasUrl()).toBe(NEW_URL));
-    expect(request).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps a step open when the version read again did not change", async () => {
-    const firstVisit = openBuilder();
-    await waitFor(() => expect(canvasUrl()).toBe(OLD_URL));
-    firstVisit.unmount();
-
-    openBuilder();
-    const { nodes, setSelectedNode } = useAgentPlaygroundStore.getState();
-    act(() => setSelectedNode(nodes[0]));
-    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-    // The query hands its answer to the page in a later task.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-
-    expect(useAgentPlaygroundStore.getState().selectedNode?.id).toBe("http-1");
-  });
-
-  it("does not read a draft that was just created from the canvas", async () => {
-    openBuilder();
-    await waitFor(() => expect(canvasUrl()).toBe(OLD_URL));
-
-    // A new draft is put in the cache from the answer that created it; reading
-    // it again would reload the canvas over edits made in the meantime.
-    client.setQueryData(
-      ["agent-playground", "version-detail", "agent-1", "version-2"],
-      versionAnswer("version-2", NEW_URL),
-    );
-    fireEvent.click(screen.getByText("New draft"));
-
-    await waitFor(() => expect(canvasUrl()).toBe(NEW_URL));
-    expect(request).toHaveBeenCalledTimes(1);
-  });
-
-  // Leaves the next read of a version open until the returned function is
-  // called with its answer.
-  const holdNextRead = () => {
-    let answer;
-    request.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
-    );
-    return (response) => act(async () => answer(response));
-  };
-
-  it("opens no step and adds none until the version is read again", async () => {
-    const firstVisit = openBuilder();
-    expect(await screen.findByText("Canvas")).toBeInTheDocument();
-    firstVisit.unmount();
-
-    const answerRead = holdNextRead();
-    openBuilder();
-    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(screen.queryByText("Canvas")).toBeNull();
-    expect(screen.getByText("Add step")).toBeDisabled();
-
-    await answerRead(versionAnswer("version-1", NEW_URL));
-    expect(await screen.findByText("Canvas")).toBeInTheDocument();
-    expect(screen.getByText("Add step")).toBeEnabled();
-    expect(canvasUrl()).toBe(NEW_URL);
-  });
-
-  it("opens the version it already has when reading it again fails", async () => {
-    const firstVisit = openBuilder();
-    expect(await screen.findByText("Canvas")).toBeInTheDocument();
-    firstVisit.unmount();
-
-    request.mockImplementationOnce(() =>
-      Promise.reject(new Error("Network Error")),
-    );
-    openBuilder();
-
-    expect(await screen.findByText("Canvas")).toBeInTheDocument();
-    expect(screen.getByText("Add step")).toBeEnabled();
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(canvasUrl()).toBe(OLD_URL);
-  });
-
-  it("keeps the canvas open for a new draft and while it is read later", async () => {
-    openBuilder();
-    expect(await screen.findByText("Canvas")).toBeInTheDocument();
-
-    const draftKey = [
-      "agent-playground",
-      "version-detail",
-      "agent-1",
-      "version-2",
-    ];
-    client.setQueryData(draftKey, versionAnswer("version-2", NEW_URL));
-    fireEvent.click(screen.getByText("New draft"));
-    expect(screen.getByText("Canvas")).toBeInTheDocument();
-    expect(screen.getByText("Add step")).toBeEnabled();
-    expect(request).toHaveBeenCalledTimes(1);
-
-    // Saving an agent asks for its version again while the canvas is open.
-    const answerRead = holdNextRead();
-    act(() => {
-      client.invalidateQueries({ queryKey: draftKey });
+  it("ignores ?version=undefined and loads the current agent version instead", async () => {
+    useAgentPlaygroundStore.getState().setCurrentAgent({
+      id: GRAPH_ID,
+      name: "Support Agent",
+      version_id: VERSION_ID,
+      version_name: "Version 1",
     });
-    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(screen.getByText("Canvas")).toBeInTheDocument();
-    expect(screen.getByText("Add step")).toBeEnabled();
-    await answerRead(versionAnswer("version-2", NEW_URL));
+
+    const getSpy = vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (
+        url === endpoints.agentPlayground.versionDetail(GRAPH_ID, VERSION_ID)
+      ) {
+        return Promise.resolve(versionResponse());
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const { view, queryClient } = renderBuilder(
+      `/dashboard/agents/playground/${GRAPH_ID}/build?version=undefined`,
+    );
+
+    try {
+      expect(await screen.findByTestId("graph-view")).toBeInTheDocument();
+      expect(getSpy).toHaveBeenCalledWith(
+        endpoints.agentPlayground.versionDetail(GRAPH_ID, VERSION_ID),
+      );
+      expect(getSpy).not.toHaveBeenCalledWith(
+        endpoints.agentPlayground.versionDetail(GRAPH_ID, "undefined"),
+      );
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
+  });
+
+  it("renders an error state instead of an infinite skeleton when the agent has no version to load", async () => {
+    useAgentPlaygroundStore.getState().setCurrentAgent({
+      id: GRAPH_ID,
+      name: "Support Agent",
+      version_id: undefined,
+      version_name: "",
+    });
+
+    const getSpy = vi.spyOn(axios, "get");
+
+    const { view, queryClient } = renderBuilder(
+      `/dashboard/agents/playground/${GRAPH_ID}/build`,
+    );
+
+    try {
+      expect(
+        await screen.findByText("No version available"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(getSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Back to agents" }));
+      expect(await screen.findByTestId("agents-list-page")).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
+  });
+
+  it("offers active-version recovery when a stale URL version fails while currentAgent has an active version", async () => {
+    useAgentPlaygroundStore.getState().setCurrentAgent({
+      id: GRAPH_ID,
+      name: "Support Agent",
+      version_id: VERSION_ID,
+      version_name: "Version 1",
+    });
+
+    const badVersionId = "deleted-version";
+    vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(
+          versionsResponse([
+            { id: "v-draft", version_number: 2, status: "draft" },
+            { id: VERSION_ID, version_number: 1, status: "active" },
+          ]),
+        );
+      }
+      if (
+        url === endpoints.agentPlayground.versionDetail(GRAPH_ID, badVersionId)
+      ) {
+        return Promise.reject({
+          status: false,
+          result: "Version not found",
+          statusCode: 404,
+        });
+      }
+      if (
+        url === endpoints.agentPlayground.versionDetail(GRAPH_ID, VERSION_ID)
+      ) {
+        return Promise.resolve(versionResponse());
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const { view, queryClient } = renderBuilder(
+      `/dashboard/agents/playground/${GRAPH_ID}/build?version=${badVersionId}`,
+    );
+
+    try {
+      expect(
+        await screen.findByText("Couldn't load this version"),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open active version" }),
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("graph-view")).toBeInTheDocument();
+      });
+      expect(window.location.search).toBe(`?version=${VERSION_ID}`);
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
   });
 });

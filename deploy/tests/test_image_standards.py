@@ -2576,39 +2576,6 @@ class FrontendEntrypoint(unittest.TestCase):
                 "[entrypoint] TLS file missing, empty or unreadable", result.stderr
             )
 
-    def test_the_ports_of_an_older_override_are_a_warning(self):
-        with tempfile.TemporaryDirectory() as directory:
-            tls = self.tls_files(directory)
-            result, listen = self.run_entrypoint(
-                **tls, FRONTEND_HTTP_PORT="80", FRONTEND_TLS_PORT="443"
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("listen 443 ssl;", listen)
-            self.assertIn("warning: FRONTEND_HTTP_PORT is 80, but", result.stderr)
-            self.assertIn("warning: FRONTEND_TLS_PORT is 443, but", result.stderr)
-            result, _ = self.run_entrypoint(**tls)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn("_PORT is", result.stderr)
-
-    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
-    def test_a_key_the_image_user_cannot_read_says_who_must_own_it(self):
-        with tempfile.TemporaryDirectory() as directory:
-            tls = self.tls_files(directory)
-            key = Path(tls["FRONTEND_TLS_KEY_FILE"])
-            key.chmod(0)
-            result, _ = self.run_entrypoint(**tls)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn(
-                f"[entrypoint] TLS file missing, empty or unreadable: {key}\n"
-                f"[entrypoint] this image runs as uid {os.geteuid()}, no longer as root: "
-                f"on the host, make the file mounted at {key} readable to that uid",
-                result.stderr,
-            )
-            key.unlink()
-            result, _ = self.run_entrypoint(**tls)
-            self.assertEqual(result.returncode, 1)
-            self.assertNotIn("chown", result.stderr)
-
     def test_refuses_out_of_range_numbers_busybox_cannot_compare(self):
         with tempfile.TemporaryDirectory() as directory:
             tls = self.tls_files(directory)

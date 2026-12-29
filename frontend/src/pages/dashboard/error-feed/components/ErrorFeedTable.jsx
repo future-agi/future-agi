@@ -481,7 +481,7 @@ EmptyState.propTypes = {
   colSpan: PropTypes.number,
 };
 
-// ── no Observe projects (TH-8209) ──────────────────────────────────────────
+// ── no Observe projects (error-feed-read) ──────────────────────────────────────────
 // Shown only when the Observe catalog is empty AND the feed itself returned
 // nothing for the current scope. Reuses the table's in-table block treatment
 // and the existing Observe route; it is not an error.
@@ -549,7 +549,7 @@ function NoProjectsState({ colSpan = COLUMN_COUNT }) {
 }
 NoProjectsState.propTypes = { colSpan: PropTypes.number };
 
-// ── failed read (TH-8209) ──────────────────────────────────────────────────
+// ── failed read (error-feed-read) ──────────────────────────────────────────────────
 // A failed list or catalog read must never render success copy. Same Alert +
 // Retry pattern as the Observe page's tab error state.
 const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
@@ -612,6 +612,9 @@ export default function ErrorFeedTable({
       (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
+  const selectedOnPage = rows.filter((r) =>
+    selected?.includes(r.cluster_id),
+  ).length;
   const allVoiceRows = useMemo(
     () => rows.length > 0 && rows.every((r) => r.modality === "voice"),
     [rows],
@@ -677,9 +680,9 @@ export default function ErrorFeedTable({
                   <Checkbox
                     size="small"
                     indeterminate={
-                      selected.length > 0 && selected.length < rows.length
+                      selectedOnPage > 0 && selectedOnPage < rows.length
                     }
-                    checked={rows.length > 0 && selected.length === rows.length}
+                    checked={rows.length > 0 && selectedOnPage === rows.length}
                     onChange={(e) =>
                       onSelectAll(
                         e.target.checked,
@@ -946,7 +949,11 @@ export default function ErrorFeedTable({
 
                     {/* Discrete 7d daily activity sparkline */}
                     <TableCell>
-                      <ErrorTrendSparkline data={row.trends} days={7} />
+                      <ErrorTrendSparkline
+                        data={row.trends}
+                        days={7}
+                        total={row.events_7d}
+                      />
                     </TableCell>
 
                     {/* Last seen */}

@@ -79,12 +79,12 @@ from simulate.services.agent_versions import (
     connect_kind,
     connected_payload,
     document_prompt,
-    endpoint_version,
+    edit_endpoint,
     manual_version,
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
-from simulate.services.connected_agent_config import is_chat_endpoint
+from simulate.services.connected_agent_config import chat_transport_of, is_chat_endpoint
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
@@ -118,7 +118,8 @@ from simulate.services.run_limit_unit import (
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
-from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.services.voice_binding_writer import lock_request_agent
+from simulate.throttles import ChatEndpointCheckThrottle
 from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
@@ -264,10 +265,6 @@ def _text(value) -> str:
     return str(value or "").strip()
 
 
-def _endpoint_of(agent) -> tuple[str, str, str]:
-    return _text(agent.websocket_url), _text(agent.model), _text(agent.api_key)
-
-
 def _connected_kind(validated) -> str | None:
     connector = connect_kind(validated)
     if connector:
@@ -276,6 +273,7 @@ def _connected_kind(validated) -> str | None:
         validated.get("provider"),
         validated.get("agent_type"),
         validated.get("websocket_url"),
+        chat_transport_of(validated.get("chat_transport") or {}),
     ):
         return "http"
     return None
@@ -353,7 +351,7 @@ def _reconnected(agent, validated, user) -> Response:
     try:
         version = manual_version(agent, prompt=prompt, user=user)
     except HostedHarnessError as exc:
-        if exc.code == "prompt_in_source":
+        if exc.code in ("prompt_in_source", "managed_by_environment"):
             return _already_connected(
                 agent,
                 "This agent is already connected; its system prompt was left unchanged",
@@ -413,6 +411,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
             prompt=description,
             livekit_url=_text(validated.get("livekit_url")),
             model=_text(validated.get("model")),
+            chat_transport=validated.get("chat_transport") or None,
         ),
         secret_values=_connect_secrets(connector, validated) or None,
         trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
@@ -633,6 +632,9 @@ class CreateAgentDefinitionView(CallersCreditUnitMixin, APIView):
         assistant, or a LiveKit agent name and URL, already connected in the
         workspace answers its agent instead.
         """
+        if request.validated_data.get("check_connection"):
+            # Outside the create path's error handling, so a throttle refusal stays a 429.
+            return self._check_connection(request, request.validated_data)
         try:
             validated = request.validated_data
             organization = request_organization(request)
@@ -696,8 +698,14 @@ class CreateAgentDefinitionView(CallersCreditUnitMixin, APIView):
                         agent_type=validated["agent_type"],
                     )
                 if project_selection.has_any:
-                    _refuse_environment_owned(found, project_selection)
                     with transaction.atomic():
+                        lock_org_project_links(found.organization_id)
+                        if project_selection.project_id is not None:
+                            lock_project_row(
+                                found.organization_id, project_selection.project_id
+                            )
+                        found.refresh_from_db()
+                        _refuse_environment_owned(found, project_selection)
                         apply_production_project_selection(
                             agent_definition=found,
                             selection=project_selection,
@@ -817,6 +825,44 @@ class CreateAgentDefinitionView(CallersCreditUnitMixin, APIView):
             return self._gm.internal_server_error_response(
                 "Failed to create agent definition"
             )
+
+    def _check_connection(self, request, validated):
+        """Two turns against a chat endpoint before it is saved; nothing is stored. Each
+        check calls an outside URL from this worker, so it draws on a per-user and
+        per-organization budget, and every turn has a total deadline and a size cap."""
+        from simulate.services.chat_endpoint_check import check_chat_endpoint
+
+        chat_transport = validated.get("chat_transport") or {}
+        if _connected_kind(validated) != "http":
+            return self._gm.bad_request(
+                {"websocket_url": "Only a chat endpoint's connection can be checked"}
+            )
+        throttle = ChatEndpointCheckThrottle()
+        if not throttle.allow_request(request, self):
+            wait = throttle.wait() or 1
+            refusal = throttle.refusal(wait)
+            if refusal is not None:
+                raise refusal
+            self.throttled(request, wait)
+        config = {
+            "url": _text(validated.get("websocket_url")),
+            **(
+                {"model": _text(validated["model"])}
+                if _text(validated.get("model"))
+                else {}
+            ),
+            **chat_transport,
+        }
+        result = check_chat_endpoint(
+            config,
+            api_key=_text(validated.get("api_key")),
+            # What the hosted run sends as the target's system prompt.
+            system_prompt=_text(validated.get("description")),
+        )
+        return Response(
+            {"message": "Connection checked", "connection_check": result},
+            status=status.HTTP_200_OK,
+        )
 
     def _create_agent(
         self,
@@ -1378,13 +1424,13 @@ class EditAgentDefinitionView(CallersCreditUnitMixin, APIView):
                         agent.websocket_headers,
                     )
                 )
-                endpoint = _endpoint_of(agent)
-                with edit_binding(
+                with edit_endpoint(
                     agent,
                     validated,
                     request.data,
                     workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
+                    user=request.user,
                 ):
                     columns = {
                         "agent_name",
@@ -1417,8 +1463,6 @@ class EditAgentDefinitionView(CallersCreditUnitMixin, APIView):
                         agent.save(update_fields=[*changed_fields, "updated_at"])
                     elif constraints_updated:
                         agent.save(update_fields=["updated_at"])
-                if _endpoint_of(agent) != endpoint:
-                    endpoint_version(agent, user=request.user)
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,

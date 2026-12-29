@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { v4 as uuidv4 } from "uuid";
 
+export const isEmptyThreshold = (value) =>
+  value === "" || value === null || value === undefined;
+
 export const criticalMustExceedWarning = (operator, thresholdType) =>
   thresholdType === "percentage_change" || operator === "greater_than";
 
@@ -44,10 +47,7 @@ export const AlertConfigValidationSchema = z
     }),
     threshold_metric_value: z.string().optional(),
     critical_threshold_value: z.preprocess(
-      (val) =>
-        val === "" || val === null || val === undefined
-          ? undefined
-          : Number(val),
+      (val) => (isEmptyThreshold(val) ? undefined : Number(val)),
       z
         .number({
           error: (iss) =>
@@ -58,18 +58,8 @@ export const AlertConfigValidationSchema = z
         .optional(),
     ),
     warning_threshold_value: z.preprocess(
-      (val) =>
-        val === "" || val === null || val === undefined
-          ? undefined
-          : Number(val),
-      z
-        .number({
-          error: (iss) =>
-            iss.input === undefined
-              ? "Warning value is required"
-              : "Warning value must be a number",
-        })
-        .optional(),
+      (val) => (isEmptyThreshold(val) ? undefined : Number(val)),
+      z.number({ error: "Warning value must be a number" }).optional(),
     ),
     notification: z
       .object({
@@ -247,14 +237,6 @@ export const AlertConfigValidationSchema = z
         });
       }
 
-      if (warning_threshold_value === undefined) {
-        ctx.addIssue({
-          path: ["warning_threshold_value"],
-          code: "custom",
-          message: "Warning value is required",
-        });
-      }
-
       // Logical comparison - Add validation errors to BOTH fields
       if (
         typeof warning_threshold_value === "number" &&
@@ -314,9 +296,7 @@ export const AlertConfigValidationSchema = z
 // Save, for callers that read raw form values (Historical Preview): a blank
 // level is not sent, a typed level is sent as a number.
 const toThresholdNumber = (value) =>
-  value === "" || value === null || value === undefined
-    ? undefined
-    : Number(value);
+  isEmptyThreshold(value) ? undefined : Number(value);
 
 export function previewThresholdValues(values = {}) {
   return {
@@ -530,7 +510,8 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
         "warningThresholdValue",
         "warning_threshold_value",
       ),
-      scaleDefaults.warning,
+      // Warning is optional: a stored alert saved without one stays empty.
+      existingConfig?.id ? "" : scaleDefaults.warning,
     ),
     notification: {
       method,

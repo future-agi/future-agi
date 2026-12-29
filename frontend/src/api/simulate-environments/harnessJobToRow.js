@@ -75,6 +75,7 @@ export const stageToStatus = (stage) => {
   if (stage === HARNESS_STAGE.COMPLETED) return ENV_STATUS.READY;
   if (stage === HARNESS_STAGE.FAILED) return ENV_STATUS.FAILED;
   if (stage === HARNESS_STAGE.CANCELED) return ENV_STATUS.CANCELLED;
+  if (stage === HARNESS_STAGE.CANCELLING) return ENV_STATUS.CANCELLING;
   if (FINALIZING_STAGES.has(stage)) return ENV_STATUS.FINALIZING;
   if (stage === HARNESS_STAGE.RUNNING) return ENV_STATUS.RUNNING;
   return ENV_STATUS.BUILDING;
@@ -84,15 +85,22 @@ export const stageToStatus = (stage) => {
 // as Ready here for the same reason stageToStatus says so.
 const LIST_STATUS_COMPLETED = "completed";
 
-const TERMINAL_OR_RUNNING_STATUSES = new Set([
+const TERMINAL_STATUSES = new Set([
   LIST_STATUS_COMPLETED,
   ENV_STATUS.READY,
   ENV_STATUS.FAILED,
   ENV_STATUS.CANCELLED,
+]);
+
+const TERMINAL_OR_RUNNING_STATUSES = new Set([
+  ...TERMINAL_STATUSES,
   ENV_STATUS.RUNNING,
 ]);
 
 export const envStatusFor = (stage, status) => {
+  if (stage === HARNESS_STAGE.CANCELLING && !TERMINAL_STATUSES.has(status)) {
+    return ENV_STATUS.CANCELLING;
+  }
   if (
     SOURCE_LED_STAGES.has(stage) &&
     !TERMINAL_OR_RUNNING_STATUSES.has(status)
@@ -285,7 +293,9 @@ export function harnessEnvToRow(item) {
   const adapting = item?.source_kind === "adaptation_run";
   const designing = item?.status === DESIGN_STATE.DESIGNING;
   const rawStatus =
-    adapting && item?.stage !== HARNESS_STAGE.CANCELED
+    adapting &&
+    item?.stage !== HARNESS_STAGE.CANCELED &&
+    item?.stage !== HARNESS_STAGE.CANCELLING
       ? item?.status
       : envStatusFor(item?.stage, item?.status);
   const updatedAt = item?.last_updated ?? item?.created_at ?? null;

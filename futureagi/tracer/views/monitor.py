@@ -2,11 +2,13 @@ import math
 import traceback
 from copy import copy
 from datetime import datetime, timedelta
+from uuid import UUID
 
 import structlog
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import (
+    CharField,
     Count,
     Exists,
     ExpressionWrapper,
@@ -18,7 +20,7 @@ from django.db.models import (
     Q,
     Value,
 )
-from django.db.models.functions import Extract, Floor
+from django.db.models.functions import Cast, Extract, Floor, Lower
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -77,6 +79,7 @@ from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import (
     TOPIC_METRIC_TYPES,
     MonitorConfigError,
+    check_monitor_limit,
     uses_choice_threshold,
 )
 from tracer.utils.monitor_graphs import (
@@ -107,7 +110,13 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
 
 
 def _apply_monitor_list_filters(
-    queryset, *, search_text, project_ids, status_filters, metric_types
+    queryset,
+    *,
+    search_text,
+    project_ids,
+    status_filters,
+    metric_types,
+    eval_template_id: UUID | None = None,
 ):
     """Filters shared by the alerts list and its ``select_all`` bulk actions."""
     if search_text:
@@ -128,6 +137,23 @@ def _apply_monitor_list_filters(
     if metric_types:
         queryset = queryset.filter(metric_type__in=metric_types)
 
+    if eval_template_id:
+        # ``metric`` holds the config id as text; match it to a live config
+        # of this template in the monitor's own project.
+        template_configs = (
+            CustomEvalConfig.objects.filter(
+                eval_template_id=eval_template_id,
+                project_id=OuterRef("project_id"),
+                deleted=False,
+            )
+            .annotate(id_text=Cast("id", CharField()))
+            .filter(id_text=Lower(OuterRef("metric")))
+        )
+        queryset = queryset.filter(
+            Exists(template_configs),
+            metric_type=MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+        )
+
     return queryset
 
 
@@ -146,19 +172,6 @@ def _monitor_list_status(monitor) -> str:
     if monitor.project_id is None:
         return "needs_project"
     return "triggered" if monitor.has_unresolved_logs else "healthy"
-
-
-def _check_monitor_quota(org) -> None:
-    """Refuse (402) one more alert than the organization's plan includes."""
-    from tfc.ee_gating import EEResource, check_ee_can_create
-
-    check_ee_can_create(
-        EEResource.MONITORS,
-        org_id=str(org.id),
-        current_count=UserAlertMonitor.no_workspace_objects.filter(
-            organization=org, deleted=False
-        ).count(),
-    )
 
 
 def _unchanged_destinations(definition, original) -> dict[str, str]:
@@ -255,12 +268,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             self.request, "validated_query_data", self.request.query_params
         )
         page_number, page_size = _parse_page_params(page_params)
+        # Only list_monitors validates eval_template_id as a UUID; the root
+        # list has no query serializer and ignores it.
+        validated_query = getattr(self.request, "validated_query_data", {})
         query_Set = _apply_monitor_list_filters(
             query_Set,
             search_text=search_text,
             project_ids=self.request.query_params.getlist("project_id"),
             status_filters=self.request.query_params.getlist("status"),
             metric_types=self.request.query_params.getlist("metric_type"),
+            eval_template_id=validated_query.get("eval_template_id"),
         )
 
         total_count = query_Set.count()
@@ -741,6 +758,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,
+                    "threshold_type": monitor_dict["threshold_type"],
+                    "threshold_rule": monitor_dict["threshold_rule"],
                     "trends": trend_data,
                 }
                 table_data.append(result)
@@ -774,7 +793,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        _check_monitor_quota(org)
+        check_monitor_limit(org)
 
         try:
             data = request.data.copy()
@@ -841,19 +860,15 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
+        # A copy is one more alert, so the plan's number of alerts counts here
+        # as it does for a new one.
+        check_monitor_limit(org)
         try:
             monitor = self._base_monitor_queryset().get(
                 id=data["id"],
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
-
-        # A copy is one more alert, so the plan's number of alerts counts here
-        # as it does for a new one.
-        _check_monitor_quota(org)
-
-        if data.get("definition") is not None:
-            return self._create_copy(request, monitor, data["name"], data["definition"])
 
         new_name = data["name"]
         if (
@@ -866,6 +881,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         ):
             return self._gm.bad_request(
                 {"name": f"An alert with the name '{new_name}' already exists."}
+            )
+
+        duplicate_log = {
+            "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
+            "type": "INFO",
+        }
+        if "definition" in data:
+            return self._duplicate_with_definition(
+                request, org, monitor, data["definition"], new_name, duplicate_log
             )
 
         try:
@@ -905,10 +930,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             warning_threshold_value=monitor.warning_threshold_value,
             alert_frequency=monitor.alert_frequency,
             auto_threshold_time_window=monitor.auto_threshold_time_window,
-            anomaly_std_multiplier=monitor.anomaly_std_multiplier,
-            anomaly_history_periods=monitor.anomaly_history_periods,
             # A copy reads its thresholds in the meaning the original's are in.
             threshold_rule=monitor.threshold_rule,
+            anomaly_std_multiplier=monitor.anomaly_std_multiplier,
+            anomaly_history_periods=monitor.anomaly_history_periods,
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
@@ -918,13 +943,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
-            logs=[
-                {
-                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                    "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
-                    "type": "INFO",
-                }
-            ],
+            logs=[duplicate_log],
         )
         return self._gm.success_response(
             {
@@ -933,38 +952,46 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             }
         )
 
-    def _create_copy(self, request, original, name, definition):
-        """Create ``name`` from ``definition``, the settings a person changed in
-        the copy's form. The form only ever holds masked destinations, so one it
-        did not change is copied here from the original."""
-        data = {
+    def _duplicate_with_definition(
+        self,
+        request,
+        org,
+        source: UserAlertMonitor,
+        definition: dict,
+        new_name: str,
+        duplicate_log: dict,
+    ):
+        """Save an edited copy; a secret that is masked, blank or left out
+        resolves from ``source``."""
+        payload = {
             # The form shows no field for these two.
-            "anomaly_std_multiplier": original.anomaly_std_multiplier,
-            "anomaly_history_periods": original.anomaly_history_periods,
+            "anomaly_std_multiplier": source.anomaly_std_multiplier,
+            "anomaly_history_periods": source.anomaly_history_periods,
             **definition,
-            **_unchanged_destinations(definition, original),
-            "name": name,
-            "project": str(original.project_id),
-            "organization": str(original.organization_id),
-            "workspace": str(original.workspace_id) if original.workspace_id else None,
-            "created_by": str(request.user.id),
+            **_unchanged_destinations(definition, source),
+            "name": new_name,
+            "project": source.project_id,
+            "organization": org.id,
+            "workspace": source.workspace_id,
+            "created_by": request.user.id,
             "is_mute": False,
         }
-        serializer = self.get_serializer(data=data)
-        if not serializer.is_valid():
-            return self._gm.bad_request(serializer.errors)
-        copy = serializer.save(
-            logs=[
-                {
-                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                    "message": f"Monitor {name} has been duplicated from "
-                    f"{original.name}",
-                    "type": "INFO",
-                }
-            ]
-        )
+        try:
+            serializer = self.get_serializer(data=payload)
+            serializer.context["secret_source"] = source
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            duplicated_monitor = serializer.save(logs=[duplicate_log])
+        except Exception:
+            logger.exception("user_alert_monitor_duplicate_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to duplicate alert. Please try again."
+            )
         return self._gm.success_response(
-            {"id": str(copy.id), "message": f"{copy.name} duplicated successfully"}
+            {
+                "id": str(duplicated_monitor.id),
+                "message": f"{duplicated_monitor.name} duplicated successfully",
+            }
         )
 
     @swagger_auto_schema(
@@ -1069,6 +1096,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     if getattr(request, "workspace", None):
                         data["workspace"] = request.workspace.id
                     data["created_by"] = request.user.id
+                    # A preview never delivers; a duplicate's form holds masked
+                    # destinations that only its save can resolve.
+                    for field in (
+                        *MONITOR_DELIVERY_CREDENTIAL_FIELDS,
+                        "dynatrace_environment_url",
+                    ):
+                        data.pop(field, None)
                 serializer = self.get_serializer(instance, data=data)
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)

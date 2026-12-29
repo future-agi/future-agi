@@ -1588,6 +1588,167 @@ def test_a_deleted_session_retires_every_explanation_holding_an_example_pair(
     assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
 
 
+def test_a_deleted_session_selectively_retires_recorded_pairs_and_legacy_fallback(
+    observe_project,
+):
+    from tracer.models.trace_session import TraceSession
+    from tracer.models.why import WhyExplanation
+
+    deleted_session = TraceSession.objects.create(project=observe_project)
+    TraceSession._base_manager.filter(pk=deleted_session.pk).update(deleted=True)
+    matching = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    other = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    legacy = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    for row, session_id in (
+        (matching, str(deleted_session.id)),
+        (other, str(uuid.uuid4())),
+    ):
+        result = row.result
+        result["behaviour"]["summary"]["example_pair"]["before"]["session_ids"] = [
+            session_id
+        ]
+        result["behaviour"]["summary"]["example_pair"]["after"]["session_ids"] = [
+            session_id
+        ]
+        WhyExplanation._base_manager.filter(pk=row.pk).update(result=result)
+
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[deleted_session.id]
+    )
+    assert result["why_explanations"] == 2
+    assert WhyExplanation._base_manager.get(pk=matching.pk).deleted
+    assert not WhyExplanation._base_manager.get(pk=other.pk).deleted
+    assert WhyExplanation._base_manager.get(pk=legacy.pk).deleted
+
+
+def recorded(project, *, before=None, after=None):
+    """An explanation whose example pair records the session ids given for
+    each side; a side without any is as an older pair keeps it."""
+    from tracer.models.why import WhyExplanation
+
+    row = explanation(project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    pair = row.result["behaviour"]["summary"]["example_pair"]
+    for side, session_ids in (("before", before), ("after", after)):
+        if session_ids is not None:
+            pair[side]["session_ids"] = [str(value) for value in session_ids]
+    WhyExplanation._base_manager.filter(pk=row.pk).update(result=row.result)
+    return row
+
+
+def live_explanations(project):
+    from tracer.models.why import WhyExplanation
+
+    live = WhyExplanation.no_workspace_objects.filter(project=project)
+    return set(live.values_list("pk", flat=True))
+
+
+def test_an_unchecked_session_retires_every_pair_even_with_both_sides_recorded(
+    observe_project,
+):
+    """With the ids a session was merged with unknown, a recorded pair cannot
+    be shown to lie outside it."""
+    session_id = uuid.uuid4()
+    recorded(observe_project, before=[uuid.uuid4()], after=[uuid.uuid4()])
+    recorded(observe_project)
+    unpaired = explanation(observe_project)
+    before = live_explanations(observe_project)
+
+    checked = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[session_id]
+    )
+    assert checked["why_explanations"] == 0
+    assert live_explanations(observe_project) == before
+
+    unchecked = retention.retire_analysis_sources(
+        project_id=observe_project.id,
+        session_ids=[session_id],
+        unchecked=[str(session_id)],
+    )
+    assert unchecked["why_explanations"] == 2
+    assert live_explanations(observe_project) == {unpaired.pk}
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_a_deleted_session_retires_a_pair_with_sessions_on_only_one_side(
+    observe_project, side
+):
+    """The side without session ids may be of the deleted session, though the
+    other side records a different one."""
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=observe_project)
+    TraceSession._base_manager.filter(pk=session.pk).update(deleted=True)
+    recorded(observe_project, **{side: [uuid.uuid4()]})
+    elsewhere = recorded(observe_project, before=[uuid.uuid4()], after=[uuid.uuid4()])
+
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[session.id]
+    )
+    assert result["why_explanations"] == 1
+    assert live_explanations(observe_project) == {elsewhere.pk}
+
+
+def test_a_deleted_session_retires_a_pair_recorded_under_a_merged_id(observe_project):
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=observe_project)
+    TraceSession._base_manager.filter(pk=session.pk).update(deleted=True)
+    root, alias = str(session.id), str(uuid.uuid4())
+    # Recorded in the other spelling, without dashes.
+    recorded(observe_project, before=[uuid.UUID(alias).hex], after=[uuid.uuid4()])
+    elsewhere = recorded(observe_project, before=[uuid.uuid4()], after=[uuid.uuid4()])
+
+    merged, unchecked = retention.merged_ids([root], {root: root, alias: root})
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=merged, unchecked=unchecked
+    )
+    assert result["why_explanations"] == 1
+    assert live_explanations(observe_project) == {elsewhere.pk}
+
+
+def test_copied_text_is_scrubbed_from_every_shape_and_the_rest_is_kept():
+    kept = {"label": "Support v2", "counts": [1, 2], "trace_ids": ["t"], "n": None}
+    result = {
+        **kept,
+        "transcript": ["private"],
+        "quote": {"value": "private"},
+        "reply_text": "private",
+        "content": None,
+        "parts": [{"Evidence": ["private"], "turns": [{"text": "private"}], **kept}],
+    }
+    assert retention._without_turns(result) == {
+        **kept,
+        "transcript": [],
+        "quote": {},
+        "reply_text": "",
+        "content": None,
+        "parts": [{"Evidence": [], "turns": [], **kept}],
+    }
+    assert retention._without_turns(None) == {}
+
+
+def test_retiring_why_rows_scrubs_all_copied_transcript_fields(observe_project):
+    from tracer.models.why import WhyExplanation
+
+    row = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    result = row.result
+    result["behaviour"]["summary"].update(
+        {
+            "transcript": "private transcript",
+            "snippet": "private snippet",
+            "evidence": [{"quote": "private quote", "text": "private text"}],
+        }
+    )
+    WhyExplanation._base_manager.filter(pk=row.pk).update(result=result)
+    assert retention._retire_why_rows([row.pk]) == 1
+    stored = WhyExplanation._base_manager.get(pk=row.pk)
+    payload = stored.result["behaviour"]["summary"]
+    assert payload["transcript"] == ""
+    assert payload["snippet"] == ""
+    assert payload["evidence"] == []
+    assert "private" not in json.dumps(stored.result)
+
+
 def test_session_tree_delete_retires_every_explanation_holding_an_example_pair(
     observe_project,
 ):
@@ -1673,6 +1834,31 @@ def test_retirement_empties_the_quoted_turns_and_keeps_the_pairs_ids(
     assert not kept.deleted and kept.result == untouched.result
 
 
+def test_merged_session_ids_include_all_alias_spellings():
+    root = str(uuid.uuid4())
+    merged = str(uuid.uuid4())
+    ids, unchecked = retention.merged_ids([root], {root: root, merged: root})
+    assert set(ids) == {root, merged}
+    assert unchecked == []
+
+
+def test_why_shown_strips_internal_session_lineage():
+    from tracer.services.why import pairs
+
+    found = {
+        "example_pair": {
+            "before": {"trace_id": "t", "session_ids": ["s"], "turns": []},
+            "after": {"trace_id": "u", "session_id": "x", "turns": []},
+            pairs.ARRIVED: None,
+        }
+    }
+    shown = pairs.shown(found)
+    assert shown["example_pair"] == {
+        "before": {"trace_id": "t", "turns": []},
+        "after": {"trace_id": "u", "turns": []},
+    }
+
+
 @pytest.mark.parametrize("deletion", ["retired", "marked", "session"])
 def test_a_pair_whose_source_goes_while_it_is_built_is_not_saved(
     auth_client, observe_project, services, monkeypatch, deletion
@@ -1711,8 +1897,8 @@ def test_a_pair_whose_source_goes_while_it_is_built_is_not_saved(
             )
 
     def reading(pair, then=None):
-        def summarise(project, start, end, candidate, run=None):
-            found = read(project, start, end, candidate, run)
+        def summarise(project, start, end, candidate, run=None, *, outcome=None):
+            found = read(project, start, end, candidate, run, outcome=outcome)
             # The pair has been read; anything ``then`` does lands before
             # the pair is saved.
             if then is not None:
@@ -1782,8 +1968,8 @@ def test_a_pair_that_arrived_before_the_cutoff_is_not_saved(
         if arrived is not None:
             pair[pairs.ARRIVED] = arrived
 
-        def summarise(project, start, end, candidate, run=None):
-            found = read(project, start, end, candidate, run)
+        def summarise(project, start, end, candidate, run=None, *, outcome=None):
+            found = read(project, start, end, candidate, run, outcome=outcome)
             return {
                 **found,
                 "flips": flips,

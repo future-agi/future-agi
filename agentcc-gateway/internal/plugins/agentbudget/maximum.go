@@ -292,7 +292,7 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 // limits. It counts the attempt at its estimate, the prompt and the output limit at the
 // price per token, as the org's max_call_cost_usd does (fitFor): the provider bills the
 // org for its own key, so the limit is no promise of ours. The org's own price for the
-// model can count here (ownKeyEstimate); fitFor reads the listed price only, as in v1.68.
+// model can count here when it is the lower one (ownKeyEstimate); fitFor always reads it.
 // An output limit is sent only when the caller's, or the default of a call with none,
 // has to be lowered.
 func (p *Plugin) capOwnKey(rc *models.RequestContext, kind models.AttemptKind, providerID, model string, room int64) *models.APIError {

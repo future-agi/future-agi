@@ -17,8 +17,10 @@ What the provider does own, and what is pinned below:
   * refresh-token loading, client binding, and rotation on exchange
   * revocation clearing the cache entry and revoking the paired token
 
-Storage is Django's cache; the test settings use LocMemCache, so nothing here
-needs Redis, a database, or the Docker stack.
+Storage is Django's cache and the refresh-grant rows; the test settings use
+LocMemCache and ``memory_grants`` stands in for the rows, so nothing here needs
+Redis, a database, or the Docker stack. The rows themselves are covered in
+test_oauth_provider_durable_grants.py.
 """
 
 import time
@@ -42,6 +44,8 @@ from mcp_server.oauth_provider import (
     FutureAGIOAuthProvider,
     FutureAGIRefreshToken,
 )
+
+pytestmark = pytest.mark.usefixtures("memory_grants")
 
 CLIENT_ID = "client-abc"
 OTHER_CLIENT_ID = "client-xyz"

@@ -430,8 +430,8 @@ def falcon_plan_grant(assignment, monkeypatch):
     monkeypatch.setattr(
         entitlements.BillingConfig, "_instance", entitlements.BillingConfig._empty()
     )
-    monkeypatch.setattr(entitlements, "get_redis", lambda: cache)
-    monkeypatch.setattr(metering, "get_redis", lambda: cache)
+    monkeypatch.setattr(entitlements, "get_request_redis", lambda: cache)
+    monkeypatch.setattr(metering, "get_request_redis", lambda: cache)
     return PlanEntitlement.objects.create(
         feature="has_falcon_ai",
         organization=ctx.organization,

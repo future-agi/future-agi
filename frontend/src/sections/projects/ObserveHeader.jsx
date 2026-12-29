@@ -45,6 +45,7 @@ import useObserveProjectPermissions from "src/sections/project/useObserveProject
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
@@ -201,7 +202,7 @@ const ObserveHeader = ({
     if (autoRefresh) {
       intervalId = setInterval(() => {
         // Keep the current rows painted while their same-query replacement is
-        // fetched. Calling the parent refresh callback directly bypasses each
+        // fetched. Calling the parent refresh callback directly skips each
         // grid's preserve-rows path and makes the whole table flash black.
         // Auto refresh never touches exact aggregations. They recompute on an
         // explicit Reload, and (for the Observe system-metric charts and the
@@ -468,13 +469,6 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...viewConfig.filters];
     }
-    if (
-      !isSessionsExport &&
-      Array.isArray(viewConfig?.extra_filters) &&
-      viewConfig.extra_filters.length > 0
-    ) {
-      combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
-    }
     if (combinedFilters.length === 0 && !hasListFilters) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
@@ -494,6 +488,13 @@ const ObserveHeader = ({
     const params = { project_id: observeId };
     if (normalizedFilters.length > 0) {
       params.filters = JSON.stringify(normalizedFilters);
+    }
+    // The Sessions and Trace lists are narrowed to the URL's topic; Spans is not.
+    const topic = isSpansExport
+      ? null
+      : topicParamOf(location.search || window.location.search);
+    if (topic) {
+      params.topic = topic;
     }
 
     setIsExportingCsv(true);

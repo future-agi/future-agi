@@ -32,6 +32,7 @@ from model_hub.models.choices import AnnotatorRole, DataTypeChoices, SourceChoic
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.annotation_queues import (
     AddPairsSerializer,
+    AutomationRuleEvaluateResultSerializer,
     AutomationRuleSerializer,
     PairwiseResultsQuerySerializer,
     SubmitPairwiseSerializer,
@@ -719,7 +720,13 @@ def test_a_webhook_run_answers_how_many_failed_and_how_many_wait():
         assert answer.status_code == 200, answer.data
         return answer.data
 
-    counts = {"matched": 5, "sampled": 5, "added": 0, "duplicates": 0}
+    counts = {
+        "matched": 5,
+        "sampled": 5,
+        "added": 0,
+        "duplicates": 0,
+        "outcome": "partial",
+    }
     assert run() == {**counts, "failed": 2, "deferred": 3}
     # The two failed ones used up the hour's limit.
     assert run() == {**counts, "failed": 0, "deferred": 5}
@@ -795,7 +802,8 @@ def test_a_webhook_run_stops_when_the_receiver_does_not_answer(
     )
 
     assert response.status_code == 200, response.data
-    counts = {"matched": 10, "sampled": 10, "duplicates": 0}
+    # Every case leaves items that failed or wait.
+    counts = {"matched": 10, "sampled": 10, "duplicates": 0, "outcome": "partial"}
     assert response.data == {**counts, **answer}
     assert receiver.asked == asked
 
@@ -851,10 +859,11 @@ def test_run_now_answers_soon_and_a_scheduled_run_takes_its_time(
         return evaluate_rule(rule, user=user, **kwargs)
 
     counts = {"matched": 5, "sampled": 5, "duplicates": 0, "failed": 0}
-    assert run(run_now=True) == {**counts, "added": 2, "deferred": 3}
+    partial = {**counts, "outcome": "partial"}
+    assert run(run_now=True) == {**partial, "added": 2, "deferred": 3}
     sent = AutomationRuleReceipt.objects.filter(rule=rule)
     assert set(sent.values_list("source_id", flat=True)) == set(orders[0][:2])
-    assert run() == {**counts, "added": 5}
+    assert run() == {**counts, "added": 5, "outcome": "complete"}
 
     # Reading the items' details may use up the time: one item is sent anyway.
     def slow_details(*_args):
@@ -863,7 +872,7 @@ def test_run_now_answers_soon_and_a_scheduled_run_takes_its_time(
 
     if destination == "webhook":
         monkeypatch.setattr(automation_actions, "load_source_summaries", slow_details)
-        assert run(run_now=True) == {**counts, "added": 1, "deferred": 4}
+        assert run(run_now=True) == {**partial, "added": 1, "deferred": 4}
 
 
 @pytest.mark.parametrize("source_type", ["trace", "observation_span"])
@@ -1162,3 +1171,61 @@ class TestAddTraceTags:
         trace.refresh_from_db()
         assert trace.tags == ["needs-review"]
         assert shown_tags.mirrored == [trace.pk]
+
+
+@pytest.mark.django_db
+class TestEvaluateActionRuleOutcome:
+    def _evaluate(self, *, delivered, action_config=None):
+        org, ws, user, project = _setup_tenant()
+        rule = AutomationRule.no_workspace_objects.create(
+            name="Webhook rule",
+            organization=org,
+            project=project,
+            destination="webhook",
+            source_type="trace",
+            webhook_url="https://hooks.example.com/events",
+            webhook_secret=automation_actions.encrypt_secret("a-strong-secret-1234"),
+            action_config=action_config or {},
+            sampling_rate=100,
+            conditions={"scope": {"project_id": str(project.pk)}},
+            created_by=user,
+        )
+        selection = SimpleNamespace(ids=["t1", "t2", "t3"], total_matching=3)
+        target = "model_hub.services.automation_actions"
+        with (
+            patch(
+                "model_hub.services.automation_destinations.select_unreceipted",
+                return_value=selection,
+            ),
+            patch(f"{target}.load_source_summaries", return_value={}),
+            patch(f"{target}._used_capacity", return_value=0),
+            patch(f"{target}._record_attempt", return_value=None),
+            patch(f"{target}._receipt", return_value=None),
+            patch(f"{target}.deliver", return_value=delivered),
+        ):
+            return automation_actions.evaluate_action_rule(rule, user)
+
+    def test_all_deliveries_failed_is_partial(self):
+        result = self._evaluate(delivered=False)
+        assert result["failed"] == 3
+        assert result["added"] == 0
+        assert result["outcome"] == "partial"
+        assert "error" not in result
+        data = AutomationRuleEvaluateResultSerializer(result).data
+        assert data["failed"] == 3
+        assert data["outcome"] == "partial"
+
+    def test_rate_limited_deferred_is_partial(self):
+        result = self._evaluate(
+            delivered=True, action_config={"rate_limit_per_hour": 1}
+        )
+        assert result["added"] == 1
+        assert result["deferred"] == 2
+        assert result["outcome"] == "partial"
+
+    def test_all_delivered_is_complete(self):
+        result = self._evaluate(delivered=True)
+        assert result["added"] == 3
+        assert result["failed"] == 0
+        assert "deferred" not in result
+        assert result["outcome"] == "complete"

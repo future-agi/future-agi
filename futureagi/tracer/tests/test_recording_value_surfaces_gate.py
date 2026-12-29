@@ -1965,6 +1965,40 @@ def test_an_hour_over_the_read_limit_leaves_the_open_values_unchecked(monkeypatc
 
 
 @pytest.mark.unit
+def test_a_window_over_the_read_limit_is_asked_whole_once_a_request(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    spans = [(RECORDING_URL_KEPT, "kept-1", 0.1)]
+    memo: dict[Any, Any] = {}
+
+    statements = []
+    for _lookup in range(2):
+        store = _DenseTraceStore(spans, max_hours=5)
+        verdicts = _decide_over_the_window(
+            store, [RECORDING_URL_KEPT], slice_over_budget=True, memo=memo
+        )
+        assert verdicts.served == {RECORDING_URL_KEPT}
+        statements.append(len(store.timeouts))
+
+    # The whole window and its newest hour, then the newest hour alone.
+    assert statements == [2, 1]
+
+
+@pytest.mark.unit
+def test_an_all_time_read_over_the_limit_keeps_what_the_window_decided(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    gone = "https://app.example.test/gone"
+    verdicts = _decide_over_the_window(
+        _DenseTraceStore([(RECORDING_URL_WITHHELD, "withheld-1", 3)], max_hours=5),
+        [RECORDING_URL_WITHHELD, gone],
+        slice_over_budget=True,
+        widen_on_miss=True,
+    )
+    assert verdicts.withheld == {RECORDING_URL_WITHHELD}
+    assert verdicts.omitted == {gone}
+    assert (verdicts.errored, verdicts.over_budget) == (False, True)
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("error", "over_budget"),
     [
@@ -2257,7 +2291,16 @@ def test_a_link_reads_the_same_in_every_metric_and_bucket(monkeypatch):
     _stub_recording_visibility(monkeypatch)
     store = _standard_store()
     metrics = [COUNT_METRIC, {**COUNT_METRIC, "id": "m2"}]
-    builder = _builder([URL_ATTRIBUTE], metrics=metrics)
+    # The end of the range is exclusive: two daily buckets need two whole days.
+    builder = _builder(
+        [URL_ATTRIBUTE],
+        metrics=metrics,
+        time_range={
+            "preset": "custom",
+            "custom_start": "2026-04-01T00:00:00Z",
+            "custom_end": "2026-04-03T00:00:00Z",
+        },
+    )
     rows = [
         {"time_bucket": bucket, "breakdown_value": label, "value": value}
         for bucket in (BUCKET, NEXT_BUCKET)
@@ -2382,6 +2425,32 @@ def test_a_stopped_lookup_keeps_the_groups_and_leaves_time_to_finish(
     # for the slices, and the lookup leaves a fifth of the wall to the widget.
     assert len(store.timeouts) > 1
     assert store.timeouts[0] <= (24_000 if worker else 5_000)
+
+
+@pytest.mark.unit
+def test_the_lookups_of_a_widget_share_its_time(monkeypatch):
+    # The first of two link groups does not use up the time of the second.
+    _stub_recording_visibility(monkeypatch)
+    store = _DenseTraceStore([], max_hours=None)
+    builder = _builder(
+        [URL_ATTRIBUTE, {"type": "custom_attribute", "name": "page_url"}]
+    )
+    label = f"{RECORDING_URL_KEPT} / {RECORDING_URL_WITHHELD}"
+    rows = [{"time_bucket": BUCKET, "breakdown_value": label, "value": 3}]
+
+    _gate(
+        builder,
+        [(_complete_info(builder), rows)],
+        store,
+        deadline=ReadDeadline.start(10_000),
+    )
+
+    # Four fifths of the wall: half of it is the first lookup's, and all that
+    # is left the second's. Each statement may take half of its lookup's time.
+    first, second = store.timeouts
+    assert first <= 2_000 < second <= 4_000
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("metric_type", ["system_metric", "eval_metric"])
 def test_dashboard_user_breakdown_checks_user_ids_that_are_urls(

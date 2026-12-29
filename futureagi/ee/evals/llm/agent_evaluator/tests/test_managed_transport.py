@@ -818,7 +818,9 @@ _VERDICT = '{"result": "Pass", "explanation": "The answer is grounded."}'
 _MULTIMODAL_MODEL = "stub-multimodal-model"
 
 
-def _run_agent_choosing_its_client(evaluator, llm_override, location):
+def _run_agent_choosing_its_client(
+    evaluator, llm_override, location, *, direct=None, tokens=(120, 30)
+):
     """Run ``_run_agent`` with the evaluator choosing and building its client.
 
     The loop starts on the default client ``AgentLoop.__init__`` builds. Only
@@ -833,9 +835,18 @@ def _run_agent_choosing_its_client(evaluator, llm_override, location):
         return_value={
             "content": _VERDICT,
             "tool_calls": [],
-            "input_tokens": 120,
-            "output_tokens": 30,
+            "input_tokens": tokens[0],
+            "output_tokens": tokens[1],
         }
+    )
+    direct = direct or (
+        lambda raw_model: (
+            raw_model,
+            {
+                "api_key": "test-direct-provider-key",
+                "api_url": "https://api.openai.com",
+            },
+        )
     )
     with (
         patch("ee.falcon_ai.agent.AgentLoop", return_value=agent),
@@ -844,13 +855,7 @@ def _run_agent_choosing_its_client(evaluator, llm_override, location):
         patch.object(
             evaluator,
             "_resolve_direct_provider_client_kwargs",
-            side_effect=lambda _provider, raw_model: (
-                raw_model,
-                {
-                    "api_key": "test-direct-provider-key",
-                    "api_url": "https://api.openai.com",
-                },
-            ),
+            side_effect=lambda _provider, raw_model: direct(raw_model),
         ),
         patch(
             "tfc.capabilities.service.get_deployment_location",
@@ -934,6 +939,41 @@ def test_the_evaluator_exposes_the_model_its_client_ran_on(
     assert "ran_on_model" not in json.dumps(eval_result)
     if ran_on != model:
         assert ran_on not in json.dumps(eval_result)
+
+
+@pytest.mark.parametrize(
+    "credentials,cost",
+    [
+        ({"vertex_credentials": {"project_id": "test"}}, 0.135),
+        ({"api_key": "test-direct-provider-key"}, 0.1575),
+    ],
+    ids=["vertex-service-account", "gemini-api-key"],
+)
+def test_a_direct_gemini_run_is_priced_at_the_service_that_ran_it(
+    credentials, cost, monkeypatch
+):
+    from datetime import timedelta
+
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    after = model_pricing.TOKEN_PRICES_FROM + timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: after)
+    evaluator = AgentEvaluator(
+        rule_prompt="Is the answer grounded?",
+        model="gemini-2.5-pro",
+        output_type="Pass/Fail",
+    )
+    evaluator._current_eval_id = "eval-1"
+
+    _run_agent_choosing_its_client(
+        evaluator,
+        None,
+        DeploymentLocation.SELF_HOSTED,
+        direct=lambda raw_model: (f"google/{raw_model}", dict(credentials)),
+        tokens=(100_000, 1_000),
+    )
+
+    assert evaluator.cost["total_cost"] == pytest.approx(cost)
 
 
 def test_a_protect_run_after_an_agent_run_exposes_no_model_its_client_ran_on():

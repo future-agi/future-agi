@@ -564,6 +564,7 @@ def evaluate_action_rule(
         "added": len(succeeded),
         "duplicates": 0,
         "failed": failed,
+        "outcome": "partial" if failed or deferred else "complete",
     }
     if deferred:
         out["deferred"] = deferred

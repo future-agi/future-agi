@@ -7,6 +7,7 @@ import {
   criticalMustExceedWarning,
   getDefaultAlertConfigValues,
   getThresholdValueDefaults,
+  isEmptyThreshold,
   previewThresholdValues,
 } from "./validation";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -51,6 +52,7 @@ import { useAlertStore } from "../store/useAlertStore";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { replayBlockProps } from "src/utils/replay-block";
+import { isUUID } from "src/utils/utils";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
@@ -114,7 +116,9 @@ export function buildAlertPreviewPayload({
     threshold_type: thresholdType,
     ...(thresholdType !== "anomaly_detection" && {
       critical_threshold_value: criticalThresholdValue,
-      warning_threshold_value: warningThresholdValue,
+      warning_threshold_value: isEmptyThreshold(warningThresholdValue)
+        ? null
+        : warningThresholdValue,
     }),
     alert_frequency: alertFrequency,
     // Scores are not spans: only who gave them narrows a feedback alert.
@@ -290,18 +294,36 @@ export default function AlertSettingsForm({
     enabled: Boolean(observeId && metricType === "evaluation_metrics"),
   });
 
+  const { data: prefillEvaluations } = useQuery({
+    queryKey: ["observe-evaluations", observeId, "ref", prefillMetric],
+    queryFn: () =>
+      axios.get(endpoints.project.getTraceEvals(), {
+        params: {
+          project_id: observeId,
+          eval_ref: prefillMetric,
+        },
+      }),
+    select: (res) => res?.data?.result,
+    enabled: Boolean(
+      observeId &&
+        metricType === "evaluation_metrics" &&
+        !openSheetView &&
+        isUUID(prefillMetric),
+    ),
+  });
+
   useEffect(() => {
     if (
       openSheetView ||
       metricType !== "evaluation_metrics" ||
       !prefillMetric ||
       metric ||
-      !Array.isArray(expandedEvaluations) ||
-      expandedEvaluations.length === 0
+      !Array.isArray(prefillEvaluations) ||
+      prefillEvaluations.length !== 1
     ) {
       return;
     }
-    const matched = matchPrefillEvaluation(expandedEvaluations, prefillMetric);
+    const [matched] = prefillEvaluations;
     if (matched?.id) {
       setValue("metric", matched.id, { shouldValidate: true });
       setPrefillMetric?.("");
@@ -312,7 +334,7 @@ export default function AlertSettingsForm({
     prefillMetric,
     setPrefillMetric,
     metric,
-    expandedEvaluations,
+    prefillEvaluations,
     setValue,
   ]);
 
@@ -436,8 +458,7 @@ export default function AlertSettingsForm({
       debouncedType &&
       // Presence, not truthiness — 0 is a valid threshold and would
       // otherwise disable the preview graph for the whole form.
-      (!hasLevels ||
-        (debouncedCritical !== undefined && debouncedWarning !== undefined)) &&
+      (!hasLevels || debouncedCritical !== undefined) &&
       debouncedFrequency &&
       !hasErrors &&
       (PICKED_METRIC_TYPES.includes(debouncedMetricType)
@@ -455,7 +476,10 @@ export default function AlertSettingsForm({
         : true);
 
     const isThresholdValid = (() => {
-      if (!hasLevels) return true;
+      // Anomaly alerts have no configured levels. Warning is optional.
+      if (!hasLevels || isEmptyThreshold(debouncedWarning)) {
+        return true;
+      }
       if (
         debouncedOperator === "less_than" ||
         debouncedOperator === "greater_than"
@@ -518,9 +542,9 @@ export default function AlertSettingsForm({
       notificationMethod: selectedNotificationMethod,
       // The server makes a copy, so that a destination this form only holds
       // masked, or not at all, comes from the original alert.
-      duplicateId: duplicateAlertName ? openSheetView : undefined,
       reset: () => reset(getDefaultAlertConfigValues()),
       handleClose: handleCloseCreateAlert,
+      duplicateId: duplicateAlertName ? alertRuleDetails?.id : undefined,
       onSuccessCallback: () => {
         setSubmitError(null);
         trackEvent(Events.alertHomepageLoaded, {
@@ -594,6 +618,14 @@ export default function AlertSettingsForm({
     const sendChoice = selectedEval
       ? usesChoice(data?.metric_type, selectedEval)
       : !isUpdate;
+    // Warning is optional. An update leaves it out while it is still as empty
+    // as when the form loaded, so a stored level the form cannot show as a
+    // number is kept; a cleared Warning is sent as null.
+    const warningEmpty = isEmptyThreshold(data?.warning_threshold_value);
+    const keepStoredWarning =
+      isUpdate &&
+      warningEmpty &&
+      isEmptyThreshold(defaultValues?.warning_threshold_value);
 
     return {
       name: data?.name,
@@ -614,7 +646,11 @@ export default function AlertSettingsForm({
       threshold_operator: data?.threshold_operator,
       ...(data?.threshold_type !== "anomaly_detection" && {
         critical_threshold_value: data?.critical_threshold_value,
-        warning_threshold_value: data?.warning_threshold_value,
+        ...(!keepStoredWarning && {
+          warning_threshold_value: warningEmpty
+            ? null
+            : data?.warning_threshold_value,
+        }),
       }),
       ...(PICKED_METRIC_TYPES.includes(data?.metric_type) && {
         metric: data?.metric,
@@ -796,7 +832,10 @@ export default function AlertSettingsForm({
                     // the first setValue checks it against the other field's
                     // stale value and raises a spurious error.
                     setValue("critical_threshold_value", next.critical);
-                    setValue("warning_threshold_value", next.warning);
+                    // An empty Warning stays empty: it is optional.
+                    if (!isEmptyThreshold(watch("warning_threshold_value"))) {
+                      setValue("warning_threshold_value", next.warning);
+                    }
                   }
                   trigger([
                     "metric",
@@ -958,7 +997,9 @@ export default function AlertSettingsForm({
                       // Set both before validating — see the same note on the
                       // metric_type handler above.
                       setValue("critical_threshold_value", next.critical);
-                      setValue("warning_threshold_value", next.warning);
+                      if (!isEmptyThreshold(watch("warning_threshold_value"))) {
+                        setValue("warning_threshold_value", next.warning);
+                      }
                     }
                     handleThresholdSwapIfNeeded(
                       watch("threshold_operator"),

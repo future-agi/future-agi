@@ -188,7 +188,7 @@ export function RlPickCell({ name, checked, why, onToggle }) {
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <Tooltip arrow title={why}>
+      <Tooltip arrow disableInteractive title={why}>
         <span>
           <Checkbox
             size="small"

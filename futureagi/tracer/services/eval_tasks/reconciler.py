@@ -379,7 +379,7 @@ def _advance_continuous_cursor(task: EvalTask, now: datetime) -> None:
     EvalTask.objects.filter(id=task.id).update(continuous_cursor=parked)
 
 
-def _skip_reasons_to_ask_again(task: EvalTask) -> tuple[str, ...]:
+def skip_reasons_to_ask_again(task: EvalTask) -> tuple[str, ...]:
     """The reasons whose skipped entries this pass puts back to pending.
 
     The weekly spend limit's, once it no longer blocks the task: the limit was
@@ -415,13 +415,13 @@ def _skip_reasons_to_ask_again(task: EvalTask) -> tuple[str, ...]:
 
 def _requeue_unevaluated(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
     """Put the entries skipped for a reason that is worth asking again
-    (``_skip_reasons_to_ask_again``) back to pending. Entries skipped for any
+    (``skip_reasons_to_ask_again``) back to pending. Entries skipped for any
     other reason stay skipped, and so do entries of an eval no longer on the
     task or of a row this pass proved out of scope: requeueing those would pay
     for work the task no longer wants."""
     from tracer.selectors.eval_tasks.progress import rows_skipped_for
 
-    reasons = _skip_reasons_to_ask_again(task)
+    reasons = skip_reasons_to_ask_again(task)
     if not reasons:
         return 0
     desired = set(resolved.matched_ids)
@@ -436,6 +436,12 @@ def _requeue_unevaluated(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
         )
         if in_scope:
             ids.append(entry.id)
+    return requeue_skipped_ids(ids, reasons)
+
+
+def requeue_skipped_ids(ids: list[UUID], reasons: tuple[str, ...]) -> int:
+    """Put the entries of ``ids`` skipped for one of ``reasons`` back to
+    pending; others are left as they are."""
     requeued = 0
     for chunk_start in range(0, len(ids), _REQUEUE_CHUNK):
         requeued += requeue_skipped(
@@ -445,16 +451,6 @@ def _requeue_unevaluated(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
             )
         )
     return requeued
-
-
-def requeue_sampled_unevaluated(task: EvalTask) -> int:
-    """``_requeue_unevaluated`` for a task with a sampling policy, whose pass
-    reads its rows in blocks. Every row comes back; the pass then checks each
-    pending row again and drops those the policy no longer selects."""
-    from tracer.selectors.eval_tasks.progress import rows_skipped_for
-
-    reasons = _skip_reasons_to_ask_again(task)
-    return requeue_skipped(rows_skipped_for(task, reasons)) if reasons else 0
 
 
 def _live_count(task: EvalTask) -> int:

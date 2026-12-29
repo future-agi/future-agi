@@ -14,6 +14,9 @@ from tracer.services.clickhouse.query_builders.filter_seed_witness import (
     ceil_hour,
     floor_hour,
 )
+from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    UnsupportedFilterShapeError,
+)
 from tracer.services.clickhouse.query_builders.trace_usage import (
     USAGE_COLUMNS,
     usage_aggregate_sql,
@@ -53,13 +56,20 @@ def content_filter(item):
     return col_type == "SYSTEM_METRIC" and key in ("input", "output")
 
 
-def trace_id_filter(item):
-    """The trace list's own Bookmarked scope: trace_id IN / NOT IN a bounded set."""
+def trace_id_list_filter(item: dict) -> bool:
+    """A NORMAL ``trace_id`` text in/not_in id list (bookmark or topic scope)."""
     config = item.get("filter_config") or item.get("filterConfig") or {}
+    key = item.get("column_id") or item.get("columnId")
+    value = (
+        config["filter_value"]
+        if "filter_value" in config
+        else config.get("filterValue")
+    )
     return (
-        (item.get("column_id") or item.get("columnId")) == "trace_id"
-        and (config.get("col_type") or "NORMAL") == "NORMAL"
-        and config.get("filter_op") in ("in", "not_in")
+        key == "trace_id"
+        and (config.get("col_type") or config.get("colType") or "NORMAL") == "NORMAL"
+        and (config.get("filter_op") or config.get("filterOp")) in ("in", "not_in")
+        and isinstance(value, list)
     )
 
 
@@ -153,11 +163,12 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
             not self.is_datetime_filter(item)
             and not usage_column(item)
             and not content_filter(item)
-            and not trace_id_filter(item)
+            and not trace_id_list_filter(item)
             for item in self.filters
         ):
-            raise ValueError(
-                "Usage sorting supports only date, usage and input/output filters"
+            raise UnsupportedFilterShapeError(
+                "Usage sorting supports only date, usage, input/output and "
+                "trace id filters"
             )
         # Reuse strict list-window semantics, including half-open exclusions and
         # microsecond equality. The general span compiler uses inclusive BETWEEN
@@ -195,13 +206,6 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         params.update(exclusion_params)
         time_condition = """start_time >= fromUnixTimestamp64Micro(%(usage_start_us)s)
             AND start_time < fromUnixTimestamp64Micro(%(usage_end_us)s)"""
-        # Bookmarked limits the root lookup, which the usage read is limited to.
-        trace_scope = ""
-        for index, item in enumerate(filter(trace_id_filter, self.filters)):
-            config = item.get("filter_config") or item.get("filterConfig") or {}
-            operator = "IN" if config["filter_op"] == "in" else "NOT IN"
-            params[f"usage_trace_ids_{index}"] = tuple(config["filter_value"])
-            trace_scope += f" AND trace_id {operator} %(usage_trace_ids_{index})s"
         sim_select = ""
         sim_having = ""
         if self.simulation_filter in (
@@ -242,6 +246,22 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     "AS is_content_match"
                 )
                 content_having = " AND countIf(live.is_content_match = 1) > 0"
+        # Server-appended id lists (bookmarks, trace-unit topics) narrow the
+        # spans read; the shared compiler owns IN/NOT IN and empty-list rules.
+        id_condition = ""
+        id_filters = [item for item in self.filters if trace_id_list_filter(item)]
+        if id_filters:
+            id_predicate, id_params = ClickHouseFilterBuilderV2(
+                table=self.TABLE,
+                query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+                project_id=self.project_id,
+            ).translate(id_filters)
+            if id_predicate:
+                id_predicate, id_params = _prefix_params(
+                    id_predicate, id_params, "ids_"
+                )
+                params.update(id_params)
+                id_condition = f"\n                        AND ({id_predicate})"
         root_condition = f"""(parent_span_id IS NULL OR parent_span_id = '')
             AND {time_condition} AND ({exclusion or "1 = 1"})"""
         fields = [
@@ -286,13 +306,13 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     SELECT {source_columns},
                         {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}{content_select}
                     FROM spans FINAL
-                    PREWHERE {self.project_filter_sql()}
+                    PREWHERE {self.project_filter_sql()}{id_condition}
                         AND start_time >= fromUnixTimestamp64Micro(%(usage_span_floor_us)s)
                         AND start_time < fromUnixTimestamp64Micro(%(usage_span_ceil_us)s)
                         AND trace_id IN (
                             SELECT trace_id FROM spans
                             PREWHERE {self.project_filter_sql()}
-                                AND {time_condition}{trace_scope}
+                                AND {time_condition}
                             WHERE parent_span_id IS NULL OR parent_span_id = ''
                         )
                     WHERE is_deleted = 0

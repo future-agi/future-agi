@@ -38,6 +38,7 @@ from django.db.models.fields.json import HasKey, KeyTextTransform, KeyTransform
 
 from tracer.models.topics import Topic
 from tracer.services.topics import freshness, measures, split, stats, store
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
 from tracer.services.topics.explore import data_stamp, hurt_snapshot
 from tracer.services.topics.explore.moved import (
     BRIDGE,
@@ -192,7 +193,7 @@ def catalog_from_sample(sample, eval_items=()) -> list[dict]:
             continue
         n += 1
         for key, value in attrs.items():
-            if value is None or value == "":
+            if value is None or value == "" or key in LINKED_ID_KEYS:
                 continue
             entry = seen.setdefault(
                 key, {"types": Counter(), "values": set(), "count": 0}
@@ -878,15 +879,12 @@ def value_totals(
     bucketed = (res.get("property") or {}).get("kind") == "buckets"
     if bucketed:
         for val in values:
-            cut = val.get("cut") or {}
-            if val.get("is_other") or val.get("is_unset") or not cut:
-                continue
-            lo, hi = cut.get("lo"), cut.get("hi")
-            totals[vkey(val.get("v"))] = sum(
-                n
-                for number, n in entry["numbers"].items()
-                if (lo is None or number >= lo) and (hi is None or number < hi)
-            )
+            if val.get("cut") and not (val.get("is_other") or val.get("is_unset")):
+                totals[vkey(val.get("v"))] = 0
+        for number, n in entry["numbers"].items():
+            v = split.bucket_of(values, number)
+            if v is not None:
+                totals[vkey(v)] += n
     else:
         for val in values:
             if not (val.get("is_other") or val.get("is_unset")):
@@ -961,12 +959,15 @@ def pick_measure(project, row_lens: str, measure_id: str) -> tuple[dict, bool]:
     """A rate measure; anything else (and the behaviour signals) falls back
     to the grouping's default (explore.js:1058)."""
     fallback = default_measure(row_lens)
-    try:
-        unit = measures.unit_of(measure_id)
-    except (ValueError, LookupError):
-        unit = None
-    usable = unit == "pct" and not str(measure_id).startswith("signal_")
-    m = measure_id if usable else fallback
+    # The catalog's unit: a numeric attribute is a score, not a rate.
+    asked = measure_meta(project, row_lens, measure_id)
+    if (
+        asked is not None
+        and asked["unit"] == "pct"
+        and not str(measure_id).startswith("signal_")
+    ):
+        return asked, False
+    m = fallback
     meta = measure_meta(project, row_lens, m) or {
         "id": m,
         "label": humanise(m),

@@ -17,9 +17,9 @@ type recordingHolds struct {
 	loseReplies bool
 }
 
-func (r *recordingHolds) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (float64, bool, bool) {
+func (r *recordingHolds) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool, modelAliases ...string) (float64, bool, bool) {
 	r.ttls = append(r.ttls, ttl)
-	total, allowed, ok := r.fakeSharedHoldBackend.ReserveHold(org, level, key, period, model, holdID, amount, limit, modelLimit, ttl, admitLone)
+	total, allowed, ok := r.fakeSharedHoldBackend.ReserveHold(org, level, key, period, model, holdID, amount, limit, modelLimit, ttl, admitLone, modelAliases...)
 	if r.loseReplies {
 		return -1, false, false
 	}

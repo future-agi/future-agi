@@ -604,7 +604,7 @@ def run_enable_discover(input: dict) -> dict:
     project = _project(input["project_id"])
     from ee.agenthub.topics.drain import _gate_denied
     from tracer.services.topics import store
-    from tracer.services.topics.sweep import environment_scope
+    from tracer.services.topics.sweep import read_scope
 
     organization = project.organization
     if input.get("organization_id") and str(input["organization_id"]) != str(
@@ -664,10 +664,7 @@ def run_enable_discover(input: dict) -> dict:
         found = discover.discover(
             str(project.id),
             lenses=pending,
-            scope_filters=[
-                *(config.scope_filters or []),
-                *environment_scope(config.environment),
-            ],
+            scope_filters=read_scope(config),
             window=window,
             agent_description=config.agent_description,
             redact_pii=bool(config.redact_pii),
@@ -975,11 +972,10 @@ def run_backfill_ids(input: dict) -> dict:
     cap = max(0, int(input.get("cap", BACKFILL_MAX_UNITS)))
     room = max(0, cap - int(input.get("queued") or 0))
     rate = float(config.coverage_rate if config.coverage_rate is not None else 1.0)
-    from tracer.services.topics.sweep import environment_scope
+    from tracer.services.topics.sweep import read_scope
 
-    scope = [dict(item) for item in config.scope_filters or [] if item]
+    scope = [dict(item) for item in read_scope(config) if item]
     filters = [item for item in scope if not _is_date_item(item)]
-    filters.extend(environment_scope(config.environment))
     filters.append(_window_filter(*window))
     population = rows.count_population(str(project.id), unit, filters)
     total = min(round(population.count * rate), cap)
@@ -1278,7 +1274,9 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
         found = discover.discover(
             str(project.id),
             lenses=[lens],
-            scope_filters=list(config.scope_filters or []) if config else [],
+            # The scope its view kept: the saved environment and the asking
+            # user's "my annotations" binding included.
+            scope_filters=list(entry.get("scope_filters") or []),
             window=_window(),
             agent_description=config.agent_description if config else "",
             redact_pii=bool(config and config.redact_pii),
@@ -1301,6 +1299,20 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     setup_preview.finish(
         input.preview_id, found, sessions_per_month=found.get("population")
     )
+    if (
+        not (config and config.basic_only)
+        and found.get("sampled")
+        and spend.cost_usd > 0
+    ):
+        from ee.agenthub.topics import billing
+
+        billing.charge_units(
+            project.organization,
+            project,
+            int(found["sampled"]),
+            spend,
+            f"lens-preview:{input.preview_id}",
+        )
     logger.info(
         "topics_lens_groups_previewed",
         preview_id=input.preview_id,

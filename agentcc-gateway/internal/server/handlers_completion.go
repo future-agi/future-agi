@@ -223,7 +223,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			if req.Suffix != "" {
 				selected.Messages = append(selected.Messages, textMessage("user", req.Suffix))
 			}
-			rc.SelectedGuardrailRequest = &selected
+			rc.SetSelectedGuardrailRequest(&selected)
 		} else {
 			rc.GuardrailInputUnsupported = "native completion prompt is not text; token IDs and unsupported input forms cannot be inspected"
 		}

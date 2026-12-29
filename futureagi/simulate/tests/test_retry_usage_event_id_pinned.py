@@ -74,10 +74,14 @@ class _TheCall:
 
 
 @pytest.mark.asyncio
-async def test_a_call_cost_event_id_is_pinned():
+async def test_a_call_cost_event_id_is_pinned(monkeypatch):
     """evaluated ("simulate_call", CALL_ID), run RUN, evaluator "call_cost"."""
     from ee.voice.temporal.activities import voice_large
 
+    # The plan of an organization is read from a database, which this test has not.
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.org_uses_v2_first", lambda _org_id: True
+    )
     events = []
     info = SimpleNamespace(
         activity_id="1",

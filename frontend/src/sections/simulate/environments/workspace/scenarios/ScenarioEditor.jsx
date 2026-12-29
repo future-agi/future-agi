@@ -52,6 +52,12 @@ const READ_ONLY_HINT =
   "Read-only — set when the scenario was written. Ask the builder to change it.";
 const REPROOF_HINT = "Editing this re-proves the scenario.";
 
+const passesWhenHelperText = (editable, invalid) => {
+  if (!editable) return READ_ONLY_HINT;
+  if (invalid) return EDITOR_COPY.passesWhenRequired;
+  return EDITOR_COPY.passesWhenHint;
+};
+
 const PERSONA_FIELD_SPECS = [
   ["Accent", "accent", "accent"],
   ["Communication style", "communicationStyle", "communication_style"],
@@ -325,12 +331,22 @@ function ScenarioEditorForm({
       persona: { ...(previous.persona || {}), [key]: value },
     }));
 
+  const testsEditable = canEdit("tests");
+  const testsInvalid =
+    testsEditable &&
+    draft.tests !== base.tests &&
+    !String(draft.tests || "").trim();
+  const negativeControlsInvalid =
+    changes.some((change) => change.field === "negative_controls") &&
+    hasInvalidNegativeControls(draft.negativeControls || []);
+  const saveDisabled =
+    !changes.length || saving || testsInvalid || negativeControlsInvalid;
+
   const save = () => {
-    if (!changes.length || saving) return;
+    if (saveDisabled) return;
     onSave({ changes, rework, faults: draft.faults || [] });
   };
 
-  const testsEditable = canEdit("tests");
   const keywordsEditable = canEdit("keywords");
   const visiblePersonaSpecs = PERSONA_FIELD_SPECS.filter(
     ([, draftKey, serverKey]) =>
@@ -470,7 +486,9 @@ function ScenarioEditorForm({
             label="Passes when"
             multiline
             minRows={2}
+            error={testsInvalid}
             value={testsEditable ? draft.tests || "" : draft.tests || "—"}
+            inputProps={testsEditable ? { required: true } : undefined}
             InputLabelProps={
               testsEditable ? { shrink: true } : readOnlyLabelProps
             }
@@ -478,11 +496,7 @@ function ScenarioEditorForm({
             onChange={(event) => {
               if (testsEditable) set("tests")(event.target.value);
             }}
-            helperText={
-              testsEditable
-                ? "What a pass looks like. Evals grade against this."
-                : READ_ONLY_HINT
-            }
+            helperText={passesWhenHelperText(testsEditable, testsInvalid)}
           />
 
           {(canEdit("negative_controls") ||
@@ -756,12 +770,7 @@ function ScenarioEditorForm({
             variant="contained"
             color="primary"
             size="small"
-            disabled={
-              !changes.length ||
-              saving ||
-              (changes.some((change) => change.field === "negative_controls") &&
-                hasInvalidNegativeControls(draft.negativeControls || []))
-            }
+            disabled={saveDisabled}
             onClick={save}
           >
             {EDITOR_COPY.save}

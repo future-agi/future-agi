@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
@@ -65,7 +66,7 @@ var billingDedupNS = uuid.MustParse("a7c3e1f0-5d29-4b6a-8c14-9f2b0e6d3a71")
 
 // billingEventID is deterministic per dedupKey so re-polls dedup to a single
 // event even if the org's billing mode flips between polls; empty dedupKey →
-// random id (SDK batches don't re-poll).
+// random id (a request with several traces).
 func billingEventID(dedupKey string) string {
 	if dedupKey == "" {
 		return uuid.New().String()
@@ -161,4 +162,15 @@ func (u *UsageEmitter) xaddArgs(fields map[string]any) *redis.XAddArgs {
 		Approx: true,
 		Values: fields,
 	}
+}
+
+// ResolveTracingBillingMode resolves the org's tracing billing mode as
+// EmitIngestion does (the same local cache and per-source deadlines). known
+// is false only when no known mode exists for the org and Postgres failed
+// (EmitIngestion then bills storage, and does not cache it).
+func (u *UsageEmitter) ResolveTracingBillingMode(orgID string) (mode string, known bool) {
+	if u == nil {
+		return "storage", true
+	}
+	return u.tracingBillingModeKnown(context.Background(), orgID)
 }

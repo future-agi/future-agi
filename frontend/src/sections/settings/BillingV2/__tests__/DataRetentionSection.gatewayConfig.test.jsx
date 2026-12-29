@@ -45,6 +45,8 @@ const RAW = {
 function open({
   stored,
   before,
+  canStoreAsBefore,
+  readOnly = false,
   plan = "business",
   modes = [OFF, RAW],
   days = 90,
@@ -55,7 +57,7 @@ function open({
         plan,
         included_days: 90,
         options: [90, 180, 365],
-        read_only: false,
+        read_only: readOnly,
         gateway_log_storage_mode: "off",
         gateway_log_storage_modes: modes,
         gateway_log_storage: {
@@ -66,13 +68,14 @@ function open({
           monthly_cost_usd: 0,
           ...(stored === undefined ? {} : { mode_of_gateway_config: stored }),
           ...(before === undefined ? {} : { mode_from_before: before }),
+          can_store_as_before: canStoreAsBefore,
         },
         data_types: ["traces", "gateway_logs"].map((data_type) => ({
           data_type,
           days,
           included_days: 90,
           options: [90, 180, 365],
-          read_only: false,
+          read_only: readOnly,
           pending_change: null,
         })),
       },
@@ -249,6 +252,58 @@ describe("logs that were stored before storage had a price", () => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
         gateway_log_storage_mode: "off",
       }),
+    );
+  });
+
+  it("says where they can be switched on again after Off", async () => {
+    const row = await open({ canStoreAsBefore: true, readOnly: true });
+
+    expect(row).toHaveTextContent(
+      "Off · can be switched on again in the gateway config",
+    );
+    expect(within(row).getByRole("link")).toHaveTextContent("gateway config");
+  });
+
+  it("can switch them on again in the dialog, for no price", async () => {
+    await open({
+      canStoreAsBefore: true,
+      modes: [OFF, { ...RAW, usd_per_gb: 0 }],
+    });
+    const dialog = await change();
+    const raw = dialog.getByTestId("gateway-log-option-raw_050");
+    expect(raw).toHaveTextContent("No storage price at the moment");
+
+    fireEvent.click(raw);
+    const save = screen.getByRole("button", { name: /^save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
+        gateway_log_storage_mode: "raw_050",
+      }),
+    );
+  });
+
+  it("renders server zero rate for any non-off mode without hardcoding raw_050", async () => {
+    await open({
+      canStoreAsBefore: false,
+      modes: [
+        OFF,
+        {
+          key: "custom_zero",
+          display_name: "Custom zero mode",
+          usd_per_gb: 0,
+        },
+        RAW,
+      ],
+    });
+    const dialog = await change();
+    expect(
+      dialog.getByTestId("gateway-log-option-custom_zero"),
+    ).toHaveTextContent("No storage price at the moment");
+    expect(dialog.getByTestId("gateway-log-option-raw_050")).toHaveTextContent(
+      "$0.50/GB",
     );
   });
 });

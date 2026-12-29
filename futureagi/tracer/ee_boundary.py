@@ -208,9 +208,10 @@ class UsageCheck:
 NOT_BILLED = UsageCheck()
 
 
-def jev_credits_per_answer(org_id: object = None) -> float | None:
-    """What one Jev answer costs ``org_id``'s plan, in credits, or None where
-    its answers aren't billed: without ee's billing, or off Cloud. On Cloud a
+def jev_credits_per_answer(org=None) -> float | None:
+    """What one Jev answer costs ``org``'s plan (an organization or its id), in
+    credits, or None where its answers aren't billed: without ee's billing, or
+    off Cloud. A plan from before Pricing V2 pays its markup on top. On Cloud a
     billing config that fails to load raises, so the caller refuses rather
     than run unchecked."""
     try:
@@ -222,9 +223,16 @@ def jev_credits_per_answer(org_id: object = None) -> float | None:
         return None
     if not DeploymentMode.is_cloud():
         return None
+    # A few OSS integrations and tests still expose the historical zero-arg
+    # helper. Prefer the organization-aware quote, while retaining that API's
+    # compatibility when the installed metering helper has not been upgraded.
+    try:
+        amount = credits_per_answer(org)
+    except TypeError:
+        amount = credits_per_answer()
     return float(
         billed_credits(
-            org_id, credits_per_answer(), BillingEventType.JEV_EVALUATOR.value
+            getattr(org, "id", org), amount, BillingEventType.JEV_EVALUATOR.value
         )
     )
 
@@ -250,7 +258,18 @@ def check_usage(org_id: str, event_type: str, amount: float):
     except ImportError:
         return NOT_BILLED
     result = _check_usage(org_id, event_type, amount=amount)
-    return with_pause_budgets(org_id, result, amount)
+    return with_pause_budgets(org_id, result, amount, event_type=event_type)
+
+
+def check_ingestion_rate(org_id: str):
+    """Take one unit of the organization's ingestion rate limit: the
+    RateLimitResult, or None where this deployment has no rate limiter.
+    Errors from the limiter propagate to the caller."""
+    try:
+        from ee.usage.services.rate_limiter import RateLimiter
+    except ImportError:
+        return None
+    return RateLimiter.check(org_id, "ingestion")
 
 
 def emit_trace_investigation_usage(event_payload: dict) -> None:

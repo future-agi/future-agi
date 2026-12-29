@@ -346,6 +346,28 @@ def _utc_text(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
+def _root_search_column_sql() -> str:
+    """``root_trace_ids_matching``: the root rows of one chunk of traces in one
+    project, every live version (no FINAL), matched on every source a feed
+    row's input is read from: ``input.value``, a transcript message's content
+    or the ``input`` column."""
+    return (
+        "WITH rs_traces AS (SELECT arrayJoin(%(tids)s) AS rs_trace_id) "
+        "SELECT DISTINCT trace_id FROM spans "
+        "PREWHERE project_id = %(pid)s "
+        "AND trace_id IN (SELECT rs_trace_id FROM rs_traces) "
+        "AND (parent_span_id IS NULL OR empty(parent_span_id)) "
+        "WHERE is_deleted = 0 AND ("
+        "positionCaseInsensitiveUTF8(attrs_string['input.value'], %(q)s) > 0 "
+        "OR arrayExists((rs_k, rs_v) -> "
+        "startsWith(rs_k, 'conversation.transcript.') "
+        "AND endsWith(rs_k, '.message.content') "
+        "AND positionCaseInsensitiveUTF8(rs_v, %(q)s) > 0, "
+        "mapKeys(attrs_string), mapValues(attrs_string)) "
+        "OR positionCaseInsensitiveUTF8(input, %(q)s) > 0)"
+    )
+
+
 # A read "as of" a cutoff keeps a row only when its latest version was written by
 # then: a row rewritten later has no eligible version. Both predicates must run
 # after the FINAL merge, or an earlier version comes back. So nothing may move to
@@ -2204,6 +2226,30 @@ class CHSpanReader:
             [_row_to_chspan(r) for r in rows],
             scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
         )
+
+    def root_trace_ids_matching(
+        self, trace_ids: list[str], needle: str, *, project_id: str | None = None
+    ) -> list[str]:
+        """The traces of ``trace_ids`` in one project whose root span may show
+        ``needle`` (case-insensitive) as a feed row's input: in
+        ``attrs_string['input.value']``, a transcript message's content or the
+        ``input`` column. Ids only, in no order.
+
+        A superset for the caller to confirm: any live version of a root
+        counts (no FINAL). ``needle`` reaches the statement only as ``%(q)s``.
+        ``project_id`` is required (``UnscopedSpanReadError``).
+        """
+        _require_scope("root_trace_ids_matching", project_id=project_id)
+        if not trace_ids or not needle:
+            return []
+        params: dict[str, Any] = {
+            "tids": [str(t) for t in trace_ids],
+            "pid": str(project_id),
+            "q": needle,
+        }
+        sql = _root_search_column_sql()
+        rows = self._client.query(sql, parameters=params).result_rows
+        return [str(row[0]) for row in rows]
 
     def roots_by_session_ids(
         self, session_ids: list[str], *, project_id: str

@@ -206,7 +206,8 @@ describe("Topics first visit", () => {
     expect(await screen.findByText("Saved report data")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Set up live Topics" }));
     fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
-    expect(await screen.findByText(/4 credits \/ 1,000/)).toBeVisible();
+    // 4 of the server's credits of $0.01.
+    expect(await screen.findByText(/\$0\.04 \/ 1,000/)).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Preview sample" }),
     ).toBeDisabled();

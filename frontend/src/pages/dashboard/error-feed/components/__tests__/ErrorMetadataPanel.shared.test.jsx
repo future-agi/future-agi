@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import { MD_UP, rulesOf } from "src/utils/__tests__/styleRules";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
 import { SharedIssueContext } from "../../sharedIssueContext";
 import { useErrorFeedStore } from "../../store";
+import { palette } from "src/theme/palette";
 
 const mocks = vi.hoisted(() => ({
   useOrgMembersInfinite: vi.fn(() => ({
@@ -51,8 +52,8 @@ const error = {
   assignees: ["owner@acme.test"],
   trace_count: 8,
   first_seen: "2026-10-21T12:00:00Z",
-  external_issue_url: "https://linear.app/acme/issue/TH-1",
-  external_issue_id: "TH-1",
+  external_issue_url: "https://linear.app/acme/issue/ISSUE-1",
+  external_issue_id: "ISSUE-1",
 };
 
 const shared = {
@@ -60,7 +61,7 @@ const shared = {
   sidebar: {
     timeline: { age_days: 5 },
     evaluations: [
-      { label: "Groundedness", type: "deterministic", result: "FAIL", value: "Failed check" },
+      { label: "Groundedness", type: "deterministic", result: "failed", value: "Failed" },
     ],
     co_occurring_issues: [],
   },
@@ -93,9 +94,9 @@ describe("ErrorMetadataPanel on a shared issue", () => {
 
     expect(screen.getByText("owner@acme.test")).toBeInTheDocument();
     expect(screen.getByText("Groundedness")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /TH-1/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /ISSUE-1/ })).toHaveAttribute(
       "href",
-      "https://linear.app/acme/issue/TH-1",
+      "https://linear.app/acme/issue/ISSUE-1",
     );
     expect(
       screen.queryByRole("button", { name: /connect|create issue/i }),
@@ -117,7 +118,7 @@ describe("ErrorMetadataPanel on a shared issue", () => {
       data: {
         ...shared.sidebar,
         evaluations: [
-          { label: "Tool schema", type: "deterministic", result: "FAIL", value: "Mismatch" },
+          { label: "Tool schema", type: "deterministic", result: "unscored", value: "Mismatch" },
         ],
       },
       isLoading: false,
@@ -166,9 +167,51 @@ describe("ErrorMetadataPanel on a shared issue", () => {
     );
 
     expect(
-      screen.queryByRole("link", { name: /TH-1/ }),
+      screen.queryByRole("link", { name: /ISSUE-1/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("TH-1")).toBeInTheDocument();
+    expect(screen.getByText("ISSUE-1")).toBeInTheDocument();
+  });
+});
+
+describe("ErrorMetadataPanel Checks colours", () => {
+  it("colours each check by the verdict the API sends", () => {
+    const { status } = palette("light");
+    useErrorFeedStore.setState({ selectedTraceIdByCluster: {} });
+    render(
+      <SharedIssueContext.Provider
+        value={{
+          ...shared,
+          sidebar: {
+            ...shared.sidebar,
+            evaluations: [
+              { label: "Refund policy", type: "deterministic", result: "failed", value: "Failed" },
+              { label: "Groundedness", type: "llm_judge", result: "passed", score: 0.9 },
+              { label: "Sentiment", type: "deterministic", result: "unscored", value: "positive" },
+            ],
+          },
+        }}
+      >
+        <ErrorMetadataPanel error={error} />
+      </SharedIssueContext.Provider>,
+    );
+
+    const dotOf = (label) =>
+      within(
+        screen.getByText(label).closest("[data-testid='error-check-row']"),
+      ).getByRole("img");
+    expect(dotOf("Refund policy")).toHaveStyle({
+      backgroundColor: status.danger.solid,
+    });
+    expect(dotOf("Groundedness")).toHaveStyle({
+      backgroundColor: status.success.solid,
+    });
+    const unscored = dotOf("Sentiment");
+    expect(unscored).not.toHaveStyle({ backgroundColor: status.danger.solid });
+    expect(unscored).not.toHaveStyle({ backgroundColor: status.success.solid });
+    // The header counts agree with the dots: the unscored check is no pass.
+    expect(screen.getByTestId("error-checks")).toHaveTextContent(
+      "1 failed · 1 passed · 1 unscored",
+    );
   });
 });
 

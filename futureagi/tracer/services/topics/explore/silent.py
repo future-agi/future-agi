@@ -1,10 +1,10 @@
 """Explore view ``silent`` (E19, F166, F167): topics where users struggle
-(re-ask, correct the agent, leave early, ask for a person) while almost no
-error is logged.
+(re-ask, correct the agent, leave early, ask for a person) while few errors
+are logged, by the Topics list's own rule (``measures.silent_on``).
 
 Live only: a report sample records no behaviour, so the bridge answers
-``cannot_draw``. Reads are grouped Postgres queries over the store's
-assignments and facts; nothing calls a model.
+``cannot_draw``. Reads are the Topics list's grouped reads of the store's
+assignments, and one of its facts; nothing calls a model.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any
 import structlog
 from django.core.cache import cache
 
-from tracer.services.topics import freshness, measures
+from tracer.services.topics import analytics, freshness, measures
 from tracer.services.topics.explore import data_stamp
 from tracer.services.topics.explore.moved import cache_key
 from tracer.services.topics.explore.trends import (
@@ -36,23 +36,21 @@ from tracer.services.topics.explore.trends import (
     unit_of,
 )
 
-TITLE = "Struggles with no error"
+TITLE = "Struggles with few errors"
 SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
 # The signals as the Measure menu names them (measures.py), in session words;
 # compute() passes the project's own ("Left mid-call" on calls).
 SIGNAL_LABELS = measures.signal_labels(None, "sessions")
 # Heads the topics after the quiet ones, which lead the list.
 OTHERS_LABEL = "Other topics"
-MIN_N = 30
-MAX_ERROR_RATE = 0.005
-LIFT = 1.5
-LIFT_POINTS = 0.05
 BASIC_SHARE = 0.8
 NO_TOOL_SHARE = 0.5
 BASIC_NOTE = "Behaviour isn't read in basic mode"
-FIELDS = ("n", "err", "no_tool", "basic", *SIGNALS)
+FIELDS = ("n", "err", "no_tool", *SIGNALS)
 # How long a Signal switch re-reads the same counts from a copy.
 CACHE_S = 120
+# v2: the rows are the Topics list's, with each grouping's baseline.
+CACHE_PREFIX = "topics-explore-silent-v2"
 
 logger = structlog.get_logger(__name__)
 
@@ -68,20 +66,24 @@ def signal_noun(label: str) -> str:
     return label[:1].lower() + label[1:]
 
 
-def is_silent(stats: dict, signal: str, averages: dict) -> bool:
-    """n ≥ 30, errors under 0.5%, and the signal at least 1.5× the project
-    average and 5 points above it."""
-    n = stats.get("n") or 0
-    if n < MIN_N or _rate(stats.get("err"), n) >= MAX_ERROR_RATE:
-        return False
-    avg = _rate(averages.get(signal), averages.get("n"))
-    return _rate(stats.get(signal), n) >= max(LIFT * avg, avg + LIFT_POINTS)
+def is_silent(stats: dict, signal: str, base_rates: dict) -> bool:
+    """The Topics list's rule (``measures.silent_on``) for one signal against
+    the grouping's baseline rates."""
+    n = int(stats.get("n") or 0)
+    return measures.silent_on(
+        n,
+        int(stats.get("err") or 0),
+        _rate(stats.get(signal), n),
+        base_rates.get(signal) or 0.0,
+    )
 
 
 def is_expected(topic: dict | None, signal: str) -> bool:
     """Asking for a person is the right outcome on a hand-off topic, so it
-    is never a quiet failure there."""
-    return bool(topic and topic.get("expected_handoff")) and signal == "asked_human"
+    is never a quiet failure there (``measures.handoff_expected``)."""
+    return measures.handoff_expected(
+        bool(topic and topic.get("expected_handoff")), signal
+    )
 
 
 def _others_label(items: list[dict], lead: dict, many: str) -> str:
@@ -89,34 +91,40 @@ def _others_label(items: list[dict], lead: dict, many: str) -> str:
     rate than the answer, on fewer than MIN_N units (``many``: "calls"), it
     says why that one is not the answer."""
     small = any(
-        r["sessions"] < MIN_N and r["signal_rate"] > lead["signal_rate"]
+        r["sessions"] < measures.MIN_N and r["signal_rate"] > lead["signal_rate"]
         for r in items
         if not r["silent"] and not r["expected"]
     )
     if small:
-        return f"{OTHERS_LABEL} · fewer than {MIN_N} {many} is too few to judge"
+        return (
+            f"{OTHERS_LABEL} · fewer than {measures.MIN_N} {many} is too few to judge"
+        )
     return OTHERS_LABEL
 
 
-def _silent_rows(stats_by_topic: dict, topics: dict, signal: str, averages: dict):
+def _silent_rows(stats_by_topic: dict, topics: dict, signal: str, base_rates: dict):
     return [
         tid
         for tid, stats in stats_by_topic.items()
         if tid in topics
         and not is_expected(topics[tid], signal)
-        and is_silent(stats, signal, averages)
+        and is_silent(stats, signal, base_rates)
     ]
 
 
-def default_signal(stats: dict, topics: dict, averages: dict) -> str:
-    """The signal with the most silent rows across want and short, ties in
-    SIGNALS order, else re-asked (explore.js:357-361)."""
+def default_signal(stats: dict, topics: dict, bases: dict) -> str:
+    """The signal with the most silent rows across want and short, each
+    against its own baseline, ties in SIGNALS order, else re-asked
+    (explore.js:357-361)."""
     best, best_count = "reasked", 0
     for signal in SIGNALS:
         count = sum(
             len(
                 _silent_rows(
-                    stats.get(lens, {}), topics.get(lens, {}), signal, averages
+                    stats.get(lens, {}),
+                    topics.get(lens, {}),
+                    signal,
+                    bases.get(lens) or {},
                 )
             )
             for lens in (WANT, SHORT)
@@ -131,6 +139,7 @@ def shape_silent(
     stats: dict[str, dict[str, dict]],
     previous: dict[str, dict[str, dict]],
     averages: dict,
+    bases: dict[str, dict],
     topics: dict[str, dict[str, dict]],
     requested_lens: str,
     signal: str | None,
@@ -139,8 +148,10 @@ def shape_silent(
     unit_many: str = "sessions",
 ) -> dict:
     """The silent result. ``stats`` and ``previous`` are {lens: {topic_id:
-    {n, err, no_tool, basic, <signals>}}} for want and short, this window and
-    the one before; ``averages`` holds the same counts over every fact;
+    {n, err, no_tool, <signals>}}} for want and short, this window and the
+    one before; ``averages`` holds {n, err, basic} over every fact;
+    ``bases`` is {lens: {signal: rate}}, the baseline the Topics list reads
+    each grouping's silent failures against (``analytics.silent_base``);
     ``topics`` is {lens: {topic_id: {name, expected_handoff}}};
     ``signal_labels`` names the signals, and ``unit_many`` the units, in the
     project's words. Pure.
@@ -151,10 +162,12 @@ def shape_silent(
     labels = {**SIGNAL_LABELS, **(signal_labels or {})}
     rl = row_lens(requested_lens)
     other = WANT if rl == SHORT else SHORT
-    chosen = signal if signal in SIGNALS else default_signal(stats, topics, averages)
+    chosen = signal if signal in SIGNALS else default_signal(stats, topics, bases)
 
     def silent_in(lens, sig):
-        return _silent_rows(stats.get(lens, {}), topics.get(lens, {}), sig, averages)
+        return _silent_rows(
+            stats.get(lens, {}), topics.get(lens, {}), sig, bases.get(lens) or {}
+        )
 
     used, borrowed = rl, None
     if not silent_in(rl, chosen) and silent_in(other, chosen):
@@ -190,7 +203,9 @@ def shape_silent(
                 break
 
     avg_err = _rate(averages.get("err"), averages.get("n"))
-    avg_sig = _rate(averages.get(chosen), averages.get("n"))
+    # The baseline the verdicts used: the Topics list row's ``project_rate``.
+    used_base = bases.get(used) or {}
+    avg_sig = used_base.get(chosen) or 0.0
     rows: list[dict[str, Any]] = []
     for tid, row in stats.get(used, {}).items():
         topic = topics.get(used, {}).get(tid)
@@ -212,8 +227,9 @@ def shape_silent(
                 "previous_signal_rate": (
                     _rate(prev.get(chosen), prev.get("n")) if prev.get("n") else None
                 ),
-                "no_errors": err_rate < MAX_ERROR_RATE,
-                "silent": not expected and is_silent(row, chosen, averages),
+                # Exactly none, kept for the contract; ``silent`` allows a few.
+                "no_errors": (row.get("err") or 0) == 0,
+                "silent": not expected and is_silent(row, chosen, used_base),
                 "expected": expected,
                 "no_tool": _rate(row.get("no_tool"), n) >= NO_TOOL_SHARE,
             }
@@ -237,12 +253,13 @@ def shape_silent(
     note = None
     state = "ok"
     if lead:
+        errors = lead["errors"]
         answer_ = answer(
             [
                 strong(lead["name"]),
                 " · ",
                 strong(f"{pct(lead['signal_rate'])} {signal_noun(labels[chosen])}"),
-                " · 0 errors",
+                f" · {errors} error{'' if errors == 1 else 's'}",
             ],
             value=lead["signal_rate"],
             tone="bad",
@@ -287,56 +304,52 @@ def shape_silent(
 
 
 def counts(prefix: str = "") -> dict:
-    """The annotations every silent query uses. ``prefix`` is "fact__" on
-    assignments and "" on facts."""
+    """The window's facts the card notes beside the rows: how many, how many
+    logged an error and how many were read in basic mode. ``prefix`` is
+    "fact__" on assignments and "" on facts."""
     from django.db.models import Count, Q
 
-    out = {
+    return {
         "n": Count("id"),
         "err": Count("id", filter=Q(**{f"{prefix}metrics__error_count__gt": 0})),
-        "no_tool": Count("id", filter=Q(**{f"{prefix}no_tool": True})),
         "basic": Count("id", filter=Q(**{f"{prefix}reading_mode": "basic"})),
     }
-    for signal in SIGNALS:
-        key = f"{prefix}signals__{signal}"
-        out[signal] = Count("id", filter=Q(**{key: 1}) | Q(**{key: True}))
-    return out
 
 
-def _grouped(store, project, lens, window, unit_ids) -> list[dict]:
-    """The lens's assignments in ``window`` counted per raw topic id: every
-    signal at once, so any Signal reads from the same rows. Plain values
-    only (the id as text), so any cache can keep them."""
-    rows = (
-        store.assignments(
-            project, lens, window=window, unit_ids=unit_ids, include_other=False
-        )
-        .order_by()
-        .values("topic_id")
-        .annotate(**counts("fact__"))
-    )
+def _rows(groups: dict) -> list[dict]:
+    """``analytics.topic_aggregates`` groups as plain rows under ``FIELDS``'
+    names, for ``fold``."""
     return [
-        {**row, "topic_id": str(row["topic_id"]) if row["topic_id"] else None}
-        for row in rows
+        {
+            "topic_id": tid,
+            "n": int(group.get("n") or 0),
+            "err": int(group.get("errored") or 0),
+            "no_tool": int(group.get("no_tool") or 0),
+            **{s: int(group.get(f"s_{s}") or 0) for s in SIGNALS},
+        }
+        for tid, group in groups.items()
     ]
 
 
 def read_counts(store, project, config, window, before, unit_ids) -> dict:
     """The counts the card draws from, for both groupings, this window and
-    the one before, and the project averages. They hold every signal, so a
-    Signal switch reads them again from a copy kept CACHE_S seconds, until a
-    batch is read or a topic or session of either grouping is edited
-    (``explore.data_stamp``). Rows stay per raw topic id: merges, hand-offs
-    and hidden topics apply on every read (``fold`` with a fresh topic
-    index)."""
+    the one before, each grouping's baseline, and the window's facts. The
+    rows are the Topics list's own grouped reads (``topic_aggregates``,
+    sharing its kept copies), and the baselines the ones its rows read
+    silent failures against (``analytics.silent_base``). They hold every
+    signal, so a Signal switch reads them again from a copy kept CACHE_S
+    seconds, until a batch is read or a topic or session of either grouping
+    is edited (``explore.data_stamp``). Shown topics are picked on every
+    read (``fold`` with a fresh topic index)."""
+    stamps = {lens_id: data_stamp(project, lens_id) for lens_id in (WANT, SHORT)}
     key = cache_key(
-        "topics-explore-silent",
+        CACHE_PREFIX,
         project,
         window=[w.isoformat() for w in window],
         before=[w.isoformat() for w in before],
         unit=unit_of(config),
         unit_ids=unit_ids,
-        stamp=[data_stamp(project, lens_id) for lens_id in (WANT, SHORT)],
+        stamp=[stamps[WANT], stamps[SHORT]],
     )
     try:
         hit = cache.get(key)
@@ -345,10 +358,38 @@ def read_counts(store, project, config, window, before, unit_ids) -> dict:
     if isinstance(hit, dict):
         freshness.note_within(CACHE_S)
         return hit
+
+    def grouped(lens_id: str, span) -> dict:
+        return analytics.topic_aggregates(
+            project,
+            lens_id,
+            window=span,
+            unit_ids=unit_ids,
+            measure_id=None,
+            with_users=False,
+            _stamp=stamps[lens_id],
+        )
+
+    now = {lens_id: grouped(lens_id, window) for lens_id in (WANT, SHORT)}
+    totals = analytics.window_totals(
+        project,
+        SHORT,
+        unit_of(config),
+        window,
+        unit_ids,
+        None,
+        stamp=stamps[SHORT],
+    )
+    bases = {
+        WANT: analytics.silent_base(None, now[WANT]),
+        SHORT: analytics.silent_base(
+            analytics.window_signal_rates(totals, SHORT), now[SHORT]
+        ),
+    }
     rows = {
         lens_id: {
-            "now": _grouped(store, project, lens_id, window, unit_ids),
-            "before": _grouped(store, project, lens_id, before, unit_ids),
+            "now": _rows(now[lens_id]),
+            "before": _rows(grouped(lens_id, before)),
         }
         for lens_id in (WANT, SHORT)
     }
@@ -357,7 +398,7 @@ def read_counts(store, project, config, window, before, unit_ids) -> dict:
         .order_by()
         .aggregate(**counts(""))
     )
-    value = {"rows": rows, "averages": averages}
+    value = {"rows": rows, "bases": bases, "averages": averages}
     try:
         cache.set(key, value, CACHE_S)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
@@ -402,6 +443,7 @@ def compute(
         stats=stats,
         previous=previous,
         averages=averages,
+        bases=read["bases"],
         topics=topics,
         requested_lens=lens,
         signal=(params or {}).get("signal"),

@@ -224,23 +224,25 @@ class ExportScheduleDetailView(APIView):
             schedule = get_object_or_404(
                 _scoped_schedules(request).select_for_update(), pk=schedule_id
             )
+            previous_principal_id = schedule.created_by_id
+            # The admin who saves a change runs the schedule from now on, so it
+            # keeps running after its creator leaves.
             if dict(request.validated_data) == {"enabled": False}:
                 # Switching off checks no stored setting: a schedule whose view
                 # or columns changed since must still be possible to stop.
                 schedule.enabled = False
-                schedule.save(update_fields=["enabled", "updated_at"])
+                schedule.created_by = request.user
+                schedule.save(update_fields=["enabled", "created_by", "updated_at"])
             else:
                 serializer = ExportScheduleWriteSerializer(
                     schedule, data=request.validated_data, partial=True
                 )
                 serializer.is_valid(raise_exception=True)
-                serializer.save()
-            _audit_change(
-                request,
-                schedule,
-                "updated",
-                changed_fields=request.validated_data.keys(),
-            )
+                serializer.save(created_by=request.user)
+            changed_fields = list(request.validated_data.keys())
+            if previous_principal_id != request.user.id:
+                changed_fields.append("created_by")
+            _audit_change(request, schedule, "updated", changed_fields=changed_fields)
         return Response(ExportScheduleReadSerializer(schedule).data)
 
     @validated_request(responses={204: None, **ERROR_RESPONSES})

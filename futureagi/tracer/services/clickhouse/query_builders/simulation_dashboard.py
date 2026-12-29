@@ -23,9 +23,11 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from tracer.services.clickhouse.query_builders.dashboard import (
+    _PRESENCE_FILTER_OP_ALIAS,
     InvalidMetricCombinationError,
 )
 from tracer.services.clickhouse.query_builders.dashboard_base import (
+    CALENDAR_PRESETS,
     FILTER_OPERATORS,
     GRANULARITY_TO_CH,
     PRESET_RANGES,
@@ -34,6 +36,10 @@ from tracer.services.clickhouse.query_builders.dashboard_base import (
     _generate_time_buckets,
     _parse_dt,
     rescale_rate_to_percent,
+    resolve_calendar_preset,
+)
+from tracer.services.clickhouse.query_builders.filters import (
+    build_null_test_predicate,
 )
 
 if TYPE_CHECKING:
@@ -684,14 +690,8 @@ class SimulationQueryBuilder(DashboardQueryBuilderBase):
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:
@@ -1123,9 +1123,17 @@ LEFT JOIN simulate_run_test AS exact_run_test FINAL
                 )
 
             if op in ("is_set", "is_not_set"):
-                op_tpl = FILTER_OPERATORS.get(op)
-                if op_tpl:
-                    clauses.append(f"{col} {op_tpl}")
+                null_test = (
+                    build_null_test_predicate(col, _PRESENCE_FILTER_OP_ALIAS[op])
+                    or "0 = 1"
+                )
+                if f_name not in _STRING_DIMENSION_METRICS:
+                    clauses.append(null_test)
+                elif op == "is_set":
+                    # Nullable string columns (ended_reason) hold NULL or ''.
+                    clauses.append(f"({null_test} AND {col} {FILTER_OPERATORS[op]})")
+                else:
+                    clauses.append(f"({null_test} OR {col} {FILTER_OPERATORS[op]})")
                 continue
 
             if val is None or val == "" or val == []:

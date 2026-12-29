@@ -374,10 +374,9 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
         choices=[*RunType.choices, ("", "")], allow_null=True, allow_blank=True
     )
     row_type = serializers.ChoiceField(choices=RowType.choices)
-    weekly_spend_limit_usd = serializers.CharField(
-        allow_null=True,
-        required=False,
-        help_text="The weekly limit in USD; null when there is none.",
+    # Always sent; null when the task has no weekly limit.
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18, decimal_places=6, allow_null=True, required=True
     )
     spend_limit_reached = serializers.BooleanField(
         required=False, help_text="Whether the limit holds new evaluations back now."
@@ -440,6 +439,10 @@ class EvalTaskLogsResultSerializer(serializers.Serializer):
     warnings_count = serializers.IntegerField()
     total_count = serializers.IntegerField()
     target_count = serializers.IntegerField()
+    # True when a continuous task's counts cover only its newest
+    # ``counts_row_limit`` entries rather than its whole history.
+    counts_sampled = serializers.BooleanField()
+    counts_row_limit = serializers.IntegerField(min_value=1)
     error_groups = EvalTaskLogsErrorGroupSerializer(many=True)
     warning_groups = EvalTaskLogsWarningGroupSerializer(many=True)
     error_groups_truncated = serializers.BooleanField()

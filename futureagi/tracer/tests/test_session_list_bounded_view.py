@@ -671,6 +671,40 @@ def test_direct_write_session_attribute_query_replays_all_typed_maps():
 
 
 @pytest.mark.unit
+def test_session_span_filter_on_user_id_hash_reads_the_end_user_dimension():
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+    )
+    from tracer.services.clickhouse.query_builders.session_list import (
+        SessionListQueryBuilder,
+    )
+
+    project_id = str(uuid.uuid4())
+    hash_filter = {
+        "column_id": "user_id_hash",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "hash-abc",
+        },
+    }
+    builder = SessionListQueryBuilder(project_id=project_id, filters=[hash_filter])
+
+    span_filters = builder._extract_span_filters()
+    assert span_filters == [hash_filter]
+
+    sql, params = ClickHouseFilterBuilder(
+        table=builder.TABLE, project_id=project_id
+    ).translate(span_filters)
+    assert "FROM tracer_enduser" in sql
+    assert "user_id_hash =" in sql
+    assert "span_attr_str" not in sql
+    assert "hash-abc" in params.values()
+    assert "user_id_hash" not in params.values()
+
+
+@pytest.mark.unit
 def test_direct_write_session_attribute_merge_unions_scalar_and_json_sources():
     from tracer.views.trace_session import _merge_session_attribute_sources
 

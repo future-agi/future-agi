@@ -1445,6 +1445,23 @@ func TestConvertWithIdentities_NonStringMetadata_JSONEncoded(t *testing.T) {
 	}
 }
 
+func TestConvertWithIdentities_EmptyValueHashAndMetadataAsAbsent(t *testing.T) {
+	// An empty OTLP value is dropped by the Python ingest, so it must coerce to
+	// ""/"{}" here too, not the "null" text that would count as carried metadata.
+	traces := buildObserveSpanWith("u1", true, "", false, "", false)
+	a := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	a.PutEmpty("user.id.hash")
+	a.PutEmpty("user.metadata")
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eu := ids.EndUsers()[0]
+	if eu.UserIDHash != "" || eu.Metadata != "{}" {
+		t.Errorf("empty values: got hash=%q metadata=%q want \"\" and \"{}\"", eu.UserIDHash, eu.Metadata)
+	}
+}
+
 func TestConvertWithIdentities_MetadataHTMLNotEscaped(t *testing.T) {
 	// A map metadata value containing <, >, & must stay LITERAL (byte-parity
 	// with Python json.dumps(ensure_ascii=False) in curated_writer), NOT become
@@ -1483,12 +1500,72 @@ func TestResolveObservationType(t *testing.T) {
 		{"synonym invoke", map[string]string{"gen_ai.operation.name": "invoke"}, "chain"},
 		{"conversation passes through", map[string]string{"fi.span.kind": "conversation"}, "conversation"},
 		{"span-kind wins over operation", map[string]string{"fi.span.kind": "tool", "gen_ai.operation.name": "chat"}, "tool"},
-		{"unmapped value -> unknown", map[string]string{"llm.request.type": "completion"}, "unknown"},
+		{"openllmetry llm.request.type completion", map[string]string{"llm.request.type": "completion"}, "llm"},
+		{"openllmetry llm.request.type rerank", map[string]string{"llm.request.type": "rerank"}, "reranker"},
+		{"traceloop.span.kind workflow", map[string]string{"traceloop.span.kind": "workflow"}, "chain"},
+		{"traceloop.span.kind task", map[string]string{"traceloop.span.kind": "task"}, "chain"},
+		{"traceloop.span.kind tool", map[string]string{"traceloop.span.kind": "tool"}, "tool"},
+		{"fi.span.kind wins over traceloop", map[string]string{"fi.span.kind": "LLM", "traceloop.span.kind": "workflow"}, "llm"},
+		{"unmapped value -> unknown", map[string]string{"llm.request.type": "image_generation"}, "unknown"},
 		{"empty -> unknown", map[string]string{}, "unknown"},
 	}
 	for _, c := range cases {
 		if got := resolveObservationType(c.attrs); got != c.want {
 			t.Errorf("%s: resolveObservationType=%q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestConvertOpenLLMetryObservationTypes stores a Traceloop SDK trace (workflow
+// root, completion and rerank children) with the types the Python OpenLLMetry
+// adapter gives them, and labels the completion call's cost.
+func TestConvertOpenLLMetryObservationTypes(t *testing.T) {
+	traces := buildOTLPSpan()
+	spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	root := spans.At(0)
+	root.SetName("wf.workflow")
+	ra := root.Attributes()
+	ra.Clear()
+	ra.PutStr("traceloop.span.kind", "workflow")
+	ra.PutStr("traceloop.entity.name", "wf")
+
+	completion := spans.AppendEmpty()
+	root.CopyTo(completion)
+	completion.SetName("openai.completion")
+	completion.SetSpanID([8]byte{1, 1, 1, 1, 1, 1, 1, 1})
+	ca := completion.Attributes()
+	ca.Clear()
+	ca.PutStr("llm.request.type", "completion")
+	ca.PutStr("gen_ai.system", "openai")
+	ca.PutStr("gen_ai.request.model", "gpt-3.5-turbo-instruct")
+	ca.PutInt("gen_ai.usage.prompt_tokens", 10)
+	ca.PutInt("gen_ai.usage.completion_tokens", 5)
+
+	rerank := spans.AppendEmpty()
+	root.CopyTo(rerank)
+	rerank.SetName("cohere.rerank")
+	rerank.SetSpanID([8]byte{2, 2, 2, 2, 2, 2, 2, 2})
+	rka := rerank.Attributes()
+	rka.Clear()
+	rka.PutStr("llm.request.type", "rerank")
+	rka.PutStr("gen_ai.system", "cohere")
+
+	rows, err := Convert(traces)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("convert: rows=%d err=%v", len(rows), err)
+	}
+	want := map[string]string{"wf.workflow": "chain", "openai.completion": "llm", "cohere.rerank": "reranker"}
+	for _, r := range rows {
+		name := r["name"].(string)
+		if r["observation_type"] != want[name] {
+			t.Errorf("%s: observation_type=%v want %q", name, r["observation_type"], want[name])
+		}
+		costKind := r["attrs_string"].(map[string]string)["fi.cost.kind"]
+		if name == "openai.completion" && costKind == "" {
+			t.Errorf("%s: fi.cost.kind must be set on an LLM span with token usage", name)
+		}
+		if name != "openai.completion" && costKind != "" {
+			t.Errorf("%s: fi.cost.kind=%q, want none on a non-LLM span", name, costKind)
 		}
 	}
 }

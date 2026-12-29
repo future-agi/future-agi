@@ -59,8 +59,8 @@ func prepareInspectionContract(ctx context.Context, rc *models.RequestContext, c
 	if rc.GuardrailRequest != nil {
 		request = rc.GuardrailRequest
 	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
+	if rc.SelectedGuardrailRequest() != nil {
+		request = rc.SelectedGuardrailRequest()
 	}
 	if completeTextRequest(request) {
 		rc.Inspection.Complete(models.InspectionInput, request)

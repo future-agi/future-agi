@@ -3215,6 +3215,101 @@ describe("chat call detail tool-call isolation, words, and traces", () => {
     expect(toolRows).toHaveLength(1);
     expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
   });
+
+  it("keeps whether an eval is required or optional, and its pass threshold, on call eval results", () => {
+    const mapped = mapCallDetail({
+      id: "call-req-1",
+      simulation_call_type: "text",
+      transcript: [],
+      recordings: {},
+      evaluations: [
+        {
+          id: "eval-req",
+          name: "task_completion",
+          score: 0.65,
+          passed: false,
+          required: true,
+          optional: false,
+          pass_threshold: 0.7,
+          status: "completed",
+          reason: "Below threshold",
+        },
+        {
+          id: "eval-opt",
+          name: "tone_quality",
+          score: 0.4,
+          passed: false,
+          required: false,
+          optional: true,
+          pass_threshold: null,
+          status: "completed",
+          reason: "Curt reply",
+        },
+        {
+          id: "eval-pending",
+          name: "policy_check",
+          score: null,
+          passed: null,
+          required: true,
+          status: "pending",
+          reason: "",
+        },
+      ],
+      eval_metrics: {
+        "eval-req": {
+          id: "eval-req",
+          name: "task_completion",
+          value: 0.65,
+          type: "Score",
+          reason: "Below threshold",
+        },
+        "eval-opt": {
+          id: "eval-opt",
+          name: "tone_quality",
+          value: 0.4,
+          type: "Score",
+          reason: "Curt reply",
+        },
+        "eval-removed": {
+          id: "eval-removed",
+          name: "old_eval",
+          value: "Failed",
+          type: "Pass/Fail",
+          removed: true,
+        },
+      },
+    });
+
+    const req = mapped.evalResults.find((entry) => entry.id === "eval-req");
+    const opt = mapped.evalResults.find((entry) => entry.id === "eval-opt");
+    const pending = mapped.evalResults.find(
+      (entry) => entry.id === "eval-pending",
+    );
+    const removed = mapped.evalResults.find(
+      (entry) => entry.id === "eval-removed",
+    );
+
+    expect(req).toMatchObject({
+      required: true,
+      optional: false,
+      passThreshold: 0.7,
+      passed: false,
+    });
+    expect(opt).toMatchObject({
+      required: false,
+      optional: true,
+      passThreshold: null,
+      passed: false,
+    });
+    expect(pending).toMatchObject({
+      required: true,
+      status: "pending",
+      passed: null,
+    });
+    expect(removed.required).toBeUndefined();
+    expect(removed.optional).toBeUndefined();
+    expect(removed.removed).toBe(true);
+  });
 });
 
 // The server sends no update for the changes below, so none arrives here

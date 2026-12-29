@@ -111,9 +111,9 @@
     "count": 1,
     "reason": "Account pool live model discovery HTTP dispatch"
   },
-  "internal/alerting/alerting.go|*WebhookChannel.Deliver|Do": {
+  "internal/alerting/alerting.go|sendJSONAttempt|Do": {
     "count": 1,
-    "reason": "Alert webhook delivery; moved from Send, which now wraps Deliver so a test notification can report the destination status. Still the one sender."
+    "reason": "Shared JSON alert delivery for webhook, Slack, Teams, Google Chat and PagerDuty channels; the one sender for these guarded HTTP dispatches."
   },
   "internal/answer/near.go|near.RoundTrip|RoundTrip": {
     "count": 1,
@@ -838,6 +838,10 @@
   "internal/redisstate/budget.go|*BudgetStore.GetSpend|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/budget.go|*BudgetStore.GetSpends|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client reads spend counters in one pipeline; no provider, customer or platform credential."
   },
   "internal/redisstate/budget.go|*BudgetStore.OperationApplied|Do": {
     "count": 1,

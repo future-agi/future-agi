@@ -168,13 +168,13 @@ def replayed_span(user, workspace, monkeypatch):
     monkeypatch.setattr(
         "tracer.services.clickhouse.v2.get_reader", lambda: _Copies(copies)
     )
+    # Of no project, so that both copies can be scored with it.
     label = AnnotationsLabels.objects.create(
         name="Quality Rating",
         type=AnnotationTypeChoices.STAR.value,
         settings={"no_of_stars": 5},
         organization=user.organization,
         workspace=workspace,
-        project=older,
     )
     return SimpleNamespace(
         older=older,

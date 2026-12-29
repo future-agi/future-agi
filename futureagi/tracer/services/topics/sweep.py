@@ -64,6 +64,18 @@ def environment_scope(environment) -> list[dict]:
     ]
 
 
+def read_scope(config, scope: list | None = None) -> list[dict]:
+    """The filters of the units Topics reads: ``scope`` (the config's own
+    scope when none is given), then the config's environment. Without a
+    config, ``scope`` as it is."""
+    if scope is None:
+        scope = getattr(config, "scope_filters", None)
+    items = list(scope or [])
+    if config is None:
+        return items
+    return [*items, *environment_scope(getattr(config, "environment", ""))]
+
+
 def _is_date_item(item) -> bool:
     """Whether a filter bounds the dates, read as the list queries read it."""
     from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -90,15 +102,9 @@ def sweep_filters(config, lo: datetime, hi: datetime) -> list[dict]:
     """The config's scope without its own dates, its environment, and the
     sweep window."""
     scope = [
-        dict(item)
-        for item in (config.scope_filters or [])
-        if item and not _is_date_item(item)
+        dict(item) for item in read_scope(config) if item and not _is_date_item(item)
     ]
-    return [
-        *scope,
-        *environment_scope(getattr(config, "environment", "")),
-        window_filter(lo, hi),
-    ]
+    return [*scope, window_filter(lo, hi)]
 
 
 def _kept_below(coverage_rate) -> int | None:

@@ -246,7 +246,7 @@ func TestOrgAdmissionEstimatorOfAModelWithAnUnknownOutputLimit(t *testing.T) {
 // A prompt past the length where a model's rates go up is held at the higher
 // ones, as it is charged.
 func TestOrgAdmissionEstimatorUsesTheRatesOfALongPrompt(t *testing.T) {
-	const model = "gemini-2.5-pro" // dearer above 200,000 prompt tokens
+	const model = "gemini-3.1-pro-preview" // dearer above 200,000 prompt tokens
 	db := modeldb.New(modeldb.BundledModels, nil)
 	call := func(words int) *models.RequestContext {
 		rc := estimateRC(model, "gemini", models.BillingModeBYOK, "chat")

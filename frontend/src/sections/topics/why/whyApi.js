@@ -6326,6 +6326,14 @@ const TOPIC_CHECK_LANES = ["prompt", "model", "agent"];
 // One change's check over a topic's sessions, offered once the generated
 // API contract lists it.
 const TOPIC_CHECK_PATH = "/tracer/why/check/";
+// The compare stage's reason for a metric it cannot compare on the same days.
+const METRIC_NOT_SUPPORTED = "metric_not_supported";
+
+// The run found the metric is not a mean of its traces or sessions, so no
+// change on it can be compared.
+export function metricNotComparable(explanation) {
+  return explanation?.result?.compare_reason === METRIC_NOT_SUPPORTED;
+}
 
 // A prompt or model change someone marked by hand, saved as
 // "model:marked-<id>:<when>". A release marker is the agent lane's own.
@@ -6351,10 +6359,12 @@ export function isMarkedChange(event) {
  * /tracer/why/compare/ for a prompt version or a model, over the days the
  * run compares a change on (from 3 days before it landed to a week after
  * the start, inside the window). Null for anything else: a saved report's
- * sample, a filtered scope, another lane, no start, or a topic's check
- * before the API contract lists its route.
+ * sample, a filtered scope, another lane, a change the run cannot split
+ * traces by, no start, or a topic's check before the API contract lists its
+ * route.
  */
 export function checkItRequest(explanation, event) {
+  if (metricNotComparable(explanation)) return null;
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "topic_measure") {
     if (!isContractedApiPath(TOPIC_CHECK_PATH)) return null;
@@ -6382,6 +6392,9 @@ export function checkItRequest(explanation, event) {
   if (!SPLIT_LANES.includes(event?.kind) || !isText(ref ? String(ref) : "")) {
     return null;
   }
+  // The server marks the changes the run can split traces by: not a label
+  // moved onto or off a version, and not a speech model.
+  if (event.splits_traces !== true) return null;
   const start = timeOf(explanation?.request?.window?.start);
   const end = timeOf(explanation?.request?.window?.end);
   const at = timeOf(event.at);

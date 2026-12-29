@@ -11,45 +11,50 @@ vi.stubGlobal("localStorage", {
   setItem: (key, value) => storedValues.set(key, String(value)),
 });
 
-const navigateMock = vi.hoisted(() => vi.fn());
-const { getMock, gridState, routeState, storeListeners, storeState, validated } =
-  vi.hoisted(
-  () => {
-    const validated = [
-      {
-        column_id: "created_at",
-        filter_config: {
-          filter_type: "datetime",
-          filter_op: "between",
-          filter_value: [
-            "2026-03-01T00:00:00.000Z",
-            "2026-06-01T00:00:00.000Z",
-          ],
-        },
+const {
+  getMock,
+  gridState,
+  navigateMock,
+  routeState,
+  storeListeners,
+  storeState,
+  validated,
+} = vi.hoisted(() => {
+  const validated = [
+    {
+      column_id: "created_at",
+      filter_config: {
+        filter_type: "datetime",
+        filter_op: "between",
+        filter_value: [
+          "2026-03-01T00:00:00.000Z",
+          "2026-06-01T00:00:00.000Z",
+        ],
       },
-    ];
-    return {
-      getMock: vi.fn(),
-      gridState: { props: null, api: null },
-      routeState: { observeId: "proj-1" },
-      validated,
-      storeListeners: new Set(),
-      storeState: {
-        setGridApi: vi.fn(),
-        searchQuery: "",
-        selectedAll: false,
-        selectedRowsData: [],
-        setSelectedAll: vi.fn(),
-        setSelectedRowsData: vi.fn(),
-        clearSelection: vi.fn(),
-        columns: [],
-        setColumns: vi.fn(),
-        filters: validated,
-        setFilters: vi.fn(),
-      },
-    };
-  },
-);
+    },
+  ];
+  return {
+    getMock: vi.fn(),
+    navigateMock: vi.fn(),
+    gridState: { props: null, api: null },
+    routeState: { observeId: "proj-1" },
+    validated,
+    storeListeners: new Set(),
+    storeState: {
+      setGridApi: vi.fn(),
+      searchQuery: "",
+      selectedAll: false,
+      selectedRowsData: [],
+      setSelectedAll: vi.fn(),
+      setSelectedRowsData: vi.fn(),
+      clearSelection: vi.fn(),
+      columns: [],
+      setColumns: vi.fn(),
+      filters: validated,
+      setFilters: vi.fn(),
+    },
+  };
+});
 
 vi.mock("ag-grid-react", async () => {
   const ReactModule = await import("react");
@@ -111,11 +116,21 @@ vi.mock("../../LLMTracing/common", () => ({
 vi.mock("src/sections/project-detail/CompareDrawer/NoRowsOverlay", () => ({
   default: (content) => content,
 }));
-vi.mock("react-router", async (importOriginal) => ({
-  ...(await importOriginal()),
-  useNavigate: () => navigateMock,
-  useParams: () => ({ observeId: routeState.observeId }),
-}));
+vi.mock("react-router", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    // Record each call, then let the real router move.
+    useNavigate: () => {
+      const navigate = actual.useNavigate();
+      return (...args) => {
+        navigateMock(...args);
+        return navigate(...args);
+      };
+    },
+    useParams: () => ({ observeId: routeState.observeId }),
+  };
+});
 vi.mock("src/utils/axios", () => ({
   readQuery: (...args) => getMock(...args),
   default: { get: (...args) => getMock(...args) },
@@ -329,18 +344,95 @@ const emptyCheckpoints = (prefix) =>
     ]),
   );
 
-describe("UsersGrid deterministic pagination", () => {
-  beforeEach(() => {
-    getMock.mockReset();
-    gridState.props = null;
-    gridState.api = null;
-    routeState.observeId = "proj-1";
-    storeState.searchQuery = "";
-    storeState.filters = validated;
-    storeState.columns = [];
-    storeState.clearSelection.mockReset();
-    localStorage.clear();
+const resetGridTestState = () => {
+  getMock.mockReset();
+  navigateMock.mockReset();
+  window.history.replaceState(null, "", "/dashboard/users");
+  gridState.props = null;
+  gridState.api = null;
+  routeState.observeId = "proj-1";
+  storeState.searchQuery = "";
+  storeState.filters = validated;
+  storeState.columns = [];
+  storeState.clearSelection.mockReset();
+  localStorage.clear();
+};
+
+describe("UsersGrid row click opens user detail with the list window", () => {
+  const octWindow = JSON.stringify({
+    dateFilter: ["2026-10-01 00:00:00", "2026-10-31 23:59:59"],
+    dateOption: "Custom",
   });
+  const novWindow = JSON.stringify({
+    dateFilter: ["2026-11-01 00:00:00", "2026-11-30 23:59:59"],
+    dateOption: "Custom",
+  });
+  const listUrl = (dateWindow) =>
+    `/dashboard/users?${new URLSearchParams({ userDateFilter: dateWindow })}`;
+  const clickRow = (handler, colId = "last_active") =>
+    act(() => {
+      handler({ colDef: { colId }, data: { user_id: "u 1" } });
+    });
+  const navigatedParams = () =>
+    new URLSearchParams(navigateMock.mock.calls[0][0].split("?")[1]);
+
+  beforeEach(() => {
+    resetGridTestState();
+    getMock.mockResolvedValue(usersResponse());
+  });
+
+  it("navigates to the detail page with the list's date window", async () => {
+    window.history.replaceState(null, "", listUrl(octWindow));
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked);
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/users/u%201"),
+    );
+    const current = new URLSearchParams(window.location.search);
+    expect(current.get("userTab")).toBe("sessions");
+    expect(current.get("sessionDateFilter")).toBe(octWindow);
+    expect(current.get("primaryTraceDateFilter")).toBe(octWindow);
+  });
+
+  it("forwards the default Past 7D window when none is in the URL", () => {
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked);
+
+    const params = navigatedParams();
+    expect(JSON.parse(params.get("sessionDateFilter")).dateOption).toBe("7D");
+    expect(params.get("primaryTraceDateFilter")).toBe(
+      params.get("sessionDateFilter"),
+    );
+  });
+
+  it("reads the window at click time from the first-render handler", () => {
+    window.history.replaceState(null, "", listUrl(octWindow));
+    renderGrid();
+    const handler = gridState.props.onCellClicked;
+
+    act(() => {
+      window.history.pushState(null, "", listUrl(novWindow));
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    clickRow(handler);
+
+    expect(navigatedParams().get("sessionDateFilter")).toBe(novWindow);
+  });
+
+  it("does not navigate from the actions column", () => {
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked, "actions");
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("UsersGrid deterministic pagination", () => {
+  beforeEach(resetGridTestState);
 
   it("uses project and end-user identity for cross-project AG Grid rows", () => {
     renderGrid();
@@ -359,46 +451,6 @@ describe("UsersGrid deterministic pagination", () => {
     expect(firstId).toBe("project-a:shared-end-user-id");
     expect(secondId).toBe("project-b:shared-end-user-id");
     expect(firstId).not.toBe(secondId);
-  });
-
-  // The detail page defaults to Today: a click that drops the list's window
-  // opens it empty for a user last active a day ago.
-  it.each([
-    [
-      "the picked window",
-      {
-        dateFilter: ["2026-10-01 00:00:00", "2026-10-31 23:59:59"],
-        dateOption: "Custom",
-      },
-      "Custom",
-    ],
-    ["the default Past 7D", null, "7D"],
-  ])("opens a clicked user on %s", (_name, picked, dateOption) => {
-    window.history.replaceState(
-      {},
-      "",
-      picked
-        ? `/?${new URLSearchParams({ userDateFilter: JSON.stringify(picked) })}`
-        : "/",
-    );
-    renderGrid();
-
-    act(() =>
-      gridState.props.onCellClicked({
-        colDef: { colId: "user_id" },
-        data: { user_id: "alice@example.com" },
-      }),
-    );
-
-    const url = new URL(navigateMock.mock.lastCall[0], "http://localhost");
-    expect(url.pathname).toBe("/dashboard/users/alice%40example.com");
-    expect(url.searchParams.get("userTab")).toBe("sessions");
-    const sent = JSON.parse(url.searchParams.get("sessionDateFilter"));
-    expect(sent.dateOption).toBe(dateOption);
-    if (picked) expect(sent).toEqual(picked);
-    expect(url.searchParams.get("primaryTraceDateFilter")).toBe(
-      url.searchParams.get("sessionDateFilter"),
-    );
   });
 
   it("bounds retained blocks and concurrent server-side reads", () => {

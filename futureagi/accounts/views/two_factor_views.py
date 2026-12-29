@@ -69,6 +69,7 @@ from accounts.services.totp_service import (
     verify_totp_code,
 )
 from accounts.services.two_factor_challenge import (
+    begun_with_current_password,
     consume_challenge,
     hashed_user_id,
     log_challenge_outcome,
@@ -359,6 +360,15 @@ class TwoFactorVerifyTOTPView(APIView):
         except User.DoesNotExist:
             return self._gm.bad_request("Invalid verification session.")
 
+        if not begun_with_current_password(challenge_data, user):
+            consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="totp")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+
         # Verify TOTP code
         if not verify_totp_code(user, code):
             log_challenge_outcome("failed", user.id, method="totp")
@@ -419,6 +429,8 @@ class TwoFactorVerifyRecoveryView(APIView):
         try:
             with transaction.atomic():
                 user = lock_current_user(user)
+                if not begun_with_current_password(challenge_data, user):
+                    raise CredentialStateChanged("Credentials changed; sign in again.")
                 if not verify_recovery_code(user, code):
                     log_challenge_outcome("failed", user.id, method="recovery")
                     return self._gm.bad_request(
@@ -536,6 +548,15 @@ class TwoFactorVerifyPasskeyView(APIView):
         session_id = request.validated_data.get(
             "session_id", ""
         ) or credential_response.pop("_session_id", "")
+        if not begun_with_current_password(challenge_data, user):
+            consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="passkey")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+
         challenge_cache_key = WEBAUTHN_AUTH_CHALLENGE_KEY.format(session_id)
         raw_challenge_data = cache.get(challenge_cache_key)
         # Invalidate the challenge atomically the moment we read it — only the

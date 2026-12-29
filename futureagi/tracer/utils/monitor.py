@@ -3,6 +3,9 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple, Optional
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
+    from accounts.models.organization import Organization
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
         MonitorMetricsQueryBuilder,
     )
@@ -10,6 +13,7 @@ if TYPE_CHECKING:
 import structlog
 from clickhouse_driver.errors import ErrorCodes
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, Q
@@ -45,11 +49,15 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.utils.monitor_anomaly import (
     ANOMALY,
     INSUFFICIENT_HISTORY,
+    MIN_HISTORY_PERIODS,
+    ROLLING_BUCKET_SECONDS,
     AnomalyResult,
     aligned_history_window,
+    anomaly_settings,
     evaluate_anomaly,
+    evaluate_total_anomaly,
     full_period_values,
-    max_history_periods,
+    max_rolling_periods,
     metric_floor,
 )
 from tracer.validators import validate_slack_webhook_url
@@ -102,6 +110,24 @@ def uses_choice_threshold(eval_template) -> bool:
         EvalOutputType.PASS_FAIL.value,
         EvalOutputType.CHOICES.value,
     ) and bool(eval_template.choices)
+
+
+def live_monitor_count(organization_id: "UUID | str") -> int:
+    """Live (not deleted) monitors of the organization, in every workspace."""
+    return UserAlertMonitor.no_workspace_objects.filter(
+        organization_id=organization_id
+    ).count()
+
+
+def check_monitor_limit(organization: "Organization") -> None:
+    """Raise FeatureUnavailable when the plan allows no more monitors for the org."""
+    from tfc.ee_gating import EEResource, check_ee_can_create
+
+    check_ee_can_create(
+        EEResource.MONITORS,
+        org_id=str(organization.id),
+        current_count=live_monitor_count(organization.id),
+    )
 
 
 class MonitorConfigError(Exception):
@@ -197,6 +223,23 @@ def _metric_window_duration(monitor: UserAlertMonitor) -> timedelta:
     if monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         return timedelta(days=30)
     return timedelta(minutes=monitor.alert_frequency)
+
+
+def get_evaluation_window_seconds(monitor: UserAlertMonitor) -> int:
+    """Length of one evaluation window in seconds."""
+    return int(_metric_window_duration(monitor).total_seconds())
+
+
+def get_baseline_bucket_seconds(monitor: UserAlertMonitor) -> int | None:
+    """Percentage-change baseline bucket for window-sum metrics: one
+    evaluation window, so the baseline mean is per window like the value it
+    is compared with. None keeps calendar buckets (DAILY / MONTHLY metrics)."""
+    if monitor.metric_type in (
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+        MonitorMetricTypeChoices.TOKEN_USAGE,
+    ):
+        return get_evaluation_window_seconds(monitor)
+    return None
 
 
 def get_interval_kind(monitor: UserAlertMonitor) -> str:
@@ -771,6 +814,24 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
             monitor_id=str(monitor.id),
             metric_type=monitor.metric_type,
         )
+        if (
+            monitor.threshold_type
+            == ThresholdCalculationMethodChoices.ANOMALY_DETECTION
+        ):
+            from tracer.services.clickhouse.query_builders.monitor_metrics import (
+                NULL_ON_NO_SPEND_METRICS,
+            )
+
+            if (
+                monitor.metric_type in NULL_ON_NO_SPEND_METRICS
+                and monitor.threshold_operator == ComparisonOperatorChoices.LESS_THAN
+            ):
+                # Spend that stopped is the deepest drop below a spend baseline.
+                _check_anomaly(
+                    monitor, 0.0, time_window_start, now, builder, no_data=True
+                )
+            else:
+                _record_anomaly_state(monitor, "", now)
         return
 
     _check_thresholds_and_alert(monitor, metric_value, time_window_start, now, builder)
@@ -862,6 +923,7 @@ def _get_historical_stats(
         start_time,
         end_time,
         interval_kind=get_interval_kind(monitor),
+        bucket_seconds=get_baseline_bucket_seconds(monitor),
     )
     result = analytics.execute_ch_query(
         query,
@@ -889,55 +951,97 @@ def _get_metric_series(
         return builder.series(  # type: ignore[attr-defined,no-any-return]  # FeedbackScores
             start_time, end_time, period_seconds
         )
+    # A bucket without spend is NULL, as the value of a window without spend is.
     query, params = builder.build_time_series_query(
-        monitor.metric_type, start_time, end_time, period_seconds
+        monitor.metric_type,
+        start_time,
+        end_time,
+        period_seconds,
+        null_on_no_spend=True,
     )
-    return (
-        AnalyticsQueryService()
-        .execute_ch_query(
-            query,
-            params,
-            timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
-            server_execution_cap_ms=MONITOR_STATEMENT_SERVER_CAP_MS,
-            settings=MONITOR_CH_SETTINGS,
-        )
-        .data
-        or []
+    result = AnalyticsQueryService().execute_ch_query(
+        query,
+        params,
+        timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_STATEMENT_SERVER_CAP_MS,
+        settings=MONITOR_CH_SETTINGS,
+    )
+    if hasattr(builder, "validate_result"):
+        builder.validate_result()
+    return result.data or []
+
+
+class AnomalyBaseline(NamedTuple):
+    """How an anomaly monitor's band is drawn: the settings a check uses and
+    the past buckets it reads."""
+
+    std_multiplier: float
+    bucket_seconds: int
+    # How many buckets one evaluated value covers, and how many are read
+    # before it.
+    width: int
+    buckets: int
+    # A period without rows counts as 0; so does one without spend.
+    zero_fill: bool
+    no_spend_is_zero: bool
+
+    @property
+    def rolling(self) -> bool:
+        return self.width > 1
+
+
+def anomaly_baseline(monitor: UserAlertMonitor) -> AnomalyBaseline:
+    """The baseline the worker and the graph judge ``monitor`` with."""
+    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        NULL_ON_NO_SPEND_METRICS,
+        ZERO_ON_EMPTY_VALUE_METRICS,
+    )
+
+    metric_type = monitor.metric_type
+    # A drop below a spend baseline counts its periods without spend as 0,
+    # whatever the current value: a full stop and a near stop are judged
+    # against the same baseline.
+    spend_drop = (
+        metric_type in NULL_ON_NO_SPEND_METRICS
+        and monitor.threshold_operator == ComparisonOperatorChoices.LESS_THAN
+    )
+    window_seconds = get_evaluation_window_seconds(monitor)
+    # A 30-day total is judged against the daily totals before its window
+    # (see ROLLING_BUCKET_SECONDS).
+    rolling = metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
+    bucket_seconds = ROLLING_BUCKET_SECONDS if rolling else window_seconds
+    width = window_seconds // bucket_seconds
+    fields = UserAlertMonitor._meta
+    k, periods = anomaly_settings(
+        monitor.anomaly_std_multiplier,
+        monitor.anomaly_history_periods,
+        bucket_seconds,
+        default_std_multiplier=fields.get_field("anomaly_std_multiplier").default,
+        default_history_periods=fields.get_field("anomaly_history_periods").default,
+    )
+    if rolling:
+        periods = min(periods, max_rolling_periods(window_seconds, bucket_seconds))
+    return AnomalyBaseline(
+        std_multiplier=k,
+        bucket_seconds=bucket_seconds,
+        width=width,
+        buckets=periods + width - 1,
+        zero_fill=spend_drop or rolling or metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
+        no_spend_is_zero=spend_drop,
     )
 
 
-def evaluation_period_seconds(monitor: UserAlertMonitor) -> int:
-    """How long one evaluated value covers: a trailing day or 30 days for the
-    daily and monthly metrics, whatever the check interval, else the interval."""
-    if monitor.metric_type in (
-        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-        MonitorMetricTypeChoices.DAILY_COST,
-    ):
-        return 24 * 60 * 60
-    if monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
-        return 30 * 24 * 60 * 60
-    return monitor.alert_frequency * 60
-
-
-# A period in which nothing was spent has no value (``_get_metric_value`` gives
-# None for it), while its bucket of a series is 0.
-_NO_DATA_AT_ZERO = (
-    MonitorMetricTypeChoices.TOKEN_USAGE,
-    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
-    MonitorMetricTypeChoices.DAILY_COST,
-)
-
-
-def anomaly_period_values(
-    monitor: UserAlertMonitor, rows, start: datetime, end: datetime
-) -> list[float]:
-    """The values an anomaly band is learned from: one per whole past period of
-    ``[start, end)`` that has data."""
-    values = full_period_values(rows, start, end, evaluation_period_seconds(monitor))
-    if monitor.metric_type in _NO_DATA_AT_ZERO:
-        return [value for value in values if value]
-    return [value for value in values if value is not None]
+def anomaly_baseline_values(
+    baseline: AnomalyBaseline, rows, start: datetime, end: datetime
+) -> list[float | None]:
+    """The values a band is learned from: one per whole bucket of
+    ``[start, end]``."""
+    values = full_period_values(
+        rows, start, end, baseline.bucket_seconds, zero_fill=baseline.zero_fill
+    )
+    if baseline.no_spend_is_zero:
+        return [value or 0.0 for value in values]
+    return values
 
 
 def judge_anomaly(
@@ -945,12 +1049,23 @@ def judge_anomaly(
 ) -> AnomalyResult:
     """``current_value`` against the band the monitor's settings draw around
     ``history``; the worker and the graph judge with this one."""
+    baseline = anomaly_baseline(monitor)
+    floor = metric_floor(str(monitor.metric_type))
+    if baseline.rolling:
+        return evaluate_total_anomaly(
+            current_value,
+            history,
+            baseline.width,
+            baseline.std_multiplier,
+            monitor.threshold_operator,
+            metric_floor=floor,
+        )
     return evaluate_anomaly(
         current_value,
         history,
-        monitor.anomaly_std_multiplier,
+        baseline.std_multiplier,
         monitor.threshold_operator,
-        metric_floor=metric_floor(str(monitor.metric_type)),
+        metric_floor=floor,
     )
 
 
@@ -960,26 +1075,30 @@ def _check_anomaly(
     time_window_start: datetime,
     now: datetime,
     builder: Optional["MonitorMetricsQueryBuilder"] = None,
+    *,
+    no_data: bool = False,
 ) -> None:
-    """Judge the value against the range the metric kept lately, and alert when
-    it leaves it.
+    """Judge the value against the band over the monitor's past periods, and
+    alert when it leaves it.
 
     One alert per departure: sent when the value goes outside, not again at
     every check while it stays there. The first judgement of a monitor never
     sends: monitors saved long before they were judged at all would otherwise
     all alert at once. A value still outside at the next check does.
-    """
-    period_seconds = evaluation_period_seconds(monitor)
-    value_start = min(time_window_start, now - timedelta(seconds=period_seconds))
+
+    ``no_data``: the window had no value and ``current_value`` stands in for
+    it; without a baseline the state stays ``""`` (no data)."""
+    baseline = anomaly_baseline(monitor)
     start, end = aligned_history_window(
-        value_start,
-        period_seconds,
-        min(monitor.anomaly_history_periods, max_history_periods(period_seconds)),
+        time_window_start, baseline.bucket_seconds, baseline.buckets
     )
-    rows = _get_metric_series(monitor, start, end, period_seconds, builder)
-    result = judge_anomaly(
-        monitor, current_value, anomaly_period_values(monitor, rows, start, end)
-    )
+    history = _anomaly_history(monitor, builder, baseline, start, end)
+    # No spend now is judged only against a baseline with spend: otherwise
+    # every idle window would be a drop.
+    if no_data and sum(1 for value in history if value) < MIN_HISTORY_PERIODS:
+        _record_anomaly_state(monitor, "", now)
+        return
+    result = judge_anomaly(monitor, current_value, history)
 
     state = result.state
     if state == ANOMALY and not _departure_already_sent(monitor, now):
@@ -988,16 +1107,67 @@ def _check_anomaly(
         ):
             # Left empty, so the next check may send.
             state = ""
-        elif not _send_anomaly(monitor, current_value, result, time_window_start, now):
+        elif not _send_anomaly(
+            monitor,
+            current_value,
+            result,
+            time_window_start,
+            now,
+            unit="days" if baseline.rolling else "periods",
+        ):
             return
+    _record_anomaly_state(monitor, state, now)
 
-    # Only on the rule that was judged: an edit made meanwhile starts anew.
+
+def _anomaly_history(
+    monitor: UserAlertMonitor,
+    builder: Optional["MonitorMetricsQueryBuilder"],
+    baseline: AnomalyBaseline,
+    start: datetime,
+    end: datetime,
+) -> list[float | None]:
+    """The baseline's values, one per whole bucket in ``[start, end]``.
+
+    The buckets are closed, so checks until ``end`` moves reuse them: cached
+    per monitor edit and window for at most one bucket and one day."""
+    edited = monitor.updated_at.timestamp() if monitor.updated_at else ""
+    key = (
+        f"monitor-anomaly-history:{monitor.pk}:{edited}:{baseline.bucket_seconds}:"
+        f"{int(start.timestamp())}:{int(end.timestamp())}:"
+        f"{int(baseline.zero_fill)}{int(baseline.no_spend_is_zero)}"
+    )
+    try:
+        cached: list[float | None] | None = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning(
+            "monitor_anomaly_history_cache_unread", monitor_id=str(monitor.id)
+        )
+        cached = None
+    if cached is not None:
+        return cached
+
+    rows = _get_metric_series(monitor, start, end, baseline.bucket_seconds, builder)
+    history = anomaly_baseline_values(baseline, rows, start, end)
+    try:
+        cache.set(key, history, min(baseline.bucket_seconds, 24 * 60 * 60))
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning(
+            "monitor_anomaly_history_cache_unwritten", monitor_id=str(monitor.id)
+        )
+    return history
+
+
+def _record_anomaly_state(monitor: UserAlertMonitor, state: str, now: datetime) -> None:
+    """Store what the check found; ``""`` also means the last check had no data."""
+    # A queryset update: the instance was read before the statements, and saving
+    # it would overwrite edits made since. Only on the rule that was judged: an
+    # edit made meanwhile starts anew.
     UserAlertMonitor.objects.filter(
         pk=monitor.pk, updated_at=monitor.updated_at
     ).update(last_evaluation_state=state, last_evaluation_at=now)
 
 
-# A monitor not judged for this many checks (muted, or no data) starts a new
+# A monitor not judged for this many checks (muted, for one) starts a new
 # departure when it is judged outside again.
 _DEPARTURE_GAP_CHECKS = 3
 
@@ -1015,14 +1185,15 @@ def _send_anomaly(
     result: AnomalyResult,
     time_window_start: datetime,
     now: datetime,
+    *,
+    unit: str,
 ) -> bool:
     """Alert on a value outside the band; False when the monitor was muted."""
-    above = monitor.threshold_operator != ComparisonOperatorChoices.LESS_THAN
     message = (
         f"Metric '{monitor.name}' for project '{monitor.project.name}' "  # type: ignore[union-attr]  # its reader requires a project
-        f"({current_value:.2f}) is {'above' if above else 'below'} the range it "
-        f"usually keeps ({result.lower:.2f} to {result.upper:.2f}, average "
-        f"{result.mean:.2f})."
+        f"({current_value:.2f}) is outside its expected range "
+        f"({result.lower:.2f} to {result.upper:.2f}; mean {result.mean:.2f} "
+        f"over the last {result.count} {unit})."
     )
     return _handle_alert_trigger(
         monitor,
@@ -1031,7 +1202,7 @@ def _send_anomaly(
         time_window_start,
         now,
         current_value=current_value,
-        threshold_value=result.upper if above else result.lower,
+        threshold_value=result.edge,
     )
 
 

@@ -23,7 +23,6 @@ import {
 } from "../hooks/hostedAvailability";
 import FilterSelect from "../components/FilterSelect";
 import McpIcon from "../components/McpIcon";
-import { apiErrorMessage } from "../api";
 import { hasStoredCredential, stripSecrets } from "../utils";
 import { catalogTag } from "../virtual/virtualServers";
 import AddMCPServerDialog from "./AddMCPServerDialog";
@@ -217,13 +216,8 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           setConfirmRemove(false);
           if (openId === serverId) setOpenId(null);
         },
-        onError: (error) => {
-          // The reason can be another server, which the message names.
-          enqueueSnackbar(apiErrorMessage(error, "Failed to remove server"), {
-            variant: "error",
-          });
-          setConfirmRemove(false);
-        },
+        // useRemoveMCPServer toasts the failure with the server's reason.
+        onError: () => setConfirmRemove(false),
       },
     );
   };

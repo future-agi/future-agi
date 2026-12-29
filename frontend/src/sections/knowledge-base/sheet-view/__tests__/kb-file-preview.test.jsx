@@ -115,6 +115,45 @@ describe("Knowledge Base file preview", () => {
     expect(document.body.innerHTML).not.toContain("officeapps.live.com");
   });
 
+  it("treats a document as private when its visibility is omitted", () => {
+    usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
+      name: "policy.docx",
+      type: "docx",
+      url: "https://files.example.test/policy.docx",
+    });
+
+    const state = usePdfPreviewStore.getState().openPdfPreviewDrawer;
+    expect(state.isPublic).toBe(false);
+
+    render(<PdfPreviewDrawer />);
+
+    expect(
+      screen.getByText("Preview unavailable for this file type"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Download file").closest("button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Load external content" }),
+    ).toBeNull();
+    expect(document.body.innerHTML).not.toContain("officeapps.live.com");
+  });
+
+  it("offers the external viewer for a document marked public", () => {
+    usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
+      isPublic: true,
+      name: "brochure.docx",
+      type: "docx",
+      url: "https://files.example.test/brochure.docx",
+    });
+
+    render(<PdfPreviewDrawer />);
+
+    expect(
+      screen.getByRole("button", { name: "Load external content" }),
+    ).toBeInTheDocument();
+  });
+
   it("renders an image preview in the drawer and revokes blob URLs on close", () => {
     usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
       isPublic: false,

@@ -31,11 +31,7 @@ import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { seriesColor } from "src/theme/data-colors";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
-import { actionErrorMessage } from "src/sections/projects/requestErrors";
-import {
-  WEEKLY_REVIEW,
-  addTopicsWidget,
-} from "src/sections/insights-hub/dashboardWidgetApi";
+import useAddTopicsWidget from "src/sections/insights-hub/useAddTopicsWidget";
 import {
   formatCount,
   formatPercent,
@@ -67,6 +63,7 @@ import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
 import { simulateTip } from "../topic/loop/loopModel";
 import { useSimulateReady } from "../topic/loop/useLoopSteps";
+import { ITEM_SX } from "../track/TrackAsTopicMenuItems";
 import { useLiveRead } from "./liveApi";
 import {
   chartMarks,
@@ -652,6 +649,10 @@ WaterfallColumn.propTypes = {
   unfilteredUnits: PropTypes.string,
 };
 
+// A step opens only when it has a topic behind it ("No problem found" has none).
+const stepOpens = (column) =>
+  column.kind === "step" && Boolean(column.item?.topic_id);
+
 // A step's tooltip: its change split into how the topic was served and how
 // many asked, then where a click goes. With `some`, only some sessions have a
 // value of the measure (a vote): the second part is the topic's share of those,
@@ -694,7 +695,7 @@ function stepTip(column, unit, mode, some) {
     );
   }
   if (item.expected_handoff) lines.push("Handing over is expected here");
-  return { lines, go: openGo(column.name) };
+  return { lines, go: stepOpens(column) ? openGo(column.name) : null };
 }
 
 // What the anchor columns compare: clicking one picks another compare.
@@ -823,7 +824,7 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
         {model.columns.map((column) => {
           const anchorColumn = column.kind === "start" || column.kind === "end";
           const onClick =
-            column.kind === "step"
+            stepOpens(column)
               ? () => open(column.item)
               : column.kind === "others" && smaller.length
                 ? toggle
@@ -1376,7 +1377,7 @@ function PairsGrid({ grid, open, onCell, linkOf }) {
       ? `${topic.name} · ${column.key_label} · ${column.label}: too few ${cell?.sessions ? `(${formatCount(cell.sessions)})` : ""} to compare`
       : [
           `${topic.name} · ${column.key_label} · ${column.label}`,
-          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest) : formatPercent(cell.rest)} for the rest`,
+          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest_rate) : formatPercent(cell.rest)} for the rest`,
           `${formatCount(cell.sessions)} sessions`,
           cellGo(topic, column),
         ].join(" · ");
@@ -1834,7 +1835,7 @@ const fixChips = (item) =>
 
 // The one action a Fix first row offers, by the kind of fix: Simulate fix
 // for a topic that got worse, Copy feature request for one with no tool,
-// Ask these sessions for one failing with no error, else Open topic.
+// Ask these sessions for one failing with few errors, else Open topic.
 function FixAction({ item, open, ask, units }) {
   const id = item.action?.id;
   const silent = id === "ask" || (item.chips ?? []).includes("silent_failure");
@@ -2446,7 +2447,7 @@ SpendView.propTypes = {
   units: PropTypes.object,
 };
 
-// ---- Struggles with no error: errors to the left, the signal to the right
+// ---- Struggles with few errors: errors to the left, the signal to the right
 
 const SILENT_COLUMNS =
   "minmax(180px,1.2fr) minmax(100px,1fr) minmax(140px,1.4fr) 56px";
@@ -3611,48 +3612,13 @@ const VIEWS = {
 // the map card's and a topic's Explore fold's buttons do. Picking a tile
 // already opens a view full width, so the ⋯ has no Open full width.
 function ExploreMore({ view, scope, measureId, title }) {
-  const navigate = useNavigate();
   const [anchor, setAnchor] = useState(null);
-  const [pending, setPending] = useState(false);
-  const add = async () => {
-    setAnchor(null);
-    if (pending) return;
-    setPending(true);
-    try {
-      const added = await addTopicsWidget({
-        view: `explore:${view}`,
-        projectId: scope.project_id,
-        params: { lens: scope.lens, measure: measureId },
-      });
-      const where = `Dashboards › ${added?.dashboard_name || WEEKLY_REVIEW}`;
-      enqueueSnackbar(
-        title ? `Added to ${where}: “${title}”` : `Added to ${where}`,
-        {
-          variant: "success",
-          action: added?.url
-            ? () => (
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => navigate(added.url)}
-                >
-                  Open Dashboards
-                </Button>
-              )
-            : undefined,
-        },
-      );
-    } catch (error) {
-      enqueueSnackbar(
-        actionErrorMessage(error, {
-          fallback: "Couldn't add this view to a dashboard.",
-        }),
-        { variant: "error" },
-      );
-    } finally {
-      setPending(false);
-    }
-  };
+  const { add, pending, canAdd, reason } = useAddTopicsWidget({
+    view: `explore:${view}`,
+    projectId: scope.project_id,
+    params: { lens: scope.lens, measure: measureId },
+    title,
+  });
   return (
     <>
       <Tooltip title="More actions" arrow>
@@ -3673,12 +3639,21 @@ function ExploreMore({ view, scope, measureId, title }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        <MenuItem onClick={add} disabled={pending}>
-          <ListItemIcon>
-            <Iconify icon="solar:add-square-linear" width={14} />
-          </ListItemIcon>
-          <ListItemText>Add to dashboard</ListItemText>
-        </MenuItem>
+        <Tooltip title={reason} describeChild>
+          <MenuItem
+            onClick={() => {
+              setAnchor(null);
+              add();
+            }}
+            disabled={pending || !canAdd}
+            sx={ITEM_SX}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:add-square-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Add to dashboard</ListItemText>
+          </MenuItem>
+        </Tooltip>
       </Menu>
     </>
   );
@@ -4008,7 +3983,7 @@ LiveInsights.propTypes = {
   onSplit: PropTypes.func,
   // {options, value, onPick}: What moved's anchors pick the compare.
   compare: PropTypes.object,
-  // Switches Group by (Struggles with no error's "See <topic> →").
+  // Switches Group by (Struggles with few errors' "See <topic> →").
   onLens: PropTypes.func,
   // Whether the person may start a report (Explain in Reports on a row).
   canReport: PropTypes.bool,

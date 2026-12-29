@@ -154,6 +154,7 @@ const AddExistingDataset = ({
   sessionFilters,
   selectAll,
   selectAllFilters,
+  selectAllTopic,
   currentTab,
   onSuccess,
 }) => {
@@ -362,6 +363,19 @@ const AddExistingDataset = ({
       }
     });
 
+    const selection =
+      currentTab === "sessions"
+        ? {
+            session_ids: selectedSessions,
+            session_filters: sessionFilters || [],
+          }
+        : importSelection({
+            currentTab,
+            selectedTraces,
+            selectedSpans,
+            selectedNode,
+          });
+
     addToDatasetMutation({
       dataset_id: selectedDataset,
       mapping_config,
@@ -373,18 +387,13 @@ const AddExistingDataset = ({
       ...(selectAll && Array.isArray(selectAllFilters)
         ? { filters: selectAllFilters }
         : {}),
+      // The Trace list's topic narrows a trace select-all to the topic's
+      // traces, as the grid's count does.
+      ...(selectAll && selectAllTopic && "trace_ids" in selection
+        ? { list_topic: selectAllTopic }
+        : {}),
       project: observeId,
-      ...(currentTab === "sessions"
-        ? {
-            session_ids: selectedSessions,
-            session_filters: sessionFilters || [],
-          }
-        : importSelection({
-            currentTab,
-            selectedTraces,
-            selectedSpans,
-            selectedNode,
-          })),
+      ...selection,
     });
   };
 
@@ -750,6 +759,7 @@ AddExistingDataset.propTypes = {
   sessionFilters: PropTypes.array,
   selectAll: PropTypes.bool,
   selectAllFilters: PropTypes.array,
+  selectAllTopic: PropTypes.string,
   currentTab: PropTypes.string,
   onSuccess: PropTypes.func,
 };

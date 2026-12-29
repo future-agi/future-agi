@@ -95,7 +95,7 @@ def test_a_dormant_alert_learns_first_and_alerts_from_the_next_check(
     _check(anomaly_monitor, 500.0, now=NOW + timedelta(hours=1))
     log = UserAlertMonitorLog.objects.get()
     assert log.type == "critical"
-    assert "is above the range it usually keeps" in log.message
+    assert "is outside its expected range" in log.message
     assert sent == [log.message]
     assert anomaly_monitor.last_evaluation_state == "anomaly"
 
@@ -152,17 +152,18 @@ def test_too_little_history_never_alerts_and_the_first_enough_one_is_silent(
 
 def test_no_data_in_the_window_is_not_judged(anomaly_monitor, sent):
     _check(anomaly_monitor, None)
-    assert anomaly_monitor.last_evaluation_at is None
+    assert anomaly_monitor.last_evaluation_state == ""
+    assert anomaly_monitor.last_evaluation_at == NOW
     assert sent == []
 
 
 def test_periods_without_spend_are_no_history(anomaly_monitor):
-    # The current value of a period without tokens is "no data", so its bucket
-    # of the series, a 0, must not pull the average down either.
+    # The current value of a period without tokens is "no data", and so is its
+    # bucket of the series: it must not pull the average down either.
     UserAlertMonitor.objects.filter(pk=anomaly_monitor.pk).update(
         metric_type="token_usage"
     )
-    _check(anomaly_monitor, 100.0, history=[0.0, 0.0, 100.0, 0.0, 100.0])
+    _check(anomaly_monitor, 100.0, history=[None, None, 100.0, None, 100.0])
     assert anomaly_monitor.last_evaluation_state == "insufficient_history"
 
 
@@ -179,20 +180,22 @@ def test_history_ends_before_the_window_being_judged(anomaly_monitor):
 
 
 @pytest.mark.parametrize(
-    "metric_type, days, periods",
-    [("daily_cost", 1, 7), ("monthly_tokens_spent", 30, 3)],
+    # A 30-day total is judged from the days before it: 7 totals span 36 days.
+    "metric_type, window_days, history_days",
+    [("daily_cost", 1, 7), ("monthly_tokens_spent", 30, 36)],
 )
-def test_trailing_metrics_are_judged_against_whole_past_days_or_months(
-    anomaly_monitor, metric_type, days, periods
+def test_trailing_metrics_are_judged_against_whole_past_days(
+    anomaly_monitor, metric_type, window_days, history_days
 ):
     UserAlertMonitor.objects.filter(pk=anomaly_monitor.pk).update(
         metric_type=metric_type, alert_frequency=5
     )
     service = _check(anomaly_monitor, 10.0, history=[])
     params = service.execute_ch_query.call_args_list[1].args[1]
-    assert params["freq_seconds"] == days * 86400
-    assert params["end_time"] <= (NOW - timedelta(days=days)).replace(tzinfo=None)
-    assert params["end_time"] - params["start_time"] == timedelta(days=days * periods)
+    assert params["freq_seconds"] == 86400
+    window_start = (NOW - timedelta(days=window_days)).replace(tzinfo=None)
+    assert params["end_time"] <= window_start
+    assert params["end_time"] - params["start_time"] == timedelta(days=history_days)
 
 
 def test_a_mute_during_the_check_sends_nothing_and_leaves_the_state(
@@ -280,5 +283,5 @@ def test_anomaly_alert_fires_on_real_clickhouse_data(anomaly_monitor, sent):
     assert anomaly_monitor.metric_type == MonitorMetricTypeChoices.SPAN_RESPONSE_TIME
     _process_monitor(anomaly_monitor, now)
     log = UserAlertMonitorLog.objects.get()
-    assert "(5000.00) is above the range" in log.message
+    assert "(5000.00) is outside its expected range" in log.message
     assert sent == [log.message]

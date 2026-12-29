@@ -31,6 +31,17 @@ import ConnectTracingProjectLine, {
   HostedObservabilityRow,
 } from "./ConnectTracingProjectLine";
 import {
+  ChatTransportMapping,
+  ChatTransportPicker,
+  ConnectionCheck,
+} from "./ChatTransportFields";
+import {
+  EMPTY_MAPPING,
+  URL_PLACEHOLDERS,
+  buildChatTransport,
+  endpointUrlErrorOf,
+} from "./chatTransport";
+import {
   PROJECT_KEPT_ON_RECONNECT,
   parseProjectLinkConflict,
   tracingProjectRequestFields,
@@ -72,18 +83,11 @@ const PLATFORMS = {
   },
 };
 
-const httpUrlErrorOf = (raw) => {
-  const value = String(raw || "").trim();
-  if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return "Use an http:// or https:// endpoint URL";
-    }
-    return null;
-  } catch {
-    return "Enter a valid http:// or https:// URL";
-  }
+const ENDPOINT_HELPERS = {
+  http: "OpenAI-compatible or HTTP chat endpoint URL reachable from this workspace.",
+  sse: "An endpoint that streams its reply as server-sent events.",
+  websocket:
+    "A WebSocket the agent listens on. One socket stays open for the whole conversation.",
 };
 
 const DEFAULT_CONCURRENCY = 5;
@@ -192,6 +196,7 @@ export default function PlatformConnectFlow({
     agentSpeaksFirst: false,
     systemPrompt: "",
     observabilityEnabled: true,
+    transport: "http",
   });
   const { data: capabilities } = useCapabilities({ enabled: isHostedPlatform });
   // Where call import can't be turned on, the server refuses an agent sent with
@@ -199,6 +204,8 @@ export default function PlatformConnectFlow({
   const importUnavailable =
     capabilities?.voice_provider_import_enabled === false;
   const observabilityEnabled = form.observabilityEnabled && !importUnavailable;
+  const [mapping, setMapping] = useState(EMPTY_MAPPING);
+  const [connectionCheck, setConnectionCheck] = useState(null);
   const [tracingProject, setTracingProject] = useState(() =>
     prefillProjectId
       ? {
@@ -214,6 +221,11 @@ export default function PlatformConnectFlow({
   const set = (field) => (value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
     setRefusal((prev) => (prev?.field === field ? null : prev));
+    setConnectionCheck(null);
+  };
+  const setChatMapping = (next) => {
+    setMapping(next);
+    setConnectionCheck(null);
   };
   const fieldError = (field) =>
     refusal?.field === field ? refusal.text : undefined;
@@ -227,9 +239,14 @@ export default function PlatformConnectFlow({
   const livekitUrlError = spec.livekit
     ? livekitUrlErrorOf(form.livekitUrl)
     : null;
-  const endpointUrlError = spec.chatEndpoint
-    ? httpUrlErrorOf(form.endpointUrl)
-    : null;
+  const isProcess = spec.chatEndpoint && form.transport === "process";
+  const endpointUrlError =
+    spec.chatEndpoint && !isProcess
+      ? endpointUrlErrorOf(form.transport, form.endpointUrl)
+      : null;
+  const chatTransport = spec.chatEndpoint
+    ? buildChatTransport(form.transport, mapping)
+    : { value: null };
   // A blank prompt is asked for below; past the limit the server refuses it.
   const promptTooLong =
     spec.needsPrompt && form.systemPrompt.trim()
@@ -241,6 +258,7 @@ export default function PlatformConnectFlow({
     !tracingProject.projectId;
   const missing = [
     !form.name.trim() && "Name the agent",
+    chatTransport.error,
     spec.chatEndpoint && !form.endpointUrl.trim() && "Add the endpoint URL",
     endpointUrlError,
     !spec.phoneOnly &&
@@ -282,6 +300,9 @@ export default function PlatformConnectFlow({
           ? {
               description: form.systemPrompt.trim(),
               websocket_url: form.endpointUrl.trim(),
+              ...(chatTransport.value
+                ? { chat_transport: chatTransport.value }
+                : {}),
               ...(form.modelName.trim()
                 ? { model: form.modelName.trim() }
                 : {}),
@@ -364,6 +385,28 @@ export default function PlatformConnectFlow({
     },
   });
 
+  const check = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async () =>
+      (
+        await axios.post(endpoints.agentDefinitions.create, {
+          ...payload(false),
+          check_connection: true,
+        })
+      ).data,
+    onSuccess: (data) => setConnectionCheck(data?.connection_check || null),
+    onError: () => setConnectionCheck(null),
+  });
+  // The check sends the create request with check_connection, so it needs what that
+  // request requires (the agent name) plus everything the endpoint itself needs. The
+  // prompt is optional there.
+  const checkBlocked =
+    !canConnect ||
+    !form.name.trim() ||
+    !form.endpointUrl.trim() ||
+    Boolean(endpointUrlError) ||
+    Boolean(chatTransport.error);
+
   useEffect(() => {
     onBusyChange?.(save.isPending);
     return () => onBusyChange?.(false);
@@ -431,27 +474,42 @@ export default function PlatformConnectFlow({
           />
         )}
         {spec.chatEndpoint && (
+          <ChatTransportPicker
+            value={form.transport}
+            onChange={set("transport")}
+          />
+        )}
+        {spec.chatEndpoint && !isProcess && (
           <>
             <Field
               label="Endpoint URL"
               required
-              placeholder="https://your-agent.example.com/v1/chat/completions"
+              placeholder={URL_PLACEHOLDERS[form.transport]}
               value={form.endpointUrl}
               onChange={set("endpointUrl")}
               error={endpointUrlError || fieldError("endpointUrl")}
               mono
-              helper="OpenAI-compatible or HTTP chat endpoint URL reachable from this workspace."
+              helper={ENDPOINT_HELPERS[form.transport]}
               inputProps={{ "aria-label": "Endpoint URL" }}
             />
-            <Field
-              label="Model name (optional)"
-              placeholder="gpt-4o-mini"
-              value={form.modelName}
-              onChange={set("modelName")}
-              mono
-              inputProps={{ "aria-label": "Model name (optional)" }}
-            />
+            {form.transport === "http" && (
+              <Field
+                label="Model name (optional)"
+                placeholder="gpt-4o-mini"
+                value={form.modelName}
+                onChange={set("modelName")}
+                mono
+                inputProps={{ "aria-label": "Model name (optional)" }}
+              />
+            )}
           </>
+        )}
+        {spec.chatEndpoint && (
+          <ChatTransportMapping
+            transport={form.transport}
+            mapping={mapping}
+            onChange={setChatMapping}
+          />
         )}
         {spec.livekit && (
           <Field
@@ -465,7 +523,7 @@ export default function PlatformConnectFlow({
             inputProps={{ "aria-label": "LiveKit URL" }}
           />
         )}
-        {!spec.phoneOnly && (
+        {!spec.phoneOnly && !isProcess && (
           <Field
             label={spec.keyLabel || "API key"}
             required={!spec.chatEndpoint}
@@ -499,7 +557,7 @@ export default function PlatformConnectFlow({
             inputProps={{ "aria-label": "LiveKit API secret" }}
           />
         )}
-        {spec.needsPrompt && (
+        {spec.needsPrompt && !isProcess && (
           <Field
             label="System prompt"
             required
@@ -510,6 +568,15 @@ export default function PlatformConnectFlow({
             helper={spec.promptHelper}
             error={promptTooLong || undefined}
             inputProps={{ "aria-label": "System prompt" }}
+          />
+        )}
+        {spec.chatEndpoint && !isProcess && (
+          <ConnectionCheck
+            disabled={checkBlocked}
+            pending={check.isPending}
+            result={connectionCheck}
+            error={check.isError ? refusalText(check.error) : null}
+            onCheck={() => check.mutate()}
           />
         )}
         {!chat && (

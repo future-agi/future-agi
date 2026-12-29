@@ -2,7 +2,7 @@ import EmptyState from "src/components/empty-state";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   Box,
   Button,
@@ -343,6 +343,7 @@ SparkRow.propTypes = {
 function EventsChart({
   flat = false,
   data = null,
+  usersTotal = 0,
   deployMarkers: deployMarkersProp = null,
   loading = false,
 }) {
@@ -353,14 +354,20 @@ function EventsChart({
   const deployMarkers = deployMarkersProp ?? [];
 
   const evtSeries = eventsData.map((d) => ({
-    x: new Date(d.date).getTime(),
+    x: parseISO(d.date).getTime(),
     y: d.errors,
+  }));
+
+  const usersSeries = eventsData.map((d) => ({
+    x: parseISO(d.date).getTime(),
+    y: d.users ?? 0,
   }));
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
 
   const axisLabelColor = theme.palette.text.tertiary;
   const gridColor = theme.palette.divider;
   const evtColor = seriesColor(theme, 1);
+  const usrColor = isDark ? "rgba(99,155,245,0.18)" : "rgba(147,197,253,0.55)";
 
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
@@ -488,38 +495,49 @@ function EventsChart({
         gap={2.5}
         sx={{ px: 2, pt: 1.25, pb: 0.5, flexShrink: 0 }}
       >
-        <Stack direction="row" alignItems="baseline" gap={0.75}>
-          <Stack direction="row" alignItems="center" gap={0.5}>
-            <Box
-              sx={{
-                width: 8,
-                height: 8,
-                borderRadius: "2px",
-                bgcolor: evtColor,
-                flexShrink: 0,
-              }}
-            />
-            <Typography
-              fontSize="11px"
-              color="text.secondary"
-              sx={{ textTransform: "none", letterSpacing: 0 }}
-            >
-              Events
-            </Typography>
+
+        {[
+          { label: "Events", total: totalEvents, color: evtColor },
+          { label: "Users", total: usersTotal, color: usrColor },
+        ].map((item) => (
+          <Stack
+            key={item.label}
+            direction="row"
+            alignItems="baseline"
+            gap={0.75}
+          >
+            <Stack direction="row" alignItems="center" gap={0.5}>
+              <Box
+                sx={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: "2px",
+                  bgcolor: item.color,
+                  flexShrink: 0,
+                }}
+              />
+              <Typography
+                fontSize="11px"
+                color="text.secondary"
+                sx={{ textTransform: "none", letterSpacing: 0 }}
+              >
+                {item.label}
+              </Typography>
+            </Stack>
+            {loading ? (
+              <Skeleton width={28} height={14} sx={{ borderRadius: "4px" }} />
+            ) : (
+              <Typography
+                fontSize="12px"
+                fontWeight={600}
+                color="text.primary"
+                sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
+              >
+                {item.total.toLocaleString()}
+              </Typography>
+            )}
           </Stack>
-          {loading ? (
-            <Skeleton width={28} height={14} sx={{ borderRadius: "4px" }} />
-          ) : (
-            <Typography
-              fontSize="12px"
-              fontWeight={600}
-              color="text.primary"
-              sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
-            >
-              {totalEvents.toLocaleString()}
-            </Typography>
-          )}
-        </Stack>
+        ))}
       </Stack>
 
       {/* Chart — full width */}
@@ -557,6 +575,7 @@ function EventsChart({
 EventsChart.propTypes = {
   flat: PropTypes.bool,
   data: PropTypes.array,
+  usersTotal: PropTypes.number,
   deployMarkers: PropTypes.array,
   loading: PropTypes.bool,
 };
@@ -2849,6 +2868,7 @@ export default function OverviewTab({
               <EventsChart
                 flat
                 data={eventsOverTime}
+                usersTotal={overview?.users_in_window ?? 0}
                 loading={isOverviewLoading && !overview}
               />
             ) : (

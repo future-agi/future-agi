@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from ee.agenthub.insights import agent as insight_agent
+from ee.agenthub.insights.billing import PREVIEW_UNITS
 from ee.agenthub.insights.facets import clean_attributes, extract, included, lens_for
 from ee.agenthub.insights.llm import THINKING, THINKING_TOKENS, Spend, chat_json
 from ee.agenthub.insights.units import load_units, shortened
@@ -92,20 +93,29 @@ def preview(
 ) -> list[dict]:
     """``engine`` is the engine the preview runs on (the server's choice for a
     simulation run); without it, the agent when one is configured. A unit that
-    could not be read is not previewed."""
-    loaded = load_units(
-        unit,
-        project_id,
-        unit_ids[:3],
-        since=since,
-        until=until,
-        **(read_options or {}),
-    )
-    loaded = {
-        key: text
-        for key, text in loaded.items()
-        if not (getattr(text, "metrics", None) or {}).get("unreadable")
-    }
+    could not be read is not previewed. ``unit_ids`` are candidates, read in
+    order ``PREVIEW_UNITS`` at a time until that many readable units are
+    found."""
+    shared: dict = {}
+    loaded: dict = {}
+    for start in range(0, len(unit_ids), PREVIEW_UNITS):
+        batch = load_units(
+            unit,
+            project_id,
+            unit_ids[start : start + PREVIEW_UNITS],
+            since=since,
+            until=until,
+            shared=shared,
+            **(read_options or {}),
+        )
+        loaded.update(
+            (key, text)
+            for key, text in batch.items()
+            if not (getattr(text, "metrics", None) or {}).get("unreadable")
+        )
+        if len(loaded) >= PREVIEW_UNITS:
+            break
+    loaded = dict(list(loaded.items())[:PREVIEW_UNITS])
     attributes = clean_attributes(attributes)
     spend = spend if spend is not None else Spend()
     on_agent = (

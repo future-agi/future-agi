@@ -47,6 +47,7 @@ const payload = (samplingPolicy) => ({
     last_run: null,
     run_type: "historical",
     row_type: "spans",
+    weekly_spend_limit_usd: null,
     run_condition: null,
     webhook_configured: false,
     webhook_condition: null,
@@ -142,9 +143,28 @@ describe("generated task-details contract", () => {
         warning_groups: [],
         error_groups_truncated: false,
         warning_groups_truncated: false,
+        counts_sampled: false,
+        counts_row_limit: 10000,
       },
     };
     expect(TracerEvalTaskGetEvalTaskLogsResponse.parse(logs)).toEqual(logs);
+  });
+
+  it.each(["5.000000", null])("carries the weekly spend limit %j", (limit) => {
+    const response = payload(null);
+    response.result.weekly_spend_limit_usd = limit;
+    expect(
+      TracerEvalTaskGetEvalDetailsResponse.parse(response).result
+        .weekly_spend_limit_usd,
+    ).toBe(limit);
+  });
+
+  it("requires the weekly spend limit key", () => {
+    const response = payload(null);
+    delete response.result.weekly_spend_limit_usd;
+    expect(
+      TracerEvalTaskGetEvalDetailsResponse.safeParse(response).success,
+    ).toBe(false);
   });
 
   it("rejects paginated envelopes and malformed sampling policies", () => {

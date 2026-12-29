@@ -149,6 +149,24 @@ def _compensating_disable_gateway_key(
     return False
 
 
+def discard_new_key(api_key: AgentccAPIKey) -> bool:
+    """End a key that was just made and whose secret nobody was given.
+
+    The row is revoked first, whatever the gateway answers: a revoked key is in
+    no list that gateways load, so each of them drops it at its next key sync,
+    after the short grace for new keys. Returns whether the gateway confirmed
+    the revoke. If not, the ID stays in orphan-key tracking.
+    """
+    try:
+        _mark_revoked(api_key)
+    finally:
+        # Also when the row could not be written: one of the two must end it.
+        confirmed = _compensating_disable_gateway_key(
+            get_gateway_client(), api_key.gateway_key_id
+        )
+    return confirmed
+
+
 def _is_platform_byok_key(key) -> bool:
     """Whether ``key`` is an org-bound platform BYOK relay key."""
     return bool(getattr(key, "is_platform_key", False)) and platform_byok_relay(

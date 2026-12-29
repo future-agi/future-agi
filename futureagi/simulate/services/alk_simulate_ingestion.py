@@ -184,6 +184,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "billed_text_tokens",
         "text_call_usage_receipts",
         "system_engine_costs_verified",
+        "system_engine_cost_micros",
         # Server-owned template-row reconciliation markers used for batch slot
         # deduplication and serializer leak guards.
         "persona_attribution",
@@ -2706,7 +2707,7 @@ def _apply_payload(
             existing["livekit"] = provider_data
         call_execution.provider_call_data = existing
 
-    from simulate.services.voice_billing import SYSTEM_ENGINE_COSTS_METADATA_KEY
+    from simulate.services.voice_billing import clear_system_engine_costs
 
     if payload.get("call_metadata"):
         # Caller-wins merge, so drop the backend-owned bookkeeping keys first —
@@ -2718,15 +2719,12 @@ def _apply_payload(
         }
         merged = dict(call_execution.call_metadata or {})
         merged.update(incoming)
-        merged.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+        clear_system_engine_costs(merged)
         call_execution.call_metadata = merged
-    elif (
-        isinstance(call_execution.call_metadata, dict)
-        and SYSTEM_ENGINE_COSTS_METADATA_KEY in call_execution.call_metadata
-    ):
+    elif isinstance(call_execution.call_metadata, dict):
         cleaned = dict(call_execution.call_metadata)
-        cleaned.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
-        call_execution.call_metadata = cleaned
+        if clear_system_engine_costs(cleaned):
+            call_execution.call_metadata = cleaned
 
     _reconcile_template_row_attribution(call_execution, payload, sdk_caller=sdk_caller)
 

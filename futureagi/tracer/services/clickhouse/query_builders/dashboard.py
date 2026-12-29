@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
@@ -56,6 +57,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
     ClickHouseFilterBuilder,
     boolean_meta_presence_condition,
+    build_null_test_predicate,
     resolve_annotation_label_output_type,
     resolve_boolean_meta_value,
     resolve_eval_filter_metadata,
@@ -65,6 +67,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
 )
+from tracer.services.clickhouse.query_builders.ttft import TTFT_FILTER_EXPRESSION
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
@@ -235,6 +238,9 @@ _AGENT_TALK_PERCENTAGE_ROOT_EXPR = (
     ]
 )
 
+# Derived numeric metrics that use NULL, not the empty string, for "no value".
+_NULL_ABSENT_METRICS = frozenset({"agent_talk_percentage", "time_to_first_token"})
+
 SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "project": ("spans", "project_id"),
     "latency": ("spans", "latency_ms"),
@@ -252,10 +258,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
         f"if(isFinite({_AGENT_TALK_PERCENTAGE_ROOT_EXPR}), "
         f"{_AGENT_TALK_PERCENTAGE_ROOT_EXPR}, null)",
     ),
-    "time_to_first_token": (
-        "spans",
-        "span_attr_num['gen_ai.server.time_to_first_token']",
-    ),
+    # NULL when the span carries no TTFT; seconds-unit spans read in ms.
+    "time_to_first_token": ("spans", TTFT_FILTER_EXPRESSION),
     "cost": ("spans", "cost"),
     "session_count": (
         "spans",
@@ -594,6 +598,40 @@ PRESET_RANGES: dict[str, timedelta | None] = {
     "6M": timedelta(days=180),
     "12M": timedelta(days=365),
 }
+
+# Presets that cover a calendar day rather than a rolling span.
+CALENDAR_PRESETS: tuple[str, ...] = ("today", "yesterday")
+
+
+def calendar_preset_day(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of the whole local day ``today``/``yesterday`` names.
+
+    ``tz_name`` is an IANA zone; ``None`` keeps UTC days. The day ends 1 µs
+    before the next local midnight, so a DST day spans 23 h or 25 h.
+    """
+    local_now = now.astimezone(ZoneInfo(tz_name or "UTC"))
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+    if preset != "today":
+        day_start -= timedelta(days=1)
+    next_start = day_start + timedelta(days=1)
+    return (
+        day_start.astimezone(UTC),
+        next_start.astimezone(UTC) - timedelta(microseconds=1),
+    )
+
+
+def resolve_calendar_preset(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of ``today``/``yesterday`` as a local day in ``tz_name``.
+
+    Today ends at ``now``; yesterday is the whole local day before it.
+    """
+    start, end = calendar_preset_day(preset, tz_name, now)
+    return (start, now) if preset == "today" else (start, end)
+
 
 GRANULARITY_TO_CH: dict[str, str] = {
     "minute": "toStartOfMinute",
@@ -1038,14 +1076,8 @@ class DashboardQueryBuilder:
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:
@@ -1983,6 +2015,31 @@ class DashboardQueryBuilder:
             return self._qualify_span_expression(expression, alias)
         return expression
 
+    def _system_metric_presence_predicate(
+        self,
+        metric_name: str,
+        expression: str,
+        op: str,
+        *,
+        is_string: bool,
+    ) -> str:
+        """is_set / is_not_set on a system metric already resolved to SQL.
+
+        Numeric metrics get a null test. On CH25 ``spans`` the latency, token
+        and cost columns are non-Nullable ``DEFAULT 0``, so there the test is
+        constant: every span is set and none is not set.
+        """
+        if metric_name == "environment":
+            if op == "is_set":
+                return f"({expression} != '' AND {expression} != 'default')"
+            return f"({expression} = '' OR {expression} = 'default')"
+        if is_string:
+            return f"{expression} {FILTER_OPERATORS[op]}"
+        return (
+            build_null_test_predicate(expression, _PRESENCE_FILTER_OP_ALIAS[op])
+            or "0 = 1"
+        )
+
     def _breakdown_column_expression(self, breakdown_name: str) -> str | None:
         if (
             self._direct_end_users_available
@@ -2126,9 +2183,9 @@ class DashboardQueryBuilder:
         )
         if metric_name == "latency":
             where_clauses.append("(parent_span_id IS NULL OR parent_span_id = '')")
-        elif metric_name == "agent_talk_percentage":
-            # count() ignores its operand: restrict this metric's population
-            # to finite canonical conversation-root values, including zero.
+        elif metric_name in _NULL_ABSENT_METRICS:
+            # count() ignores its operand: restrict the population to spans
+            # that carry a value, including zero.
             where_clauses.append(f"isNotNull({col_expr})")
 
         spans_flat = self._spans_source(
@@ -2770,7 +2827,10 @@ class DashboardQueryBuilder:
                 raise InvalidMetricCombinationError(
                     f"Unsupported eval dashboard filter operation: {op}"
                 )
-            if is_presence and f_type != "eval_metric":
+            if is_presence and not (
+                f_type == "eval_metric"
+                or (f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS)
+            ):
                 # Legacy no-value span filters have no scalar operand. The
                 # canonical attribute and presence adapters ran above.
                 continue
@@ -2785,7 +2845,17 @@ class DashboardQueryBuilder:
                     if string_expression is not None
                     else self._system_metric_expression(metric_key, alias="s")
                 )
-                if is_range:
+                if is_presence:
+                    filter_on_span = True
+                    where_parts.append(
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            span_expr,
+                            op,
+                            is_string=string_expression is not None,
+                        )
+                    )
+                elif is_range:
                     filter_on_span = True
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
@@ -3393,16 +3463,27 @@ class DashboardQueryBuilder:
                     expression = f"s.{attribute_map}[%({key_param})s]"
                     is_string_filter = attribute_type not in ("number", "boolean")
 
-                if (
-                    filter_type == "system_metric"
-                    and filter_name.lower() == "environment"
-                    and operation in ("is_set", "is_not_set")
+                if filter_type == "system_metric" and operation in (
+                    "is_set",
+                    "is_not_set",
                 ):
                     span_predicates.append(
-                        f"({expression} != '' AND {expression} != 'default')"
-                        if operation == "is_set"
-                        else f"({expression} = '' OR {expression} = 'default')"
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            expression,
+                            operation,
+                            is_string=is_string_filter,
+                        )
                     )
+                    continue
+
+                if (
+                    filter_type == "system_metric"
+                    and filter_name.lower() in _NULL_ABSENT_METRICS
+                    and operation in ("is_set", "is_not_set")
+                ):
+                    null_test = "IS NOT NULL" if operation == "is_set" else "IS NULL"
+                    span_predicates.append(f"{expression} {null_test}")
                     continue
 
                 if operation in (
@@ -3875,6 +3956,9 @@ class DashboardQueryBuilder:
         if not any(labels for _metric_info, labels in labels_by_metric):
             return metric_results
 
+        from tracer.services.clickhouse.filter_value_reads import (
+            system_metric_url_source_spec,
+        )
         from tracer.services.simulation_recordings import RecordingLookupUnavailable
 
         active_memo: dict[Any, Any] = memo if memo is not None else {}
@@ -3902,19 +3986,17 @@ class DashboardQueryBuilder:
         gated_infos: list[dict] = []
         masked_by_metric: list[dict[str, _BreakdownLabel]] = []
 
+        # What each metric looks up, collected first: the lookups of a widget
+        # share its time.
+        needed_by_metric: list[dict[tuple[int, str, str], list[str]]] = []
         for (metric_info, link_labels), (_info, rows) in zip(
             labels_by_metric, metric_results, strict=True
         ):
-            masked: dict[str, _BreakdownLabel] = {}
-            masked_by_metric.append(masked)
-            if not link_labels:
-                gated_infos.append(metric_info)
-                continue
-
-            metric_type = self._metric_type_for_info(metric_info)
-            slots = self._breakdown_slots_for_metric(metric_info)
-            widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
+            needed_by_metric.append(needed)
+            if not link_labels:
+                continue
+            slots = self._breakdown_slots_for_metric(metric_info)
             publishable = self._publishable_labels(rows)
 
             for label in link_labels:
@@ -3931,11 +4013,34 @@ class DashboardQueryBuilder:
                             part
                         )
 
+        def widens(metric_info: dict) -> bool:
+            return self._metric_type_for_info(metric_info) == "eval_metric"
+
+        # The lookups still to run. A slot without a span source runs none.
+        waiting = {
+            (slot_kind, slot_key, widens(metric_info))
+            for (metric_info, _labels), needed in zip(
+                labels_by_metric, needed_by_metric, strict=True
+            )
+            for _slot_idx, slot_kind, slot_key in needed
+            if slot_kind != "system_metric"
+            or system_metric_url_source_spec(slot_key) is not None
+        }
+        for (metric_info, link_labels), needed in zip(
+            labels_by_metric, needed_by_metric, strict=True
+        ):
+            masked: dict[str, _BreakdownLabel] = {}
+            masked_by_metric.append(masked)
+            if not link_labels:
+                gated_infos.append(metric_info)
+                continue
+
+            slots = self._breakdown_slots_for_metric(metric_info)
+            widen_on_miss = widens(metric_info)
             verdicts_by_slot: dict[int, UrlValueVerdicts] = {}
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
-                known = decided.get(
-                    (slot_kind, slot_key, widen_on_miss), _NO_URL_VERDICTS
-                )
+                slot = (slot_kind, slot_key, widen_on_miss)
+                known = decided.get(slot, _NO_URL_VERDICTS)
                 candidates = [
                     value
                     for value in candidates
@@ -3955,15 +4060,20 @@ class DashboardQueryBuilder:
                 elif slot_kind == "end_user":
                     value_sql = held_sql = ""
                 else:
-                    from tracer.services.clickhouse.filter_value_reads import (
-                        system_metric_url_source_spec,
-                    )
-
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
+                # An equal share of the time left for each lookup still to run: a
+                # long one leaves time for the others, a short one its rest.
+                lookup_deadline = deadline
+                if deadline is not None and len(waiting) > 1:
+                    left_ms = deadline.total_ms - deadline.elapsed_ms()
+                    lookup_deadline = ReadDeadline.start(
+                        max(1, int(left_ms / len(waiting)))
+                    )
+                waiting.discard(slot)
                 scope: dict[str, Any] = {
                     "project_ids": project_ids,
                     "window_start": start_date,
@@ -3971,7 +4081,7 @@ class DashboardQueryBuilder:
                     "widen_on_miss": widen_on_miss,
                     "slice_over_budget": True,
                     "organization": organization,
-                    "deadline": deadline,
+                    "deadline": lookup_deadline,
                     "trace_execute": trace_execute,
                     "memo": active_memo,
                 }
@@ -4000,7 +4110,7 @@ class DashboardQueryBuilder:
                         **scope,
                     )
                 verdicts = known.joined(verdicts)
-                decided[(slot_kind, slot_key, widen_on_miss)] = verdicts
+                decided[slot] = verdicts
                 verdicts_by_slot[slot_idx] = verdicts
 
             for label in link_labels:
@@ -4835,23 +4945,16 @@ class DashboardQueryBuilder:
                     logger.warning("Skipping unknown filter metric: %s", f_name)
                     continue
 
-                # This derived numeric value represents absence with NULL,
-                # not the empty string used by legacy system dimensions.
-                if f_name == "agent_talk_percentage" and op in ("is_set", "is_not_set"):
-                    null_test = "IS NOT NULL" if op == "is_set" else "IS NULL"
-                    clauses.append(f"{col} {null_test}")
-                    continue
-
-                if f_name == "environment" and op in ("is_set", "is_not_set"):
+                if op in ("is_set", "is_not_set"):
                     clauses.append(
-                        f"({col} != '' AND {col} != 'default')"
-                        if op == "is_set"
-                        else f"({col} = '' OR {col} = 'default')"
+                        self._system_metric_presence_predicate(
+                            f_name, col, op, is_string=is_string_filter
+                        )
                     )
                     continue
 
                 # No-value operators
-                if op in ("is_set", "is_not_set", "is_numeric", "is_not_numeric"):
+                if op in ("is_numeric", "is_not_numeric"):
                     op_tpl = FILTER_OPERATORS.get(op)
                     if op_tpl:
                         clauses.append(f"{col} {op_tpl}")
@@ -5433,10 +5536,12 @@ def _generate_time_buckets(
     *,
     limit: int | None = None,
 ) -> list[str]:
-    """Generate all time bucket ISO strings between *start* and *end*.
+    """Generate the time bucket ISO strings covering ``[start, end)``.
 
-    Mirrors the ClickHouse ``toStartOf*`` bucketing so that the response
-    includes every expected bucket — even those with no data (filled with null).
+    Mirrors the ClickHouse ``toStartOf*`` bucketing and the SQL's exclusive end
+    so that the response includes every expected bucket — even those with no
+    data (filled with null). A partial last bucket before a non-aligned end is
+    kept.
     """
     buckets: list[str] = []
     if granularity == "minute":
@@ -5463,7 +5568,7 @@ def _generate_time_buckets(
 
     stop_at = limit + 1 if limit is not None else None
     if granularity == "month":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break
@@ -5473,13 +5578,13 @@ def _generate_time_buckets(
             else:
                 cur = cur.replace(month=cur.month + 1)
     elif granularity == "year":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break
             cur = cur.replace(year=cur.year + 1)
     else:
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break

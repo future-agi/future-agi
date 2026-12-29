@@ -11,6 +11,7 @@ import {
   parseDashboardInstant,
   DEFAULT_DATE_PRESET,
 } from "../dashboardDateRange";
+import calendarDayCases from "../../../../../api_contracts/dashboards/calendar-day-cases.json";
 
 const NOW = new Date("2026-06-15T10:30:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -33,7 +34,7 @@ describe("getDateRange", () => {
     });
   });
 
-  it("yesterday → full previous local day (00:00 → 23:59:59.999)", () => {
+  it("yesterday → full previous local day (00:00 → 23:59:59.999999)", () => {
     const expStart = new Date(NOW);
     expStart.setDate(expStart.getDate() - 1);
     expStart.setHours(0, 0, 0, 0);
@@ -42,9 +43,42 @@ describe("getDateRange", () => {
     expEnd.setHours(23, 59, 59, 999);
     expect(getDateRange("yesterday", NOW)).toEqual({
       start: expStart.toISOString(),
-      end: expEnd.toISOString(),
+      end: expEnd.toISOString().replace(/Z$/, "999Z"),
     });
   });
+
+  // The fixture the backend resolve_calendar_preset test also reads:
+  // [now, zone, today start, yesterday start, yesterday end].
+  describe.each(
+    calendarDayCases.cases.map((c) => [
+      c.now,
+      c.zone,
+      c.today_start,
+      c.yesterday_start,
+      c.yesterday_end,
+    ]),
+  )(
+    "local calendar day at %s in %s",
+    (now, zone, todayStart, yesterdayStart, yesterdayEnd) => {
+      afterEach(() => vi.unstubAllEnvs());
+
+      it("today runs from local midnight to now", () => {
+        vi.stubEnv("TZ", zone);
+        expect(getDateRange("today", new Date(now))).toEqual({
+          start: todayStart,
+          end: now,
+        });
+      });
+
+      it("yesterday is the whole previous local day", () => {
+        vi.stubEnv("TZ", zone);
+        expect(getDateRange("yesterday", new Date(now))).toEqual({
+          start: yesterdayStart,
+          end: yesterdayEnd,
+        });
+      });
+    },
+  );
 
   it("30m → exactly 30 minutes before now, ending now", () => {
     const r = getDateRange("30m", NOW);

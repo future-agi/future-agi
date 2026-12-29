@@ -6,6 +6,7 @@ with and without ``ee/`` on the path.
 """
 
 import json
+import uuid
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -558,3 +559,89 @@ class TestLegacyKbSdkSnippet:
         explicit = auth_client.get(KB_URL, {"name": "snippet-kb", "type": "create"})
 
         assert default.json()["result"]["code"] == explicit.json()["result"]["code"]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.integration
+@pytest.mark.api
+class TestKbFileStorageUsage:
+    """A file is billed once its rows are stored, under an id of its own."""
+
+    @pytest.fixture
+    def refused(self, mocker, allow_entitlements):
+        """The names of the files that storage refuses."""
+        names: set[str] = set()
+
+        def put(object_key, data, length, **kwargs):
+            if data.getvalue().decode() in names:
+                raise OSError("storage refused the file")
+            return "bucket"
+
+        mocker.patch("tfc.utils.storage.get_storage_client")
+        mocker.patch("tfc.utils.storage.put_private_object", side_effect=put)
+        mocker.patch(
+            "tfc.utils.storage.get_object_url", return_value="https://storage.test/1"
+        )
+        mocker.patch(f"{MODULE}.schedule_kb_ingestion_on_commit")
+        return names
+
+    @pytest.fixture
+    def events(self, monkeypatch):
+        seen: list = []
+        monkeypatch.setattr("ee.usage.services.emitter.emit", seen.append)
+        return seen
+
+    def _send(self, send, capture, data, contents):
+        files = [
+            _upload(f"{index}.txt", content.encode())
+            for index, content in enumerate(contents)
+        ]
+        with capture(execute=True):
+            return send(KB_URL, {**data, "file": files}, format="multipart")
+
+    def test_a_create_that_fails_bills_nothing_and_the_next_one_each_file_once(
+        self, auth_client, refused, events, django_capture_on_commit_callbacks
+    ):
+        contents = ["first file", "second", "third one"]
+        create = (auth_client.post, django_capture_on_commit_callbacks)
+        refused.add("third one")
+
+        response = self._send(*create, {"name": "metered-kb"}, contents)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KnowledgeBaseFile.objects.filter(name="metered-kb").exists()
+        assert events == []
+
+        refused.clear()
+        response = self._send(*create, {"name": "metered-kb"}, contents)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert [event.amount for event in events] == [len(c) for c in contents]
+        assert {event.event_type for event in events} == {"kb_storage"}
+        result = response.json()["result"]
+        assert {e.properties["kb_id"] for e in events} == {str(result["kb_id"])}
+        assert [event.event_id for event in events] == [
+            str(uuid.uuid5(uuid.NAMESPACE_URL, f"futureagi:kb-file:{file_id}"))
+            for file_id in result["file_ids"]
+        ]
+
+    def test_files_added_to_a_knowledge_base_are_billed_when_they_are_kept(
+        self,
+        auth_client,
+        organization,
+        refused,
+        events,
+        django_capture_on_commit_callbacks,
+    ):
+        kb = KnowledgeBaseFile.objects.create(
+            name="grown-kb", organization=organization, created_by="Test User", size=0
+        )
+        add = (auth_client.patch, django_capture_on_commit_callbacks)
+        refused.add("second")
+
+        response = self._send(*add, {"kb_id": str(kb.id)}, ["first file", "second"])
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert events == []
+
+        refused.clear()
+        response = self._send(*add, {"kb_id": str(kb.id)}, ["first file", "second"])
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert [event.amount for event in events] == [10, 6]

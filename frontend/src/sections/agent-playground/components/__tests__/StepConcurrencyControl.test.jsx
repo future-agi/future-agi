@@ -136,6 +136,41 @@ describe("StepConcurrencyControl", () => {
     ).toBe(10);
   });
 
+  it("keeps a rename made while the failing save was in flight", () => {
+    renderControl();
+    const input = screen.getByLabelText("Concurrent steps");
+    fireEvent.change(input, { target: { value: "4" } });
+    fireEvent.blur(input);
+
+    act(() => {
+      const store = useAgentPlaygroundStore.getState();
+      store.setCurrentAgent({ ...store.currentAgent, name: "Renamed" });
+    });
+    act(() => mockUpdateGraph.mock.calls[0][1].onError(new Error("failed")));
+
+    expect(useAgentPlaygroundStore.getState().currentAgent).toEqual({
+      id: "g1",
+      name: "Renamed",
+      max_concurrent_nodes: 10,
+    });
+  });
+
+  it("leaves another agent alone when a save fails late", () => {
+    renderControl();
+    const input = screen.getByLabelText("Concurrent steps");
+    fireEvent.change(input, { target: { value: "4" } });
+    fireEvent.blur(input);
+
+    const otherAgent = { id: "g2", name: "Other", max_concurrent_nodes: 7 };
+    act(() => {
+      useAgentPlaygroundStore.getState().setCurrentAgent(otherAgent);
+    });
+    act(() => mockUpdateGraph.mock.calls[0][1].onError(new Error("failed")));
+
+    expect(useAgentPlaygroundStore.getState().currentAgent).toEqual(otherAgent);
+    expect(input).toHaveValue(7);
+  });
+
   it("shows a generic save failure when the server did not answer", () => {
     renderControl();
     const input = screen.getByLabelText("Concurrent steps");

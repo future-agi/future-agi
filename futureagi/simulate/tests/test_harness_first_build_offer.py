@@ -581,6 +581,66 @@ class TestAnswer:
         card.refresh_from_db()
         assert card.state == "pending"
 
+    @pytest.mark.parametrize("with_sandbox", [False, True])
+    def test_first_build_offer_browser_gate_respects_browser_sandbox(
+        self, user, workspace, storage, scheduled, with_sandbox
+    ):
+        from simulate.services.agent_setup import store_agent
+        from simulate.tests.test_agent_setup_service import source_agent
+
+        environment, _a1, a2, card = _offered(
+            user,
+            workspace,
+            storage,
+            f"fb-browser-{'on' if with_sandbox else 'off'}",
+            reuse=KEEP,
+        )
+        assert store_agent(
+            agent_version_id=a2.id,
+            agent=source_agent(
+                extension={
+                    "contract": {
+                        "modality": "chat",
+                        "environment_needs": ["browser"],
+                    }
+                }
+            ),
+            sdk_version="0.2.3",
+        )
+        if with_sandbox:
+            HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+                payload={
+                    **(environment.payload or {}),
+                    "metadata": {
+                        **((environment.payload or {}).get("metadata") or {}),
+                        "surface_works_by": "page",
+                        "browser_local_world": True,
+                    },
+                }
+            )
+            environment.refresh_from_db()
+
+        stack, retry, _reading = _answering(
+            {"side_effect": lambda job, **_: (job, "start")}
+        )
+        if with_sandbox:
+            with stack:
+                item = nudges.answer_nudge(
+                    environment, card.id, answer="yes", user=user, request=object()
+                )
+            assert item["state"] == "applied"
+            retry.assert_called_once()
+        else:
+            with stack, pytest.raises(HostedHarnessError) as refused:
+                nudges.answer_nudge(
+                    environment, card.id, answer="yes", user=user, request=object()
+                )
+            assert (refused.value.code, refused.value.status_code) == (
+                "agent_type_unsupported",
+                409,
+            )
+            retry.assert_not_called()
+
 
 @pytest.mark.django_db
 class TestMakeDefault:

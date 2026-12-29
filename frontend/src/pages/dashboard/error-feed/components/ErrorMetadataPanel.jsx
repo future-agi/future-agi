@@ -1204,13 +1204,6 @@ Integrations.propTypes = {
   canTriage: PropTypes.bool,
 };
 
-// Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
-// `"llm" | "pass" | "deterministic"`. Translate on the way in.
-const EVAL_TYPE_MAP = {
-  llm_judge: "llm",
-  deterministic: "deterministic",
-};
-
 export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
   const errorSeverity = error?.severity ?? "high";
   const errorAssignee = error?.assignees?.[0] ?? null;
@@ -1310,7 +1303,6 @@ export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
 
   const qualityScores = (sidebar?.evaluations ?? []).map((ev) => ({
     label: ev.label,
-    type: EVAL_TYPE_MAP[ev.type] ?? ev.type,
     result: ev.result,
     score: ev.score ?? undefined,
     value: ev.value ?? undefined,
@@ -1337,7 +1329,7 @@ export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
         borderStyle: "solid",
         borderWidth: { xs: "1px 0 0", md: "0 0 0 1px" },
         borderColor: "divider",
-        overflowY: "auto",
+        overflowY: { xs: "visible", md: "auto" },
         // Long values truncate inside their rows; the panel never scrolls
         // sideways (TH-16385).
         overflowX: "hidden",
@@ -1511,7 +1503,7 @@ export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
           </Stack>
         </Section>
 
-        {/* ── Verification Checks (calm semantic colours, never red-washed) ── */}
+        {/* ── Verification Checks (coloured by the API's verdict) ── */}
         {sidebarPending ? (
           <Section title="Checks">
             <Stack gap={0.75}>
@@ -1523,6 +1515,7 @@ export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
         ) : (
           qualityScores.length > 0 && (
             <ErrorChecksList key={error.cluster_id} checks={qualityScores} />
+
           )
         )}
 

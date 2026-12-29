@@ -32,7 +32,7 @@ function Fallback() {
     Box,
     {
       sx: {
-        p: { xs: 2, md: 3 },
+        p: 2,
         display: "flex",
         flexDirection: "column",
         gap: 2,

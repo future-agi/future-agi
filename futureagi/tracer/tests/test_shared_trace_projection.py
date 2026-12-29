@@ -288,6 +288,22 @@ def test_flags_stay_flags_when_content_is_hidden(monkeypatch) -> None:
     assert span["input"] == "[hidden: io]"
 
 
+def test_feed_traces_tab_keeps_total_exact_flag_under_hide_io(monkeypatch) -> None:
+    monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: "hide_io")
+    payload = {
+        "traces": {
+            "traces": [{"id": "trace-1", "input": "private"}],
+            "total": 1,
+            "total_exact": False,
+        }
+    }
+    result = shared_trace_projection.project_shared_feed_payload(payload, "proj-1")
+
+    assert result["traces"]["total_exact"] is False
+    assert result["traces"]["total"] == 1
+    assert result["traces"]["traces"][0]["input"] == "[hidden: io]"
+
+
 def test_signed_url_query_params_vs_s3_presigned(monkeypatch) -> None:
     monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: None)
     azure_sas = "https://acct.blob.core.windows.net/c/f?sv=2023-01-01&sig=secret123"

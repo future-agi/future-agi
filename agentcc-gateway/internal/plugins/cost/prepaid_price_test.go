@@ -45,7 +45,7 @@ func TestAPrepaidKeyKeepsThePriceOfItsCalls(t *testing.T) {
 		{name: "above 272,000 tokens with a vendor-named override", provider: "openai", model: "gpt-5.4", in: 300_000, out: 1000, prepaid: "0.765000", ordinary: "1.522500", overrides: vendorOverride},
 		{name: "above 272,000 tokens on Azure", provider: "azure", model: "gpt-5.4", in: 300_000, out: 1000, prepaid: "0.765000", ordinary: "1.522500"},
 		{name: "above 272,000 tokens on Azure with a vendor-named override", provider: "azure", model: "gpt-5.4", in: 300_000, out: 1000, prepaid: "0.765000", ordinary: "1.522500", overrides: vendorOverride},
-		{name: "above 200,000 tokens", provider: "gemini", model: "gemini-2.5-pro", in: 300_000, out: 1000, prepaid: "0.765000", ordinary: "0.765000"},
+		{name: "above 200,000 tokens", provider: "gemini", model: "gemini-2.5-pro", in: 300_000, out: 1000, prepaid: "0.765000", ordinary: "0.457500"},
 		{name: "above 200,000 tokens, under the prefix of a preset", provider: "vertex", model: "claude-sonnet-4@20250514", in: 300_000, out: 1000, prepaid: "0.915000", ordinary: "1.822500"},
 		{name: "a provider with an entry of its own", provider: "gemini", model: "gemini-1.5-pro", in: 10_000, out: 1000, prepaid: "0.017500", ordinary: "0.045500"},
 		{name: "a known vendor with an entry of its own", provider: "azure", model: "gpt-4-turbo", in: 10_000, out: 1000, prepaid: "0.130000", ordinary: "0.143000"},

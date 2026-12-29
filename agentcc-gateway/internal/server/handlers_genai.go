@@ -255,7 +255,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		// the provider gets it with any rewrite of theirs.
 		passThrough := requestview.GeminiCountTokens(body, model)
 		call := func(ctx context.Context) ([]byte, int, http.Header, error) {
-			return gp.GenAICountTokens(ctx, model, passThrough.Body(), googleHeaders)
+			resp, code, hdrs, err := gp.GenAICountTokens(ctx, model, passThrough.Body(), googleHeaders)
+			if err == nil {
+				recordServedBy(rc, gp)
+			}
+			return resp, code, hdrs, err
 		}
 		if action == "countTokens" {
 			rc.PassThrough = passThrough
@@ -266,7 +270,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			embed := requestview.GeminiEmbedContent(body, model)
 			rc.PassThrough = embed
 			call = func(ctx context.Context) ([]byte, int, http.Header, error) {
-				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
+				resp, code, hdrs, err := gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
+				if err == nil {
+					recordServedBy(rc, gp)
+				}
+				return resp, code, hdrs, err
 			}
 		}
 		h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, gp), call)
@@ -292,7 +300,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
 			grReq.Model = model // Google's body has none: it stands in the address
-			rc.SelectedGuardrailRequest = grReq
+			rc.SetSelectedGuardrailRequest(grReq)
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
 			rc.GuardrailInputUnsupported = "GenAI input contains content without a complete text projection"

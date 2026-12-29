@@ -1,15 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Table, TableBody, TableRow } from "@mui/material";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render as renderWithTheme } from "src/utils/test-utils";
 
 import { CellSkeleton, Field, Score, UnscoredEval } from "../traceCells";
 import { SUB_GOAL_VERDICT } from "src/api/simulate-environments/subGoals";
+import { mapCallRow } from "src/api/simulate-environments/runCalls";
+import { TraceCell } from "../traceRowCells";
 import { callRowOutcome } from "../traceTable.constants";
 
 describe("Field (persona cell attribute)", () => {
   it("wraps a long value instead of cutting it off", () => {
-    const traits = "Detail-oriented, Questioning, Anxious, Impatient, Talks over the agent";
+    const traits =
+      "Detail-oriented, Questioning, Anxious, Impatient, Talks over the agent";
     render(<Field icon="solar:tag-linear" label="Traits" value={traits} />);
     const value = screen.getByText(traits);
     expect(getComputedStyle(value).whiteSpace).not.toBe("nowrap");
@@ -17,24 +21,28 @@ describe("Field (persona cell attribute)", () => {
   });
 
   it("renders nothing for an empty value", () => {
-    const { container } = render(<Field icon="solar:tag-linear" label="Traits" value="" />);
+    const { container } = render(
+      <Field icon="solar:tag-linear" label="Traits" value="" />,
+    );
     expect(container).toBeEmptyDOMElement();
   });
 });
 
 describe("CellSkeleton", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   // Each bar starts its shimmer cycle when it mounts; offsetting it by how far
   // the page clock is into a cycle keeps bars that mount later in step.
   const phaseAt = (now) => {
-    vi.spyOn(performance, "now").mockReturnValue(now);
-    const { container, unmount } = render(<CellSkeleton />);
-    const phase = container
-      .querySelector(".MuiSkeleton-root")
-      .style.getPropertyValue("--skeleton-phase");
-    unmount();
-    return phase;
+    const spy = vi.spyOn(performance, "now").mockReturnValue(now);
+    try {
+      const { container, unmount } = render(<CellSkeleton />);
+      const phase = container
+        .querySelector(".MuiSkeleton-root")
+        .style.getPropertyValue("--skeleton-phase");
+      unmount();
+      return phase;
+    } finally {
+      spy.mockRestore();
+    }
   };
 
   it("starts each bar at the page clock's point in the 2s shimmer cycle", () => {
@@ -71,7 +79,9 @@ describe("Sub-goal cell tooltips (Score & UnscoredEval)", () => {
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("resolves_due_dates");
     expect(tooltip).toHaveTextContent("Passed");
-    expect(tooltip).toHaveTextContent("Confirmed the invoice is due on Tuesday.");
+    expect(tooltip).toHaveTextContent(
+      "Confirmed the invoice is due on Tuesday.",
+    );
     expect(tooltip).toHaveTextContent("Turn 3");
     expect(tooltip).toHaveTextContent("From the transcript");
   });
@@ -403,5 +413,48 @@ describe("UnscoredEval sub-goal cell with no entry, by the call's outcome", () =
   it("keeps a usage-refused call's wording", async () => {
     const tip = await hoverTip({ callOutcome: outcomeOf("not_started") });
     expect(tip).toHaveTextContent("Not evaluated: the call failed");
+  });
+});
+
+describe("call details with a required eval that couldn't score", () => {
+  it("says the eval didn't pass and the call is inconclusive, not failed", async () => {
+    const column = { id: "eval-1", kind: "evaluation", name: "gating" };
+    const task = mapCallRow(
+      {
+        id: "call-1",
+        scenario: "Refund within 30 days",
+        outcome: "inconclusive",
+        required_evals_failed: ["gating"],
+        scoring_status: "timed_out",
+        sub_goal_results: [],
+        evaluations: [
+          {
+            id: "eval-1",
+            name: "gating",
+            passed: null,
+            score: null,
+            status: "timed_out",
+            required: true,
+          },
+        ],
+      },
+      [column],
+    );
+
+    renderWithTheme(
+      <Table>
+        <TableBody>
+          <TableRow>
+            <TraceCell columnKey="callDetails" task={task} />
+          </TableRow>
+        </TableBody>
+      </Table>,
+    );
+
+    expect(screen.getByText("Inconclusive")).toBeVisible();
+    fireEvent.mouseOver(screen.getByText("Required eval didn't pass: gating"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "One that couldn't score leaves a passing call inconclusive.",
+    );
   });
 });

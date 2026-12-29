@@ -64,7 +64,6 @@ from simulate.constants.hosted_harness import (
     protected_evidence_bytes,
 )
 from simulate.constants.remote_browser import remote_browser_egress_domains
-from simulate.credential_validation import is_sensitive_environment_name
 from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models import (
     CallExecution,
@@ -117,9 +116,9 @@ from simulate.services.harness_credentials import (
     staged_file_in_workspace,
 )
 from simulate.services.harness_environment_evidence import (
-    INTERNAL_TABLES,
     _secret_safe,
     has_verified_system_prompt,
+    is_internal_table,
 )
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
@@ -130,12 +129,16 @@ from simulate.services.hosted_harness import (
     LAUNCH_GENERATION,
     RERUN_EXECUTION_KEYS,
     AlreadyLaunched,
+    CancellationOutdated,
     HostedHarnessError,
+    LaunchOutdated,
     LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
     attempt_displaced,
+    attempt_replaced,
     authored_contract_data,
+    browser_slot_refused,
     build_lost,
     claim_dispatch,
     current_run_receipts,
@@ -151,12 +154,16 @@ from simulate.services.hosted_harness import (
     hash_secret,
     keep_delivered_attempt,
     launch_cycle,
+    launch_failure_refused,
     launched_attempt,
+    lock_environment_of,
     pending_follow_up,
     platform_set_failure,
     prepare_launch_before_sandbox,
+    publication_refused,
     record_cleanup,
     register_attempt,
+    register_stopped_attempt,
     request_cancellation,
     scope_dispatch_to_registered,
     scope_dispatch_to_rerun,
@@ -1143,7 +1150,7 @@ def _publication_job(attempt: HostedHarnessAttempt) -> HostedHarnessJob | None:
     job: HostedHarnessJob = (
         HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=attempt.job_id)
     )
-    return None if attempt_displaced(attempt, job) else job
+    return None if publication_refused(attempt, job) else job
 
 
 def _superseded(attempt: HostedHarnessAttempt) -> bool:
@@ -2477,12 +2484,62 @@ def _revoke_sandbox_credentials(
     key_id: str | None = None,
     reading_token: str | None = None,
 ) -> None:
-    """Revoke any per-run ephemeral gateway key or reading-model token for ``run_id``."""
+    """Revoke the per-run ephemeral gateway key or reading-model token a caller names
+    for ``run_id``; with neither named, whichever the run holds now. Naming one leaves
+    the other alone: it is a later launch's of the same run."""
     from simulate.services import reading_model_credentials
     from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 
-    revoke_ephemeral_sandbox_key(run_id, key_id=key_id)
-    reading_model_credentials.revoke_run_token(run_id, expected_token=reading_token)
+    if key_id or not reading_token:
+        revoke_ephemeral_sandbox_key(run_id, key_id=key_id)
+    if reading_token or not key_id:
+        reading_model_credentials.revoke_run_token(run_id, expected_token=reading_token)
+
+
+_ATTEMPT_CREDENTIALS_PREFIX = "simulate:hosted_attempt_credentials:"
+# Longer than any key or token lives, an extended key included.
+_ATTEMPT_CREDENTIALS_TTL_SECONDS = 2 * 86400
+
+
+def _remember_attempt_credentials(
+    attempt_id: Any, *, key_id: str | None, reading_token: str | None
+) -> None:
+    """Record what a launch minted under the id of the attempt it will register.
+    ``job-<id>`` holds the job's latest credentials only, and a replacement's launch
+    takes that place ahead of registering its attempt."""
+    if not (key_id or reading_token):
+        return
+    try:
+        cache.set(
+            f"{_ATTEMPT_CREDENTIALS_PREFIX}{attempt_id}",
+            {"key_id": key_id, "reading_token": reading_token},
+            timeout=_ATTEMPT_CREDENTIALS_TTL_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - any cache failure; both expire on their own
+        logger.warning("hosted attempt credentials not recorded attempt=%s", attempt_id)
+
+
+def _revoke_attempt_credentials(attempt: HostedHarnessAttempt) -> None:
+    """Revoke what was minted for ``attempt``, and only that. With nothing recorded for
+    it nothing is revoked, since the job's latest credentials may be a replacement's: a
+    key or token left so ends with its job, or when it expires."""
+    record = f"{_ATTEMPT_CREDENTIALS_PREFIX}{attempt.id}"
+    try:
+        minted = cache.get(record)
+    except Exception:  # noqa: BLE001 - any cache failure; both expire on their own
+        logger.warning("hosted attempt credentials not read attempt=%s", attempt.id)
+        return
+    if not isinstance(minted, dict):
+        return
+    _revoke_sandbox_credentials(
+        f"job-{attempt.job_id}",
+        key_id=minted.get("key_id"),
+        reading_token=minted.get("reading_token"),
+    )
+    try:
+        cache.delete(record)
+    except Exception:  # noqa: BLE001 - a cleanup repeated revokes them again
+        logger.warning("hosted attempt credentials not cleared attempt=%s", attempt.id)
 
 
 def _with_allowed_domain(
@@ -5244,7 +5301,9 @@ def _refuse_misdirected_endpoint_key(
     definition's endpoint URL, only for a non-voice agent whose set
     ``serves_endpoint_key`` names (a voice agent's URL, or a set a move doesn't
     clear, changes freely), and the version's own ``config.url``, each one that is
-    set. A version with neither has no endpoint for the key, so it is refused.
+    set. A version with neither has no endpoint for the key, so it is refused. A
+    version pinned to its own endpoint (``pinned_endpoint``) is bound to that one
+    alone.
 
     The version is the pending child or the pin (``version_id``). A job pinned to
     none takes its environment's version, as ``environment_credential_values``
@@ -5258,6 +5317,7 @@ def _refuse_misdirected_endpoint_key(
         ENDPOINT_CONNECTORS,
         ENDPOINT_KEY_ENV_NAMES,
         config_endpoint,
+        pinned_endpoint,
         same_endpoint,
         serves_endpoint_key,
     )
@@ -5305,8 +5365,12 @@ def _refuse_misdirected_endpoint_key(
         )
         # The endpoint URL binds a key only where its moves clear the key: a
         # non-voice agent's set that ``serves_endpoint_key`` names.
-        if logical(provider) in STORAGE or not serves_endpoint_key(
-            (provider,), runtime
+        if (
+            logical(provider) in STORAGE
+            or not serves_endpoint_key((provider,), runtime)
+            or pinned_endpoint(
+                AgentVersion.no_workspace_objects.filter(id=version_id).first()
+            )
         ):
             stored = ""
         own = config_endpoint(getattr(runtime, "agent_payload", None))
@@ -5530,12 +5594,11 @@ _EXPORT_SECRET_PURPOSE = "observability_export"
 _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
-# Customer Future AGI URLs or credentials conflict with traceAI export because
+# Customer Future AGI URLs conflict with traceAI export because
 # simulation_mark.customer_code_environment sets FI_TRACES_URL and FI_BASE_URL
 # to the collector host (FI_TRACES_URL for newer traceAI, FI_BASE_URL for older).
-_TRACEAI_CUSTOMER_FI_EXACT = frozenset(
-    {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
-)
+# Customer keys do not: the hook replaces them only on exports to our collector.
+_TRACEAI_URL_NAMES = frozenset({"FI_BASE_URL", "FI_TRACES_URL"})
 # The names the sandbox key ships under; no instrumenter reads them, so they never clash
 # with a name the customer's own code or its libraries look up.
 _INGEST_ALIAS_PREFIX = "FI_SIMULATION_INGEST_"
@@ -5592,16 +5655,34 @@ class _ExportPlan:
     redaction_values: tuple[str, ...] = field(default=(), repr=False)
 
 
-def _declares_customer_fi_for_traceai(declared: set[str]) -> bool:
-    """Whether target_provider aliases declare Future AGI URLs or credentials that collide with traceAI export."""
-    if declared & _TRACEAI_CUSTOMER_FI_EXACT:
-        return True
-    return any(
-        alias.startswith("FI_")
-        and not alias.startswith(_INGEST_ALIAS_PREFIX)
-        and is_sensitive_environment_name(alias)
-        for alias in declared
-    )
+def _host_and_port(address: Any) -> tuple[str, int] | None:
+    """The host and port an http or https address connects to, or None."""
+    text = str(address or "").strip()
+    host = _hostname_from_url(text)
+    # URL parsers disagree on which side of a backslash the host is; the sandbox hook refuses it too.
+    if not host or "\\" in text:
+        return None
+    try:
+        parsed = urlparse(text)
+        default_port = {"http": 80, "https": 443}.get(parsed.scheme)
+        port = parsed.port or default_port
+    except ValueError:
+        return None
+    return (host, port) if default_port and port else None
+
+
+def _exports_elsewhere(
+    declared: set[str], secret_values: Mapping[str, Any], collector: tuple[str, int]
+) -> bool:
+    """Whether the agent declares an OpenTelemetry endpoint that is not our collector."""
+    # Two aliases may differ only by case, so every saved value of a name counts.
+    saved: dict[str, set[tuple[str, int] | None]] = {
+        name: set() for name in declared & _OTEL_EXPORT_NAMES
+    }
+    for alias, value in secret_values.items():
+        if (name := str(alias).upper()) in saved:
+            saved[name].add(_host_and_port(value))
+    return any(found != {collector} for found in saved.values())
 
 
 def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
@@ -5659,6 +5740,7 @@ def _decide_observability_export(
     job: HostedHarnessJob,
     payload: Mapping[str, Any],
     *,
+    secret_values: Mapping[str, Any],
     selected_snapshot: str,
     allowed_domains: Iterable[str],
     max_egress_domains: int | None,
@@ -5707,15 +5789,13 @@ def _decide_observability_export(
 
     # Trailing slashes are cut so the traces path is never appended to a double slash.
     collector_url = _sandbox_collector_url().rstrip("/")
-    try:
-        parsed = urlparse(collector_url)
-    except ValueError:
-        parsed = None
     # The traces path is appended to this address, so it needs a scheme as well as a host.
-    host = (parsed.hostname or "").lower().rstrip(".") if parsed else ""
-    if not host or parsed.scheme not in {"http", "https"}:
+    collector = _host_and_port(collector_url)
+    if collector is None:
         raise _ExportRefused("no_collector")
+    host = collector[0]
     # The address is written into job.json, so it must not carry a credential.
+    parsed = urlparse(collector_url)
     if parsed.username or parsed.password:
         raise _ExportRefused("no_collector")
     # A sandbox must not reach a private host just because the operator's base URL names one.
@@ -5731,11 +5811,10 @@ def _decide_observability_export(
         if isinstance(ref, Mapping) and ref.get("purpose") == "target_provider"
     }
     instrumentation = summary.instrumentation
-    if instrumentation == "opentelemetry":
-        if declared & _OTEL_EXPORT_NAMES:
+    if instrumentation in {"opentelemetry", "traceai"}:
+        if _exports_elsewhere(declared, secret_values, collector):
             raise _ExportRefused("customer_configuration")
-    elif instrumentation == "traceai":
-        if declared & _OTEL_EXPORT_NAMES or _declares_customer_fi_for_traceai(declared):
+        if instrumentation == "traceai" and declared & _TRACEAI_URL_NAMES:
             raise _ExportRefused("customer_configuration")
     elif instrumentation != "none":
         raise _ExportRefused("not_instrumented")
@@ -5786,6 +5865,7 @@ def _plan_observability_export(
     job: HostedHarnessJob,
     payload: Mapping[str, Any],
     *,
+    secret_values: Mapping[str, Any],
     selected_snapshot: str,
     allowed_domains: Iterable[str],
     max_egress_domains: int | None,
@@ -5795,6 +5875,7 @@ def _plan_observability_export(
         return _decide_observability_export(
             job,
             payload,
+            secret_values=secret_values,
             selected_snapshot=selected_snapshot,
             allowed_domains=allowed_domains,
             max_egress_domains=max_egress_domains,
@@ -7338,18 +7419,21 @@ _BUNDLE_CACHE_FAILURES = frozenset(
 )
 
 
-def _prepare_assembly(job: HostedHarnessJob) -> tuple[Any, HostedHarnessError | None]:
+def _prepare_assembly(
+    job: HostedHarnessJob, launch: Any
+) -> tuple[Any, HostedHarnessError | None]:
     """The run's assembly plan, or the typed failure its launch records.
 
     A run pinned to the environment's default pair falls back to today's path when it
     cannot be assembled; any other pin has no such path. A storage outage or active
-    sibling certification wait is raised so launch retries or defers without a sandbox.
+    sibling certification wait is raised so launch retries or defers without a sandbox,
+    and so is that the job has moved past ``launch``, which then records nothing on it.
     """
     from simulate.services.harness_versioning import assembly as bundle_cache
 
     try:
-        return bundle_cache.prepare_launch(job), None
-    except bundle_cache.CertifyWaitRequired:
+        return bundle_cache.prepare_launch(job, launch), None
+    except (bundle_cache.CertifyWaitRequired, LaunchOutdated):
         raise
     except Exception as exc:
         if bundle_cache.is_transient(exc):
@@ -8081,32 +8165,14 @@ class HostedHarnessGateway:
         return True
 
     @staticmethod
-    def _owns_certify_release(
-        slot_id: str | None, abort_event: threading.Event | None
-    ) -> bool:
-        if abort_event is not None and abort_event.is_set():
-            return False
-        if slot_id:
-            row = (
-                SandboxSlot._base_manager.filter(id=slot_id)
-                .values("state", "release_reason", "kind", "owner_id", "created_at")
-                .first()
-            )
-            if row is not None and row["state"] == SandboxSlot.State.RELEASED:
-                if row["release_reason"] in (
-                    "pre_attempt_retry",
-                    "canceled",
-                    "terminal",
-                    "launch_failed",
-                    "launch_aborted",
-                    "superseded",
-                ):
-                    return False
-                if row["release_reason"] == "lease_expired" and is_slot_superseded(
-                    slot_id, prior=row
-                ):
-                    return False
-        return True
+    def _release_launch_claim(job: HostedHarnessJob, launch: Any) -> None:
+        """Release the certification claim ``launch`` wrote, if it has one. The claim
+        names its launch, so one that was cancelled, or lost its slot to another launch
+        of the job, releases its own here and never the other's."""
+        from simulate.services.harness_versioning import assembly as bundle_cache
+
+        if launch is not None and launch.claim is not None:
+            bundle_cache.release_certify_claim_best_effort(job, launch=launch)
 
     def launch(
         self,
@@ -8157,6 +8223,10 @@ class HostedHarnessGateway:
                 )
             if handled:
                 slot_state["handled"] = True
+            claimed_for = slot_state.get("certify_launch")
+            if claimed_for is not None and attempt.id != claimed_for.attempt_id:
+                # Another launch's attempt was handed back: nothing here certifies.
+                self._release_launch_claim(job, claimed_for)
             return attempt
         except bundle_cache.CertifyWaitRequired:
             active_slot_id = slot_state["slot_id"]
@@ -8168,11 +8238,9 @@ class HostedHarnessGateway:
                 release_slot(active_slot_id, reason="certify_wait", allow_active=False)
                 slot_state["handled"] = True
             raise
-        except _LaunchCancelled:
-            raise
         except Exception:
-            if self._owns_certify_release(slot_state["slot_id"], effective_abort):
-                bundle_cache.release_certify_claim_best_effort(job)
+            # However the launch ended: failed, cancelled, or without its slot's lease.
+            self._release_launch_claim(job, slot_state.get("certify_launch"))
             raise
         finally:
             active_slot_id = slot_state["slot_id"]
@@ -8227,7 +8295,11 @@ class HostedHarnessGateway:
         *,
         sandbox: Any = None,
         unverified_sandbox_id: str | None = None,
+        slot_id: str | None = None,
     ) -> HostedHarnessAttempt:
+        """End ``attempt`` with what its launch, admitted with ``slot_id``, failed on,
+        and its job with it or for a retry. Once the job is a later launch's, only what
+        this launch made for itself is ended."""
         provider_status_code = getattr(exc, "status_code", None)
         provider_reason = None
         provider_message = str(exc).lower()
@@ -8286,24 +8358,33 @@ class HostedHarnessGateway:
             platform_cause=str((attempt.terminal_failure or {}).get("code") or "")
             or None,
         )
-        attempt.save(
-            update_fields=[
-                "terminal_stage",
-                "terminal_failure",
-                "state",
-                "updated_at",
-                *attr_fields,
-            ]
-        )
-        _emit_attribution_side_effects(attempt, verdict, exit_code=None)
+        with transaction.atomic():
+            # The attempt is as its launch read it. Once the job is a later launch's,
+            # this failure ends neither of them, and what the job holds is that one's.
+            displaced = launch_failure_refused(attempt.id, slot_id)
+            if not displaced:
+                attempt.save(
+                    update_fields=[
+                        "terminal_stage",
+                        "terminal_failure",
+                        "state",
+                        "updated_at",
+                        *attr_fields,
+                    ]
+                )
+        if displaced:
+            attempt.refresh_from_db(fields=list(_ATTEMPT_ENDING_FIELDS))
+        else:
+            _emit_attribution_side_effects(attempt, verdict, exit_code=None)
         provider_rejects_retry = _refuses_retry(provider_status_code)
         retry_pending = (
-            not provider_rejects_retry
+            not displaced
+            and not provider_rejects_retry
             and (not isinstance(exc, HostedHarnessError) or exc.retryable)
             and self._should_retry(attempt, "infrastructure")
         )
         if sandbox is None and not unverified_sandbox_id:
-            _revoke_sandbox_credentials(f"job-{attempt.job_id}")
+            _revoke_attempt_credentials(attempt)
             job = record_cleanup(
                 attempt.id,
                 provider_ref="",
@@ -8312,7 +8393,9 @@ class HostedHarnessGateway:
                 details={"provider": self.client.name, "sandbox_created": False},
             )
             if job.state in _ENDED_JOB_STATES or retry_pending:
-                _release_remote_browser_semaphore_best_effort(job)
+                _release_browser_slot_unless_taken(
+                    job, attempt=attempt, slot_id=slot_id
+                )
         else:
             try:
                 job = self._delete_and_record(attempt, retry_pending=retry_pending)
@@ -8429,6 +8512,12 @@ class HostedHarnessGateway:
             certify_wait = bundle_cache.peek_certify_wait(job)
             if certify_wait is not None:
                 raise certify_wait
+        # Chosen here so that what the launch claims ahead of registering its attempt is
+        # claimed for that attempt. A launch that does not wait takes its number, then
+        # acquires source, which can take long: one that begins meanwhile is later.
+        pending_attempt_id = uuid.uuid4()
+        certify_launch = bundle_cache.CertifyLaunch.begin(job, pending_attempt_id)
+        slot_state["certify_launch"] = certify_launch
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = (
             (_empty_source_archive(), "")
@@ -8437,7 +8526,9 @@ class HostedHarnessGateway:
         )
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (
-            (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
+            (None, None)
+            if provided_bundle or reviewed
+            else _prepare_assembly(job, certify_launch)
         )
         if (
             validation
@@ -8894,6 +8985,7 @@ class HostedHarnessGateway:
             export_plan = _plan_observability_export(
                 job,
                 payload,
+                secret_values=customer_secrets,
                 selected_snapshot=selected_snapshot,
                 allowed_domains=allowed_domains,
                 max_egress_domains=self.client.max_egress_domains,
@@ -8996,8 +9088,9 @@ class HostedHarnessGateway:
                 if slot_id:
                     release_slot(slot_id, reason="prelaunch_error")
                     slot_state["handled"] = True
-                bundle_cache.release_certify_claim_best_effort(job)
+                self._release_launch_claim(job, certify_launch)
                 try:
+                    # Refused when a later launch of the job has claimed the bundle.
                     prelaunch_capability = register_attempt(
                         job.id,
                         endpoint_base_url=endpoint_base_url,
@@ -9005,6 +9098,7 @@ class HostedHarnessGateway:
                         snapshot_digest=registered_snapshot_digest,
                         resume_launched=True,
                         expected_cycle=cycle,
+                        certify_launch=certify_launch,
                     )
                 except NothingToLaunch as settled:
                     if settled.attempt is None:
@@ -9023,7 +9117,10 @@ class HostedHarnessGateway:
                 attempt.save(
                     update_fields=["source_digest", "bundle_digest", "updated_at"]
                 )
-                return self._record_launch_failure(attempt, prelaunch_error), True
+                failed_attempt = self._record_launch_failure(
+                    attempt, prelaunch_error, slot_id=slot_id
+                )
+                return failed_attempt, True
 
             try:
                 prepared_job, admitted_parallelism, stale_ids = (
@@ -9032,6 +9129,8 @@ class HostedHarnessGateway:
                         snapshot_digest=registered_snapshot_digest,
                         expected_cycle=cycle,
                         accept_source=accept_source,
+                        certify_launch=certify_launch,
+                        create_seconds=self.client.create_timeout_seconds,
                     )
                 )
             except NothingToLaunch as settled:
@@ -9046,7 +9145,6 @@ class HostedHarnessGateway:
             self._delete_superseded_attempts_by_ids(stale_ids)
 
             dispatch_payload = scope_dispatch_to_registered(dispatch_payload, job)
-            pending_attempt_id = uuid.uuid4()
             next_attempt_number = int(job.current_attempt_number or 0) + 1
             if policy is not None:
                 metadata = dict(dispatch_payload.get("metadata") or {})
@@ -9203,6 +9301,11 @@ class HostedHarnessGateway:
                             contract=launch_contract,
                         ),
                     )
+            _remember_attempt_credentials(
+                pending_attempt_id,
+                key_id=minted_key_id,
+                reading_token=minted_reading_token,
+            )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
             sandbox = None
@@ -9376,6 +9479,8 @@ class HostedHarnessGateway:
                         slot_state["handled"] = True
                     finally:
                         slot_state["transitioning"] = False
+                    # The attempt to register has failed already and certifies nothing.
+                    self._release_launch_claim(job, certify_launch)
                     try:
                         failed_capability = register_attempt(
                             job.id,
@@ -9385,7 +9490,16 @@ class HostedHarnessGateway:
                             snapshot_digest=registered_snapshot_digest,
                             resume_launched=True,
                             attempt_id=pending_attempt_id,
+                            expected_cycle=cycle,
+                            certify_launch=certify_launch,
                         )
+                    except (LaunchOutdated, bundle_cache.CertifyWaitRequired):
+                        if unverified_id:
+                            # The provider may have made it, and no attempt will end it.
+                            self._leave_to_detached_cleanup(
+                                pending_attempt_id, str(unverified_id)
+                            )
+                        raise
                     except NothingToLaunch as settled:
                         if settled.attempt is None:
                             raise
@@ -9412,6 +9526,7 @@ class HostedHarnessGateway:
                         exc,
                         sandbox=None,
                         unverified_sandbox_id=unverified_id,
+                        slot_id=slot_id,
                     )
                     key_handed_off = True
                     return failed_attempt, True
@@ -9439,7 +9554,9 @@ class HostedHarnessGateway:
                         slot_state["live_sandbox_unconfirmed"] = False
                         released_now = release_slot(slot_id, reason="launch_cancelled")
                         if released_now and owns_slot:
-                            _release_remote_browser_semaphore_best_effort(job)
+                            _release_browser_slot_unless_taken(
+                                job, launch=certify_launch, slot_id=slot_id
+                            )
                     else:
                         activate_slot(
                             slot_id,
@@ -9574,49 +9691,37 @@ class HostedHarnessGateway:
                     initial_state=HostedHarnessAttempt.State.PROVISIONING,
                     expected_cycle=cycle,
                     accept_source=accept_source,
+                    certify_launch=certify_launch,
                 )
             except LaunchStopped:
-                bundle_cache.release_certify_claim_best_effort(job)
-                refreshed = HostedHarnessJob._base_manager.filter(id=job.id).first()
-                if (
-                    refreshed is not None
-                    and not refreshed.deleted
-                    and refreshed.state not in _ENDED_JOB_STATES
-                ):
-                    from simulate.services.hosted_harness import _register_attempt
-
-                    stopped_cap = _register_attempt(
+                # The job can be running again by now, with a claim of that launch's.
+                self._release_launch_claim(job, certify_launch)
+                try:
+                    stopped_cap = register_stopped_attempt(
                         job.id,
                         endpoint_base_url=endpoint_base_url,
                         provider_ref=str(sandbox.id),
                         snapshot_name=selected_snapshot,
                         snapshot_digest=registered_snapshot_digest,
                         attempt_id=pending_attempt_id,
+                        expected_cycle=cycle,
+                        expected_attempt_number=certify_launch.attempt_number,
                     )
-                    stopped_attempt = self._end_stopped_launch(
-                        stopped_cap.attempt,
-                        sandbox,
-                        ephemeral_key_id=minted_key_id,
+                except (LaunchStopped, LaunchOutdated):
+                    # The job has ended, or is another launch's: it gets no attempt for
+                    # this sandbox, which is deleted here.
+                    self._delete_unregistered_sandbox(
+                        pending_attempt_id, sandbox, reason="canceled"
                     )
-                    key_handed_off = True
-                    return stopped_attempt, True
-                deleted = self._delete_stopped_sandbox_ref(pending_attempt_id, sandbox)
-                if not deleted:
-                    deleted = self._delete_stopped_sandbox_ref(
-                        pending_attempt_id, sandbox
-                    )
-                if deleted:
-                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
-                else:
-                    ref = str(sandbox.id)
-                    try:
-                        stop_detached_sandbox(pending_attempt_id, ref)
-                    except Exception:  # noqa: BLE001 - logged with the sandbox to find
-                        logger.exception(
-                            "stopped launch cleanup failed job=%s provider_ref=%s",
-                            job.id,
-                            ref,
-                        )
+                    raise
+                stopped_attempt = self._end_stopped_launch(stopped_cap.attempt, sandbox)
+                key_handed_off = True
+                return stopped_attempt, True
+            except (LaunchOutdated, bundle_cache.CertifyWaitRequired):
+                # Another launch or run has the bundle, and this one no attempt.
+                self._delete_unregistered_sandbox(
+                    pending_attempt_id, sandbox, reason="superseded"
+                )
                 raise
             except NothingToLaunch as settled:
                 try:
@@ -9639,9 +9744,22 @@ class HostedHarnessGateway:
                 return settled.attempt, True
             capability = live_capability
             key_handed_off = True
+        except LaunchOutdated:
+            # The browser slot is held by job: it is the later launch's by now.
+            raise
+        except bundle_cache.CertifyWaitRequired:
+            # Another run took the bundle, not another launch of this job: the job holds
+            # no browser slot while it waits for that run.
+            if not effective_abort.is_set():
+                _release_browser_slot_unless_taken(
+                    job, launch=certify_launch, slot_id=slot_state["slot_id"]
+                )
+            raise
         except BaseException:
             if self._owns_launch_slot(slot_state["slot_id"], effective_abort):
-                _release_remote_browser_semaphore_best_effort(job)
+                _release_browser_slot_unless_taken(
+                    job, launch=certify_launch, slot_id=slot_state["slot_id"]
+                )
             raise
         finally:
             if (minted_key_id or minted_reading_token) and not key_handed_off:
@@ -9676,7 +9794,7 @@ class HostedHarnessGateway:
         if certify and not provided_bundle:
             # Refresh the certification lease after sandbox creation so a slow create
             # cannot let the claim expire before uploads and the first poll complete.
-            bundle_cache.renew_certify_claim(job)
+            bundle_cache.renew_certify_claim(job, attempt=attempt)
 
         try:
             from simulate.services.harness_authoring_meter import (
@@ -10489,18 +10607,13 @@ class HostedHarnessGateway:
                     ),
                 )
             if certify and not provided_bundle:
-                bundle_cache.renew_certify_claim(job)
+                bundle_cache.renew_certify_claim(job, attempt=attempt)
             return attempt, True
         except LaunchStopped:
             # A Stop landed (or the job settled) during the uploads, before the guest
             # started: the launch ends as one stopped during creation does.
-            bundle_cache.release_certify_claim_best_effort(job)
-            return (
-                self._end_stopped_launch(
-                    attempt, sandbox, ephemeral_key_id=minted_key_id
-                ),
-                True,
-            )
+            bundle_cache.release_certify_claim_best_effort(job, attempt=attempt)
+            return self._end_stopped_launch(attempt, sandbox), True
         except _LaunchCancelled:
             # Activity cancelled (e.g. heartbeat timeout): delete any local sandbox
             # handle without mutating job or attempt state so retry attempt #2 stays clean.
@@ -10533,12 +10646,15 @@ class HostedHarnessGateway:
                     release_slot_by_provider_ref(
                         str(sandbox.id), reason="launch_cancelled"
                     )
-            _release_remote_browser_semaphore_best_effort(job)
+            _release_browser_slot_unless_taken(job, attempt=attempt, slot_id=slot_id)
             forget_attempt_redaction_values(attempt.id)
             raise
         except Exception as exc:
-            bundle_cache.release_certify_claim_best_effort(job)
-            return self._record_launch_failure(attempt, exc, sandbox=sandbox), True
+            bundle_cache.release_certify_claim_best_effort(job, attempt=attempt)
+            failed_attempt = self._record_launch_failure(
+                attempt, exc, sandbox=sandbox, slot_id=slot_id
+            )
+            return failed_attempt, True
 
     @staticmethod
     def _record_created_sandbox(attempt: HostedHarnessAttempt, sandbox: Any) -> bool:
@@ -10592,17 +10708,38 @@ class HostedHarnessGateway:
             )
             return False
 
+    def _delete_unregistered_sandbox(
+        self, attempt_id: Any, sandbox: Any, *, reason: str
+    ) -> None:
+        """Delete the sandbox of a launch that registers no attempt for it, asking twice
+        and then leaving it to the durable cleanup."""
+        ref = str(sandbox.id)
+        for _ in range(2):
+            if self._delete_stopped_sandbox_ref(attempt_id, sandbox):
+                release_slot_by_provider_ref(ref, reason=reason)
+                return
+        self._leave_to_detached_cleanup(attempt_id, ref)
+
+    @staticmethod
+    def _leave_to_detached_cleanup(attempt_id: Any, ref: str) -> None:
+        """Hand a sandbox that no attempt will end to the durable detached-sandbox
+        cleanup, which also releases its slot."""
+        try:
+            stop_detached_sandbox(attempt_id, ref)
+        except Exception:  # noqa: BLE001 - logged with the sandbox to find
+            logger.exception(
+                "unregistered launch sandbox cleanup failed attempt=%s provider_ref=%s",
+                attempt_id,
+                ref,
+            )
+
     def _delete_stopped_sandbox(
         self, attempt: HostedHarnessAttempt, sandbox: Any
     ) -> bool:
         return self._delete_stopped_sandbox_ref(attempt.id, sandbox)
 
     def _end_stopped_launch(
-        self,
-        attempt: HostedHarnessAttempt,
-        sandbox: Any,
-        *,
-        ephemeral_key_id: str | None = None,
+        self, attempt: HostedHarnessAttempt, sandbox: Any
     ) -> HostedHarnessAttempt:
         """End a launch whose job had a Stop requested (or settled) between creating its
         sandbox and starting its guest: nothing more starts in the sandbox, and it is
@@ -10612,7 +10749,7 @@ class HostedHarnessGateway:
         and, if still not confirmed gone, handed to durable detached-sandbox cleanup so
         even a launch raced by a direct fallback cancel cannot leave a sandbox behind.
         """
-        _revoke_sandbox_credentials(f"job-{attempt.job_id}", key_id=ephemeral_key_id)
+        _revoke_attempt_credentials(attempt)
         deleted = self._delete_stopped_sandbox(attempt, sandbox)
         if not deleted:
             deleted = self._delete_stopped_sandbox(attempt, sandbox)
@@ -10638,7 +10775,8 @@ class HostedHarnessGateway:
         """For a launch replayed after one a 4xx refused whose sandbox delete failed:
         delete that sandbox and settle the job without a retry, as the first launch
         would have. Without this the replay starts a new attempt for a refusal that is
-        never retried. Returns None when the latest attempt is not such a launch."""
+        never retried. Returns None when the latest attempt is not such a launch, or the
+        job was queued again since: this run, which nothing refused, is launched."""
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id)
             .order_by("-attempt_number")
@@ -10656,6 +10794,11 @@ class HostedHarnessGateway:
             return None
         attempt.job = self._delete_and_record(attempt)
         forget_attempt_redaction_values(attempt.id)
+        if (
+            attempt_displaced(attempt, attempt.job)
+            and attempt.job.state not in _ENDED_JOB_STATES
+        ):
+            return None
         return attempt
 
     def _complete_without_sandbox(
@@ -10684,7 +10827,7 @@ class HostedHarnessGateway:
             verified_absent=True,
             details={"provider": self.client.name, "sandbox_created": False},
         )
-        _release_remote_browser_semaphore_best_effort(attempt.job)
+        _release_browser_slot_unless_taken(attempt.job, attempt=attempt)
         return attempt
 
     def _start_chat_in_sandbox(
@@ -12655,7 +12798,7 @@ class HostedHarnessGateway:
             bundle_cache.fill_bundle(job, attempt, sandbox, bundle)
             job.refresh_from_db(fields=["payload"])
             return True
-        bundle_cache.renew_certify_claim(job)
+        bundle_cache.renew_certify_claim(job, attempt=attempt)
         return False
 
     @staticmethod
@@ -13567,9 +13710,12 @@ class HostedHarnessGateway:
         stale = target_attempt is not None and (
             target_attempt.attempt_number < fresh_job.current_attempt_number
             or (
-                target_attempt.cleanup_verified_at is not None
-                and fresh_job.cancel_requested_at is None
+                fresh_job.cancel_requested_at is None
                 and fresh_job.state not in _ENDED_JOB_STATES
+                and (
+                    target_attempt.cleanup_verified_at is not None
+                    or attempt_replaced(target_attempt, fresh_job)
+                )
             )
         )
         return fresh_job, stale
@@ -13581,9 +13727,15 @@ class HostedHarnessGateway:
         reason: str,
         await_seal: bool = False,
         attempt_id: uuid.UUID | str | None = None,
+        unless: Callable[[HostedHarnessJob], bool] | None = None,
     ) -> HostedHarnessJob:
         """Stop the job and remove its sandbox; `await_seal` (the cancel activity only, never a request) first waits,
-        bounded, for the guest to seal the call in flight."""
+        bounded, for the guest to seal the call in flight.
+
+        A cancel decided from an earlier read of the job says what would make it
+        outdated: the attempt it is for, or `unless`. Both are read again under the
+        job's lock, and a job that has moved on is returned as it is, with nothing
+        canceled or released."""
         from simulate.services.harness_cancel import (
             Confirmation,
             confirm_cancel,
@@ -13596,10 +13748,25 @@ class HostedHarnessGateway:
             job, stale = self._check_stale_cancel(job, attempt_id)
             if stale:
                 return job
-        job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+            canceled_for = attempt_id
+
+            def moved_on(locked: HostedHarnessJob) -> bool:
+                return self._check_stale_cancel(locked, canceled_for)[1]
+
+            unless = moved_on
+        try:
+            job, stopped, hang_up_failed = self._cancel(
+                job, reason=reason, await_seal=await_seal, unless=unless
+            )
+        except CancellationOutdated as outdated:
+            return outdated.job
         if job.state in _ENDED_JOB_STATES:
             _release_remote_browser_semaphore_best_effort(job)
-        bundle_cache.release_certify_claim_best_effort(job)
+        # Removing the sandbox, or hanging up, takes a while: the job can be running
+        # again by now, whether or not it had an attempt to stop.
+        bundle_cache.release_certify_claim_best_effort(
+            job, attempt=stopped, stopped=True
+        )
         if not hang_up_failed:
             confirm_cancel(job)
         elif stop_pending(job):
@@ -13620,8 +13787,10 @@ class HostedHarnessGateway:
         *,
         reason: str,
         await_seal: bool = False,
-    ) -> tuple[HostedHarnessJob, bool]:
-        """Stop the job; also say whether a best-effort phone hang-up failed."""
+        unless: Callable[[HostedHarnessJob], bool] | None = None,
+    ) -> tuple[HostedHarnessJob, HostedHarnessAttempt | None, bool]:
+        """Stop the job; also return the attempt stopped with it, and whether a
+        best-effort phone hang-up failed."""
         from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
 
         # Read the job's active stage before request_cancellation overwrites it to
@@ -13636,7 +13805,7 @@ class HostedHarnessGateway:
             )
             else None
         )
-        job = request_cancellation(job, reason)
+        job = request_cancellation(job, reason, unless=unless)
         attempt = HostedHarnessAttempt.no_workspace_objects.filter(
             job=job, attempt_number=job.current_attempt_number
         ).first()
@@ -13659,18 +13828,20 @@ class HostedHarnessGateway:
             # Sandbox absence does not prove the phone call or the job ended. A Stop
             # during retry backoff lands here, with the last attempt already cleaned.
             if job.state not in _ENDED_JOB_STATES:
+                _revoke_attempt_credentials(attempt)
                 job = record_cleanup(
                     attempt.id,
                     provider_ref=attempt.provider_ref or "",
                     verified_absent=True,
                 )
-            return job, hang_up_best_effort()
+            return job, attempt, hang_up_best_effort()
         if attempt is None or not attempt.provider_ref:
             if attempt is None and job.state in _ENDED_JOB_STATES:
-                return job, hang_up_best_effort()
+                return job, None, hang_up_best_effort()
             if attempt is not None:
                 self._mark_attempt_canceled(attempt, reason, clear_failure=True)
                 forget_attempt_redaction_values(attempt.id)
+                _revoke_attempt_credentials(attempt)
                 settled = record_cleanup(
                     attempt.id,
                     provider_ref="",
@@ -13681,7 +13852,7 @@ class HostedHarnessGateway:
                         "sandbox_created": False,
                     },
                 )
-                return settled, hang_up_best_effort()
+                return settled, attempt, hang_up_best_effort()
             job.state = HostedHarnessJob.State.CANCELED
             job.current_stage = HostedHarnessJob.State.CANCELED
             job.terminal_at = timezone.now()
@@ -13720,7 +13891,7 @@ class HostedHarnessGateway:
             from simulate.services.harness_versioning.validation import on_terminal
 
             on_terminal(job)
-            return job, hang_up_best_effort()
+            return job, None, hang_up_best_effort()
 
         if self._provider_error is not None:
             raise self._provider_error
@@ -13744,6 +13915,8 @@ class HostedHarnessGateway:
             cleanup_hosted_phone_rooms(job)
             self._mark_attempt_canceled(attempt, reason, clear_failure=False)
             forget_attempt_redaction_values(attempt.id)
+            # Prior to verifying its cleanup, after which nothing comes back for it.
+            _revoke_attempt_credentials(attempt)
             return (
                 record_cleanup(
                     attempt.id,
@@ -13751,6 +13924,7 @@ class HostedHarnessGateway:
                     verified_absent=True,
                     details={"provider": self.client.name, "already_absent": True},
                 ),
+                attempt,
                 False,
             )
         from simulate.constants.hosted_harness import USER_CANCELED
@@ -13842,7 +14016,7 @@ class HostedHarnessGateway:
             # verified. A transient failure is retried through SandboxNotFound.
             after_provider_cleanup=lambda: cleanup_hosted_phone_rooms(job),
         )
-        return deleted, False
+        return deleted, attempt, False
 
     @staticmethod
     def _mark_attempt_canceled(
@@ -14248,16 +14422,22 @@ class HostedHarnessGateway:
         if _is_superseded_attempt(attempt, job):
             # A late poll for a displaced attempt must never cancel, settle,
             # publish, or release shared claims owned by a newer attempt.
-            if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
-                return job
-            try:
-                return self._delete_and_record(attempt, retry_pending=False)
-            except SandboxConflictError:
-                return None
+            return self._reconcile_displaced(attempt, job)
         if overdue(job):
             # A check past its deadline is stopped; ending it fails the pairing.
             logger.warning("hosted pair validation past its deadline job=%s", job.id)
-            job = self.cancel(job, reason=CHECK_TIMED_OUT)
+            # The deadline is this attempt's: once the job is queued again, or a later
+            # attempt has registered, the check has a new one and goes on.
+            job = self.cancel(
+                job,
+                reason=CHECK_TIMED_OUT,
+                unless=lambda locked: (
+                    publication_refused(attempt, locked) or not overdue(locked)
+                ),
+            )
+            _refresh_if_supported(attempt, fields=["state"])
+            if _is_superseded_attempt(attempt, job):
+                return self._reconcile_displaced(attempt, job)
             ended = job.state in {
                 HostedHarnessJob.State.COMPLETED,
                 HostedHarnessJob.State.FAILED,
@@ -14288,7 +14468,8 @@ class HostedHarnessGateway:
                 and job.state == HostedHarnessJob.State.RETRY_WAIT
             )
         ):
-            _release_remote_browser_semaphore_best_effort(job)
+            # A job that waits for its retry can have the next launch admitted already.
+            _release_browser_slot_unless_taken(job, attempt=attempt)
             return job
 
         from simulate.services.harness_releases import (
@@ -14307,21 +14488,30 @@ class HostedHarnessGateway:
 
         if adaptation_settled(job):
             # A worker died after recording it: only its run and its sandbox's end are left.
-            return self._end_adaptation(attempt, complete_adaptation(job, None))
+            return self._end_adaptation(
+                attempt, complete_adaptation(job, None, attempt=attempt)
+            )
         if customization_settled(job):
-            return self._end_adaptation(attempt, complete_customization(job, None))
+            return self._end_adaptation(
+                attempt, complete_customization(job, None, attempt=attempt)
+            )
         if benchmark_job_settled(job):
-            return self._end_adaptation(attempt, complete_benchmark_job(job, None))
+            return self._end_adaptation(
+                attempt, complete_benchmark_job(job, None, attempt=attempt)
+            )
 
         try:
             observation = self.inspect(attempt)
         except SandboxNotFoundError:
             _refresh_if_supported(attempt, fields=["state", "cleanup_verified_at"])
-            _refresh_if_supported(job, fields=["current_attempt_number", "state"])
+            _refresh_if_supported(job, fields=_DISPLACEMENT_FIELDS)
             if _is_superseded_attempt(attempt, job):
                 if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
-                    return job
+                    return self._reconcile_displaced(attempt, job)
                 forget_attempt_redaction_values(attempt.id)
+                # Its own only, and ahead of verifying its cleanup: nothing comes back
+                # for it after that.
+                _revoke_attempt_credentials(attempt)
                 return record_cleanup(
                     attempt.id,
                     provider_ref=str(attempt.provider_ref),
@@ -14345,6 +14535,7 @@ class HostedHarnessGateway:
                 and self._should_retry(attempt, "infrastructure")
             )
             forget_attempt_redaction_values(attempt.id)
+            _revoke_attempt_credentials(attempt)
             settled = record_cleanup(
                 attempt.id,
                 provider_ref=str(attempt.provider_ref),
@@ -14353,18 +14544,13 @@ class HostedHarnessGateway:
                 details={"provider": self.client.name, "already_absent": True},
             )
             if settled.state in _ENDED_JOB_STATES or retry_pending:
-                _release_remote_browser_semaphore_best_effort(settled)
+                _release_browser_slot_unless_taken(settled, attempt=attempt)
             return settled
         except SandboxProviderError as exc:
             _refresh_if_supported(attempt, fields=["state", "cleanup_verified_at"])
-            _refresh_if_supported(job, fields=["current_attempt_number", "state"])
+            _refresh_if_supported(job, fields=_DISPLACEMENT_FIELDS)
             if _is_superseded_attempt(attempt, job):
-                if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
-                    return job
-                try:
-                    return self._delete_and_record(attempt, retry_pending=False)
-                except SandboxConflictError:
-                    return None
+                return self._reconcile_displaced(attempt, job)
             # A seeded build's wait still ends at its own limit, whatever the
             # grace below.
             self._end_seed_wait_unseen(attempt, job)
@@ -14468,14 +14654,9 @@ class HostedHarnessGateway:
         # Re-check displacement right after sandbox inspection before any dispatch,
         # heartbeat, follow-up, publish, settlement, parking, replay, or attribution.
         _refresh_if_supported(attempt, fields=["state", "cleanup_verified_at"])
-        _refresh_if_supported(job, fields=["current_attempt_number", "state"])
+        _refresh_if_supported(job, fields=_DISPLACEMENT_FIELDS)
         if _is_superseded_attempt(attempt, job):
-            if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
-                return job
-            try:
-                return self._delete_and_record(attempt, retry_pending=False)
-            except SandboxConflictError:
-                return None
+            return self._reconcile_displaced(attempt, job)
         exit_code = observation["exit_code"]
         if exit_code is None and _pending_dispatch(attempt) is not None:
             if observation.get("status") == "dispatch_unconfirmed":
@@ -14567,6 +14748,9 @@ class HostedHarnessGateway:
                     AUTHORING_ARCHIVE_MAX_BYTES,
                 ),
             )
+            _refresh_if_supported(attempt, fields=["state"])
+            if attempt_displaced(attempt, job):
+                return self._delete_and_record(attempt, retry_pending=False)
             attempt.terminal_stage = (
                 "completed"
                 if job.state == HostedHarnessJob.State.COMPLETED
@@ -14984,6 +15168,38 @@ class HostedHarnessGateway:
                 )
         return settled
 
+    def _reconcile_displaced(
+        self, attempt: HostedHarnessAttempt, job: HostedHarnessJob
+    ) -> HostedHarnessJob | None:
+        """End the poll of a displaced attempt: end its own credentials, delete and
+        record its own sandbox, and leave the job to the attempt that replaces it.
+        ``None`` while the provider is still deleting that sandbox."""
+        # First, so that they end however the poll does, also with no sandbox to delete.
+        _revoke_attempt_credentials(attempt)
+        if attempt.provider_ref and attempt.cleanup_verified_at is None:
+            try:
+                return self._delete_and_record(attempt, retry_pending=False)
+            except SandboxConflictError:
+                return None
+        _refresh_if_supported(job)
+        if (
+            job.cancel_requested_at is None
+            or job.state in _ENDED_JOB_STATES
+            or attempt.attempt_number != job.current_attempt_number
+        ):
+            return job
+        # Stopped while queued again: no later attempt will register to end the job, and
+        # this one has nothing left to delete, so the Stop is settled as `cancel` does.
+        settled = record_cleanup(
+            attempt.id,
+            provider_ref=attempt.provider_ref or "",
+            verified_absent=True,
+            retry_pending=False,
+        )
+        if settled.state in _ENDED_JOB_STATES:
+            _release_remote_browser_semaphore_best_effort(settled)
+        return settled
+
     def _try_park_build_for_input(
         self, attempt: HostedHarnessAttempt, exit_code: int
     ) -> HostedHarnessJob | None:
@@ -15117,11 +15333,17 @@ class HostedHarnessGateway:
         from simulate.services.harness_versioning import assembly as bundle_cache
 
         try:
-            bundle_cache.mark_failed(
-                attempt.job,
-                attempt.terminal_failure or {},
-                failed_actions=self._certify_failed_actions(attempt),
-            )
+            failed_actions = self._certify_failed_actions(attempt)
+            with transaction.atomic():
+                lock_environment_of(attempt.job)
+                if _publication_job(attempt) is None:
+                    return
+                bundle_cache.mark_failed(
+                    attempt.job,
+                    attempt.terminal_failure or {},
+                    failed_actions=failed_actions,
+                    attempt=attempt,
+                )
         except Exception:  # noqa: BLE001 - the cache never changes the outcome
             logger.exception(
                 "could not mark the bundle cache failed attempt=%s", attempt.id
@@ -15164,7 +15386,7 @@ class HostedHarnessGateway:
                 )
                 if body is not None and _extract_adaptation(body, directory):
                     output = Path(directory)
-            job = complete_adaptation(attempt.job, output, verified)
+            job = complete_adaptation(attempt.job, output, verified, attempt=attempt)
         return self._end_adaptation(attempt, job)
 
     def _finish_customization(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
@@ -15243,17 +15465,22 @@ class HostedHarnessGateway:
                         "design_checkpoint_too_large",
                         "the paused design is over "
                         f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
+                        attempt=attempt,
                     )
                 else:
                     try:
-                        job = park_customization(attempt.job, kept)
+                        job = park_customization(attempt.job, kept, attempt=attempt)
                     except HostedHarnessError as exc:
                         if exc.retryable:
                             raise
                         # A checkpoint that can't be kept never will be.
-                        job = fail_customization(attempt.job, exc.code, exc.message)
+                        job = fail_customization(
+                            attempt.job, exc.code, exc.message, attempt=attempt
+                        )
             else:
-                job = complete_customization(attempt.job, output, attempt.id)
+                job = complete_customization(
+                    attempt.job, output, attempt.id, attempt=attempt
+                )
         return self._end_adaptation(attempt, job)
 
     def _finish_benchmark_job(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
@@ -15295,14 +15522,19 @@ class HostedHarnessGateway:
                     body, directory, max_bytes=BENCHMARK_OUTPUT_MAX_BYTES
                 ):
                     output = Path(directory)
-            job = complete_benchmark_job(attempt.job, output)
+            job = complete_benchmark_job(attempt.job, output, attempt=attempt)
         return self._end_adaptation(attempt, job)
 
     def _end_adaptation(
         self, attempt: HostedHarnessAttempt, job: HostedHarnessJob
     ) -> HostedHarnessJob:
         """End the attempt of a settled adaptation as its job ended, and clean up. A parked
-        copy's attempt ended cleanly: the job waits for Continue."""
+        copy's attempt ended cleanly: the job waits for Continue. A job queued again
+        first, or whose launch superseded this attempt, holds no ending for it, and only
+        its sandbox is cleaned up."""
+        _refresh_if_supported(attempt, fields=["state"])
+        if attempt_displaced(attempt, job):
+            return self._delete_and_record(attempt, retry_pending=False)
         parked = job.state == HostedHarnessJob.State.PARKED
         attempt.terminal_stage = "completed" if parked else job.state
         attempt.terminal_failure = None if parked else job.failure
@@ -15379,6 +15611,9 @@ class HostedHarnessGateway:
             else:
                 with scratch:
                     job = complete_design(attempt, Path(scratch.name))
+        _refresh_if_supported(attempt, fields=["state"])
+        if attempt_displaced(attempt, job):
+            return self._delete_and_record(attempt, retry_pending=False)
         attempt.terminal_stage = (
             "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
         )
@@ -15457,13 +15692,15 @@ class HostedHarnessGateway:
                 request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
             )
             observed = bundle_cache.tool_routing_observations(sandbox)
-            bundle_id = attempt.job.assembled_bundle_id
-            if observed is None or bundle_id is None:
+            if observed is None:
                 return
             with transaction.atomic():
+                job = _publication_job(attempt)
+                if job is None or job.assembled_bundle_id is None:
+                    return
                 bundle = (
                     HarnessAssembledBundle._base_manager.select_for_update()
-                    .filter(id=bundle_id)
+                    .filter(id=job.assembled_bundle_id)
                     .first()
                 )
                 if bundle is None:
@@ -15480,41 +15717,83 @@ class HostedHarnessGateway:
 
     def _keep_scenario_proofs(self, attempt: HostedHarnessAttempt) -> None:
         """Record the proofs this validation made of every scenario, read before the sandbox is
-        deleted. Never raises: without a readable file the lifecycle stays as it was."""
+        deleted, and whether they were recorded, together and only for the job's current
+        attempt and the pair it proved. Never raises: without a readable file the
+        lifecycle stays as it was."""
+        from simulate.models import HarnessEnvironmentVersion
         from simulate.services.harness_versioning import assembly as bundle_cache
         from simulate.services.harness_versioning.validation import proves_scenarios
-        from simulate.services.harness_versioning.versions import record_proofs
+        from simulate.services.harness_versioning.versions import (
+            ResolvedSources,
+            record_proofs,
+            resolve_file_sources,
+        )
 
         job = attempt.job
         if not proves_scenarios(job):
             return
-        recorded = False
+        proofs: dict[str, Any] | None = None
+        sources: dict[str, ResolvedSources] = {}
         try:
             sandbox = self.client.get(
                 str(attempt.provider_ref),
                 request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
             )
             proofs = bundle_cache.scenario_proofs(sandbox)
-            if (
-                proofs is not None
-                and job.suite_version is not None
-                and job.environment_version is not None
-            ):
-                record_proofs(job.suite_version, job.environment_version, proofs, job)
-                recorded = True
-            else:
+            if proofs is None:
                 logger.warning(
                     "harness_scenario_proofs_unread job=%s reason=no_file", job.id
                 )
+            elif job.suite_version is not None and job.environment_version is not None:
+                # This can stream the environment's stored archive, so it comes ahead
+                # of the locks below.
+                sources = resolve_file_sources(
+                    job.suite_version, job.environment_version, proofs
+                )
         except Exception:  # noqa: BLE001 - the lifecycle stays as it was
+            proofs = None
             logger.warning(
                 "harness_scenario_proofs_unread job=%s", job.id, exc_info=True
             )
         try:
             with transaction.atomic():
-                locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                    id=job.id
-                )
+                lock_environment_of(job)
+                locked = _publication_job(attempt)
+                if locked is None:
+                    return
+                recorded = False
+                suite, environment = locked.suite_version, locked.environment_version
+                proved = (job.suite_version_id, job.environment_version_id)
+                if (locked.suite_version_id, locked.environment_version_id) != proved:
+                    # The proofs, and the files read for them, are of the earlier pair.
+                    proofs = None
+                    logger.warning(
+                        "harness_scenario_proofs_unread job=%s reason=pair_changed",
+                        job.id,
+                    )
+                if proofs is not None and suite is not None and environment is not None:
+                    try:
+                        with transaction.atomic():
+                            # Saving the environment locks this version, then its
+                            # scenarios: the proofs take them in the same order.
+                            versions = HarnessEnvironmentVersion._base_manager
+                            versions.select_for_update(no_key=True).get(
+                                id=environment.id
+                            )
+                            record_proofs(
+                                suite,
+                                environment,
+                                proofs,
+                                locked,
+                                resolved_sources=sources,
+                            )
+                        recorded = True
+                    except Exception:  # noqa: BLE001 - the lifecycle stays as it was
+                        logger.warning(
+                            "harness_scenario_proofs_unread job=%s",
+                            job.id,
+                            exc_info=True,
+                        )
                 payload = dict(locked.payload or {})
                 payload["metadata"] = {
                     **(payload.get("metadata") or {}),
@@ -15626,7 +15905,11 @@ class HostedHarnessGateway:
             )
             .first()
         )
-        if lease is None:
+        if lease is None or (
+            lease.attempt is not None
+            and lease.attempt.attempt_number > job.current_attempt_number
+        ):
+            # Chat has already moved into the sandbox of an attempt registered since.
             return
         provider_ref = str(lease.provider_ref or "")
         absent = not provider_ref or provider_ref.startswith("pending:")
@@ -15671,8 +15954,16 @@ class HostedHarnessGateway:
         if absent:
             if provider_ref and not provider_ref.startswith("pending:"):
                 release_slot_by_provider_ref(provider_ref, reason="deleted")
-            lease.state = HostedHarnessConversationLease.State.EXPIRED
-            lease.save(update_fields=["state", "updated_at"])
+            # One row serves the conversation's every sandbox: expire it only while it
+            # still names the one read above.
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id,
+                provider_ref=lease.provider_ref,
+                fence_hash=lease.fence_hash,
+            ).update(
+                state=HostedHarnessConversationLease.State.EXPIRED,
+                updated_at=timezone.now(),
+            )
 
     def _delete_superseded_sandboxes(self, job_id: Any, attempt_number: int) -> None:
         """Delete the sandboxes of earlier attempts a new attempt replaced before their cleanup.
@@ -15910,6 +16201,10 @@ class HostedHarnessGateway:
                     absent = True
         if after_provider_cleanup is not None:
             after_provider_cleanup()
+        # Prior to recording the cleanup, after which nothing comes back for them. Only
+        # those minted for this attempt end: a replacement mints its own ahead of
+        # registering, while this attempt's number is still the job's.
+        _revoke_attempt_credentials(attempt)
         job = record_cleanup(
             attempt.id,
             provider_ref=str(attempt.provider_ref),
@@ -15931,40 +16226,47 @@ class HostedHarnessGateway:
             getattr(attempt, "state", None) == HostedHarnessAttempt.State.SUPERSEDED
             or displaced_by_newer_attempt
         )
-        # Pre-launch cleanup deletes a stale attempt before the replacement
-        # attempt is registered (attempt_number == current_attempt_number), so
-        # revoking the stale job key is safe there; once a newer attempt exists
-        # (attempt_number < current_attempt_number), skip revocation so a late
-        # poll cannot revoke the newer attempt's live ephemeral key.
-        if not displaced_by_newer_attempt:
-            _revoke_sandbox_credentials(f"job-{attempt.job_id}")
         if not is_superseded:
-            if getattr(job, "state", None) in _ENDED_JOB_STATES or retry_pending:
-                _release_remote_browser_semaphore_best_effort(job)
-            bundle_cache.release_certify_claim_best_effort(job)
+            job_ended = getattr(job, "state", None) in _ENDED_JOB_STATES
+            # Both are the job's: queued again, its next launch may hold them already.
+            if job_ended or not _is_superseded_attempt(attempt, job):
+                if job_ended or retry_pending:
+                    _release_browser_slot_unless_taken(job, attempt=attempt)
+                bundle_cache.release_certify_claim_best_effort(job, attempt=attempt)
             self._cleanup_conversation_runtime(job)
         return job
 
 
-def _refresh_if_supported(obj: Any, *, fields: list[str] | None = None) -> None:
+def _refresh_if_supported(obj: Any, *, fields: Iterable[str] | None = None) -> None:
     refresh = getattr(obj, "refresh_from_db", None)
     if callable(refresh):
         if fields is not None:
-            refresh(fields=fields)
+            refresh(fields=list(fields))
         else:
             refresh()
 
 
+# What says that a job has moved past an attempt, read again after provider calls.
+_DISPLACEMENT_FIELDS = (
+    "current_attempt_number",
+    "credentials_revoked_through",
+    "state",
+)
+
+
 def _is_superseded_attempt(attempt: Any, job: Any) -> bool:
+    """Whether the job has moved past ``attempt``: a later one is registered, or the job
+    was queued again and keeps the attempt's number until its replacement registers."""
     if getattr(attempt, "state", None) == HostedHarnessAttempt.State.SUPERSEDED:
         return True
-    current_attempt_number = getattr(job, "current_attempt_number", None)
     attempt_number = getattr(attempt, "attempt_number", None)
-    return (
-        current_attempt_number is not None
-        and attempt_number is not None
-        and attempt_number < current_attempt_number
-    )
+    if attempt_number is None:
+        return False
+    current_attempt_number = getattr(job, "current_attempt_number", None)
+    if current_attempt_number is not None and attempt_number < current_attempt_number:
+        return True
+    revoked_through = getattr(job, "credentials_revoked_through", None)
+    return revoked_through is not None and attempt_number <= revoked_through
 
 
 def _refuses_retry(status_code: object) -> bool:
@@ -16795,6 +17097,37 @@ def _release_remote_browser_semaphore_best_effort(job: Any) -> None:
         logger.warning(
             "remote_browser_semaphore_release_failed job=%s",
             getattr(job, "id", ""),
+            exc_info=True,
+        )
+
+
+def _release_browser_slot_unless_taken(
+    job: HostedHarnessJob,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
+    launch: Any = None,
+    slot_id: str | None = None,
+) -> None:
+    """Release the browser slot of ``job`` for the ``attempt`` that was cleaned up, or
+    the ``launch`` that ended without one, unless a later launch has it by now. That is
+    decided, and the slot released, under the job's lock: a launch takes that lock to be
+    admitted, ahead of taking the browser slot, so none can take it in between."""
+    try:
+        with transaction.atomic():
+            locked = (
+                HostedHarnessJob._base_manager.select_for_update()
+                .filter(id=job.id)
+                .first()
+            )
+            if locked is None or not browser_slot_refused(
+                locked, attempt=attempt, launch=launch, slot_id=slot_id
+            ):
+                _release_remote_browser_semaphore_best_effort(job)
+    except (DatabaseError, InterfaceError):
+        # Whose it is cannot be told, so it is left to lapse or to the job's end.
+        logger.warning(
+            "remote_browser_semaphore_owner_check_failed job=%s",
+            job.id,
             exc_info=True,
         )
 
@@ -17809,7 +18142,11 @@ def _seeded_stores(build_output: Any) -> list[dict[str, Any]]:
             continue
         counts = record.get("row_counts")
         tables = [
-            {"name": str(name), "rows": rows, "internal": name in INTERNAL_TABLES}
+            {
+                "name": str(name),
+                "rows": rows,
+                "internal": is_internal_table(str(name)),
+            }
             for name, rows in sorted((counts or {}).items())
             if type(rows) is int and rows >= 0
         ]

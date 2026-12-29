@@ -5,6 +5,7 @@ pointed at it, so every write and every tenancy lookup runs against real tables.
 """
 
 import json
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.serializers.trace import TraceSerializer
+from tracer.services import current_tags, trace_tags
 from tracer.services.clickhouse.v2 import saved_tags_writer
 from tracer.services.clickhouse.v2.saved_tags_guard import clear_saved_tags_table_cache
 from tracer.services.clickhouse.v2.saved_tags_overlay import (
@@ -33,7 +35,9 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     normalize_tag_items,
     write_saved_tags,
 )
+from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 from tracer.tests._ch_seed import _TRACES_COLUMNS, seed_ch_spans
+from tracer.tests.test_saved_tags_suggestions_ch25 import _Analytics
 
 pytestmark = pytest.mark.django_db
 
@@ -528,7 +532,7 @@ def test_refused_tags_are_a_400_and_nothing_is_written(
     if kind == "span":
         assert response.data["message"] == str(refused.value)
     else:
-        # DRF's field error on ``tags``, from the list field or validate_tags.
+        # A field error on ``tags``, from the list field or the view's check.
         assert response.data["message"].startswith("tags: ")
     assert _saved_rows(saved_ch, entity_id) == []
     if row is not None:
@@ -727,3 +731,309 @@ def test_trace_tags_write_failure_is_an_error_and_keeps_the_postgres_edit(
     assert response.status_code == 500
     trace.refresh_from_db()
     assert trace.tags == ["kept"]
+
+
+# --------------------------------------------------------------------------- #
+# Names already stored are exempt from the caps
+# --------------------------------------------------------------------------- #
+LONG = "L" * 150
+# Ingested tags over both caps: 61 names, one of them 150 characters long.
+OVER_CAPS = [*(f"t{n:02d}" for n in range(60)), LONG]
+COUNT_ERROR = f"at most {MAX_TAGS} tags can be saved"
+LENGTH_ERROR = f"a tag name can be at most {MAX_TAG_NAME} characters"
+
+
+def _never_called():
+    raise AssertionError("existing_names was called")
+
+
+def test_a_stored_long_name_is_exempt_from_the_length_cap():
+    tags = normalize_tag_items([LONG, "a"], existing_names=lambda: [LONG])
+    assert tags == [LONG, "a"]
+    for existing in (lambda: ["other"], None):
+        with pytest.raises(InvalidTagsError, match=LENGTH_ERROR):
+            normalize_tag_items([LONG], existing_names=existing)
+
+
+def test_a_list_over_the_count_cap_passes_only_with_distinct_stored_names():
+    stored = [f"t{n}" for n in range(60)]
+    calls = []
+
+    def existing():
+        calls.append(1)
+        return [*stored, f" {LONG} "]
+
+    sent = [*stored, {"name": LONG, "color": UI_COLOR}]
+    assert normalize_tag_items(sent, existing_names=existing) == sent
+    assert calls == [1]
+    with pytest.raises(InvalidTagsError, match=COUNT_ERROR):
+        normalize_tag_items([*stored[:-1], "new"], existing_names=lambda: stored)
+    # Padding a list with one stored name is not a stored list.
+    with pytest.raises(InvalidTagsError, match=COUNT_ERROR):
+        normalize_tag_items(["t0"] * (MAX_TAGS + 1), existing_names=lambda: stored)
+    with pytest.raises(InvalidTagsError, match=COUNT_ERROR):
+        normalize_tag_items(list(stored))
+
+
+def test_a_list_within_the_caps_never_reads_the_stored_names():
+    tags = [f"{n:03d}".ljust(MAX_TAG_NAME, "x") for n in range(MAX_TAGS)]
+
+    assert normalize_tag_items(tags, existing_names=_never_called) == tags
+
+
+def test_a_list_longer_than_the_stored_set_is_refused_before_parsing():
+    stored = [f"t{n}" for n in range(60)]
+    tags = [*(f"t{n}" for n in range(9_999)), "a\x00b"]
+
+    with pytest.raises(InvalidTagsError, match=COUNT_ERROR):
+        normalize_tag_items(tags, existing_names=lambda: stored)
+
+
+@pytest.fixture
+def tags_ch(saved_ch, monkeypatch):
+    """Point the current-tags reads at the private database too."""
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = saved_ch
+    monkeypatch.setattr(current_tags, "get_reader", lambda: nullcontext(reader))
+    for module in (current_tags, trace_tags):
+        monkeypatch.setattr(
+            module, "V2AnalyticsQueryService", lambda: _Analytics(saved_ch)
+        )
+    return saved_ch
+
+
+def _seed_over_caps(kind, backing, ch, project, observation_span, trace):
+    """``(entity_id, row)`` of an in-scope span or trace carrying OVER_CAPS:
+    on the Postgres row for ``backing == "pg"``, else ingested in ClickHouse."""
+    if backing == "pg":
+        row = observation_span if kind == "span" else trace
+        row.tags = list(OVER_CAPS)
+        row.save(update_fields=["tags"])
+        return str(row.id), row
+    if kind == "span":
+        entity_id = uuid4().hex[:16]
+        _seed_span(ch, project, entity_id, tags=list(OVER_CAPS))
+    else:
+        entity_id = str(uuid4())
+        _seed_trace(ch, project, entity_id, tags=json.dumps(OVER_CAPS), version=10)
+    return entity_id, None
+
+
+def _message(response):
+    return response.data["message"]
+
+
+@pytest.mark.parametrize("edit", ["remove-one", "recolour-one"])
+@pytest.mark.parametrize("backing", ["collector", "pg"])
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_an_entity_over_the_caps_stays_editable(
+    auth_client, tags_ch, project, observation_span, trace, kind, backing, edit
+):
+    entity_id, row = _seed_over_caps(
+        kind, backing, tags_ch, project, observation_span, trace
+    )
+    if edit == "remove-one":
+        sent = OVER_CAPS[1:]
+    else:
+        sent = [{"name": OVER_CAPS[0], "color": UI_COLOR}, *OVER_CAPS[1:]]
+
+    response = _tag(auth_client, kind, entity_id, sent)
+
+    assert response.status_code == 200, response.data
+    # The stored long name is cut to the cap.
+    expected = [*sent[:-1], LONG[:MAX_TAG_NAME]]
+    assert _stored_tags(tags_ch, entity_id) == [expected]
+    if row is not None:
+        row.refresh_from_db()
+        assert row.tags == expected
+
+
+@pytest.mark.parametrize(
+    ("added", "error"),
+    [
+        pytest.param(["new"], COUNT_ERROR, id="one-new-name"),
+        pytest.param(["n" * (MAX_TAG_NAME + 1)], COUNT_ERROR, id="new-long-name"),
+    ],
+)
+@pytest.mark.parametrize("backing", ["collector", "pg"])
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_an_entity_over_the_caps_refuses_an_added_name(
+    auth_client,
+    tags_ch,
+    project,
+    observation_span,
+    trace,
+    kind,
+    backing,
+    added,
+    error,
+):
+    entity_id, row = _seed_over_caps(
+        kind, backing, tags_ch, project, observation_span, trace
+    )
+
+    response = _tag(auth_client, kind, entity_id, [*OVER_CAPS, *added])
+
+    assert response.status_code == 400, response.data
+    assert error in _message(response)
+    assert _saved_rows(tags_ch, entity_id) == []
+    if row is not None:
+        row.refresh_from_db()
+        assert row.tags == OVER_CAPS
+
+
+@pytest.mark.parametrize("backing", ["collector", "pg"])
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_an_added_long_name_is_refused_next_to_a_stored_one(
+    auth_client, tags_ch, project, observation_span, trace, kind, backing
+):
+    entity_id, _ = _seed_over_caps(
+        kind, backing, tags_ch, project, observation_span, trace
+    )
+
+    response = _tag(auth_client, kind, entity_id, [LONG, "n" * (MAX_TAG_NAME + 1)])
+
+    assert response.status_code == 400, response.data
+    assert LENGTH_ERROR in _message(response)
+    assert _saved_rows(tags_ch, entity_id) == []
+
+
+STORED = [f"s{n:02d}" for n in range(60)]
+
+
+@pytest.mark.parametrize(
+    "source", ["traces-row", "root-span", "postgres-row", "saved-row"]
+)
+def test_each_trace_tag_source_exempts_its_names(
+    auth_client, tags_ch, project, trace, source
+):
+    if source == "postgres-row":
+        trace.tags = list(STORED)
+        trace.save(update_fields=["tags"])
+        trace_id = str(trace.id)
+    else:
+        trace_id = str(uuid4())
+        traces_row = STORED if source == "traces-row" else []
+        _seed_trace(tags_ch, project, trace_id, tags=json.dumps(traces_row), version=10)
+    if source == "root-span":
+        _seed_span(tags_ch, project, uuid4().hex[:16], tags=STORED, trace_id=trace_id)
+    if source == "saved-row":
+        write_saved_tags(
+            project_id=project.id,
+            entity_type="trace",
+            entity_id=trace_id,
+            tags=STORED,
+            organization_id=project.organization_id,
+        )
+
+    response = _tag_trace(auth_client, trace_id, STORED[1:])
+
+    assert response.status_code == 200, response.data
+    assert _overlay(tags_ch, project, "trace", trace_id, "[]") == STORED[1:]
+
+
+def test_saved_names_replace_the_ingested_ones(
+    auth_client, tags_ch, project, monkeypatch
+):
+    trace_id = str(uuid4())
+    saved = [f"saved{n:02d}" for n in range(MAX_TAGS)]
+    _seed_trace(tags_ch, project, trace_id, tags=json.dumps(STORED), version=10)
+    write_saved_tags(
+        project_id=project.id,
+        entity_type="trace",
+        entity_id=trace_id,
+        tags=saved,
+        organization_id=project.organization_id,
+    )
+
+    both = _tag_trace(auth_client, trace_id, [*saved, *STORED])
+    assert both.status_code == 400, both.data
+    assert len(_saved_rows(tags_ch, trace_id)) == 1
+    assert _tag_trace(auth_client, trace_id, saved).status_code == 200
+
+    def unreadable(*args, **kwargs):
+        raise RuntimeError("saved tags unreadable")
+
+    # A failed saved-row read exempts nothing, even names the traces row holds.
+    monkeypatch.setattr(current_tags, "_saved_trace_tags", unreadable)
+    response = _tag_trace(auth_client, trace_id, STORED[1:])
+    assert response.status_code == 400, response.data
+    assert COUNT_ERROR in _message(response)
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_stored_names_are_read_in_the_entity_project_only(
+    auth_client, tags_ch, project, other_org_project, kind
+):
+    entity_id = uuid4().hex[:16] if kind == "span" else str(uuid4())
+    if kind == "span":
+        _seed_span(tags_ch, project, entity_id)
+        _seed_span(tags_ch, other_org_project, entity_id, tags=list(OVER_CAPS))
+    else:
+        _seed_trace(tags_ch, project, entity_id, version=10)
+        _seed_trace(
+            tags_ch,
+            other_org_project,
+            entity_id,
+            tags=json.dumps(OVER_CAPS),
+            version=10,
+        )
+
+    response = _tag(auth_client, kind, entity_id, OVER_CAPS[1:])
+
+    assert response.status_code == 400, response.data
+    assert _saved_rows(tags_ch, entity_id) == []
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_a_foreign_entity_is_not_found_before_any_stored_name_read(
+    auth_client, tags_ch, other_org_project, kind, monkeypatch
+):
+    calls = []
+    view = "observation_span" if kind == "span" else "trace"
+    monkeypatch.setattr(
+        f"tracer.views.{view}.current_tag_names",
+        lambda **kwargs: calls.append(kwargs) or set(OVER_CAPS),
+    )
+    entity_id = uuid4().hex[:16] if kind == "span" else str(uuid4())
+    if kind == "span":
+        _seed_span(tags_ch, other_org_project, entity_id, tags=list(OVER_CAPS))
+    else:
+        _seed_trace(
+            tags_ch,
+            other_org_project,
+            entity_id,
+            tags=json.dumps(OVER_CAPS),
+            version=10,
+        )
+
+    response = _tag(auth_client, kind, entity_id, OVER_CAPS[1:])
+
+    assert response.status_code == 400, response.data
+    assert "not found" in _message(response)
+    assert calls == []
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_a_failed_tag_source_is_the_cap_error_not_a_server_error(
+    auth_client, tags_ch, project, kind, monkeypatch
+):
+    def unreadable(*args, **kwargs):
+        raise RuntimeError("clickhouse unavailable")
+
+    if kind == "span":
+        entity_id = uuid4().hex[:16]
+        _seed_span(tags_ch, project, entity_id, tags=list(OVER_CAPS))
+        monkeypatch.setattr(current_tags, "get_reader", unreadable)
+    else:
+        entity_id = str(uuid4())
+        _seed_trace(tags_ch, project, entity_id, tags=json.dumps(OVER_CAPS), version=10)
+        monkeypatch.setattr(current_tags, "read_collector_trace_tags", unreadable)
+
+    response = _tag(auth_client, kind, entity_id, OVER_CAPS[1:])
+
+    assert response.status_code == 400, response.data
+    assert COUNT_ERROR in _message(response)
+    if kind == "trace":
+        assert _message(response).startswith("tags: ")
+    assert _saved_rows(tags_ch, entity_id) == []

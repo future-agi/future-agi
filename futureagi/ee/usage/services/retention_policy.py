@@ -1586,10 +1586,17 @@ def _per_stream_contract_value(per_type: Any, data_type: str) -> Any:
 
 
 def _active_contract_retention_bounds(
-    org_id: str, *, strict: bool = False
+    org_id: str,
+    *,
+    strict: bool = True,
 ) -> tuple[PlanRetentionConfig, dict[str, int]] | None:
     """Return ``(contract_plan_cfg, per_stream_agreed_days)`` for an active,
-    non-expired billing contract, or None when no such contract exists."""
+    non-expired billing contract, or None when no such contract exists.
+
+    When ``strict`` is True (the default), lookup errors are logged and
+    re-raised so plan clamps never cut contracted retention on transient
+    database errors.
+    """
     try:
         from django.db.models import Q
 
@@ -1618,10 +1625,10 @@ def _active_contract_retention_bounds(
         )
     except ImportError:
         return None
-    except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
+    except Exception:  # noqa: BLE001 - logged and re-raised in strict mode so clamps never cut contracted retention
+        logger.exception("retention_contract_lookup_failed", org_id=str(org_id))
         if strict:
             raise
-        logger.debug("retention_contract_lookup_failed", exc_info=True)
         return None
     if contract is None:
         return None

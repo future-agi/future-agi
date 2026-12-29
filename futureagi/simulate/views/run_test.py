@@ -266,6 +266,7 @@ from simulate.services.run_reliability_v3 import (
     default_baselines,
     run_verdict_summaries,
 )
+from simulate.services.run_results_v3 import call_scenario_names
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -326,6 +327,7 @@ from simulate.utils.test_execution_utils import (
     collect_execution_eval_outputs,
     repair_execution_column_order,
     resolve_execution_agent_type,
+    scenario_name_q,
     visible_transcripts_prefetch,
 )
 from simulate.views.scoping import run_test_workspace_filter
@@ -2520,7 +2522,7 @@ class CallExecutionAPIView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7412,7 +7414,7 @@ class CSVExportView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7421,7 +7423,8 @@ class CSVExportView(APIView):
 
             # Stable creation-time ordering so eval-only reruns that advance
             # updated_at do not omit or duplicate calls across paginated reads.
-            call_executions = call_executions.order_by("-created_at", "-id")
+            ordered_calls = list(call_executions.order_by("-created_at", "-id"))
+            scenario_names = call_scenario_names(ordered_calls)
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
@@ -7442,7 +7445,7 @@ class CSVExportView(APIView):
 
             # Get all unique evaluation names from eval_outputs to create dynamic columns
             eval_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 for eval_config_id, eval_data in iter_live_eval_outputs(
                     call_execution.eval_outputs, live_eval_config_ids
                 ):
@@ -7451,7 +7454,7 @@ class CSVExportView(APIView):
 
             # Get all unique tool output names from tool_outputs to create dynamic columns
             tool_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 if call_execution.tool_outputs:
                     for (
                         tool_eval_id,
@@ -7500,7 +7503,7 @@ class CSVExportView(APIView):
             writer.writerow(csv_cells(fieldnames))
 
             # Write data rows
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 # Calculate duration
                 duration = None
                 duration = call_execution.duration_seconds
@@ -7529,7 +7532,7 @@ class CSVExportView(APIView):
                     "Call Type": call_type,
                     "Status": call_execution.status,
                     "Duration": duration or "",
-                    "Scenario": call_execution.scenario.name,
+                    "Scenario": scenario_names[str(call_execution.id)],
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
                     "Audio URL": (
@@ -8273,6 +8276,7 @@ _CREDENTIALS_RERUN_REFUSALS = frozenset(
         "version_not_runnable",
         "run_limit_unpriced",
         "run_limit_unavailable",
+        "usage_check_failed",
     }
 )
 

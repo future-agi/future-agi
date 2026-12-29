@@ -112,13 +112,20 @@ def scan_and_write(
     # scanning the whole batch (the old behavior) meant a large/slow batch that
     # exceeded the activity time_limit wrote NOTHING — silent data loss under
     # high sampling/volume.
-    scanner = TraceScanner()
+    # Each sub-chunk is billed as soon as it is written, with a scanner of its own
+    # for its cost: what an earlier try has written is not scanned again, so usage
+    # reported only at the end would be lost with a batch that does not finish.
     results: List[ScanResult] = []
     written = 0
     for i in range(0, len(traces_data), _SCAN_WRITE_CHUNK):
         chunk = traces_data[i : i + _SCAN_WRITE_CHUNK]
+        scanner = TraceScanner()
         chunk_results = scanner.scan_batch([t.to_dict() for t in chunk])
-        written += write_scan_results(chunk_results, project_id, config.scan_version)
+        stored: list[str] = []
+        written += write_scan_results(
+            chunk_results, project_id, config.scan_version, stored=stored
+        )
+        _emit_scanner_billing(scanner, project_id, chunk_results, stored)
         results.extend(chunk_results)
 
     logger.info(
@@ -130,51 +137,42 @@ def scan_and_write(
         project_id=project_id,
     )
 
-    _emit_scanner_billing(scanner, project_id, results)
-
     return results
 
 
 def _emit_scanner_billing(
-    scanner: TraceScanner, project_id: str, results: list
+    scanner: TraceScanner, project_id: str, results: list, stored: list[str]
 ) -> None:
-    """Emit a single TRACE_ERROR_ANALYSIS usage event for this scan batch.
+    """Emit one TRACE_ERROR_ANALYSIS usage event for these scanned traces.
 
-    Cost is taken from the agentcc gateway (`x-agentcc-cost` response header)
-    aggregated on the scanner, converted USD → AI credits via the billing
-    config. Billing failures never break the scan pipeline.
+    ``traces_scanned`` is the quantity where Error Feed is priced per trace: the
+    traces in ``stored``, whose result was written. A scan that could not be
+    completed writes nothing and is made again, so it does not count.
+
+    ``amount`` is the quantity on the plans that count AI credits: the cost from
+    the agentcc gateway (`x-agentcc-cost` response header), aggregated on the
+    scanner. It is 0 when the gateway names no cost; the traces count all the same.
 
     Emits unconditionally across deployment modes — matches the existing
     pattern used by tracer/tasks/error_analysis.py. The emitter is Redis-
-    backed and fire-and-forget, safe to call in any env.
+    backed and fire-and-forget, safe to call in any env. Billing failures never
+    break the scan pipeline.
     """
     try:
         cost_usd = float(getattr(scanner, "total_cost_usd", 0.0) or 0.0)
-        if cost_usd <= 0:
+        if cost_usd <= 0 and not stored:
             return
 
         from tracer.models.project import Project
 
         try:
             from ee.usage.schemas.event_types import BillingEventType
-        except ImportError:
-            BillingEventType = None
-        try:
             from ee.usage.schemas.events import UsageEvent
-        except ImportError:
-            UsageEvent = None
-        try:
             from ee.usage.services.config import BillingConfig
-        except ImportError:
-            BillingConfig = None
-        try:
             from ee.usage.services.emitter import emit
-        except ImportError:
-            emit = None
-        try:
             from ee.usage.utils.event_properties import token_usage_properties
         except ImportError:
-            token_usage_properties = lambda token_usage: {}
+            return
 
         project = (
             Project.objects.select_related("organization").filter(id=project_id).first()
@@ -182,14 +180,18 @@ def _emit_scanner_billing(
         if not project or not project.organization:
             return
 
-        credits = BillingConfig.get().calculate_ai_credits(cost_usd)
-        # The traces belong to the id: a scan that is tried again leaves out what
-        # is already stored, so it can be a scan of other traces.
+        # calculate_ai_credits answers 1 credit for a cost of 0.
+        credits = (
+            BillingConfig.get().calculate_ai_credits(cost_usd) if cost_usd > 0 else 0.0
+        )
+        # The traces belong to the id. A scan that stored nothing has one of its own:
+        # when a second try stores the same traces, that is not the same usage.
+        counted = stored or [
+            "none_stored",
+            *(str(result.trace_id) for result in results),
+        ]
         event_id = activity_event_id(
-            scheduled_activity(),
-            "trace_scanner",
-            project_id,
-            *sorted(str(result.trace_id) for result in results),
+            scheduled_activity(), "trace_scanner", project_id, *sorted(counted)
         )
         emit(
             UsageEvent(
@@ -199,7 +201,7 @@ def _emit_scanner_billing(
                 properties={
                     "source": "trace_scanner",
                     "source_id": str(project_id),
-                    "traces_scanned": len(results),
+                    "traces_scanned": len(stored),
                     "issues_found": sum(len(r.issues) for r in results),
                     "raw_cost_usd": str(cost_usd),
                     "model": scanner.model_config.model_name,

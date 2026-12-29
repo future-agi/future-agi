@@ -226,6 +226,30 @@ def test_an_answer_without_a_gateway_cost_is_priced_from_its_tokens(
     assert evaluator.cost["total_cost"] == pytest.approx(0.75 if held else 1.5)
 
 
+@pytest.mark.parametrize(
+    ("responses", "code"),
+    [([VALID], None), ([TRUNCATED, 400], "upstream_rejected")],
+    ids=["graded", "failed"],
+)
+def test_a_model_that_leaves_per_character_pricing_keeps_the_runs_outcome(
+    managed_transport, monkeypatch, settings, responses, code
+):
+    """Held at a date when the serving model priced by the character, a run made
+    after its token prices begin ends as it did, at the gateway's cost."""
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 2, 2, tzinfo=UTC)
+    )
+    managed_transport(
+        responses, model="gemini-2.5-pro", agentcc_metadata={"cost": 0.02}
+    )
+    evaluator, _, error, _ = evaluate()
+    assert getattr(error, "code", None) == code
+    assert evaluator.cost["total_cost"] == pytest.approx(0.02)
+
+
 def test_a_refused_run_without_a_model_keeps_its_reason(managed_transport, settings):
     """No model chosen and no answer yet: the price lookup has no name."""
     settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)

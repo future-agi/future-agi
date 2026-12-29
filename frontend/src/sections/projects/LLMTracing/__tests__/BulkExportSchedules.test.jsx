@@ -10,17 +10,20 @@ import {
 import BulkExportButton from "../BulkExportButton";
 import BulkExportScheduleDialog from "../BulkExportScheduleDialog";
 
-const { post, get, patch, del, enqueueSnackbar } = vi.hoisted(() => ({
-  post: vi.fn(),
-  get: vi.fn(),
-  patch: vi.fn(),
-  del: vi.fn(),
-  enqueueSnackbar: vi.fn(),
-}));
+const { post, get, patch, del, enqueueSnackbar, canManage } = vi.hoisted(
+  () => ({
+    post: vi.fn(),
+    get: vi.fn(),
+    patch: vi.fn(),
+    del: vi.fn(),
+    enqueueSnackbar: vi.fn(),
+    canManage: vi.fn(() => true),
+  }),
+);
 // Scheduled export controls follow the integrations role; act as an admin.
 vi.mock("src/sections/settings/integrations/access", async (original) => ({
   ...(await original()),
-  useCanManageIntegrations: () => true,
+  useCanManageIntegrations: canManage,
 }));
 vi.mock("src/utils/axios", async (original) => ({
   ...(await original()),
@@ -38,6 +41,7 @@ afterEach(() => {
   post.mockReset();
   patch.mockReset();
   del.mockReset();
+  canManage.mockReturnValue(true);
 });
 
 const columns = [
@@ -159,6 +163,7 @@ describe("export schedule management", () => {
     expect(rowFor("failing-bucket")).toHaveTextContent(
       "Last attempt failed: Export could not be completed. Please retry.",
     );
+    expect(rowFor("failing-bucket")).toHaveTextContent("Last run failed");
     expect(rowFor("failing-bucket")).not.toHaveTextContent(/next run/i);
     expect(rowFor("off-bucket")).not.toHaveTextContent(/next run/i);
   });
@@ -180,6 +185,67 @@ describe("export schedule management", () => {
     fireEvent.click(screen.getByRole("switch", { name: /enabled/i }));
     await waitFor(() => expect(screen.queryByText(hint)).toBeNull());
     expect(patch).toHaveBeenCalledWith(detailPath, { enabled: false });
+  });
+
+  it("shows a failed run to a member without the re-save hint", async () => {
+    canManage.mockReturnValue(false);
+    await openSchedules([{ ...daily, last_status: "failed" }]);
+    await screen.findByText(/daily-bucket\/walk\//);
+    expect(rowFor("daily-bucket")).toHaveTextContent("Last run failed");
+    expect(rowFor("daily-bucket")).toHaveTextContent(
+      "Last attempt failed: Export could not be completed.",
+    );
+    expect(rowFor("daily-bucket")).not.toHaveTextContent(
+      "Save the schedule to run it as you.",
+    );
+  });
+
+  it("saves a failed schedule unchanged so it runs as the admin", async () => {
+    await openSchedules([{ ...daily, last_status: "failed" }]);
+    await screen.findByText(/daily-bucket\/walk\//);
+    fireEvent.click(
+      within(rowFor("daily-bucket")).getByRole("button", { name: /edit/i }),
+    );
+    const save = await screen.findByRole("button", { name: "Save changes" });
+    expect(save).toBeEnabled();
+    patch.mockResolvedValueOnce({ data: { ...daily, last_status: "failed" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(detailPath, {}));
+  });
+
+  it("saves a failed warehouse schedule unchanged", async () => {
+    const warehouse = {
+      ...daily,
+      format: "parquet",
+      last_status: "failed",
+      destination: {
+        type: "bigquery",
+        project_id: "gcp",
+        dataset: "ds",
+        table: "tbl",
+      },
+    };
+    await openSchedules([warehouse]);
+    await screen.findByText(/bigquery:\/\/gcp\.ds\.tbl/);
+    fireEvent.click(
+      within(rowFor("bigquery")).getByRole("button", { name: /edit/i }),
+    );
+    const save = await screen.findByRole("button", { name: "Save changes" });
+    expect(save).toBeEnabled();
+    patch.mockResolvedValueOnce({ data: warehouse });
+    fireEvent.click(save);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(detailPath, {}));
+  });
+
+  it("keeps Save disabled for an unchanged healthy schedule", async () => {
+    await openSchedules([{ ...daily, last_status: "completed" }]);
+    await screen.findByText(/daily-bucket\/walk\//);
+    fireEvent.click(
+      within(rowFor("daily-bucket")).getByRole("button", { name: /edit/i }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Save changes" }),
+    ).toBeDisabled();
   });
 
   it("shows the empty state", async () => {

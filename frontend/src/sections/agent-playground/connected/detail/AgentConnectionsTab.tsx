@@ -2,15 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
-import {
-  Alert,
-  Box,
-  Button,
-  Link,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -21,7 +13,6 @@ import {
   useAgentVersion,
   useChangeVersion,
   useDeleteAgent,
-  useEditAgentConnection,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
@@ -43,11 +34,11 @@ import {
   ConnectionAgent,
   ConnectionVersion,
   connectionCategoryOf,
+  currentEndpointMaskedKey,
   currentHostedMaskedKey,
   currentHostedTargetId,
   isHostedPlatformAgent,
   isLiveKitProvider,
-  isValidEndpointUrl,
   normalizePlatformId,
   providerDisplayName,
 } from "./agentConnections";
@@ -58,6 +49,7 @@ import {
   simulationTracesCopy,
 } from "./autoTracerCatalog";
 import { Card, LineSkeleton, Pill } from "./bits";
+import EndpointReachEditor from "./EndpointReachEditor";
 import { MONO, ago, effectiveSourceCheckedAt, syncedText } from "./format";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
 import MoveAgentDialog from "./MoveAgentDialog";
@@ -195,7 +187,6 @@ export default function AgentConnectionsTab() {
   }>;
 
   const change = useChangeVersion(agentId);
-  const editConnection = useEditAgentConnection(agentId);
   const deleteAgent = useDeleteAgent(agentId);
 
   const canUpdate = Boolean(
@@ -215,9 +206,6 @@ export default function AgentConnectionsTab() {
 
   // Endpoint inline URL edit (D10)
   const [editingEndpoint, setEditingEndpoint] = useState(false);
-  const [endpointDraft, setEndpointDraft] = useState("");
-  const [endpointKey, setEndpointKey] = useState("");
-  const [endpointError, setEndpointError] = useState<string | null>(null);
 
   useEffect(() => {
     setReplacingKey(false);
@@ -226,8 +214,6 @@ export default function AgentConnectionsTab() {
     setTracingPanelMode(null);
     setConfirmDelete(false);
     setEditingEndpoint(false);
-    setEndpointKey("");
-    setEndpointError(null);
   }, [agentId]);
 
   if (!agent) {
@@ -252,6 +238,9 @@ export default function AgentConnectionsTab() {
   const platformLogo = PLATFORM_LOGOS[platformId];
   const hostedTargetId = currentHostedTargetId(agent, displayVersion);
   const maskedKey = currentHostedMaskedKey(agent, displayVersion);
+  const hasEndpointKey = Boolean(
+    currentEndpointMaskedKey(agent, displayVersion),
+  );
   const livekitUrl =
     agent.livekitUrl || displayVersion?.config?.livekit_url || null;
   const lastCheckedAt = effectiveSourceCheckedAt(agent, {
@@ -297,38 +286,6 @@ export default function AgentConnectionsTab() {
         },
         onError: (err) =>
           enqueueSnackbar(errorMessage(err), { variant: "error" }),
-      },
-    );
-  };
-
-  const startEndpointEdit = () => {
-    setEndpointDraft(agent.websocketUrl || "");
-    setEndpointKey("");
-    setEndpointError(null);
-    setEditingEndpoint(true);
-  };
-
-  const saveEndpointEdit = () => {
-    const trimmed = endpointDraft.trim();
-    if (!isValidEndpointUrl(trimmed)) {
-      setEndpointError("Enter a valid http:// or https:// endpoint URL.");
-      return;
-    }
-    setEndpointError(null);
-    const key = endpointKey.trim();
-    editConnection.mutate(
-      { websocket_url: trimmed, ...(key ? { api_key: key } : {}) },
-      {
-        onSuccess: () => {
-          enqueueSnackbar("Endpoint URL saved.", { variant: "success" });
-          setEditingEndpoint(false);
-          setEndpointKey("");
-        },
-        onError: (err) => {
-          setEndpointError(
-            errorMessage(err) || "Couldn't save the endpoint URL.",
-          );
-        },
       },
     );
   };
@@ -432,76 +389,14 @@ export default function AgentConnectionsTab() {
     // Endpoint or MCP
     if (editingEndpoint) {
       return (
-        <Stack spacing={1} sx={{ width: "100%" }}>
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            spacing={1}
-            alignItems={{ sm: "center" }}
-          >
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="https://agent.example.com/chat"
-              value={endpointDraft}
-              onChange={(e) => {
-                setEndpointDraft(e.target.value);
-                setEndpointError(null);
-              }}
-              error={Boolean(endpointError)}
-              disabled={editConnection.isPending}
-              inputProps={{
-                "aria-label": "Endpoint URL",
-                "data-testid": "connections-endpoint-input",
-                style: { fontFamily: MONO },
-              }}
-            />
-            <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                disabled={editConnection.isPending || !endpointDraft.trim()}
-                onClick={saveEndpointEdit}
-                data-testid="connections-endpoint-save"
-              >
-                Save
-              </Button>
-              <Button
-                size="small"
-                color="inherit"
-                disabled={editConnection.isPending}
-                onClick={() => {
-                  setEditingEndpoint(false);
-                  setEndpointKey("");
-                  setEndpointError(null);
-                }}
-              >
-                Cancel
-              </Button>
-            </Stack>
-          </Stack>
-          {/* Always shown: only the server decides whether the URL moved. */}
-          <TextField
-            size="small"
-            fullWidth
-            label="API key"
-            type="password"
-            autoComplete="new-password"
-            value={endpointKey}
-            onChange={(e) => {
-              setEndpointKey(e.target.value);
-              setEndpointError(null);
-            }}
-            disabled={editConnection.isPending}
-            helperText="Leave blank to keep the saved key. A new host, port or scheme needs it entered again."
-            inputProps={{ "data-testid": "connections-endpoint-key-input" }}
-          />
-          {endpointError && (
-            <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
-              {endpointError}
-            </Typography>
-          )}
-        </Stack>
+        <EndpointReachEditor
+          key={agent.id}
+          agentId={agent.id}
+          currentUrl={agent.websocketUrl}
+          hasStoredKey={hasEndpointKey}
+          onSaved={() => setEditingEndpoint(false)}
+          onCancel={() => setEditingEndpoint(false)}
+        />
       );
     }
 
@@ -555,7 +450,7 @@ export default function AgentConnectionsTab() {
                       variant="outlined"
                       color="inherit"
                       disabled={!canEditConnection}
-                      onClick={startEndpointEdit}
+                      onClick={() => setEditingEndpoint(true)}
                       data-testid="connections-endpoint-edit"
                     >
                       {agent.websocketUrl ? "Edit" : "Add"}

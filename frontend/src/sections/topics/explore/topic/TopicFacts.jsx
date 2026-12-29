@@ -4,7 +4,7 @@ import { Box, Chip, Stack, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric, shortDay } from "../exploreModel";
-import { chipTip } from "../live/liveModel";
+import { CHIP_LABELS, chipTip } from "../live/liveModel";
 import { isUnsorted } from "./topicChips";
 
 // Under the topic's name: three plain facts (live, how many sessions and
@@ -19,9 +19,9 @@ import { isUnsorted } from "./topicChips";
 export const FLAGS = [
   [
     "silent_failure",
-    "No errors",
+    CHIP_LABELS.silent_failure,
     // What users did, not how the sessions ended: they may all end well.
-    "Users struggle here and no error is logged, so only behaviour shows the problem",
+    "Users struggle here with few or no errors logged, so mostly behaviour shows the problem",
   ],
   ["new", "New", null],
   [
@@ -50,9 +50,9 @@ export const isSorting = (topic) =>
 export const alertOn = (alert) =>
   Boolean(alert) && (alert.status ?? "on") === "on";
 
-// `silentTip` words the No errors chip from what users did ("No errors in
-// Error Feed, but 38% of users asked again"); without one it keeps the
-// general words. `units` is the project's word for its units, many.
+// `silentTip` words the Few errors chip from what users did ("Few or no
+// errors in Error Feed, but 38% of users asked again"); without one it keeps
+// the general words. `units` is the project's word for its units, many.
 // eslint-disable-next-line react-refresh/only-export-components
 export function headerChips(
   topic,

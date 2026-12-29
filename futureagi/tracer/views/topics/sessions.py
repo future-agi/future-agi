@@ -777,7 +777,9 @@ class TopicRootCauseView(TopicsLicenseRequired, APIView):
             ROOT_CAUSE_BOUND, organization.id, ROOT_CAUSES_PER_HOUR
         ):
             return rate_limited(self._gm, CAUSE_LIMIT)
-        refused = credits_refused(self._gm, organization, project)
+        refused = credits_refused(
+            self._gm, organization, project, sample_size=len(summaries)
+        )
         if refused:
             return refused
         try:

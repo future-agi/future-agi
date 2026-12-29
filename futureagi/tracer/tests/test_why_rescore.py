@@ -88,7 +88,8 @@ def billed(monkeypatch):
         return SimpleNamespace(allowed=True, error_code="", reason="")
 
     monkeypatch.setattr(
-        "tracer.ee_boundary.jev_credits_per_answer", lambda org_id: CREDITS_PER_ANSWER
+        "tracer.ee_boundary.jev_credits_per_answer",
+        lambda org=None: CREDITS_PER_ANSWER,
     )
     monkeypatch.setattr("tracer.ee_boundary.check_usage", check_usage)
     return state
@@ -228,6 +229,30 @@ def test_the_estimate_spends_nothing_and_returns_credits_and_minutes(
     assert started == []
     assert billed.calls == [("jev_evaluator", 6.0)]
     assert len(seen) == 3
+
+
+@pytest.mark.django_db
+def test_rescore_quote_passes_its_organization_to_jev_pricing(
+    tone, billed, started, monkeypatch
+):
+    seen = []
+
+    def quote(organization):
+        seen.append(organization)
+        return 0.1
+
+    monkeypatch.setattr(rescore.instant_run, "credits_per_answer_for_org", quote)
+    found = rescore.estimate(
+        tone.explanation,
+        tone.v3,
+        tone.v4.id,
+        run=reads(["b1"], ["a1"]),
+    )
+
+    assert seen and seen[0].id == tone.explanation.organization_id
+    assert found["answers"] == 4
+    assert found["credits_per_answer"] == pytest.approx(0.1)
+    assert found["credits"] == pytest.approx(0.4)
 
 
 @pytest.mark.django_db
@@ -1068,7 +1093,8 @@ def test_the_sample_read_is_bounded_by_config_window_and_count(
         live,
         f"ORDER BY {version_column} DESC",
         "LIMIT 1 BY id",
-        "output_bool IS NOT NULL AND (error = 0",
+        "(error = 0",
+        "(output_bool IS NOT NULL AND row_completed) AS row_scored",
         "WHERE row_live AND row_scored AND target_type = %(target)s",
         "AND row_key IS NOT NULL",
         "toString(row_key) NOT IN ('', '00000000-0000-0000-0000-000000000000')",
@@ -1101,7 +1127,10 @@ def test_the_sample_read_names_each_units_column_and_no_other():
             "c1", unit, start, start + DAY, 200, "SCORE"
         )
         assert f"{column} AS row_key" in query
-        assert "output_float IS NOT NULL AND isFinite(output_float)" in query
+        assert (
+            "output_float IS NOT NULL AND isFinite(output_float) AND row_completed"
+            in query
+        )
         assert params["target"] == unit.removesuffix("s")
     with pytest.raises(KeyError):
         sql.rescore_sample_query("c1", "users", start, start + DAY, 200, "SCORE")
@@ -1589,3 +1618,133 @@ def test_the_api_refuses_an_explanation_that_is_not_an_eval_change(
     assert asked.status_code == 409, asked.content
     assert asked.json()["code"] == rescore.NOT_AN_EVAL
     assert WhyRescore.no_workspace_objects.count() == 0
+
+
+# ─── One re-score per explanation ────────────────────────────────────────────
+def start_again(tone, user):
+    return rescore.start(
+        tone.explanation,
+        tone.v3,
+        tone.v4,
+        confirmed_rows=2,
+        user=user,
+        run=reads(["b1"], ["a1"]),
+    )
+
+
+@pytest.mark.django_db
+def test_a_second_start_while_one_runs_is_refused_and_writes_nothing(
+    tone, billed, started, user
+):
+    first = start_again(tone, user)
+    before = written()
+    with pytest.raises(rescore.Refused) as refused:
+        start_again(tone, user)
+    assert refused.value.code == rescore.ALREADY_RESCORED
+    assert written() == before
+    assert list(
+        WhyRescore.no_workspace_objects.filter(explanation=tone.explanation)
+    ) == [first]
+    assert len(started) == 1
+
+
+@pytest.mark.django_db
+def test_a_completed_rescore_is_not_started_again(tone, rescored, user):
+    # Its run finished with 7 of 8 rows answered by both versions.
+    EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
+        status=EvalTaskStatus.COMPLETED
+    )
+    with pytest.raises(rescore.Refused) as refused:
+        start_again(tone, user)
+    assert refused.value.code == rescore.ALREADY_RESCORED
+
+
+@pytest.mark.django_db
+def test_a_rescore_whose_run_finished_with_no_row_answered_can_start_again(
+    tone, billed, started, user
+):
+    first = start_again(tone, user)
+    EvalTask.no_workspace_objects.filter(id=first.eval_task_id).update(
+        status=EvalTaskStatus.COMPLETED
+    )
+    state = rescore_results.latest(tone.explanation)
+    assert (state["status"], state["error"], state["answered"]) == (
+        FAILED,
+        rescore_results.UNANSWERED_ERROR,
+        0,
+    )
+    assert rescore_results.allowed(state) is True
+    start_again(tone, user)
+    assert (
+        WhyRescore.no_workspace_objects.filter(explanation=tone.explanation).count()
+        == 2
+    )
+
+
+@pytest.mark.django_db
+def test_a_failed_or_stopped_rescore_can_be_started_again(tone, billed, started, user):
+    assert rescore_results.allowed(rescore_results.latest(tone.explanation)) is True
+    first = start_again(tone, user)
+    assert rescore_results.allowed(rescore_results.latest(tone.explanation)) is False
+    WhyRescore.no_workspace_objects.filter(id=first.id).update(status=FAILED)
+    assert rescore_results.allowed(rescore_results.latest(tone.explanation)) is True
+    second = start_again(tone, user)
+    # A run stopped with rows left unanswered failed too.
+    EvalTask.no_workspace_objects.filter(id=second.eval_task_id).update(
+        status=EvalTaskStatus.PAUSED
+    )
+    assert rescore_results.allowed(rescore_results.latest(tone.explanation)) is True
+    start_again(tone, user)
+    assert (
+        WhyRescore.no_workspace_objects.filter(explanation=tone.explanation).count()
+        == 3
+    )
+
+
+@pytest.mark.django_db
+def test_a_stopped_rescore_that_answered_every_row_counts_as_completed(tone, rescored):
+    scored_by(rescored, rescored.new_config_id, rescored.after_ids[-1], False)
+    EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
+        status=EvalTaskStatus.PAUSED
+    )
+    assert rescore_results.allowed(rescore_results.latest(tone.explanation)) is False
+
+
+@pytest.mark.django_db
+def test_the_api_refuses_a_second_rescore_and_the_detail_says_so(
+    tone, billed, started, why_editor, monkeypatch
+):
+    explanation = measured(tone)
+    monkeypatch.setattr(events, "connected_rows", reads(row_ids(30), row_ids(20, "a")))
+    url = "/tracer/why/rescore/"
+    detail_url = f"/tracer/why/explanations/{explanation.id}/"
+    detail = why_editor.get(detail_url)
+    assert detail.json()["result"]["rescore_allowed"] is True
+    confirmed = {"explanation_id": str(explanation.id), "confirmed_rows": 50}
+    made = why_editor.post(url, confirmed, format="json")
+    assert made.status_code == 201, made.content
+    # Both a confirmed start and a quote are refused while it runs.
+    again = why_editor.post(url, confirmed, format="json")
+    assert again.status_code == 409, again.content
+    assert again.json()["code"] == rescore.ALREADY_RESCORED
+    quote = why_editor.post(url, {"explanation_id": str(explanation.id)}, format="json")
+    assert quote.status_code == 409, quote.content
+    assert quote.json()["code"] == rescore.ALREADY_RESCORED
+    assert WhyRescore.no_workspace_objects.count() == 1
+    assert why_editor.get(detail_url).json()["result"]["rescore_allowed"] is False
+    WhyRescore.no_workspace_objects.update(status=FAILED)
+    assert why_editor.get(detail_url).json()["result"]["rescore_allowed"] is True
+
+
+@pytest.mark.django_db
+def test_a_late_rescore_can_be_started_again_unless_it_answered_every_row(
+    tone, rescored
+):
+    EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
+        status=EvalTaskStatus.RUNNING
+    )
+    late = timezone.now() - rescore_results.GIVE_UP_AFTER - timedelta(minutes=1)
+    WhyRescore.no_workspace_objects.filter(id=rescored.id).update(created_at=late)
+    assert rescore_results.allowed(rescore_results.latest(tone.explanation)) is True
+    scored_by(rescored, rescored.new_config_id, rescored.after_ids[-1], False)
+    assert rescore_results.allowed(rescore_results.latest(tone.explanation)) is False

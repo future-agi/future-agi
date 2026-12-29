@@ -4041,6 +4041,10 @@
           "allow_sampled": {
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
+          },
+          "attribute_keys": {
+            "type": "string",
+            "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute."
           }
         },
         "additionalProperties": false
@@ -4064,7 +4068,8 @@
             "page_size",
             "cursor",
             "cursor_mode",
-            "allow_sampled"
+            "allow_sampled",
+            "attribute_keys"
           ],
           "body": []
         }
@@ -4225,6 +4230,10 @@
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
           },
+          "attribute_keys": {
+            "type": "string",
+            "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id)."
+          },
           "topic": {
             "type": "string",
             "maxLength": 128,
@@ -4256,6 +4265,7 @@
             "cursor_mode",
             "interval",
             "allow_sampled",
+            "attribute_keys",
             "topic"
           ],
           "body": []
@@ -6397,6 +6407,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -6457,6 +6471,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",
@@ -6600,6 +6615,11 @@
               }
             ]
           },
+          "eval_template_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Only evaluation monitors on a config of this eval template."
+          },
           "sort_by": {
             "type": "string",
             "minLength": 1
@@ -6632,6 +6652,7 @@
             "project_id",
             "status",
             "metric_type",
+            "eval_template_id",
             "sort_by",
             "sort_direction"
           ],
@@ -6971,6 +6992,10 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "additionalProperties": false,
@@ -6993,7 +7018,8 @@
           ],
           "query": [
             "limit",
-            "offset"
+            "offset",
+            "search"
           ],
           "body": []
         }
@@ -8921,7 +8947,8 @@
                   "retell",
                   "bland",
                   "eleven_labs",
-                  "phone"
+                  "phone",
+                  "chat_endpoint"
                 ]
               },
               {
@@ -8936,7 +8963,8 @@
                     "retell",
                     "bland",
                     "eleven_labs",
-                    "phone"
+                    "phone",
+                    "chat_endpoint"
                   ]
                 }
               },
@@ -9385,6 +9413,24 @@
               }
             ]
           },
+          "chat_transport": {
+            "anyOf": [
+              {
+                "title": "Chat transport",
+                "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_connection": {
+            "title": "Check connection",
+            "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+            "type": "boolean",
+            "default": false
+          },
           "replay_session_id": {
             "anyOf": [
               {
@@ -9523,6 +9569,8 @@
             "model_details",
             "websocket_url",
             "websocket_headers",
+            "chat_transport",
+            "check_connection",
             "replay_session_id",
             "livekit_url",
             "livekit_api_key",
@@ -19857,13 +19905,13 @@
             "type": "string"
           },
           "tags": {
-            "description": "The scenario's tags; an empty list clears them.",
+            "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
             "type": "array",
             "items": {
               "type": "string",
               "maxLength": 64
             },
-            "maxItems": 20
+            "maxItems": 100
           }
         },
         "additionalProperties": false,
@@ -23782,8 +23830,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",
@@ -23871,8 +23919,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",
@@ -24573,6 +24621,11 @@
                 "title": "Custom end",
                 "type": "string",
                 "format": "date-time"
+              },
+              "timezone": {
+                "title": "Timezone",
+                "type": "string",
+                "minLength": 1
               }
             },
             "additionalProperties": false
@@ -24698,6 +24751,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -24758,6 +24815,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",

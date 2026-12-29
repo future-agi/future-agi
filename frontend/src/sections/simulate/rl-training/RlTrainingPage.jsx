@@ -362,6 +362,7 @@ export default function RlTrainingPage() {
             disabled={runs.isPlaceholderData}
             onPageChange={(next) => setPage(next + 1)}
             onPageSizeChange={(size) => setPage(1, size)}
+            sx={{ pr: 11 }}
           />
         )}
       </>

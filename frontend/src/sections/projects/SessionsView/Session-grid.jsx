@@ -36,6 +36,12 @@ import {
   toBackendFilters,
 } from "src/sections/projects/LLMTracing/common";
 import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getTraceAttributeRequestKey,
+  getTraceAttributeRequestParamsFromKey,
+  isAttributeKeyBudgetError,
+} from "src/sections/projects/LLMTracing/traceAttributeRequest";
+import {
   useSessionsGridStore,
   useSessionsGridStoreShallow,
 } from "./ReplaySessions/store";
@@ -584,6 +590,11 @@ const SessionGrid = React.forwardRef(
     const topicParam = userIdForUserMode
       ? null
       : topicParamOf(globalThis.location?.search);
+    // The server fills visible custom columns; a change is a new list.
+    const requestedAttributeKeysKey = useMemo(
+      () => getTraceAttributeRequestKey(columns),
+      [columns],
+    );
     const paginationRequestKey = useMemo(
       () =>
         JSON.stringify({
@@ -595,6 +606,7 @@ const SessionGrid = React.forwardRef(
           pageSize,
           sortSignature,
           topic: topicParam,
+          attributeKeys: requestedAttributeKeysKey,
         }),
       [
         dateInterval,
@@ -605,6 +617,7 @@ const SessionGrid = React.forwardRef(
         userIdForUserMode,
         sortSignature,
         topicParam,
+        requestedAttributeKeysKey,
       ],
     );
     const previousPaginationRequestKeyRef = useRef(paginationRequestKey);
@@ -668,6 +681,7 @@ const SessionGrid = React.forwardRef(
                 sort: sortParams,
                 pageSize: requestPageSize,
                 topic: topicParam,
+                attributeKeys: requestedAttributeKeysKey,
               });
               if (cursorQueryKeyRef.current !== queryKey) {
                 inFlightPageLoads.current.clear();
@@ -687,6 +701,9 @@ const SessionGrid = React.forwardRef(
                   filters: JSON.stringify(backendFilters),
                   ...(dateInterval && { interval: dateInterval }),
                   ...(topicParam && { topic: topicParam }),
+                  ...getTraceAttributeRequestParamsFromKey(
+                    requestedAttributeKeysKey,
+                  ),
                 });
 
               const generation = requestGeneration;
@@ -788,15 +805,24 @@ const SessionGrid = React.forwardRef(
                 const idSetChanged =
                   newIds.size !== currentIdSet.size ||
                   [...newIds].some((id) => !currentIdSet.has(id));
+                // Restored columns (saved view / localStorage) may predate the
+                // backend's `sortable` flag; refresh them when it differs.
+                const currentById = new Map(
+                  currentNonCustom.map((c) => [c.id, c]),
+                );
+                const sortableChanged = newCols.some(
+                  (c) => currentById.get(c.id)?.sortable !== c.sortable,
+                );
+                const refreshNonCustom = idSetChanged || sortableChanged;
                 // hasPending ensures same-tab saved-view clicks still drain
                 // queued customs even when backend cols match.
                 const hasPending = dedupedPending.length > 0;
-                if (idSetChanged || hasPending) {
+                if (refreshNonCustom || hasPending) {
                   const allCustom = [...existingCustom, ...dedupedPending];
                   if (pending.length > 0 && pendingCustomColumnsRef) {
                     pendingCustomColumnsRef.current = [];
                   }
-                  const finalNonCustom = idSetChanged
+                  const finalNonCustom = refreshNonCustom
                     ? mergeNonCustomColumns(
                         currentNonCustom,
                         newCols,
@@ -975,7 +1001,9 @@ const SessionGrid = React.forwardRef(
               }
               setContinuationNotice(null);
               enqueueSnackbar(
-                "Session data could not be loaded. Please retry.",
+                isAttributeKeyBudgetError(error)
+                  ? ATTRIBUTE_KEY_BUDGET_MESSAGE
+                  : "Session data could not be loaded. Please retry.",
                 {
                   variant: "error",
                 },

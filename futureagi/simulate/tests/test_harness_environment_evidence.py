@@ -34,6 +34,7 @@ from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
     environment_detail_v2,
+    is_internal_table,
 )
 from simulate.services.hosted_harness_gateway import (
     _authoring_archive_command,
@@ -1450,3 +1451,78 @@ def test_v2_keeps_unmatched_legacy_and_rich_amendments():
         {"subject": "", "kind": None, "reason": "Another legacy note"},
     ]
     assert actual["amendments_legacy"] == detail["contract"]["amendments"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("_alk_tool_trace", True),
+        ("_alk_action_keys", True),
+        ("_alk_actors", True),
+        ("_alk_trial_faults", True),
+        ("_alk_worker_runs", True),
+        ("_alk_worker_stops", True),
+        ("_ALK_CUSTOM_BOOKKEEPING", True),
+        ("public._alk_action_keys", True),
+        ("harness_seed_sentinel", True),
+        ("public.harness_seed_sentinel", True),
+        ("orders", False),
+        ("public.orders", False),
+        ("_business", False),
+        ("alk_orders", False),
+        ("", False),
+    ],
+)
+def test_is_internal_table_classifies_alk_and_sentinel_tables(name, expected):
+    assert is_internal_table(name) is expected
+
+
+def test_alk_bookkeeping_tables_are_marked_internal_in_stores_and_evidence():
+    build = {
+        "stores": [
+            {
+                "capability": "sql",
+                "engine": "postgres",
+                "strategy": "template_database",
+                "row_counts": {
+                    "_alk_action_keys": 0,
+                    "_alk_actors": 5,
+                    "_alk_tool_trace": 4,
+                    "_alk_trial_faults": 2,
+                    "_alk_worker_runs": 1,
+                    "_alk_worker_stops": 1,
+                    "harness_seed_sentinel": 1,
+                    "public._alk_custom": 3,
+                    "_business": 2,
+                    "orders": 6,
+                },
+            }
+        ]
+    }
+    outputs = authoring_stage_outputs({}, {}, [], build_output=build)
+    [seeded_store] = next(
+        block["data"] for block in outputs if block["kind"] == "stores"
+    )
+    seeded_tables = {table["name"]: table for table in seeded_store["tables"]}
+    expected_internal = {
+        "_alk_action_keys",
+        "_alk_actors",
+        "_alk_tool_trace",
+        "_alk_trial_faults",
+        "_alk_worker_runs",
+        "_alk_worker_stops",
+        "harness_seed_sentinel",
+        "public._alk_custom",
+    }
+    for table_name in expected_internal:
+        assert seeded_tables[table_name]["internal"] is True
+    assert seeded_tables["_business"]["internal"] is False
+    assert seeded_tables["orders"]["internal"] is False
+
+    raw_store = {
+        "capability": "sql",
+        "engine": "postgres",
+        "tables": [{"name": name, "rows": 1} for name in sorted(expected_internal)],
+    }
+    projected = _evidence(stores=[raw_store]).store_tables(None)[0]["tables"]
+    assert all(table["internal"] is True for table in projected)

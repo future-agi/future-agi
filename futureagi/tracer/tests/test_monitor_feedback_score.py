@@ -234,7 +234,7 @@ def test_an_anomaly_alert_works_on_a_feedback_score(
     score(label, {"value": 1})
     _process_monitor(monitor, NOW)
     assert len(sent) == 1
-    assert "is below the range it usually keeps" in sent[0]
+    assert "is outside its expected range" in sent[0]
 
 
 def test_the_graph_draws_one_point_per_bucket_with_scores(

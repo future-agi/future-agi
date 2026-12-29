@@ -425,6 +425,88 @@ def test_wrapped_bare_get_keeps_legacy_reader_and_enrichment_shape(monkeypatch):
     exact_reader.assert_not_called()
 
 
+def _bare_get_evals_metrics(monkeypatch, evals):
+    from tracer.services.clickhouse.v2 import trace_detail_reads
+
+    monkeypatch.setattr(
+        trace_detail_reads,
+        "read_span_detail",
+        MagicMock(
+            return_value=SimpleNamespace(
+                spans=[winner()], evals=evals, has_unserved_span_rows=False
+            )
+        ),
+    )
+    response, _, _ = public_get(monkeypatch, {}, MagicMock())
+    assert response.status_code == 200, response.data
+    return response.data["result"]["evals_metrics"]
+
+
+def _eval_row(log_id, created_at, **changes):
+    return {
+        "span_id": "span",
+        "eval_config_id": "C1",
+        "log_id": log_id,
+        "created_at": created_at,
+        "status": "completed",
+        "error": False,
+        "output_float": None,
+        "output_bool": None,
+        "output_str_list": None,
+        "eval_explanation": log_id,
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("newer_first", [True, False])
+def test_bare_get_evals_metrics_shows_the_newest_completed_rerun(
+    monkeypatch, newer_first
+):
+    older = _eval_row("older", "2026-10-03T10:00:00Z", output_float=0.1)
+    newer = _eval_row("newer", "2026-10-03T11:00:00Z", output_float=0.9)
+    evals = [newer, older] if newer_first else [older, newer]
+    metrics = _bare_get_evals_metrics(monkeypatch, evals)
+    assert list(metrics) == ["C1**span"]
+    assert metrics["C1**span"]["explanation"] == "newer"
+
+
+def test_bare_get_evals_metrics_keeps_completed_over_a_newer_error(monkeypatch):
+    metrics = _bare_get_evals_metrics(
+        monkeypatch,
+        [
+            _eval_row("done", "2026-10-03T10:00:00Z", output_float=0.4),
+            _eval_row(
+                "failed",
+                "2026-10-03T11:00:00Z",
+                status="errored",
+                error=True,
+                error_message="boom",
+            ),
+        ],
+    )
+    assert metrics["C1**span"]["explanation"] == "done"
+    assert not metrics["C1**span"].get("error")
+
+
+@pytest.mark.parametrize("newer_first", [True, False])
+def test_bare_get_evals_metrics_older_skipped_outranks_newer_pending(
+    monkeypatch, newer_first
+):
+    older = _eval_row(
+        "skipped-run",
+        "2026-10-03T10:00:00Z",
+        status="skipped",
+        skipped_reason="no input",
+    )
+    newer = _eval_row("pending-run", "2026-10-03T11:00:00Z", status="pending")
+    evals = [newer, older] if newer_first else [older, newer]
+    metrics = _bare_get_evals_metrics(monkeypatch, evals)
+    assert list(metrics) == ["C1**span"]
+    assert metrics["C1**span"]["status"] == "skipped"
+    assert metrics["C1**span"]["explanation"] == "skipped-run"
+    assert metrics["C1**span"]["skipped_reason"] == "no input"
+
+
 @pytest.mark.parametrize(
     "rows,expected_status,code",
     [

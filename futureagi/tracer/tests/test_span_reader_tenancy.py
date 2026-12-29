@@ -93,7 +93,12 @@ UNSCOPED_CALLS = {
     "list_root_spans_by_trace_ids": lambda r, **kw: r.list_root_spans_by_trace_ids(
         [TRACE], **kw
     ),
+    "root_trace_ids_matching": lambda r, **kw: r.root_trace_ids_matching(
+        [TRACE], "refund", **kw
+    ),
 }
+# Reads that take one project only (``project_id``), never ``project_ids``.
+PROJECT_ID_ONLY = frozenset({"root_trace_ids_matching"})
 
 
 @pytest.mark.parametrize("method", sorted(UNSCOPED_CALLS))
@@ -109,7 +114,7 @@ def test_unscoped_trace_reads_raise(method, scope):
     assert client.calls == []  # refused before any SQL
 
 
-@pytest.mark.parametrize("method", sorted(UNSCOPED_CALLS))
+@pytest.mark.parametrize("method", sorted(set(UNSCOPED_CALLS) - PROJECT_ID_ONLY))
 def test_empty_project_ids_scope_reads_nothing(method):
     """An empty project set (a tenant with no projects) is a scope that
     admits no row: nothing is read and nothing comes back."""
@@ -119,7 +124,9 @@ def test_empty_project_ids_scope_reads_nothing(method):
     assert client.calls == []
 
 
-@pytest.mark.parametrize("method", sorted(set(UNSCOPED_CALLS) - {"get"}))
+@pytest.mark.parametrize(
+    "method", sorted(set(UNSCOPED_CALLS) - {"get"} - PROJECT_ID_ONLY)
+)
 def test_project_ids_scope_binds_an_in_predicate(method):
     """Every scoped read takes the caller's projects (``project_ids``), so an
     org-wide caller can pin its projects instead of ``org_id``, which a
@@ -290,6 +297,26 @@ def test_list_by_trace_limit_counts_a_twice_stored_span_once(limit, filled):
         assert sent_settings == _FINAL_SKIP_INDEX_SETTINGS
     assert [(span.id, span.name) for span in spans] == expected
     assert len(client.calls) == (3 if filled else 2)
+
+
+def test_root_trace_search_binds_the_needle_in_the_project():
+    """The needle is only ever bound, the read is pinned to the project, and
+    every source a feed row reads its input from is matched."""
+    needle = "Quokka-Refund"
+    client = _RecordingClient(rows=[(TRACE,)])
+
+    found = _reader(client).root_trace_ids_matching([TRACE], needle, project_id=OWN)
+
+    assert found == [TRACE]
+    [(sql, params, _settings)] = client.calls
+    assert params == {"tids": [TRACE], "pid": OWN, "q": needle}
+    assert needle.lower() not in sql.lower()
+    assert "FINAL" not in sql
+    assert "PREWHERE project_id = %(pid)s" in sql
+    assert "attrs_string['input.value']" in sql
+    assert "startsWith(rs_k, 'conversation.transcript.')" in sql
+    assert "endsWith(rs_k, '.message.content')" in sql
+    assert "positionCaseInsensitiveUTF8(input, %(q)s) > 0" in sql
 
 
 # ── every call site passes a scope ─────────────────────────────────────────────

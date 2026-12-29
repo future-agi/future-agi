@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   readEvalTaskLogs: vi.fn(),
 }));
 
-vi.mock("../task_log_read", () => ({
+vi.mock("../task_log_read", async (importOriginal) => ({
+  ...(await importOriginal()),
   readEvalTaskLogs: mocks.readEvalTaskLogs,
 }));
 
@@ -464,5 +465,76 @@ describe("TaskLogsView totals", () => {
       screen.queryByText("Evaluation processing completed"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(ALL_RUNS_COMPLETED)).not.toBeInTheDocument();
+  });
+});
+
+describe("TaskLogsView continuous logs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  // The interval the logs query would poll at now, as React Query asks it.
+  const pollInterval = (queryClient) => {
+    const query = queryClient
+      .getQueryCache()
+      .find({ queryKey: ["eval-task-logs", "task-1"] });
+    return query.observers[0].options.refetchInterval(query);
+  };
+
+  it.each([
+    ["continuous", 30000],
+    ["historical", 3000],
+  ])("polls a running %s task every %i ms", async (runType, interval) => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({ status: "running", run_type: runType }),
+    );
+    const { queryClient } = renderView("running");
+    await screen.findByText("Completed runs");
+    expect(pollInterval(queryClient)).toBe(interval);
+  });
+
+  it("stops polling a running continuous task after a read error", async () => {
+    mocks.readEvalTaskLogs.mockRejectedValue(new Error("offline"));
+    const { queryClient } = renderView("running");
+    await screen.findByText("We couldn't load evaluation task logs.");
+    expect(pollInterval(queryClient)).toBe(false);
+  });
+
+  it("names the newest-runs window when the counts are sampled", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "running",
+        run_type: "continuous",
+        counts_sampled: true,
+        counts_row_limit: 100000,
+      }),
+    );
+    renderView("running");
+    expect(
+      await screen.findByText(
+        "Newest 100,000 runs: 2 / 2 evaluation runs completed without errors",
+      ),
+    ).toBeInTheDocument();
+    expect(await statCardText("Completed runs")).toBe("2+Completed runs");
+    expect(await statCardText("Errors")).toBe("0+Errors");
+    expect(await statCardText("Total Spans")).toBe("1+Total Spans");
+    expect(await statCardText("Eval Runs")).toBe("2+Eval Runs");
+  });
+
+  it.each([
+    { counts_sampled: false, counts_row_limit: 100000 },
+    {},
+  ])("shows no window when the counts are not sampled (%j)", async (extra) => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({ status: "running", run_type: "continuous", ...extra }),
+    );
+    renderView("running");
+    expect(
+      await screen.findByText("2 / 2 evaluation runs completed without errors"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Newest/)).not.toBeInTheDocument();
+    expect(await statCardText("Completed runs")).toBe("2Completed runs");
+    expect(await statCardText("Total Spans")).toBe("1Total Spans");
+    expect(await statCardText("Eval Runs")).toBe("2Eval Runs");
   });
 });

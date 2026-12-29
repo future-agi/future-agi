@@ -40,6 +40,7 @@ import {
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import ConfigNotAppliedBanner from "../components/ConfigNotAppliedBanner";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -597,6 +598,8 @@ export default function GatewayOverviewPage() {
   return frame(
     <>
       <GatewayQuickAccess />
+
+      <ConfigNotAppliedBanner delivery={gateway.configDelivery} />
 
       <RequestLoggingOffBanner
         logging={gatewayConfig?.logging}

@@ -1621,6 +1621,63 @@ class TestLifecycleFlows:
 
         assert _live_sessions(task) == {str(his.id)}
 
+    def test_continuous_session_user_row_landing_after_its_session_is_answered(
+        self, project, custom_eval_config
+    ):
+        # "User ID is alice": the user row lands after alice's session (the
+        # writers mirror it after the span). Her span carried no hash and no
+        # metadata, so the live writer versions the row at the epoch; the next
+        # pass still finds the session from the user's arrival.
+        from tracer.services.clickhouse.v2.curated_writer import (
+            _END_USER_COLUMNS as CURATED_END_USER_COLUMNS,
+        )
+        from tracer.services.clickhouse.v2.curated_writer import (
+            CuratedEndUser,
+            _curated_end_user_to_row,
+        )
+        from tracer.tests._ch_seed import _get_ch_client
+
+        t = timezone.now()
+        label = "alice@example.com"
+        alice = _users(project, label)[label]
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("in", [label])],
+            cursor=t - timedelta(minutes=10),
+        )
+        hers = _user_session(project, alice, "sess-alice", t)
+
+        reconcile(task)
+
+        assert not _live(task).exists()
+        task.refresh_from_db()
+        assert task.continuous_cursor > t - timedelta(minutes=8)
+
+        row = _curated_end_user_to_row(
+            CuratedEndUser(
+                project_id=project.id,
+                end_user_id=alice.id,
+                organization_id=project.organization_id,
+                user_id=label,
+                user_id_type="email",
+                user_id_hash=None,
+                metadata={},
+            )
+        )
+        assert row[CURATED_END_USER_COLUMNS.index("version")].year == 1970
+        client = _get_ch_client()
+        try:
+            client.insert(
+                "end_users", [row], column_names=list(CURATED_END_USER_COLUMNS)
+            )
+        finally:
+            client.close()
+
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(hers.id)}
+
     def test_continuous_session_user_labels_stay_out_of_driver_logs(
         self, monkeypatch, caplog, capsys, project, custom_eval_config
     ):

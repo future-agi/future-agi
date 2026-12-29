@@ -28,6 +28,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
+from tracer.serializers.monitor import UserAlertMonitorEntitlementResponseSerializer
 from tracer.serializers.topics_alerts import (
     TopicAlertCreateRequestSerializer,
     TopicAlertDeletedResponseSerializer,
@@ -107,12 +108,13 @@ class TopicAlertsView(TopicsLicenseRequired, APIView):
             200: TopicAlertResponseSerializer,
             409: ApiErrorResponseSerializer,
             **ERROR_RESPONSES,
+            402: UserAlertMonitorEntitlementResponseSerializer,
         },
     )
     def post(self, request):
         """Add an alert on a topic (or on the whole project for a drop,
         growth or new-topic alert). A second one for the same topic,
-        grouping and condition updates the first."""
+        grouping, condition and measure updates the first."""
         data = request.validated_data
         project = scoped_project(request, data["project_id"])
         if project is None:

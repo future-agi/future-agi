@@ -95,6 +95,11 @@ const FIXED_TABS = [
     label: "Annotation scores",
     icon: "solar:star-linear",
   },
+  {
+    key: "downloads",
+    label: "Downloads",
+    icon: "solar:download-minimalistic-linear",
+  },
   // Letter shortcut so the digit shortcuts of saved views don't shift.
   // Insights is Enterprise: without it the tab is marked and opens its gate.
   {
@@ -219,7 +224,7 @@ const ObserveTabBar = ({
   const showCreateView =
     canEdit &&
     canSaveView &&
-    !["insights", "query", "score-analytics"].includes(activeTab);
+    !["insights", "query", "score-analytics", "downloads"].includes(activeTab);
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs
   // and the drawer's shared display (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(

@@ -286,7 +286,7 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
             self.assertEqual(meter._rates(model), (None, None))
 
     async def test_a_finished_stream_returns_its_text_and_counts_its_usage(self):
-        """With the real LLM object: a stand-in would accept any method name."""
+        """A finished stream is one provider call and one priced row."""
         from agentic_eval.core.llm.llm import LLM
         from agentic_eval.core_evals.fi_utils.token_count_helper import (
             calculate_total_cost,
@@ -294,6 +294,7 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
 
         model = "gpt-4o-mini"
         tokens = {"prompt_tokens": 1_000_000, "completion_tokens": 200_000}
+        usage = SimpleNamespace(total_tokens=1_200_000, **tokens)
         price = calculate_total_cost(model, tokens, platform=True)["total_cost"]
         self.assertGreater(price, 0)
         for kind, id_name in (
@@ -303,12 +304,23 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
             with self.subTest(kind=kind):
                 job = make_job(kind)
 
-                async def stream():
-                    yield chunk("first")
-                    yield chunk(
-                        " and last",
-                        final_usage=SimpleNamespace(total_tokens=1_200_000, **tokens),
-                    )
+                async def stream(**kwargs):
+                    if not kwargs.get("stream"):  # fallback after retries
+                        return SimpleNamespace(
+                            choices=[
+                                SimpleNamespace(
+                                    message=SimpleNamespace(content="fallback"),
+                                    finish_reason="stop",
+                                )
+                            ],
+                            usage=usage,
+                        )
+
+                    async def chunks():
+                        yield chunk("first")
+                        yield chunk(" and last", final_usage=usage)
+
+                    return chunks()
 
                 send = AsyncMock()
                 with (
@@ -323,21 +335,23 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
                     ),
                     patch(
                         "agentic_eval.core.llm.llm.litellm.acompletion",
-                        AsyncMock(return_value=stream()),
+                        AsyncMock(side_effect=stream),
                     ) as provider,
+                    patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
                     patch.object(meter, "_count", side_effect=len),
                 ):
                     llm = LLM(provider="test", model_name=model)
+                    manager = SimpleNamespace(
+                        direct_job=job,
+                        **{f"send_{kind}_prompt_activity_message": send},
+                    )
                     text = await llm._get_completion_content_async(
                         [],
                         streaming=True,
                         type=id_name,
                         uuid=job.job_id,
                         current_activity="final",
-                        ws_manager=SimpleNamespace(
-                            direct_job=job,
-                            **{f"send_{kind}_prompt_activity_message": send},
-                        ),
+                        ws_manager=manager,
                     )
                 self.assertEqual(text, "first and last")
                 provider.assert_awaited_once()
@@ -347,7 +361,7 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(llm.token_usage, {"total_tokens": 1_200_000, **tokens})
                 self.assertAlmostEqual(llm.cost["total_cost"], price)
-                self.assertEqual([c["actual_cost"] for c in job.calls], [price])
+                self.assertEqual([row["actual_cost"] for row in job.calls], [price])
 
     async def test_generate_and_improve_llm_calls_cannot_return_partial_success(self):
         from agentic_eval.core.llm.llm import LLM

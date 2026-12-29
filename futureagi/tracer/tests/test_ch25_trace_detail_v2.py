@@ -1901,16 +1901,15 @@ class TestV2EvalScoreRendering:
         return row
 
     def _scores_for(self, eval_row):
+        return self._span_for([eval_row])["eval_scores"]
+
+    def _span_for(self, eval_rows):
         analytics = _FakeAnalytics(
             project_rows=[{"project_id": "P1"}],
             span_rows=[_root_span_row()],
-            eval_rows=[eval_row],
+            eval_rows=eval_rows,
         )
-        config = SimpleNamespace(
-            id="C1",
-            name="quality",
-            eval_template=None,
-        )
+        config = SimpleNamespace(id="C1", name="quality", eval_template=None)
         with ExitStack() as stack:
             _patch_v2_pg(
                 stack,
@@ -1919,7 +1918,90 @@ class TestV2EvalScoreRendering:
                 eval_configs=[config],
             )
             result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
-        return result["observation_spans"][0]["eval_scores"]
+        return result["observation_spans"][0]
+
+    def test_rerun_eval_lists_once_with_the_result_the_rollup_shows(self):
+        span = self._span_for(
+            [
+                self._eval_row(
+                    log_id="L1",
+                    created_at="2026-10-03T10:00:00Z",
+                    status="completed",
+                    output_float=0.1,
+                    eval_explanation="older task",
+                ),
+                self._eval_row(
+                    log_id="L2",
+                    created_at="2026-10-03T11:00:00Z",
+                    status="completed",
+                    output_float=0.9,
+                    eval_explanation="newer task",
+                ),
+            ]
+        )
+        assert len(span["eval_scores"]) == 1
+        assert span["eval_scores"][0]["score"] == 90.0
+        assert span["eval_scores"][0]["explanation"] == "newer task"
+        rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
+        assert [row["explanation"] for row in rollup_spans] == ["newer task"]
+
+    def test_older_error_wins_over_newer_pending_as_in_the_rollup(self):
+        span = self._span_for(
+            [
+                self._eval_row(
+                    log_id="L1",
+                    created_at="2026-10-03T10:00:00Z",
+                    status="errored",
+                    error=True,
+                    eval_explanation="boom",
+                ),
+                self._eval_row(
+                    log_id="L2",
+                    created_at="2026-10-03T11:00:00Z",
+                    status="pending",
+                ),
+            ]
+        )
+        assert len(span["eval_scores"]) == 1
+        assert span["eval_scores"][0]["error"] is True
+        rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
+        assert [row["error"] for row in rollup_spans] == [True]
+
+    @pytest.mark.parametrize("newer_first", [False, True])
+    def test_older_skipped_wins_over_newer_pending_as_in_the_rollup(self, newer_first):
+        rows = [
+            self._eval_row(
+                log_id="L1",
+                created_at="2026-10-03T10:00:00Z",
+                status="skipped",
+                eval_explanation="older skip",
+            ),
+            self._eval_row(
+                log_id="L2",
+                created_at="2026-10-03T11:00:00Z",
+                status="pending",
+                eval_explanation="newer pending",
+            ),
+        ]
+        span = self._span_for(rows[::-1] if newer_first else rows)
+        assert [
+            (score["status"], score["explanation"]) for score in span["eval_scores"]
+        ] == [("skipped", "older skip")]
+        rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
+        assert [(row["status"], row["explanation"]) for row in rollup_spans] == [
+            ("skipped", "older skip")
+        ]
+
+    def test_span_and_trace_target_rows_of_one_config_stay_separate(self):
+        span = self._span_for(
+            [
+                self._eval_row(log_id="L1", target_type="span", output_float=0.2),
+                self._eval_row(log_id="L2", target_type="trace", output_float=0.8),
+            ]
+        )
+        assert sorted(
+            (score["target_type"], score["score"]) for score in span["eval_scores"]
+        ) == [("span", 20.0), ("trace", 80.0)]
 
     def test_zero_float_score_is_kept(self):
         # regression: truthiness check previously dropped this to None

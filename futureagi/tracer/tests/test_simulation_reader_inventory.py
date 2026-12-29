@@ -2362,6 +2362,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+        "SessionListQueryBuilderV2.build_session_span_attributes_query": filed(
+            PROJECT_SET,
+            why=(
+                "requested custom-column values of a page's live member spans, for "
+                "the (project, session) pairs the list view passes in, each project "
+                "checked against the builder's project ids"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
         "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
@@ -2689,6 +2697,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "SQL builder of export_fields_by_ids, which reads the span ids it is "
                 "given; the caller supplies the where clause, and a project or "
                 "organization only narrows it"
+            ),
+        ),
+        "_root_search_column_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the input column; the project "
+                "only narrows them"
             ),
         ),
     },
@@ -3595,6 +3611,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.trace_delete": {
+        "_span_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "span ids, and nothing else, of the traces of deleted sessions in "
+                "the one project the session delete took from "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.topics.change_dimensions": {
         "deployment_query": filed(
             PROJECT_SET,
@@ -3981,6 +4007,9 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_column_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
     ),
     "tracer.services.clickhouse.v2.span_reader:CHSpanReader._newest_copies": (
         "takes the ids from the rows it is given and adds them to the where clause "

@@ -2774,6 +2774,26 @@ def test_the_credits_are_what_jev_is_charged(
     assert result["credits_estimate"] == pytest.approx(20 * charged)
 
 
+@pytest.mark.django_db
+def test_estimate_uses_the_project_organization_for_the_jev_quote(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """The V2 Jev quote is organization-scoped, so an estimate must pass the
+    project's organization through the tracer billing boundary."""
+    seen = []
+
+    def quote(organization):
+        seen.append(organization)
+        return 0.1
+
+    monkeypatch.setattr(instant_eval_scale, "credits_per_answer", quote)
+    estimate = _estimate(auth_client, observe_project, sample_size=20, questions=2)
+
+    assert seen and seen[0].id == observe_project.organization_id
+    assert estimate["credits_per_answer"] == pytest.approx(0.1)
+    assert estimate["credits_estimate"] == pytest.approx(4.0)
+
+
 @pytest.mark.requires_ee
 @pytest.mark.django_db
 def test_an_old_plan_sees_and_is_checked_for_what_it_pays(

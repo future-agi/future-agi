@@ -318,15 +318,17 @@ export const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
             </IconButton>
           </Tooltip>
         )}
-        <Tooltip title="Remove evaluation">
-          <IconButton
-            size="small"
-            onClick={onRemove}
-            sx={{ p: 0.25, color: "text.secondary" }}
-          >
-            <Iconify icon="solar:close-linear" width={14} />
-          </IconButton>
-        </Tooltip>
+        {onRemove && (
+          <Tooltip title="Remove evaluation">
+            <IconButton
+              size="small"
+              onClick={onRemove}
+              sx={{ p: 0.25, color: "text.secondary" }}
+            >
+              <Iconify icon="solar:close-linear" width={14} />
+            </IconButton>
+          </Tooltip>
+        )}
       </Box>
     </Box>
   );
@@ -335,7 +337,7 @@ export const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
 ConfiguredEvalCard.propTypes = {
   evalItem: PropTypes.object.isRequired,
   onEdit: PropTypes.func,
-  onRemove: PropTypes.func.isRequired,
+  onRemove: PropTypes.func,
 };
 
 // ── Main Panel ──
@@ -350,6 +352,9 @@ const TaskConfigPanel = ({
   // the page that owns the footer.
   bottomInset = 80,
   addEvaluationButtonRef,
+  // Show the saved task without edit controls (dataset-source tasks: the
+  // trace edit/save path cannot change them).
+  readOnly = false,
 }) => {
   const [evalPickerOpen, setEvalPickerOpen] = useState(false);
   // The form can open scrolled mid-page (restored scroll, focus); start at top.
@@ -896,16 +901,20 @@ const TaskConfigPanel = ({
                           : "Select a project to add evaluations"
                   }
                   action={
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      disabled={!isSourceReady}
-                      ref={addEvaluationButtonRef}
-                      onClick={handleAddEval}
-                      startIcon={<Iconify icon="solar:add-linear" width={13} />}
-                    >
-                      Add evaluation
-                    </Button>
+                    readOnly ? null : (
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!isSourceReady}
+                        ref={addEvaluationButtonRef}
+                        onClick={handleAddEval}
+                        startIcon={
+                          <Iconify icon="solar:add-linear" width={13} />
+                        }
+                      >
+                        Add evaluation
+                      </Button>
+                    )
                   }
                 />
 
@@ -917,8 +926,12 @@ const TaskConfigPanel = ({
                       <ConfiguredEvalCard
                         key={evalItem.id || index}
                         evalItem={evalItem}
-                        onEdit={() => handleEditEval(index)}
-                        onRemove={() => removeEval(index)}
+                        onEdit={
+                          readOnly ? undefined : () => handleEditEval(index)
+                        }
+                        onRemove={
+                          readOnly ? undefined : () => removeEval(index)
+                        }
                       />
                     ))}
                   </Box>
@@ -1053,6 +1066,7 @@ TaskConfigPanel.propTypes = {
   initialProjectName: PropTypes.string,
   bottomInset: PropTypes.number,
   addEvaluationButtonRef: PropTypes.object,
+  readOnly: PropTypes.bool,
 };
 
 export default TaskConfigPanel;

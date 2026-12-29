@@ -418,6 +418,7 @@ export const CompareAgentGraph = ({
   projectId,
   filters,
   topic,
+  observeType,
   onNodeClick,
 }) => {
   const skillTracesEnabled = useSkillTracesEnabled();
@@ -429,6 +430,7 @@ export const CompareAgentGraph = ({
     {
       enabled: hasProjectScope && !skillFilterBlocked,
       topic,
+      observeType,
     },
   );
 
@@ -458,6 +460,7 @@ CompareAgentGraph.propTypes = {
   projectId: PropTypes.string,
   filters: PropTypes.arrayOf(PropTypes.object),
   topic: PropTypes.string,
+  observeType: PropTypes.oneOf(["span"]),
   onNodeClick: PropTypes.func,
 };
 
@@ -1846,6 +1849,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     !isUserMode && selectedTab === "trace"
       ? topicParamOf(globalThis.location?.search) ?? undefined
       : undefined;
+  // The graphs filter at the grain of the grid their filters come from.
+  const agentGraphObserveType = selectedTab === "trace" ? undefined : "span";
 
   // Agent Graph and Agent Path share one exact aggregate payload.
   // Cross-project user detail has no single topology identity. A Project
@@ -1863,6 +1868,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       !(hasSkillFilter(primaryAgentGraphFilters) && !skillTracesEnabled) &&
       (effectiveViewMode === "agentGraph" || effectiveViewMode === "agentPath"),
     topic: listTopic,
+    observeType: agentGraphObserveType,
   });
 
   // Agent Path keeps its existing compare request lifecycle. Agent Graph uses
@@ -1880,6 +1886,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       showCompare &&
       effectiveViewMode === "agentPath",
     topic: listTopic,
+    observeType: agentGraphObserveType,
   });
 
   const [customAttributeSearch, setCustomAttributeSearch] = useState("");
@@ -2443,28 +2450,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       ]),
     [primarySpanValidatedFilters, hasEvalFilter, extraFilters, metricFilters],
   );
-
-  useEffect(() => {
-    // In user mode the page lives outside the observe shell — its parent
-    // (CrossProjectUserDetailPage) renders its own header.
-    if (isUserMode) return;
-    setHeaderConfig({
-      text: "LLM Tracing",
-      filterTrace: primaryTraceValidatedFilters,
-      filterSpan: spanListFilters,
-      selectedTab: selectedTab,
-      refreshData: refreshAll,
-      resetFilters: resetFilters,
-    });
-  }, [
-    isUserMode,
-    selectedTab,
-    refreshAll,
-    setHeaderConfig,
-    primaryTraceValidatedFilters,
-    spanListFilters,
-    resetFilters,
-  ]);
 
   const setLoadingEnhanced = useCallback(
     (v) => {
@@ -3347,7 +3332,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         hide: hidden.has(c.colId),
       }));
     }
-    // Dedup colIds before persisting — the store-derived save path bypasses
+    // Dedup colIds before persisting — the store-derived save path avoids
     // AG Grid's own colId uniqueness.
     const seenColIds = new Set();
     const columnState = Array.isArray(rawColumnState)
@@ -3374,14 +3359,24 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           : primarySpanDateFilter,
       ...(columnState ? { columnState } : {}),
     };
+    // The API accepts display templates on saved trace views only; other
+    // views drop any stale template on their next save.
+    const savedViewTabType = activeSavedView?.tab_type;
+    const persistsDisplayTemplate = savedViewTabType
+      ? savedViewTabType === "traces"
+      : selectedTab === "trace";
+    const { display_template: _storedTemplate, ...configWithoutTemplate } =
+      activeViewConfig ?? {};
     const config = {
-      ...activeViewConfig,
+      ...(persistsDisplayTemplate ? activeViewConfig : configWithoutTemplate),
       display: currentDisplay,
       filters: serializeTraceFiltersForPersistence(
         selectedTab === "trace" ? primaryTraceFilters : primarySpanFilters,
       ),
       extra_filters: serializeTraceFiltersForPersistence(extraFilters),
-      ...(displayTemplate ? { display_template: displayTemplate } : {}),
+      ...(persistsDisplayTemplate && displayTemplate
+        ? { display_template: displayTemplate }
+        : {}),
     };
     if (showCompare) {
       config.compare_filters = serializeTraceFiltersForPersistence(
@@ -3425,6 +3420,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     columns,
     columnKey,
     displayTemplate,
+    activeSavedView?.tab_type,
   ]);
 
   useEffect(() => {
@@ -3572,10 +3568,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       typeof window !== "undefined"
         ? `${window.location.pathname}${window.location.search}`
         : undefined;
+    // User mode carries the grid's user scope, and the project when the pane
+    // is narrowed to one.
     const url = buildAddEvalsDraft({
-      observeId,
+      observeId: primaryAgentGraphProjectId,
       rowType: isTrace ? "traces" : "spans",
-      mainFilters: isTrace ? primaryTraceFilters : primarySpanFilters,
+      mainFilters: [
+        ...userScopeFilter,
+        ...(isTrace ? primaryTraceFilters : primarySpanFilters),
+      ],
       extraFilters,
       dateFilter: isTrace ? primaryTraceDateFilter : primarySpanDateFilter,
       returnTo,
@@ -3583,7 +3584,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     navigate(url);
   }, [
     selectedTab,
-    observeId,
+    primaryAgentGraphProjectId,
+    userScopeFilter,
     primaryTraceFilters,
     primarySpanFilters,
     primaryTraceDateFilter,
@@ -3696,6 +3698,28 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     traceViewSeed.filters,
     bulkExportAttributeKeys,
     bookmarkedOnly,
+  ]);
+
+  useEffect(() => {
+    // In user mode the page lives outside the observe shell — its parent
+    // (CrossProjectUserDetailPage) renders its own header.
+    if (isUserMode) return;
+    setHeaderConfig({
+      text: "LLM Tracing",
+      filterTrace: traceViewSeed.filters,
+      filterSpan: spanViewSeed.filters,
+      selectedTab: selectedTab,
+      refreshData: refreshAll,
+      resetFilters: resetFilters,
+    });
+  }, [
+    isUserMode,
+    selectedTab,
+    refreshAll,
+    setHeaderConfig,
+    traceViewSeed.filters,
+    spanViewSeed.filters,
+    resetFilters,
   ]);
 
   const handleResetView = useCallback(() => {
@@ -4920,6 +4944,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     projectId={compareAgentGraphProjectId}
                     filters={compareAgentGraphFilters}
                     topic={listTopic}
+                    observeType={agentGraphObserveType}
                     onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
@@ -5417,18 +5442,20 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           .then((res) => ({
                             id,
                             type: "trace",
-                            currentTags: res?.data?.result?.tags || [],
-                          }))
-                          .catch(() => ({
-                            id,
-                            type: "trace",
-                            currentTags: [],
+                            currentTags: res?.data?.result?.trace?.tags || [],
                           })),
                       ),
                     )
                       .then((items) => {
                         setTagsBulkItems(items);
                         setTagsAnchorEl(anchor);
+                      })
+                      // The PATCH replaces a call's tags, so an unread call
+                      // must not be seeded empty.
+                      .catch(() => {
+                        enqueueSnackbar("Could not load current tags", {
+                          variant: "error",
+                        });
                       })
                       .finally(() => setTagsFetching(false));
                   }
@@ -5499,6 +5526,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 ) {
                   enqueueSnackbar(
                     "Deselect 'all' and pick specific items for this action",
+                    { variant: "info" },
+                  );
+                  return;
+                }
+                // Dataset select-all resolves rows within one project; the
+                // user page spans projects and has none to send.
+                if (isSelectAll && isUserMode && actionId === "dataset") {
+                  enqueueSnackbar(
+                    "Select-all across projects can't be added to a dataset. Pick specific items.",
                     { variant: "info" },
                   );
                   return;
@@ -5867,6 +5903,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     ...(extraFilters || []),
                     ...(metricFilters || []),
                   ])}
+                  // The topic the Trace grid narrows its list to.
+                  selectAllTopic={listTopic}
                   onSuccess={() => {
                     if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                       primaryCallLogsGridRef.current?.deselectAll?.();
@@ -6193,9 +6231,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onRemoveColumns={handleRemoveCustomColumns}
               onAttributeSearchChange={setCustomAttributeSearch}
               inventoryControlProps={inventoryControlProps}
-              attributeKeyBudget={
-                selectedTab === "trace" ? ATTRIBUTE_KEY_BUDGET : null
-              }
+              attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
               skillColumns={skillColumnChoices}
               skillColumnsTitle={OBSERVE_SKILL_COPY.group}
             />
@@ -6367,6 +6403,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     filters={primarySpanValidatedFilters}
                     extraFilters={extraFilters}
                     ref={primarySpanGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     hasEvalFilter={hasEvalFilter}
                     cellHeight={cellHeight}
                     metricFilters={metricFilters}
@@ -6408,6 +6445,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     filters={compareSpansValidatedFilters}
                     extraFilters={compareExtraFilters}
                     ref={compareSpanGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     setFilters={setCompareSpansFilters}
                     setExtraFilters={setCompareExtraFilters}
                     setFilterOpen={setIsPrimaryFilterOpen}

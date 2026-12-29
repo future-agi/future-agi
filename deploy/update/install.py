@@ -540,7 +540,9 @@ class Installation:
         try:
             compose = self.production and list(args[: len(self.compose)]) == self.compose
             context = (
-                admin_environment(self.env_file, env) if compose else nullcontext(env)
+                admin_environment(self.env_file, env, installed=True)
+                if compose
+                else nullcontext(env)
             )
             with context as selected:
                 # The projection directory of this call, for config() (see stable_config).

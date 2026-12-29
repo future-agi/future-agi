@@ -7,11 +7,13 @@ import {
   userEvent,
   waitFor,
 } from "src/utils/test-utils";
+import { endpoints } from "src/utils/axios";
 import AddItemsDialog from "../add-items-dialog";
 import { getSpanPhysicalRowId } from "src/sections/projects/LLMTracing/spanPhysicalIdentity";
 
 const harness = vi.hoisted(() => ({
   addItems: vi.fn(),
+  readQuery: vi.fn(),
   enqueueSnackbar: vi.fn(),
   onClose: vi.fn(),
   queryClient: {},
@@ -30,6 +32,10 @@ const harness = vi.hoisted(() => ({
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: harness.enqueueSnackbar,
+}));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  readQuery: (...args) => harness.readQuery(...args),
 }));
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
   useAddQueueItems: () => ({ mutate: harness.addItems, isPending: false }),
@@ -145,6 +151,7 @@ beforeEach(() => {
       },
     });
   });
+  harness.readQuery.mockReset().mockRejectedValue(new Error("not loaded"));
   harness.enqueueSnackbar.mockReset();
   harness.onClose.mockReset();
   harness.selectedIds = [];
@@ -332,6 +339,35 @@ describe("L02 active selector project scope", () => {
         expect.objectContaining({ project_id: "project-b" }),
         expect.any(Object),
       );
+    });
+  });
+
+  it("asks the span list for no row attributes", async () => {
+    const user = userEvent.setup();
+    render(
+      <AddItemsDialog open queueId="queue-scope" onClose={harness.onClose} />,
+    );
+    fireEvent.click(screen.getByText("From Spans"));
+    await chooseProject(user, "Project B");
+
+    const dataSource = harness.api.setGridOption.mock.calls
+      .filter(([option]) => option === "serverSideDatasource")
+      .at(-1)[1];
+    await dataSource.getRows({
+      request: { startRow: 0, endRow: 25, sortModel: [] },
+      api: harness.api,
+      success: vi.fn(),
+      fail: vi.fn(),
+    });
+
+    const spanCalls = () =>
+      harness.readQuery.mock.calls.filter(
+        ([url]) => url === endpoints.project.getSpansForObserveProject(),
+      );
+    await waitFor(() => expect(spanCalls().length).toBeGreaterThan(0));
+    expect(spanCalls().at(-1)[1].params).toMatchObject({
+      project_id: "project-b",
+      attribute_keys: "[]",
     });
   });
 

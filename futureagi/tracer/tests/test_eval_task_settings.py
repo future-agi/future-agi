@@ -30,7 +30,9 @@ from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
 from tracer.services.eval_tasks.entries import claim_pending_batch
 from tracer.services.eval_tasks.gates import (
     CONDITION_NOT_MET,
+    CONDITION_SKIP_REASONS,
     SPEND_REASON,
+    SPEND_SKIP_REASONS,
     UPSTREAM_BACKOFF_CAP,
     UPSTREAM_MAX_WAIT,
     UPSTREAM_MISSING,
@@ -38,7 +40,8 @@ from tracer.services.eval_tasks.gates import (
 )
 from tracer.services.eval_tasks.reconciler import (
     reconcile,
-    requeue_sampled_unevaluated,
+    requeue_skipped_ids,
+    skip_reasons_to_ask_again,
 )
 from tracer.services.eval_tasks.run_entry import run_entry
 from tracer.tests._topics import viewer
@@ -918,13 +921,16 @@ class TestSpendLimitPausesTheTask:
         assert shown["spend_limit_reached"] is True
         assert shown["spend_limit_reason"] == "spend_unknown"
 
-    def test_a_sampled_tasks_held_rows_come_back_once_the_limit_allows(
-        self, over_limit, evaluated
-    ):
+    def test_held_rows_come_back_once_the_limit_allows(self, over_limit, evaluated):
+        """The rule a task with a sampling policy shares with every other."""
         _, entry = _run_next(over_limit)
-        assert requeue_sampled_unevaluated(over_limit) == 0
+        reasons = skip_reasons_to_ask_again(over_limit)
+        assert reasons == CONDITION_SKIP_REASONS
+        assert requeue_skipped_ids([entry.id], reasons) == 0
         over_limit.weekly_spend_limit_usd = Decimal("5.00")
-        assert requeue_sampled_unevaluated(over_limit) == 1
+        reasons = skip_reasons_to_ask_again(over_limit)
+        assert set(reasons) == {*SPEND_SKIP_REASONS, *CONDITION_SKIP_REASONS}
+        assert requeue_skipped_ids([entry.id], reasons) == 1
         entry.refresh_from_db()
         assert entry.status == EvalEntryStatus.PENDING
         assert entry.skipped_reason is None
@@ -932,15 +938,16 @@ class TestSpendLimitPausesTheTask:
     @pytest.mark.parametrize(
         ("run_type", "asked"), [(RunType.HISTORICAL, 1), (RunType.CONTINUOUS, 0)]
     )
-    def test_a_sampled_tasks_left_out_rows_follow_the_same_rule(
+    def test_left_out_rows_are_asked_again_by_run_type(
         self, over_limit, run_type, asked
     ):
-        EvalLogger.objects.filter(eval_task_id=str(over_limit.id)).update(
-            status=EvalEntryStatus.SKIPPED, skipped_reason=CONDITION_NOT_MET
-        )
+        rows = EvalLogger.objects.filter(eval_task_id=str(over_limit.id))
+        rows.update(status=EvalEntryStatus.SKIPPED, skipped_reason=CONDITION_NOT_MET)
         over_limit.run_type = run_type
         # The closed limit does not keep the condition from being asked.
-        assert requeue_sampled_unevaluated(over_limit) == asked
+        reasons = skip_reasons_to_ask_again(over_limit)
+        ids = list(rows.values_list("id", flat=True))
+        assert requeue_skipped_ids(ids, reasons) == asked
 
 
 @pytest.mark.integration

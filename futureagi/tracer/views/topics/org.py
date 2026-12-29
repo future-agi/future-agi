@@ -102,17 +102,22 @@ def _topics_billing():
     return billing
 
 
-def _ask_per_1k(organization) -> float | None:
+def _ask_per_1k(organization=None) -> float | None:
     """Credits for 1,000 answers in Ask, or None where it isn't billed."""
     try:
         from tracer.services.instant_eval_run import (
             CreditCheckUnavailable,
             credits_per_answer,
+            credits_per_answer_for_org,
         )
     except ImportError:
         return None
     try:
-        rate = credits_per_answer(organization.pk)
+        rate = (
+            credits_per_answer_for_org(organization)
+            if organization is not None
+            else credits_per_answer()
+        )
     except CreditCheckUnavailable:
         return None
     return round(rate * 1000) if rate is not None else None
@@ -165,6 +170,12 @@ def pricing(organization, project) -> dict:
     sessions = None
     if status_now in _COUNTED_STATUSES:
         sessions = billing.model_reads(project, datetime.now(UTC) - timedelta(days=7))
+    try:
+        ask_price = _ask_per_1k(organization)
+    except TypeError:
+        # Existing integrations may replace the pre-org helper with a
+        # zero-argument callable.
+        ask_price = _ask_per_1k()
     result.update(
         {
             "billed": True,
@@ -173,7 +184,7 @@ def pricing(organization, project) -> dict:
                     model: billing.price_per_1k(model, organization.pk)
                     for model in READING_MODELS
                 },
-                "ask": _ask_per_1k(organization),
+                "ask": ask_price,
                 "reports": _reports_per_1k(project),
             },
             "week_estimate": {

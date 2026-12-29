@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import React, { useCallback, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { format } from "date-fns";
 import {
@@ -72,13 +72,15 @@ const shortDate = (value) => {
   }
 };
 
-function AgentCardList({ items, selected, onToggle, onOpen }) {
+function AgentCardList({ items, loading, selected, onToggle, onOpen }) {
   return (
     <Stack
       component="ul"
       aria-label="Agents"
+      aria-busy={loading}
       gap={1}
       sx={{
+        opacity: loading ? 0.5 : 1,
         listStyle: "none",
         m: 0,
         p: 0,
@@ -87,7 +89,7 @@ function AgentCardList({ items, selected, onToggle, onOpen }) {
         minHeight: 0,
       }}
     >
-      {items.length === 0 && (
+      {items.length === 0 && !loading && (
         <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
           No agents found
         </Typography>
@@ -140,6 +142,7 @@ function AgentCardList({ items, selected, onToggle, onOpen }) {
 }
 AgentCardList.propTypes = {
   items: PropTypes.array.isRequired,
+  loading: PropTypes.bool.isRequired,
   selected: PropTypes.object.isRequired,
   onToggle: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
@@ -147,7 +150,6 @@ AgentCardList.propTypes = {
 
 export default function AgentListView({ embedded = false }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   // On a phone each agent is a card (as on the Datasets list), not a table
   // cut off after "Created by".
   const phone = useMediaQuery("(max-width:767.95px)");
@@ -164,25 +166,26 @@ export default function AgentListView({ embedded = false }) {
 
   const debouncedSearch = useDebounce(searchQuery.trim(), 500);
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: [
-      "agent-playground",
-      "graphs",
-      { page: page + 1, search: debouncedSearch, pageSize },
-    ],
-    queryFn: () =>
-      axios.get(endpoints.agentPlayground.listGraphs, {
-        params: {
-          page_number: page + 1,
-          page_size: pageSize,
-          ...(debouncedSearch && { search: debouncedSearch }),
-        },
-      }),
-    select: (d) => d.data?.result,
-    keepPreviousData: true,
-    // The page shows its own error with Try again: no second toast.
-    meta: { errorHandled: true },
-  });
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } =
+    useQuery({
+      queryKey: [
+        "agent-playground",
+        "graphs",
+        { page: page + 1, search: debouncedSearch, pageSize },
+      ],
+      queryFn: () =>
+        axios.get(endpoints.agentPlayground.listGraphs, {
+          params: {
+            page_number: page + 1,
+            page_size: pageSize,
+            ...(debouncedSearch && { search: debouncedSearch }),
+          },
+        }),
+      select: (d) => d.data?.result,
+      placeholderData: keepPreviousData,
+      // The page shows its own error with Try again: no second toast.
+      meta: { errorHandled: true },
+    });
 
   const items = useMemo(() => (data?.graphs ?? []).map(mapGraph), [data]);
   const total = data?.metadata?.total_count ?? 0;
@@ -198,9 +201,6 @@ export default function AgentListView({ embedded = false }) {
     onSuccess: () => {
       setDeleteDialogOpen(false);
       setRowSelection({});
-      queryClient.invalidateQueries({
-        queryKey: ["agent-playground", "graphs"],
-      });
     },
   });
 
@@ -562,7 +562,11 @@ export default function AgentListView({ embedded = false }) {
       {/* Table */}
       {isError ? (
         <ListLoadError thing="agents" error={error} onRetry={() => refetch()} />
-      ) : !isLoading && total === 0 && !debouncedSearch && !searchQuery ? (
+      ) : !isLoading &&
+        !isPlaceholderData &&
+        total === 0 &&
+        !debouncedSearch &&
+        !searchQuery ? (
         // The same first-run state a fresh visit shows (AgentView).
         <AgentEmptyState />
       ) : (
@@ -570,6 +574,7 @@ export default function AgentListView({ embedded = false }) {
           {phone && !isLoading ? (
             <AgentCardList
               items={items}
+              loading={isPlaceholderData}
               selected={rowSelection}
               onToggle={(id) =>
                 setRowSelection((prev) => {
@@ -585,7 +590,7 @@ export default function AgentListView({ embedded = false }) {
             <DataTable
               columns={columns}
               data={items}
-              isLoading={isLoading}
+              isLoading={isLoading || isPlaceholderData}
               rowCount={total}
               rowSelection={rowSelection}
               selectionScope={[page, pageSize, searchQuery, debouncedSearch]}

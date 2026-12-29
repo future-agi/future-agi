@@ -2,10 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isEqual } from "lodash";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import {
-  getSafeActionErrorMessage,
-  getUpgradeRequiredMessage,
-} from "src/utils/errorUtils";
 
 import { STORED_ONLY_CHECKS } from "../constants/storedOnlyChecks";
 import {
@@ -19,8 +15,12 @@ import {
 import {
   GATEWAY_CONFIG_QUERY_KEY,
   asRequestError,
+  refreshGatewayConfig,
+  saveErrorMessage,
 } from "../providers/hooks/useGatewayConfig";
 import { writableOrgConfig } from "../utils/orgConfig";
+
+export { saveErrorMessage };
 
 // Every caller reports a missing plan or license itself (saveErrorMessage).
 const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
@@ -410,21 +410,6 @@ export function guardrailsForSave(edited, saved) {
   return next;
 }
 
-// A timed-out save carries its own actionable message (see asRequestError);
-// anything else goes through the app's safe-message filter.
-export function saveErrorMessage(err, fallback) {
-  // The axios interceptor rejects with this typed API envelope directly.
-  // Preserve the server's actionable refusal through the same length,
-  // status and infrastructure-detail filters as every other validation error.
-  if (err?.code === "guardrail_name_ambiguous") {
-    return getSafeActionErrorMessage({ ...err, result: err.message }, fallback);
-  }
-  if (err?.cause) return err.message;
-  return (
-    getUpgradeRequiredMessage(err) || getSafeActionErrorMessage(err, fallback)
-  );
-}
-
 export function postConfigPatch(gatewayId, config, action) {
   return axios
     .post(endpoints.gateway.updateConfig(gatewayId), config, REQUEST_CONFIG)
@@ -479,21 +464,16 @@ export async function postGuardrailsWithCredential(
 // re-read: a next save made from the org config of before this one would send
 // its version, and be refused for the user's own change.
 export function refreshAfterConfigSave(queryClient, ...alsoStaleKeys) {
-  const orgConfig = queryClient.invalidateQueries({
-    queryKey: [ORG_CONFIG_QUERY_KEY],
-  });
-  [
-    [ORG_CONFIG_HISTORY_QUERY_KEY],
-    ...alsoStaleKeys.filter(
-      ([name]) =>
-        name !== ORG_CONFIG_QUERY_KEY &&
-        name !== ORG_CONFIG_HISTORY_QUERY_KEY &&
-        name !== GATEWAY_CONFIG_QUERY_KEY,
-    ),
-  ].forEach((queryKey) => queryClient.invalidateQueries({ queryKey }));
+  const staleKeys = alsoStaleKeys.filter(
+    ([name]) => name !== GATEWAY_CONFIG_QUERY_KEY,
+  );
   return Promise.all([
-    orgConfig,
-    queryClient.invalidateQueries({ queryKey: [GATEWAY_CONFIG_QUERY_KEY] }),
+    queryClient.invalidateQueries({ queryKey: [ORG_CONFIG_QUERY_KEY] }),
+    refreshGatewayConfig(
+      queryClient,
+      [ORG_CONFIG_HISTORY_QUERY_KEY],
+      ...staleKeys,
+    ),
   ]);
 }
 

@@ -84,8 +84,8 @@ class CreditCheckUnavailable(Exception):
     503 rather than letting it start, and bill, unchecked."""
 
 
-def credits_per_answer(org_id=None) -> float | None:
-    """What one answer costs ``org_id``'s plan, in credits, or None where Instant
+def credits_per_answer(org=None) -> float | None:
+    """What one answer costs ``org``'s plan, in credits, or None where Instant
     eval isn't billed (off Cloud, or without ee). Every credit figure and
     credit check follows from it. A request reads it once and hands it on.
     On Cloud a billing config that fails to load raises
@@ -93,10 +93,24 @@ def credits_per_answer(org_id=None) -> float | None:
     from tracer.ee_boundary import jev_credits_per_answer
 
     try:
-        return jev_credits_per_answer(org_id)
+        try:
+            return jev_credits_per_answer(org)
+        except TypeError:
+            # Older test/OSS adapters may still replace this boundary with a
+            # zero-argument callable.
+            return jev_credits_per_answer()
     except Exception as exc:
         logger.warning("instant_eval_billing_unavailable", exc_info=True)
         raise CreditCheckUnavailable() from exc
+
+
+def credits_per_answer_for_org(org) -> float | None:
+    """Read the organization-aware quote, retaining compatibility with old
+    zero-argument test and OSS integrations that replace the helper."""
+    try:
+        return credits_per_answer(org)
+    except TypeError:
+        return credits_per_answer()
 
 
 def _credits(rows: int, questions: int, rate: float | None) -> float | None:
@@ -166,7 +180,7 @@ def with_primary_evals(tasks):
 def _run_of(task):
     return (
         InstantEvalRun.objects.filter(eval_task=task)
-        .select_related("created_by")
+        .select_related("created_by", "organization")
         .first()
     )
 
@@ -657,5 +671,10 @@ def prewarm_summary(task_id) -> None:
     if run is None:
         return
     view, questions = _view(task, run, {"tz": run.last_tz or "UTC"})
-    price = credits_per_answer(task.project.organization_id)
-    compute_summary(task, run, view, questions, price)
+    compute_summary(
+        task,
+        run,
+        view,
+        questions,
+        credits_per_answer_for_org(run.organization),
+    )

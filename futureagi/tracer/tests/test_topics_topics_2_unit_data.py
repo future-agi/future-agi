@@ -13,9 +13,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from tracer.services.clickhouse.v2.adapter import split_attributes
 from tracer.services.clickhouse.v2.span_reader import SpanUsage
-from tracer.services.topics import unit_data
+from tracer.services.topics import change_dimensions, unit_data
 
+ID_KEY = change_dimensions.PROMPT_VERSION_ID
+TEMPLATE_KEY = change_dimensions.PROMPT_TEMPLATE
 T0 = datetime(2026, 12, 1, 10, tzinfo=UTC)
 WINDOW = (T0 - timedelta(days=1), T0 + timedelta(days=1))
 
@@ -94,6 +97,7 @@ def reader(monkeypatch):
 
 def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     session = str(uuid.uuid4())
+    linked = str(uuid.uuid4())
     reader(
         [
             span("t1", session, minutes=0, attrs_string={"plan": "free"}),
@@ -108,10 +112,13 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
                     "deployment.environment": "production",
                     "input.value": "the user's words",
                     "llm.output_messages.0": "the agent's words",
+                    "prompt_template": "Raw",
+                    ID_KEY: "forged",
                 },
                 attrs_number={"retries": 2.0, "score": 0.5},
                 attrs_bool={"vip": 1},
                 resource_attrs='{"service.version": "1.8.0"}',
+                prompt_version_id=linked,
             ),
         ]
     )
@@ -121,6 +128,9 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     assert attrs["retries"] == 2 and attrs["score"] == 0.5 and attrs["vip"] is True
     assert attrs["model"] == "gpt-x" and attrs["provider"] == "openai"
     assert attrs["prompt_version"] == "v2.4"
+    assert attrs[ID_KEY] == linked
+    # A customer's own attribute of a plain name is kept as before.
+    assert attrs["prompt_template"] == "Raw"
     assert attrs["service_version"] == "1.8.0"
     assert attrs["environment"] == "production"
     assert attrs["user_id"] == "user-u9"
@@ -128,13 +138,76 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     assert list(attrs)[:2] == ["model", "provider"]
 
 
+def test_openinference_prompt_template_version_is_the_prompt_version(reader):
+    # The root's maps are what the adapter split stores for an OpenInference span.
+    strings, numbers, bools, _ = split_attributes(
+        {
+            "llm.prompt_template.version": "v3",
+            "llm.prompt_template.template": "Answer {question}",
+            "plan": "free",
+        }
+    )
+    reader(
+        [
+            span(
+                "t1",
+                "s1",
+                attrs_string=strings,
+                attrs_number=numbers,
+                attrs_bool=bools,
+            )
+        ]
+    )
+    attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert attrs["prompt_version"] == "v3"
+    assert attrs["plan"] == "free"
+
+
 def test_attrs_are_capped_at_64_keys_with_system_dims_first(reader):
     many = {f"k{i:03d}": str(i) for i in range(100)}
-    reader([span("t1", "s1", attrs_string=many)])
+    linked = str(uuid.uuid4())
+    reader(
+        [
+            span(
+                "t1",
+                "s1",
+                attrs_string={**many, "prompt.version": "v2"},
+                prompt_version_id=linked,
+            )
+        ]
+    )
     attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
     assert len(attrs) == unit_data.MAX_ATTRS
     assert list(attrs)[:2] == ["model", "provider"]
     assert "k000" in attrs and "k099" not in attrs
+    # The version the root linked is kept next to its name, cap or not.
+    assert attrs["prompt_version"] == "v2"
+    assert attrs[ID_KEY] == linked
+
+
+def test_a_root_never_linked_keeps_no_internal_prompt_key_of_its_own(reader):
+    reader(
+        [
+            span(
+                "t1",
+                "s1",
+                attrs_string={
+                    "prompt.version": "v2.4",
+                    "prompt_version_id": "v2.4",
+                    "prompt_template": "Raw",
+                    ID_KEY: "v2.4",
+                    TEMPLATE_KEY: "Support",
+                },
+            )
+        ]
+    )
+    attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert attrs["prompt_version"] == "v2.4"
+    # Only a span's link or its template name fills the internal keys; the
+    # customer's attributes of the plain names are kept as they were.
+    assert ID_KEY not in attrs and TEMPLATE_KEY not in attrs
+    assert attrs["prompt_version_id"] == "v2.4"
+    assert attrs["prompt_template"] == "Raw"
 
 
 def test_annotations_join_the_attrs(reader, monkeypatch):
@@ -265,6 +338,85 @@ def test_long_strings_are_not_kept():
         span("t1", attrs_string={"short": "ok", "long": "x" * 300})
     )
     assert attrs == {"short": "ok"}
+
+
+RECORDING = "https://recordings.example.test/call.wav"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "conversation.recording.mono.combined",
+        "conversation.recording.stereo",
+        "recording_url",
+        "stereo_recording_url",
+        "voice_recording_customer_url",
+        "gen_ai.voice.recording.url",
+        "gen_ai.voice.recording.stereo_url",
+        "recordingUrl",
+        "audio_url",
+        "recording",
+    ],
+)
+@pytest.mark.parametrize("value", [RECORDING, "call-recordings/p/vapi/c/mono.wav"])
+def test_a_recording_link_is_never_kept(key, value):
+    # A storage key has no scheme: the attribute's key/path shape says what it is.
+    attrs = unit_data.scalar_attrs(
+        span("t1", attrs_string={key: value, "plan": "business"})
+    )
+    assert attrs == {"plan": "business"}
+
+
+def test_a_recording_link_is_not_kept_under_another_key():
+    # The recording's own entry is too long to keep; its short copies are not.
+    signed = f"{RECORDING}?signature={'s' * 300}"
+    attrs = unit_data.scalar_attrs(
+        span(
+            "t1",
+            attrs_string={
+                "conversation.recording.stereo": signed,
+                "gen_ai.audio.link": RECORDING,
+                "note": f"listen at {RECORDING} first",
+                "recording": RECORDING,
+                "docs": "https://docs.example.test/refunds",
+            },
+        )
+    )
+    assert "recordings.example.test" not in json.dumps(attrs)
+    assert set(attrs) == {"note", "docs"}
+    assert attrs["docs"] == "https://docs.example.test/refunds"
+
+
+def test_recording_attributes_that_hold_no_link_are_kept():
+    attrs = unit_data.scalar_attrs(
+        span(
+            "t1",
+            attrs_string={
+                "recording_enabled": "true",
+                "recording_disclosed": "yes",
+                "conversation.recording.enabled": "true",
+            },
+            attrs_number={"recording_duration_ms": 1200.0},
+            attrs_bool={"recording_available": True},
+        )
+    )
+    assert attrs == {
+        "recording_enabled": "true",
+        "recording_disclosed": "yes",
+        "conversation.recording.enabled": "true",
+        "recording_duration_ms": 1200,
+        "recording_available": True,
+    }
+
+
+def test_no_recording_link_reaches_a_units_attrs(reader):
+    reader(
+        [span("t1", "s1", attrs_string={"recording_url": RECORDING, "plan": "free"})]
+    )
+    attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert attrs["plan"] == "free"
+    assert "recording_url" not in attrs
+    assert RECORDING not in json.dumps(attrs)
 
 
 def test_skill_file_read_evidence_is_never_kept():

@@ -1691,6 +1691,57 @@ def test_preflight_passes_a_browser_agent_with_sites(
     assert response.status_code == 200, response.content
 
 
+@pytest.mark.parametrize(
+    "surface_meta",
+    [
+        {"surface_works_by": "page", "browser_local_world": True},
+        {
+            "surface_works_by": "screen",
+            "desktop_environment": {"width": 1280, "height": 800},
+            "browser_local_world": False,
+        },
+    ],
+)
+def test_preflight_and_build_pass_browser_agent_with_local_world_or_desktop(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    surface_meta,
+):
+    body = _creation(agent)
+    body["artifacts"] = {"level": "traces-and-recordings"}
+    body["metadata"] = {**(body.get("metadata") or {}), **surface_meta}
+
+    with _reads_as_browser(production):
+        preflight = _preflight_report(client, workspace, body)
+        assert preflight.status_code == 200, preflight.content
+        job = _job(_post(client, workspace, body))
+
+    assert job.agent_version_id == production.id
+
+
+def test_preflight_refuses_browser_agent_with_spoofed_metadata_contract(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    body = _creation(agent)
+    body["metadata"] = {
+        **(body.get("metadata") or {}),
+        "contract": {"environment_needs": ["browser", "desktop"]},
+    }
+
+    with _reads_as_browser(production):
+        response = _preflight_report(client, workspace, body)
+
+    assert response.status_code == 422, response.content
+    assert response.json()["error"] == "browser_environment_required"
+
+
 def test_a_chat_agent_with_sites_is_not_refused(
     client,
     workspace,

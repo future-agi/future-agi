@@ -22,6 +22,12 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
 const { listHarnessEnvironments, deleteHarnessEnvironment } = await import(
   "src/api/simulate-environments/harnessEnvironments"
 );
+const { harnessEnvironmentKey } = await import(
+  "src/api/simulate-environments/environment"
+);
+const { harnessJobKeys } = await import(
+  "src/api/simulate-environments/harnessJobKeys"
+);
 const { default: MyEnvironmentsTab } = await import("../MyEnvironmentsTab");
 
 const ENV_PAGE = {
@@ -155,6 +161,41 @@ describe("MyEnvironmentsTab bulk selection and delete", () => {
       { variant: "warning" },
     );
     expect(screen.getByText(/1 selected/i)).toBeInTheDocument();
+  });
+
+  it("drops the cached detail and job of the deleted environments only", async () => {
+    const user = userEvent.setup();
+    deleteHarnessEnvironment.mockImplementation((id) =>
+      id === "env-1"
+        ? Promise.reject(new Error("Environment is locked"))
+        : Promise.resolve(undefined),
+    );
+    const client = renderTab();
+    const cachedKeys = (id) => [
+      harnessEnvironmentKey(id),
+      harnessJobKeys.detail(id),
+    ];
+    ["env-1", "env-2", "env-3"]
+      .flatMap(cachedKeys)
+      .forEach((key) => client.setQueryData(key, { seeded: true }));
+    await screen.findByText("Support Voice Env");
+
+    await user.click(within(rowFor("Support Voice Env")).getByRole("checkbox"));
+    await user.click(within(rowFor("Billing Chat Env")).getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: /^Delete$/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Delete$/i }));
+
+    await waitFor(() =>
+      cachedKeys("env-2").forEach((key) =>
+        expect(client.getQueryData(key)).toBeUndefined(),
+      ),
+    );
+    ["env-1", "env-3"]
+      .flatMap(cachedKeys)
+      .forEach((key) =>
+        expect(client.getQueryData(key)).toEqual({ seeded: true }),
+      );
   });
 
   it("clears selection when filters change", async () => {

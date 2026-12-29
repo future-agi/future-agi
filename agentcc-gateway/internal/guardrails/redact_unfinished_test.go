@@ -194,7 +194,8 @@ func TestRedactAction_KeyPolicyRedactsTheRequestThatIsSent(t *testing.T) {
 	}
 
 	rc := keyTestContext("key-a")
-	rc.SelectedGuardrailRequest, rc.Request = rc.Request, nil
+	rc.SetSelectedGuardrailRequest(rc.Request)
+	rc.Request = nil
 	completeKeyTestContext(rc)
 	res := redactPlugin("key sequential", "redact", false, &redactStub{score: 1}).ProcessRequest(context.Background(), rc)
 	assertRefusedAsSent(t, res, rc, "remediation_unavailable")

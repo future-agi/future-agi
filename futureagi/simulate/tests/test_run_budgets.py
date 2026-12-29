@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from django.db import OperationalError
 from django.utils import timezone
 
 from accounts.models.organization_membership import OrganizationMembership
@@ -818,6 +819,29 @@ class TestCreatorsPolicyAndIdempotency:
                 apply_policy=True,
             )
         assert exc_info.value.code == "run_limit_unpriced"
+        assert exc_info.value.status_code == 422
+
+    def test_limited_run_is_refused_when_its_price_cannot_be_read(
+        self, user, workspace, settings, cloud_billing, monkeypatch
+    ):
+        """The price is there, billing just does not answer: another try can work."""
+
+        def unavailable(_dimension, org_id=None):
+            raise OperationalError("billing database unavailable")
+
+        monkeypatch.setattr(harness_usage, "_v2_dimension_unit_usd", unavailable)
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            create_selected_harness_run(
+                _env_with_scenarios(user, workspace, settings),
+                scenario_keys=["scenario-a"],
+                trials=1,
+                idempotency_key="price-unread",
+                max_credits=100,
+                apply_policy=True,
+            )
+
+        assert exc_info.value.code == "usage_check_failed"
         assert exc_info.value.status_code == 422
 
     def test_rerun_saved_inherits_and_clamps_to_lowered_policy(

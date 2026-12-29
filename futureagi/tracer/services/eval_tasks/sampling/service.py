@@ -709,9 +709,12 @@ def reconcile_policy(
         _stamp_reclassified_revision,
         log_continuous_pass,
         removed_eval_pending,
-        requeue_sampled_unevaluated,
+        skip_reasons_to_ask_again,
     )
-    from tracer.services.eval_tasks.sampling.pending import revalidate_pending
+    from tracer.services.eval_tasks.sampling.pending import (
+        requeue_unevaluated,
+        revalidate_pending,
+    )
 
     started = time.monotonic()
     now = _await_closed_settle(task)
@@ -803,13 +806,20 @@ def reconcile_policy(
             result.dropped += dropped
             result.skipped += tally.skipped
             result.created += tally.sampled_created
-        with fence.write() as locked:
-            # Before the checks below, which drop a row now out of scope.
-            result.requeued += requeue_sampled_unevaluated(locked)
         result.dropped += _retire_pending_pages(
             removed_eval_pending(task),
             write=fence.write,
         )
+        if reasons := skip_reasons_to_ask_again(task):
+            result.requeued += requeue_unevaluated(
+                task,
+                policy,
+                version,
+                cohort,
+                sampling_clock(),
+                reasons=reasons,
+                page_write=fence.write,
+            )
         result.dropped += revalidate_pending(
             task, policy, version, cohort, sampling_clock(), page_write=fence.write
         )

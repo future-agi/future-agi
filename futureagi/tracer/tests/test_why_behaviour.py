@@ -859,6 +859,20 @@ def test_an_eval_outcome_flips_on_its_pass():
     assert len(seen) == 2
 
 
+def test_only_a_pass_fail_eval_that_is_not_reversed_flips_on_its_pass():
+    config = uuid.uuid4()
+    assert pairs.flips_on_pass({"output": "PASS_FAIL"}) is True
+    assert pairs.flips_on_pass({"output": "PASS_FAIL", "reverse_output": True}) is False
+    assert pairs.flips_on_pass({"output": "SCORE"}) is False
+    assert pairs.flips_on_pass({}) is False
+    metric = {"id": config, "output": "PASS_FAIL"}
+    assert pairs.outcome_for_metric(metric) == pairs.eval_outcome(config, True)
+    reversed_metric = {**metric, "reverse_output": True}
+    assert pairs.outcome_for_metric(reversed_metric) == pairs.eval_outcome(
+        config, False
+    )
+
+
 def test_no_transcript_text_is_logged(caplog):
     caplog.set_level(logging.DEBUG)
     with capture_logs() as logged:
@@ -994,7 +1008,10 @@ def test_an_eval_pairs_read_scores_runs_by_that_eval_only():
     # those per scored target by creation time and log id, joined on the
     # trace; a run the eval did not score is not paired.
     assert "LIMIT 1 BY id" in query
-    assert "WHERE row_live AND row_completed" in query
+    assert (
+        "WHERE row_live AND output_bool IS NOT NULL AND row_completed"
+        " AND trace_id IS NOT NULL"
+    ) in " ".join(query.split())
     assert "ifNull(observation_span_id, '') AS target" in query
     assert "ORDER BY created_at DESC, log_id DESC" in query
     assert "LIMIT 1 BY scored_trace, target" in query
@@ -1371,6 +1388,19 @@ def test_behaviour_api_returns_flips_and_the_example_pair(
     assert pairs_reads[-1]["config_id"] == str(config.id)
     example = response.json()["result"]["example_pair"]
     assert example["after"]["label"] == "openai/gpt-5 · fail"
+
+    # A reversed pass/fail eval has no failing side, as on the topic path.
+    eval_template.config = {**eval_template.config, "reverse_output": True}
+    eval_template.save()
+    response = auth_client.post(
+        BEHAVIOUR, body(observe_project, metric=metric), format="json"
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["flips"] is None and result["example_pair"] is None
+    assert result["pairs_reason"] == "not_pass_fail"
+    eval_template.config = {**eval_template.config, "reverse_output": False}
+    eval_template.save()
 
     # A score eval has no pass to flip; the rows still come.
     eval_template.config = {**eval_template.config, "output": "score"}

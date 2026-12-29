@@ -70,6 +70,8 @@ const model = {
   provider: "openai",
   input_token_cost: 0,
   output_token_cost: 2.75,
+  match_pattern: "acme-*",
+  match_priority: 3,
   config_json: {
     key: "masked-test-placeholder",
     api_base: "https://example.invalid",
@@ -135,11 +137,13 @@ it.each([
       userModelId: model.user_model_id,
       inputTokenCost: 0,
       outputTokenCost: 2.75,
+      matchPattern: "acme-*",
+      matchPriority: 3,
       configJson: model.config_json,
     },
   ],
 ])(
-  "prefills only the two per-million prices from a %s card",
+  "prefills only the two per-million prices and the matching fields from a %s card",
   async (_, row) => {
     renderPage([row]);
     const dialog = await openPrices();
@@ -149,9 +153,11 @@ it.each([
     expect(
       within(dialog).getByLabelText(/Output token cost per million tokens/i),
     ).toHaveValue(2.75);
-    // Nothing prices by a pattern on the server, so the form offers none.
-    expect(within(dialog).getAllByRole("spinbutton")).toHaveLength(2);
-    expect(within(dialog).queryAllByRole("textbox")).toHaveLength(0);
+    expect(within(dialog).getAllByRole("spinbutton")).toHaveLength(3);
+    expect(
+      within(dialog).getByLabelText("Also price models matching"),
+    ).toHaveValue("acme-*");
+    expect(within(dialog).getByLabelText("Match priority")).toHaveValue(3);
     expect(
       within(dialog).queryByLabelText(/key|provider|configuration|model name/i),
     ).not.toBeInTheDocument();
@@ -161,7 +167,7 @@ it.each([
   },
 );
 
-it("sends only UUID id and prices, refreshes model queries, and closes after saving", async () => {
+it("sends only UUID id, prices and matching fields, refreshes model queries, and closes after saving", async () => {
   const { invalidate } = renderPage();
   const dialog = await openPrices();
   fireEvent.change(
@@ -176,6 +182,8 @@ it("sends only UUID id and prices, refreshes model queries, and closes after sav
         id: model.id,
         input_token_cost: 0,
         output_token_cost: 4.125,
+        match_pattern: "acme-*",
+        match_priority: 3,
       },
     ),
   );
@@ -314,25 +322,37 @@ it.each([
   [null, null],
   [null, 2.75],
   [0, null],
-])("leaves a missing price out when saving %j / %j", async (input, output) => {
-  renderPage([
-    { ...model, input_token_cost: input, output_token_cost: output },
-  ]);
-  const dialog = await openPrices();
-  const save = within(dialog).getByRole("button", { name: "Save prices" });
-  expect(save).toBeEnabled();
-  fireEvent.click(save);
-  await waitFor(() =>
-    expect(mocks.patch).toHaveBeenCalledExactlyOnceWith(
-      "/custom_models/edit/",
-      {
-        id: model.id,
-        ...(input !== null ? { input_token_cost: input } : {}),
-        ...(output !== null ? { output_token_cost: output } : {}),
-      },
-    ),
-  );
-});
+])(
+  "leaves a missing price out when saving only a pattern with prices %j / %j",
+  async (input, output) => {
+    renderPage([
+      { ...model, input_token_cost: input, output_token_cost: output },
+    ]);
+    const dialog = await openPrices();
+    fireEvent.change(
+      within(dialog).getByLabelText("Also price models matching"),
+      { target: { value: "new-*" } },
+    );
+    fireEvent.change(within(dialog).getByLabelText("Match priority"), {
+      target: { value: "7" },
+    });
+    const save = within(dialog).getByRole("button", { name: "Save prices" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(mocks.patch).toHaveBeenCalledExactlyOnceWith(
+        "/custom_models/edit/",
+        {
+          id: model.id,
+          match_pattern: "new-*",
+          match_priority: 7,
+          ...(input !== null ? { input_token_cost: input } : {}),
+          ...(output !== null ? { output_token_cost: output } : {}),
+        },
+      ),
+    );
+  },
+);
 
 it("omits a cleared price instead of silently converting it to zero", async () => {
   renderPage();
@@ -352,6 +372,8 @@ it("omits a cleared price instead of silently converting it to zero", async () =
       {
         id: model.id,
         input_token_cost: 0,
+        match_pattern: "acme-*",
+        match_priority: 3,
       },
     ),
   );
@@ -387,4 +409,49 @@ it("offers no change on a model the whole organization shares", async () => {
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Edit prices" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+});
+
+it.each(["acme-?", "acme-[ab]", "a".repeat(201), "*", "*-mini"])(
+  "rejects invalid pattern %s",
+  async (pattern) => {
+    renderPage();
+    const dialog = await openPrices();
+    fireEvent.change(
+      within(dialog).getByLabelText("Also price models matching"),
+      { target: { value: pattern } },
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Save prices" }),
+    ).toBeDisabled();
+  },
+);
+
+it("saves a changed pattern and priority, including clearing a pattern", async () => {
+  renderPage();
+  const dialog = await openPrices();
+  fireEvent.change(
+    within(dialog).getByLabelText("Also price models matching"),
+    { target: { value: "" } },
+  );
+  fireEvent.change(within(dialog).getByLabelText("Match priority"), {
+    target: { value: "-2" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save prices" }));
+  await waitFor(() =>
+    expect(mocks.patch).toHaveBeenCalledWith("/custom_models/edit/", {
+      id: model.id,
+      input_token_cost: 0,
+      output_token_cost: 2.75,
+      match_pattern: "",
+      match_priority: -2,
+    }),
+  );
+});
+
+it("wires optional matching fields and both values into the create form", async () => {
+  // Source wiring check: the full provider create flow requires provider services.
+  const { default: source } = await import("../AddCustomModal.jsx?raw");
+  expect(source).toContain("<CustomModelPatternFields");
+  expect(source).toContain("match_pattern: matchPattern");
+  expect(source).toContain("match_priority: Number(matchPriority)");
 });

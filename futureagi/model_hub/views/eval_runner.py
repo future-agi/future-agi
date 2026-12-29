@@ -37,6 +37,7 @@ from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
 from evaluations.engine.billing import (  # noqa: E402
     OWN_KEY_EVENT_PROPERTIES,
     eval_llm_cost,
+    is_code_check,
     paid_with_own_key,
 )
 from evaluations.engine.refusals import (
@@ -1964,7 +1965,7 @@ class EvaluationRunner:
             except ImportError:
                 BillingEventType = None
 
-            _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
+            _is_code_eval = is_code_check(self.eval_template, eval_instance)
             column_model = self.user_eval_metric.model
             eval_event_type = (
                 BillingEventType.CODE_EVALUATOR.value
@@ -2002,7 +2003,9 @@ class EvaluationRunner:
                 if not _emit_jev_usage(
                     eval_instance,
                     org_id=emit_org_id,
-                    run_id=(
+                    # The cell's own id: a retry of the task logs the call anew.
+                    run_id=self._cell_usage_event_id(row)
+                    or (
                         str(api_call_log_row.log_id)
                         if api_call_log_row is not None
                         else f"{self.replace_column_id}:{row.id}"

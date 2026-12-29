@@ -5,7 +5,7 @@ import Iconify from "src/components/iconify";
 import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import PropTypes from "prop-types";
-import { userDetailPath } from "../userDetailPath";
+import { userDetailPath } from "../userDetailLink";
 
 const ActionsCellRenderer = (props) => {
   const [anchorEl, setAnchorEl] = useState(null);

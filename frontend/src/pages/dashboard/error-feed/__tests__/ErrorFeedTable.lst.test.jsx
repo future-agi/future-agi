@@ -3,7 +3,7 @@ import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { render as renderWithTheme } from "src/utils/test-utils";
+import { render as renderWithProviders } from "src/utils/test-utils";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -107,6 +107,7 @@ describe("Error Feed table and store semantics", () => {
       trace_count: 12,
       users_affected: 0,
       trends: [],
+      events_7d: 0,
       last_seen: new Date().toISOString(),
     };
 
@@ -119,6 +120,56 @@ describe("Error Feed table and store semantics", () => {
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/error-feed/S-VOICE01?project_id=proj-voice-1",
     );
+  });
+
+  it("derives the header checkbox from the visible rows' ids, not the selection size", () => {
+    const row = (id) => ({
+      cluster_id: id,
+      project_id: "p-1",
+      project: "Project",
+      error: { name: `Issue ${id}`, type: "ToolError" },
+      source: "scanner",
+      severity: "high",
+      status: "for_review",
+      trace_count: 1,
+      users_affected: 1,
+      trends: [],
+      last_seen: new Date().toISOString(),
+    });
+    const rows = [row("v-1"), row("v-2"), row("v-3")];
+    const header = () => screen.getAllByRole("checkbox")[0];
+
+    const { rerender } = renderTable({
+      rows,
+      total: 3,
+      canTriage: true,
+      selected: ["x-1", "x-2", "x-3"],
+    });
+    expect(header().checked).toBe(false);
+    expect(header().getAttribute("data-indeterminate")).toBe("false");
+
+    const rerenderWith = (selected) =>
+      rerender(
+        <MemoryRouter>
+          <ErrorFeedTable
+            rows={rows}
+            total={3}
+            isLoading={false}
+            canTriage
+            selected={selected}
+            onSelect={vi.fn()}
+            onSelectAll={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+    rerenderWith(["x-1", "v-1"]);
+    expect(header().checked).toBe(false);
+    expect(header().getAttribute("data-indeterminate")).toBe("true");
+
+    rerenderWith(["v-1", "v-2", "v-3"]);
+    expect(header().checked).toBe(true);
+    expect(header().getAttribute("data-indeterminate")).toBe("false");
   });
 
   it("renders root_cause_preview on line 2 when present and falls back to tags when null", () => {
@@ -134,6 +185,7 @@ describe("Error Feed table and store semantics", () => {
       trace_count: 5,
       users_affected: 2,
       trends: [],
+      events_7d: 0,
       last_seen: new Date().toISOString(),
     };
 
@@ -177,7 +229,7 @@ describe("Error Feed table and store semantics", () => {
     };
 
     // The week's line is drawn in the theme's colours.
-    renderWithTheme(
+    renderWithProviders(
       <ErrorFeedTable
         rows={[row]}
         total={1}
@@ -195,6 +247,50 @@ describe("Error Feed table and store semantics", () => {
     expect(screen.getByLabelText("7 events in last 7d")).toBeTruthy();
   });
 
+  it("totals the activity sparkline from events_7d, not the lifetime trace_count", () => {
+    const row = {
+      cluster_id: "S-ACT01",
+      project_id: "proj-1",
+      project: "Support Bot",
+      modality: "text",
+      error: { name: "Upstream request failed", type: "ToolFailureError" },
+      source: "scanner",
+      severity: "high",
+      status: "for_review",
+      trace_count: 50,
+      users_affected: 2,
+      events_7d: 2,
+      trends: [
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-24",
+      ].map((day, i) => ({
+        timestamp: `${day}T00:00:00Z`,
+        value: i === 6 ? 2 : 0,
+      })),
+      last_seen: new Date().toISOString(),
+    };
+
+    renderWithProviders(
+      <ErrorFeedTable
+        rows={[row]}
+        total={1}
+        isLoading={false}
+        selected={[]}
+        onSelect={vi.fn()}
+        onSelectAll={vi.fn()}
+        onRowAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText("2 events in last 7d")).toBeTruthy();
+    expect(screen.queryByLabelText("50 events in last 7d")).toBeNull();
+  });
+
   it("keeps the oldest of the seven days for a viewer west of UTC", () => {
     const previousZone = process.env.TZ;
     process.env.TZ = "America/New_York";
@@ -203,7 +299,7 @@ describe("Error Feed table and store semantics", () => {
       expect(new Date("2026-12-19T00:00:00Z").getDate()).toBe(18);
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-12-25T15:00:00Z"));
-      const { container } = renderWithTheme(
+      const { container } = renderWithProviders(
         <ErrorTrendSparkline
           data={[{ timestamp: "2026-12-19T00:00:00Z", value: 7, users: 0 }]}
         />,
@@ -211,7 +307,7 @@ describe("Error Feed table and store semantics", () => {
       const week = screen.getByLabelText("7 events in last 7d");
       // The first of the seven days is named by the server's date.
       fireEvent.mouseEnter(container.querySelector("rect"));
-      expect(week.getAttribute("aria-label")).toBe("Dec 19: 7 events");
+      expect(week.getAttribute("aria-label")).toBe("Dec 19 (UTC): 7 events");
     } finally {
       vi.useRealTimers();
       // Assigning undefined would set the zone to the string "undefined".
@@ -219,4 +315,5 @@ describe("Error Feed table and store semantics", () => {
       else process.env.TZ = previousZone;
     }
   });
+
 });

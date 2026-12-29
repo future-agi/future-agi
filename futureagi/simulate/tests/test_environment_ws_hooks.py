@@ -771,3 +771,55 @@ def test_an_asks_updates_name_the_run_it_was_asked_on(
         (EnvironmentUpdateResource.RUN_ASK, str(ask.id), "running", run_id),
         (EnvironmentUpdateResource.RUN_ASK, str(ask.id), "stopped", run_id),
     ]
+
+
+def test_harness_job_soft_delete_publishes_ws_update_on_commit(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness import _soft_delete
+
+    job = _make_job(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+    )
+    layer = MagicMock(group_send=AsyncMock())
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with pytest.raises(_ForcedRollbackError):
+            with transaction.atomic():
+                _soft_delete(job)
+                raise _ForcedRollbackError("rollback")
+
+    assert _group_calls(layer) == []
+
+    job.refresh_from_db()
+    assert job.deleted is False
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with transaction.atomic():
+            _soft_delete(job)
+
+    calls = _group_calls(layer)
+    assert len(calls) == 1
+    group_name, payload = calls[0]
+    assert group_name == environment_updates_group(organization.id, workspace.id)
+    assert payload["type"] == "environment_update"
+    assert payload["data"]["resource"] == EnvironmentUpdateResource.HARNESS_JOB
+    assert payload["data"]["job_id"] == str(job.id)
+    assert payload["data"]["environment_id"] == str(job.id)
+    assert payload["data"]["state"] == HostedHarnessJob.State.COMPLETED
+    assert payload["data"]["stage"] == "completed"

@@ -1673,6 +1673,71 @@ class TestRunChanges:
 class TestAgentOutputIsCheckedHere:
     content = "[Turn 1] User: Where is order HP-1?\nAssistant: Could you share your order number?"
 
+    def test_omega_v1_contradiction_without_contradicting_receipt_is_rejected(
+        self, monkeypatch
+    ):
+        from ee.agenthub.insights import agent
+        from ee.agenthub.insights.llm import Spend
+
+        monkeypatch.setattr(
+            agent,
+            "_post",
+            lambda *args, **kwargs: {
+                "units": [
+                    {
+                        "key": "7",
+                        "ok": True,
+                        "facets": {
+                            "failure_present": True,
+                            "failure_basis": "contradicted",
+                            "lens_answer": "The answer contradicted itself",
+                            "failure_mode": "contradicted",
+                        },
+                        "evidence": [
+                            {"quote": "Assistant: It failed", "supports": "failure"}
+                        ],
+                    }
+                ]
+            },
+        )
+        out = agent.read_units(
+            {}, [("7", "[Turn 1] Assistant: It failed")], [], Spend()
+        )
+        assert out["7"]["facets"]["failure_present"] is False
+        assert out["7"]["facets"]["unbacked_failure"] == "no_contradiction"
+
+    @pytest.mark.parametrize("with_supports", [True, False])
+    def test_omega_v1_verified_failure_is_kept(self, monkeypatch, with_supports):
+        from ee.agenthub.insights import agent
+        from ee.agenthub.insights.llm import Spend
+
+        evidence = {"quote": "Assistant: It failed"}
+        if with_supports:
+            evidence["supports"] = "failure"
+        monkeypatch.setattr(
+            agent,
+            "_post",
+            lambda *args, **kwargs: {
+                "units": [
+                    {
+                        "key": "7",
+                        "ok": True,
+                        "facets": {
+                            "failure_present": True,
+                            "failure_basis": "shown",
+                            "lens_answer": "The answer failed",
+                            "failure_mode": "failed",
+                        },
+                        "evidence": [evidence],
+                    }
+                ]
+            },
+        )
+        out = agent.read_units(
+            {}, [("7", "[Turn 1] Assistant: It failed")], [], Spend()
+        )
+        assert out["7"]["facets"]["failure_present"] is True
+
     def test_only_quotes_that_occur_in_the_text_are_kept_with_offsets(self):
         from ee.agenthub.insights.agent import verified_evidence
 

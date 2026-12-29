@@ -449,6 +449,7 @@ def test_reconciled_call_detaches_template_row_id_and_blocks_serializer_leak():
             "situation": "Marie situation",
         },
         scenario_metadata={},
+        harness_scenario=None,
     )
     shared = _shared_columns(call, leaked_sources)
     assert shared["ideal_outcome"] == "Agent confirms hotel refund timeline"

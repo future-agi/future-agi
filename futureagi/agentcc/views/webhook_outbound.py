@@ -21,6 +21,7 @@ from agentcc.serializers.webhook import (
 )
 from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
+    WEBHOOK_UNRESOLVABLE_URL_ERROR,
     build_ssrf_safe_session,
     ensure_public_http_url,
 )
@@ -183,8 +184,15 @@ class AgentccWebhookViewSet(
                 ).hexdigest()
                 headers["X-Agentcc-Signature"] = f"sha256={sig}"
 
-            ensure_public_http_url(instance.url, WEBHOOK_PRIVATE_URL_ERROR)
-            http = build_ssrf_safe_session(WEBHOOK_PRIVATE_URL_ERROR)
+            ensure_public_http_url(
+                instance.url,
+                WEBHOOK_PRIVATE_URL_ERROR,
+                unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+            )
+            http = build_ssrf_safe_session(
+                WEBHOOK_PRIVATE_URL_ERROR,
+                unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+            )
             try:
                 resp = http.post(
                     instance.url,

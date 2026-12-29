@@ -18,6 +18,7 @@ import {
   useCreateAutomationRule,
   useCreateAnnotationQueue,
   useEvaluateRule,
+  useExportToDataset,
   useBulkReviewItems,
   useCreateDiscussionComment,
   useDeleteDiscussionComment,
@@ -2480,6 +2481,10 @@ describe("Annotation Queues API", () => {
       expect(queryClient.getQueryState(keys.otherRows)?.isInvalidated).toBe(
         false,
       );
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Rule evaluated: 1 items added, 0 duplicates skipped",
+        { variant: "success" },
+      );
       expect(axios.post).toHaveBeenLastCalledWith(
         annotationQueueEndpoints.automationRuleEvaluate("queue-1", "rule-1"),
         {},
@@ -2509,6 +2514,135 @@ describe("Annotation Queues API", () => {
       expect(queryClient.getQueryState(keys.rows)?.isInvalidated).toBe(false);
       expect(queryClient.getQueryState(keys.summary)?.isInvalidated).toBe(
         false,
+      );
+    });
+
+    it.each([
+      [
+        "failed deliveries",
+        { added: 0, duplicates: 0, failed: 3, outcome: "partial" },
+        "Rule evaluated: 0 items added, 0 duplicates skipped, 3 failed",
+        "warning",
+      ],
+      [
+        "deferred deliveries",
+        { added: 1, duplicates: 0, failed: 0, deferred: 2, outcome: "partial" },
+        "Rule evaluated: 1 items added, 0 duplicates skipped, 2 deferred to the next run",
+        "warning",
+      ],
+      [
+        "a complete run",
+        { added: 2, duplicates: 1, failed: 0, outcome: "complete" },
+        "Rule evaluated: 2 items added, 1 duplicates skipped",
+        "success",
+      ],
+    ])(
+      "shows the run outcome toast for %s",
+      async (_label, runResult, message, variant) => {
+        axios.post.mockResolvedValueOnce({
+          status: 200,
+          data: { result: runResult },
+        });
+
+        const { result } = renderHook(() => useEvaluateRule(), {
+          wrapper: createQueryWrapper(),
+        });
+        result.current.mutate({ queueId: "queue-1", ruleId: "rule-1" });
+
+        await waitFor(() => {
+          expect(result.current.isSuccess).toBe(true);
+        });
+        expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, { variant });
+      },
+    );
+  });
+
+  describe("useExportToDataset", () => {
+    it("warns when some items are refused due to unavailable content", async () => {
+      axios.post.mockResolvedValueOnce({
+        data: {
+          result: {
+            dataset_id: "ds-1",
+            dataset_name: "X",
+            rows_created: 2,
+            rows_refused: 1,
+            refused_item_ids: ["item-1"],
+            columns: ["input"],
+          },
+        },
+      });
+
+      const { result } = renderHook(() => useExportToDataset(), {
+        wrapper: createQueryWrapper(),
+      });
+      result.current.mutate({ queueId: "queue-1", dataset_name: "X" });
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        '2 rows exported to dataset "X". 1 item was not exported because their full content is unavailable.',
+        { variant: "warning" },
+      );
+    });
+
+    it("shows success toast unchanged when zero items are refused", async () => {
+      axios.post.mockResolvedValueOnce({
+        data: {
+          result: {
+            dataset_id: "ds-1",
+            dataset_name: "X",
+            rows_created: 3,
+            rows_refused: 0,
+            refused_item_ids: [],
+            columns: ["input"],
+          },
+        },
+      });
+
+      const { result } = renderHook(() => useExportToDataset(), {
+        wrapper: createQueryWrapper(),
+      });
+      result.current.mutate({ queueId: "queue-1", dataset_name: "X" });
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        '3 rows exported to dataset "X"',
+        { variant: "success" },
+      );
+    });
+
+    it("warns with plural wording when all items are refused", async () => {
+      axios.post.mockResolvedValueOnce({
+        data: {
+          result: {
+            dataset_id: "ds-1",
+            dataset_name: "X",
+            rows_created: 0,
+            rows_refused: 2,
+            refused_item_ids: ["item-1", "item-2"],
+            columns: ["input"],
+          },
+        },
+      });
+
+      const { result } = renderHook(() => useExportToDataset(), {
+        wrapper: createQueryWrapper(),
+      });
+      result.current.mutate({ queueId: "queue-1", dataset_name: "X" });
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        '0 rows exported to dataset "X". 2 items were not exported because their full content is unavailable.',
+        { variant: "warning" },
       );
     });
   });

@@ -1869,7 +1869,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       ["provider", "string"],
       ["user_id", "string"],
       // Null for a trace in no session.
-      ["trace_session_id", "string"],
+      ["session_id", "string"],
       ["cost", "number"],
       ["total_tokens", "number"],
       ["prompt_tokens", "number"],
@@ -2061,6 +2061,7 @@ export type ${jsonAlias} = JsonValueApi;`,
         "sampling_policy",
         "last_run",
         "run_type",
+        "weekly_spend_limit_usd",
       ],
       SamplingWindowApi: ["end"],
       EvalTaskDetailsEvalApi: [
@@ -3069,7 +3070,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "model",
       "provider",
       "user_id",
-      "trace_session_id",
+      "session_id",
       "cost",
       "total_tokens",
       "prompt_tokens",
@@ -3354,6 +3355,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "last_run",
       "spans_limit",
       "sampling_rate",
+      "weekly_spend_limit_usd",
     ]) {
       zod = assertReplaceRegexInNamedBlock(
         zod,

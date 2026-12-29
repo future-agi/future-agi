@@ -123,9 +123,10 @@ type Handlers struct {
 	// address), set at wiring.
 	// Eligibility rule 4 and the image handler
 	// refuse a model past its shutdown date with 410 model_expired.
-	deprecations  *modeldb.Deprecations
-	goneModels    goneModels // gone_models.go
-	providerHosts map[string]string
+	deprecations     *modeldb.Deprecations
+	goneModels       goneModels // gone_models.go
+	providerHosts    map[string]string
+	operatorPolicies map[string]operatorProviderPolicy
 	// thoughtSignatureModels is catalog.thought_signature_models as the
 	// operator set it, passed into every eligibility input; nil (unset)
 	// leaves the engine's own rule (eligibility.ThoughtSignatureFromGeneration).
@@ -1952,6 +1953,11 @@ func (h *Handlers) orgProvidersOnly(ctx context.Context, rc *models.RequestConte
 func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType string) bool {
 	if middleware.IsInternalService(ctx) {
 		return true
+	}
+	// A platform sandbox key (admin-minted only) may use the gateway's own
+	// providers too; its model list, expiry and budget still bound it.
+	if keyType == authpkg.KeyTypePlatformSandbox {
+		return false
 	}
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
 }

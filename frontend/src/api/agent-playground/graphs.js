@@ -31,8 +31,16 @@ export const mapGraphToAgent = (result) => ({
  * @param {Function} options.setCurrentAgent - store setter for the active agent
  * @param {Function} [options.onSuccess]     - optional callback after navigation
  */
-export const useCreateGraph = ({ navigate, setCurrentAgent, onSuccess } = {}) =>
-  useMutation({
+export const useCreateGraph = ({
+  navigate,
+  setCurrentAgent,
+  onSuccess,
+  ...restOptions
+} = {}) => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...restOptions,
     mutationFn: () => {
       const now = new Date();
       return axios.post(endpoints.agentPlayground.createGraph, {
@@ -41,16 +49,23 @@ export const useCreateGraph = ({ navigate, setCurrentAgent, onSuccess } = {}) =>
       });
     },
     onSuccess: (res) => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graphs"],
+      });
       const result = res.data?.result;
       if (!result) return;
       const agent = mapGraphToAgent(result);
       setCurrentAgent?.(agent);
+      const versionQuery = result.active_version?.id
+        ? `?version=${result.active_version.id}`
+        : "";
       navigate?.(
-        `/dashboard/agents/playground/${result.id}/build?version=${result.active_version?.id}`,
+        `/dashboard/agents/playground/${result.id}/build${versionQuery}`,
       );
-      onSuccess?.(agent);
+      return onSuccess?.(agent);
     },
   });
+};
 
 /**
  * Hook for fetching the list of agent playground graphs
@@ -98,17 +113,21 @@ export const useGetGraphDetail = (graphId, options = {}) =>
  */
 export const useUpdateGraph = (options = {}) => {
   const queryClient = useQueryClient();
+  const { onSuccess, ...restOptions } = options;
 
   return useMutation({
+    ...restOptions,
     mutationFn: ({ id, ...data }) =>
       axios.patch(endpoints.agentPlayground.updateGraph(id), data),
     onSuccess: (res, variables, context) => {
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph", variables.id],
       });
-      options.onSuccess?.(res, variables, context);
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graphs"],
+      });
+      return onSuccess?.(res, variables, context);
     },
-    ...options,
   });
 };
 
@@ -116,8 +135,12 @@ export const useUpdateGraph = (options = {}) => {
  * Hook for bulk deleting agent playground graphs
  * @param {object} options - useMutation options (onSuccess, onError, etc.)
  */
-export const useDeleteGraphs = (options = {}) =>
-  useMutation({
+export const useDeleteGraphs = (options = {}) => {
+  const queryClient = useQueryClient();
+  const { onSuccess, ...restOptions } = options;
+
+  return useMutation({
+    ...restOptions,
     mutationFn: ({ selectAll, ids, excludeIds, search }) => {
       const body = {
         select_all: selectAll,
@@ -131,6 +154,11 @@ export const useDeleteGraphs = (options = {}) =>
       }
       return axios.post(endpoints.agentPlayground.deleteGraphs, body);
     },
-    onSuccess: (...args) => options.onSuccess?.(...args),
-    ...options,
+    onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graphs"],
+      });
+      return onSuccess?.(res, variables, context);
+    },
   });
+};

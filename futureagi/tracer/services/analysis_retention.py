@@ -754,6 +754,10 @@ def _expire_insights(organization_id, cutoff: datetime) -> int:
 _WHY_PAIR = "result__behaviour__summary__example_pair"
 _WHY_SIDES = ("before", "after")
 _WHY_PAIR_TRACES = tuple(f"{_WHY_PAIR}__{side}__trace_id" for side in _WHY_SIDES)
+_WHY_PAIR_SESSIONS = tuple(f"{_WHY_PAIR}__{side}__session_ids" for side in _WHY_SIDES)
+_WHY_PAIR_LEGACY_SESSIONS = tuple(
+    f"{_WHY_PAIR}__{side}__session_id" for side in _WHY_SIDES
+)
 _WHY_PAIR_TURNS = tuple(f"{_WHY_PAIR}__{side}__turns" for side in _WHY_SIDES)
 _WHY_PAIR_ARRIVAL = f"{_WHY_PAIR}__source_created_at"
 
@@ -768,27 +772,49 @@ def _spellings(value) -> set[str]:
     return found
 
 
+_COPIED_LIST_KEYS = {"evidence", "turns"}
+_COPIED_TEXT_KEYS = {
+    "content",
+    "excerpt",
+    "quote",
+    "snippet",
+    "text",
+    "transcript",
+}
+_COPIED_TEXT_SUFFIXES = ("_text", "_quote", "_snippet", "_transcript")
+
+
+def _scrub_copied_text(value: object) -> object:
+    """Remove copied conversation text anywhere in a retired payload. A field
+    that holds such text is emptied whole, whether it is a string, a list or
+    an object."""
+    if isinstance(value, dict):
+        scrubbed: dict[object, object] = {}
+        for key, item in value.items():
+            name = str(key).lower()
+            if name in _COPIED_LIST_KEYS:
+                scrubbed[key] = []
+            elif name in _COPIED_TEXT_KEYS or name.endswith(_COPIED_TEXT_SUFFIXES):
+                if isinstance(item, str):
+                    scrubbed[key] = ""
+                elif isinstance(item, list):
+                    scrubbed[key] = []
+                elif isinstance(item, dict):
+                    scrubbed[key] = {}
+                else:
+                    scrubbed[key] = item
+            else:
+                scrubbed[key] = _scrub_copied_text(item)
+        return scrubbed
+    if isinstance(value, list):
+        return [_scrub_copied_text(item) for item in value]
+    return value
+
+
 def _without_turns(result: object) -> dict:
-    """A saved explanation's ``result`` with its example pair's quoted turns
-    emptied. Each side's label and trace id, and every other part, stay."""
-    result = result if isinstance(result, dict) else {}
-    behaviour = result.get("behaviour")
-    summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
-    pair = summary.get("example_pair") if isinstance(summary, dict) else None
-    if not (
-        isinstance(behaviour, dict)
-        and isinstance(summary, dict)
-        and isinstance(pair, dict)
-    ):
-        return result
-    emptied = {
-        side: {**run, "turns": []} if isinstance(run, dict) else run
-        for side, run in pair.items()
-    }
-    return {
-        **result,
-        "behaviour": {**behaviour, "summary": {**summary, "example_pair": emptied}},
-    }
+    """A saved explanation's result with all copied conversation text removed."""
+    scrubbed = _scrub_copied_text(result)
+    return scrubbed if isinstance(scrubbed, dict) else {}
 
 
 def _retire_why_rows(ids) -> int:
@@ -821,22 +847,59 @@ def _retire_why_rows(ids) -> int:
     return written
 
 
-def _retire_why_explanations(project_id, trace_ids, *, every_pair: bool) -> int:
-    """Retire (``_retire_why_rows``) the project's change explanations whose
-    saved example pair quotes one of ``trace_ids``, in either spelling, or
-    with ``every_pair`` each one that holds an example pair, whatever its
-    status. Returns how many were retired."""
+def _retire_why_explanations(
+    project_id,
+    trace_ids,
+    *,
+    session_ids=(),
+    every_pair: bool,
+    session_resolution_failed: bool = False,
+) -> int:
+    """Retire saved pairs matching deleted traces or recorded sessions.
+
+    Legacy pairs without session ids are retired wholesale only when the
+    session was confirmed deleted or its identity lookup failed.
+    """
     from tracer.models.why import WhyExplanation
 
     gone = set(trace_ids)
     rows = WhyExplanation.no_workspace_objects.filter(project_id=project_id)
-    pairs = rows.values_list("id", *_WHY_PAIR_TRACES)
+    pairs = rows.values_list(
+        "id", *_WHY_PAIR_TRACES, *_WHY_PAIR_SESSIONS, *_WHY_PAIR_LEGACY_SESSIONS
+    )
+    gone_sessions = set(session_ids)
     quoting = []
-    for explanation_id, *quoted in pairs.iterator(chunk_size=BATCH_SIZE):
+    for explanation_id, *values in pairs.iterator(chunk_size=BATCH_SIZE):
+        quoted = values[: len(_WHY_PAIR_TRACES)]
+        pair_sessions = values[len(_WHY_PAIR_TRACES) :]
+        new_sessions = pair_sessions[: len(_WHY_PAIR_SESSIONS)]
+        old_sessions = pair_sessions[len(_WHY_PAIR_SESSIONS) :]
         found = [value for value in quoted if value]
-        if not found:
+        recorded_sessions = []
+        for side_values in zip(new_sessions, old_sessions, strict=True):
+            value = side_values[0] or side_values[1]
+            if isinstance(value, list):
+                recorded_sessions.append([item for item in value if item])
+            else:
+                recorded_sessions.append([value] if value else [])
+        if not found and not any(recorded_sessions):
             continue
-        if every_pair or any(_spellings(value) & gone for value in found):
+        trace_match = any(_spellings(value) & gone for value in found)
+        session_match = any(
+            _spellings(value) & gone_sessions
+            for side_values in recorded_sessions
+            for value in side_values
+        )
+        missing_side_session = any(not side_values for side_values in recorded_sessions)
+        legacy_fallback = missing_side_session and (
+            every_pair or session_resolution_failed
+        )
+        if (
+            trace_match
+            or session_match
+            or legacy_fallback
+            or (session_resolution_failed and (found or any(recorded_sessions)))
+        ):
             quoting.append(explanation_id)
     return _retire_why_rows(quoting)
 
@@ -949,7 +1012,12 @@ def _outliving_runs(project_id, copied_units) -> list[UUID]:
 
 @primary_required
 def retire_analysis_sources(
-    *, project_id, trace_ids=(), session_ids=(), cutoff: datetime | None = None
+    *,
+    project_id,
+    trace_ids=(),
+    session_ids=(),
+    cutoff: datetime | None = None,
+    unchecked=(),
 ) -> dict[str, int]:
     """Forget copies after an explicitly deleted trace/session, including CH-only sessions.
 
@@ -965,13 +1033,14 @@ def retire_analysis_sources(
     trace belongs to a deleted session is not recorded on the oldest rows, so
     a deleted session retires those too; a deleted trace never does.
 
-    A saved change explanation's example pair records only its two traces,
-    not their sessions:
+    A saved change explanation's example pair records its two traces and all
+    session ids seen on each side:
     - a trace deleted while its session stays retires only the explanations
       whose pair quotes that trace;
     - a session deleted (in Postgres, or as a ClickHouse-only session) retires
-      every explanation in the project that shows an example pair, and keeps
-      those with none.
+      pairs that record one of its merged ids. Legacy pairs with a missing side
+      session id are retired conservatively when the session is deleted or its
+      identity lookup is unchecked.
     A retired explanation is soft-deleted and its pair's quoted turns are
     emptied; the pair's trace ids and labels and the explanation's status
     stay.
@@ -994,17 +1063,30 @@ def retire_analysis_sources(
     retired = _retire_copies(
         project, trace_ids, session_ids, whole=True, unrecorded=True, cutoff=cutoff
     )
-    # A pair records only its traces. A trace deleted alone leaves its session
-    # live, so only pairs quoting the trace go; once a session is deleted,
-    # every explanation showing a pair goes.
+    # A pair records both trace and session ids in new rows. A trace deleted
+    # alone leaves its session live, so only pairs quoting the trace go. A
+    # deleted session matches only pairs that record that session. Legacy pairs
+    # without session ids fall back to every pair when the session is confirmed
+    # deleted or its identity cannot be resolved.
     every_pair = False
+    session_resolution_failed = bool(unchecked)
+    gone_sessions: set[str] = set()
     if session_ids:
-        _, gone_sessions = deleted_source_ids(
+        _, marked_sessions = deleted_source_ids(
             project_id, session_ids=session_ids, sessions_resolved=True
         )
-        every_pair = bool(gone_sessions)
+        # Once one requested/merged session is confirmed deleted, every merged
+        # spelling is unsafe to retain. ``unchecked`` means the remap lookup
+        # could not prove the remaining identities, so legacy pairs also fall
+        # back to retirement.
+        gone_sessions = set(session_ids) if marked_sessions else set()
+        every_pair = bool(gone_sessions or unchecked)
     explanations = _retire_why_explanations(
-        project_id, trace_ids, every_pair=every_pair
+        project_id,
+        trace_ids,
+        session_ids=gone_sessions,
+        every_pair=every_pair,
+        session_resolution_failed=session_resolution_failed,
     )
     return {
         "instant_eval_runs": instant_count + retired["instant_eval_runs"],

@@ -161,8 +161,8 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The provider forwards the typed request, not this inspection projection.
-	var inspectable bool
-	rc.SelectedGuardrailRequest, inspectable = embeddingGuardrailRequest(&req)
+	view, inspectable := embeddingGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(view)
 	if !inspectable {
 		rc.GuardrailInputUnsupported = "embedding input is not text; token IDs and unsupported input forms cannot be inspected"
 	}
@@ -238,6 +238,7 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 			rc.UpdateAttempt(attempts[len(attempts)-1].AttemptID, func(a *models.Attempt) { a.UsageEstimated = true })
 		}
 	}
+	recordServedBy(rc, ep)
 	rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, req.Model)
 	if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
 		rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()

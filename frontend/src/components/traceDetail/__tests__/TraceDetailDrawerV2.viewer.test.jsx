@@ -242,15 +242,17 @@ describe("the trace window for somebody who may write", () => {
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
   });
 
-  it("creates a view and shares the display", () => {
+  it("shares the display; Create new view is off for everyone here", () => {
     openAs("workspace_member");
+
+    // Not a matter of the role: the drawer creates no list-page views.
+    const plus = screen.getByRole("button", { name: "Create new view" });
+    expect(plus).toHaveAttribute("aria-disabled", "true");
+    expect(plus).toHaveAttribute("title", "Not available in this release");
 
     fireEvent.click(screen.getByRole("button", { name: "Display" }));
     fireEvent.click(screen.getByRole("button", { name: "Share with project" }));
     expect(mocks.createView).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByRole("button", { name: "Create new view", hidden: true }),
-    ).not.toHaveAttribute("aria-disabled");
   });
 });
 

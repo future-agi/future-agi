@@ -358,7 +358,7 @@ def test_facets_key_carries_the_grading_rules_version(organization, workspace, s
     key, _timeout = run_results_v3_page.facets_cache_spec(execution, total=1)
     assert key is not None
     assert key.startswith(
-        "simulate:v3:facets:outcomes-v7:"
+        "simulate:v3:facets:outcomes-v8:"
         f"{run_results_v3_page.GRADING_RULES_VERSION}:{execution.id}:"
     )
 
@@ -372,7 +372,7 @@ def test_completed_run_facets_key_is_unchanged(organization, workspace):
     )
     key, timeout = run_results_v3_page.facets_cache_spec(execution, total=1)
     assert key == (
-        "simulate:v3:facets:outcomes-v7:"
+        "simulate:v3:facets:outcomes-v8:"
         f"{run_results_v3_page.GRADING_RULES_VERSION}:{execution.id}"
         f":{execution.completed_at.timestamp()}:1"
     )

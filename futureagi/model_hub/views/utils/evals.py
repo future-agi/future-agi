@@ -67,6 +67,7 @@ from sdk.utils.helpers import (
     _get_api_call_type,
     _get_billing_event_type,
     _reconcile_turing_api_call_type,
+    template_runs_code,
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
@@ -682,7 +683,7 @@ def run_eval_func(
             if input_data_types
             else safe_config
         )
-        _is_code_eval = getattr(template, "eval_type", "") == "code"
+        _is_code_eval = template_runs_code(template)
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
@@ -1063,7 +1064,10 @@ def run_eval_func(
                 if billed is None:
                     billed = credits
                     event_type = _get_billing_event_type(
-                        api_call_type, model, evaluator=eval_instance
+                        api_call_type,
+                        model,
+                        evaluator=eval_instance,
+                        eval_template=template,
                     )
                     event_props = {
                         **extra_usage_properties,

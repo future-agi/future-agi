@@ -192,9 +192,6 @@ class PublicQueueItemsView(_QueueView):
     def post(self, request, project_id, queue_id):
         # Imported here: the in-app views module is large and loads models
         # the query routes do not need.
-        from model_hub.utils.annotation_queue_helpers import (
-            is_source_available_for_annotation,
-        )
         from model_hub.views import annotation_queues as app_queues
 
         project = request.public_project
@@ -239,33 +236,25 @@ class PublicQueueItemsView(_QueueView):
                 )
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_add_failed", exc)
-        # When no object could be added the app answers 400 with the same counts
-        # and errors; this route names each such object instead.
-        result = response.data.get("result")
-        if not isinstance(result, dict) or "errors" not in result:
+        # The app answers 400 with the same result when nothing was added.
+        result = (
+            response.data.get("result")
+            if response.status_code in (status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST)
+            else None
+        )
+        if not isinstance(result, dict) or "added" not in result:
             return response
-        not_found = []
+        not_found: list[dict[str, str]] = []
+        unavailable: list[dict[str, str]] = []
         for error in result["errors"]:
-            kind = _PUBLIC_TYPE_OF_SOURCE.get(error["source_type"])
-            if error["code"] == "not_found" and kind:
-                not_found.append({"object_type": kind, "object_id": error["source_id"]})
-        # The app gives only a reason for these, so name them from the sources
-        # read above. It checks availability first: none is also in not_found.
-        unavailable = []
-        for ref, item_data in zip(refs, items_data, strict=True):
-            source_type = item_data["source_type"]
-            source = resolved.get((source_type, ref["object_id"]))
-            if source is None:
+            kind = _PUBLIC_TYPE_OF_SOURCE.get(error.get("source_type"))
+            if kind is None:
                 continue
-            available, reason = is_source_available_for_annotation(source_type, source)
-            if not available:
-                unavailable.append(
-                    {
-                        "object_type": ref["object_type"],
-                        "object_id": ref["object_id"],
-                        "reason": reason,
-                    }
-                )
+            ref = {"object_type": kind, "object_id": error["source_id"]}
+            if error.get("code") == "not_found":
+                not_found.append(ref)
+            elif error.get("code") == "unavailable":
+                unavailable.append({**ref, "reason": error["error"]})
         return Response(
             {
                 "added": result["added"],

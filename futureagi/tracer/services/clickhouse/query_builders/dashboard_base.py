@@ -12,6 +12,7 @@ from typing import Any
 from tracer.services.clickhouse.query_builders.dashboard import (
     AGGREGATIONS,
     AVERAGING_AGGREGATIONS,
+    CALENDAR_PRESETS,
     DASHBOARD_QUERY_METADATA_FIELDS,
     FILTER_OPERATORS,
     GRANULARITY_TO_CH,
@@ -21,6 +22,7 @@ from tracer.services.clickhouse.query_builders.dashboard import (
     _parse_dt,
     rank_and_cap_series,
     rescale_rate_to_percent,
+    resolve_calendar_preset,
 )
 
 # Re-export for convenience so subclasses can import from this module.
@@ -30,11 +32,13 @@ from tracer.services.clickhouse.query_builders.dashboard import (
 __all__ = [
     "AGGREGATIONS",
     "AVERAGING_AGGREGATIONS",
+    "CALENDAR_PRESETS",
     "FILTER_OPERATORS",
     "GRANULARITY_TO_CH",
     "PRESET_RANGES",
     "rank_and_cap_series",
     "rescale_rate_to_percent",
+    "resolve_calendar_preset",
     "_coerce_filter_value",
     "_generate_time_buckets",
     "_parse_dt",

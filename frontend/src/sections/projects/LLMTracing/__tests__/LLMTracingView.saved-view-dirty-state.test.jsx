@@ -22,6 +22,7 @@ import { OBSERVE_SKILL_COPY } from "../skillFilters";
 
 const harness = vi.hoisted(() => ({
   updateSavedView: vi.fn(),
+  customViews: [],
   toolbarProps: null,
   filterChipsProps: null,
   filterSetters: {},
@@ -238,7 +239,7 @@ vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   useCreateSavedView: () => ({ mutate: vi.fn() }),
   useUpdateSavedView: () => ({ mutate: harness.updateSavedView }),
   useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn() }),
-  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetSavedViews: () => ({ data: { custom_views: harness.customViews } }),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -321,6 +322,7 @@ beforeEach(() => {
   harness.observeHeader.registerGetViewConfig.mockClear();
   harness.observeHeader.setActiveViewConfig.mockReset();
   harness.updateSavedView.mockReset();
+  harness.customViews = [];
   harness.filterSetters = {};
   harness.filterChipsProps = null;
   harness.selectedTab = "trace";
@@ -442,7 +444,7 @@ describe("LLMTracingView rendered compare-pane labels", () => {
   });
 });
 
-describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
+describe("LLMTracingView saved-view dirty state", () => {
   it("saves configured visibility rather than the 390px grid projection", async () => {
     vi.stubGlobal("matchMedia", (query) => ({
       matches: 390 <= Number(/max-width:\s*([\d.]+)px/.exec(query)?.[1]),
@@ -994,6 +996,45 @@ describe("LLMTracingView opened from a skill's slowest requests", () => {
     );
     expect(harness.traceGridProps.runtimeLatencySort).toEqual(latency);
     expect(screen.queryByText(sortNotApplied)).toBeNull();
+  });
+});
+
+describe("LLMTracingView saved display template scope", () => {
+  const storedTemplate = {
+    enabled: true,
+    mode: "template",
+    template: "{{name}}",
+  };
+
+  it.each([
+    ["spans", "spans"],
+    ["voice", "trace"],
+  ])(
+    "a %s view drops its stored template on save",
+    async (tabType, selectedTab) => {
+      harness.selectedTab = selectedTab;
+      harness.customViews = [{ id: "saved-view-1", tab_type: tabType }];
+      harness.observeHeader.activeViewConfig = savedView({
+        display_template: storedTemplate,
+      });
+      await mountView();
+      expect(viewConfig()).not.toHaveProperty("display_template");
+      await act(async () => harness.filterChipsProps.onSave());
+      const [payload] = harness.updateSavedView.mock.calls[0];
+      expect(payload.id).toBe("saved-view-1");
+      expect(payload.config).not.toHaveProperty("display_template");
+    },
+  );
+
+  it("a traces view keeps its template on save", async () => {
+    harness.customViews = [{ id: "saved-view-1", tab_type: "traces" }];
+    harness.observeHeader.activeViewConfig = savedView({
+      display_template: storedTemplate,
+    });
+    await mountView();
+    await act(async () => harness.filterChipsProps.onSave());
+    const [payload] = harness.updateSavedView.mock.calls[0];
+    expect(payload.config.display_template).toMatchObject(storedTemplate);
   });
 });
 

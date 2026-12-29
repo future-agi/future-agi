@@ -51,6 +51,34 @@ describe("AlertingConfigTab with a stored credential URL", () => {
     });
   });
 
+  it("keeps saved credentials out of editable inputs", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const config = alerting([
+      {
+        name: "signed",
+        type: "webhook",
+        url: "https://example.com",
+        signing_secret: "__encrypted__",
+      },
+      {
+        name: "pager",
+        type: "pagerduty",
+        url: "https://events.example",
+        routingKey: "__encrypted__",
+      },
+    ]);
+    render(<AlertingConfigTab alerting={config} onChange={onChange} />);
+    expect(screen.getByLabelText("Signing secret")).toHaveValue("");
+    const key = screen.getByLabelText("PagerDuty routing key");
+    expect(key).toHaveValue("");
+    await user.type(key, "k");
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...config,
+      channels: [config.channels[0], { ...config.channels[1], routingKey: "k" }],
+    });
+  });
+
   it("a replaced URL is typed as a new value", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

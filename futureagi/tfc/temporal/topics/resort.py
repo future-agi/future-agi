@@ -871,6 +871,18 @@ def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -
         )
     if not sessions:
         return {}
+    from ee.agenthub.topics import billing
+
+    try:
+        if billing.cap_reached(
+            project.organization, project, n_units=min(len(sessions), BATCH)
+        ):
+            return {}
+    except billing.CreditCheckUnavailable:
+        logger.warning(
+            "topics_resort_credit_check_unavailable", project_id=str(project.pk)
+        )
+        return {}
     spend = Spend()
     claimed: dict = claim.claims(
         choose.question_of(lenses[0]),
@@ -886,6 +898,13 @@ def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -
         lens=lens,
         sessions=len(sessions),
         cost_usd=round(spend.cost_usd, 6),
+    )
+    billing.charge_units(
+        project.organization,
+        project,
+        min(len(sessions), BATCH),
+        spend,
+        f"resort:{project.id}:{lens}:{p.version}",
     )
     return claimed
 

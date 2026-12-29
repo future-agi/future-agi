@@ -451,11 +451,19 @@ class SpendSummaryView(APIView):
                 if budgeted_key_ids:
                     per_key_id_totals: dict[str, dict[str, Decimal]] = {}
                     budgeted_org_ids = list(budgeted_key_ids)
+                    all_budgeted_key_ids = sorted(
+                        {
+                            ident
+                            for idents in budgeted_key_ids.values()
+                            for ident in idents
+                        }
+                    )
                     for qs in (logs, buckets, ledger):
                         for row in (
-                            qs.filter(organization_id__in=budgeted_org_ids)
-                            .exclude(api_key_id__isnull=True)
-                            .exclude(api_key_id="")
+                            qs.filter(
+                                organization_id__in=budgeted_org_ids,
+                                api_key_id__in=all_budgeted_key_ids,
+                            )
                             .values("organization_id", "api_key_id")
                             .annotate(total=cost_sum)
                             .filter(total__gt=0)

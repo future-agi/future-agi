@@ -498,7 +498,7 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	}
 	actualModel := reqCopy.Model
 
-	body, err := json.Marshal(&reqCopy)
+	body, err := reqCopy.MarshalJSON()
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
@@ -590,7 +590,7 @@ func (p *Provider) openChatStream(ctx context.Context, req *models.ChatCompletio
 	// options; never mutate the caller's shared StreamOptions pointer.
 	reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
 
-	body, err := json.Marshal(&reqCopy)
+	body, err := reqCopy.MarshalJSON()
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}

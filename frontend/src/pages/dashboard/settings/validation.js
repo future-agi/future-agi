@@ -1,5 +1,6 @@
 import logger from "src/utils/logger";
 import { z } from "zod";
+import { validMatchPattern } from "src/components/custom-model-dropdown/CustomModelPatternFields";
 
 export const CreateUserFormValidation = z.object({
   userName: z
@@ -174,6 +175,13 @@ export const customModelValidation = (currentTab) =>
       modelName: z.string().min(1, "Model name is required"),
       inputTokenCost: tokenCostValidation("Input token cost"),
       outputTokenCost: tokenCostValidation("Output token cost"),
+      matchPattern: z.string().refine(validMatchPattern).optional(),
+      matchPriority: z.coerce
+        .number()
+        .int()
+        .min(-2147483648)
+        .max(2147483647)
+        .optional(),
       key: z.string().optional(),
       apiBaseUrl: z.string().optional(),
       awsAccessKeyId: z.string().optional(),

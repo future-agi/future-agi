@@ -894,6 +894,10 @@ class UsageInvoiceSummarySerializer(serializers.Serializer):
 
 class UsageInvoiceListResultSerializer(serializers.Serializer):
     invoices = UsageInvoiceSummarySerializer(many=True)
+    incomplete = serializers.BooleanField(required=False)
+    missing = serializers.CharField(required=False)
+    older_payments_left_out = serializers.BooleanField(required=False)
+    older_invoices_left_out = serializers.BooleanField(required=False)
 
 
 class UsageInvoiceListResponseSerializer(serializers.Serializer):
@@ -1040,3 +1044,65 @@ USAGE_ERROR_RESPONSES = {
     404: UsageErrorResponseSerializer,
     500: UsageErrorResponseSerializer,
 }
+
+
+class GatewayLogStorageModeOptionSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    display_name = serializers.CharField(required=False)
+    usd_per_gb = serializers.FloatField(required=False, allow_null=True)
+
+
+class GatewayLogStorageStatusSerializer(serializers.Serializer):
+    mode = serializers.CharField()
+    usd_per_gb = serializers.FloatField(required=False, allow_null=True)
+    measured = serializers.BooleanField(required=False)
+    gb_month = serializers.FloatField(required=False, allow_null=True)
+    monthly_cost_usd = serializers.FloatField(required=False, allow_null=True)
+    mode_of_gateway_config = serializers.CharField(required=False, allow_null=True)
+    mode_from_before = serializers.CharField(required=False, allow_null=True)
+    can_store_as_before = serializers.BooleanField(required=False)
+
+
+class UsageRetentionDataTypeSerializer(serializers.Serializer):
+    data_type = serializers.CharField()
+    days = serializers.IntegerField()
+    enforced = serializers.BooleanField(required=False)
+    included_days = serializers.IntegerField(required=False)
+    options = serializers.ListField(child=serializers.IntegerField(), required=False)
+    # The reply names its own field `read_only`; DRF collects it as a declared field.
+    read_only = serializers.BooleanField(required=False)  # type: ignore[assignment]
+    read_only_reason = serializers.CharField(required=False, allow_null=True)
+    contract = serializers.BooleanField(required=False)
+    extension_usd_per_gb_month = serializers.FloatField(required=False, allow_null=True)
+    measured = serializers.BooleanField(required=False)
+    stored_gb = serializers.FloatField(required=False, allow_null=True)
+    extra_gb_month = serializers.FloatField(required=False, allow_null=True)
+    monthly_cost_usd = serializers.FloatField(required=False, allow_null=True)
+    pending_change = serializers.JSONField(required=False, allow_null=True)
+
+
+class UsageRetentionV2ResultSerializer(serializers.Serializer):
+    plan = serializers.CharField(required=False)
+    included_days = serializers.IntegerField(required=False)
+    options = serializers.ListField(child=serializers.IntegerField(), required=False)
+    # The reply names its own field `read_only`; DRF collects it as a declared field.
+    read_only = serializers.BooleanField(required=False)  # type: ignore[assignment]
+    read_only_code = serializers.CharField(required=False, allow_null=True)
+    read_only_reason = serializers.CharField(required=False, allow_null=True)
+    contract_retention_days = serializers.IntegerField(required=False, allow_null=True)
+    data_types = UsageRetentionDataTypeSerializer(many=True, required=False)
+    gateway_log_storage_mode = serializers.CharField(required=False)
+    gateway_log_storage_modes = GatewayLogStorageModeOptionSerializer(
+        many=True, required=False
+    )
+    gateway_log_storage = GatewayLogStorageStatusSerializer(required=False)
+    paid_gateway_log_storage_available = serializers.BooleanField(required=False)
+    monthly_cost_usd = serializers.FloatField(required=False, allow_null=True)
+    cost_complete = serializers.BooleanField(required=False)
+    counts_toward_minimum = serializers.BooleanField(required=False)
+    shorten_grace_days = serializers.IntegerField(required=False)
+
+
+class UsageRetentionV2ResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = UsageRetentionV2ResultSerializer()

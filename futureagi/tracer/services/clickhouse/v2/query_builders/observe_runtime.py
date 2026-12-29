@@ -15,7 +15,7 @@ from tracer.services.clickhouse.runtime_cohorts import (
     resolve_cohort,
 )
 from tracer.services.clickhouse.v2.query_builders.observe_usage import (
-    trace_id_filter,
+    trace_id_list_filter,
 )
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
@@ -45,9 +45,10 @@ class RuntimeLatencyQueryBuilderV2(TraceListQueryBuilderV2):
         beyond the last numbered page. Only page-sized tuples leave ClickHouse.
         """
         # The list's own Bookmarked scope comes on top of the link's two filters.
-        bookmarked = [item for item in self.filters if trace_id_filter(item)]
+        bookmarked = [item for item in self.filters if trace_id_list_filter(item)]
         token = latency_cohort_token(
-            sort_params, [item for item in self.filters if not trace_id_filter(item)]
+            sort_params,
+            [item for item in self.filters if not trace_id_list_filter(item)],
         )
         if (
             not token

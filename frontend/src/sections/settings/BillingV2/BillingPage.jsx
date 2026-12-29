@@ -38,6 +38,7 @@ import Iconify from "src/components/iconify";
 
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { paths } from "src/routes/paths";
 import { replayBlockProps } from "src/utils/replay-block";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
 import BillingDetails from "./BillingDetails";
@@ -54,6 +55,10 @@ import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
 import { useInvoiceHistory } from "./useInvoiceHistory";
 import KeptDataNotMeasured from "../UsageSummaryV2/KeptDataNotMeasured";
+import { StatementTotalLines } from "../UsageSummaryV2/StatementTotals";
+import { hasStatementTotals } from "../UsageSummaryV2/statement-figures";
+import { groupInvoiceLines } from "../UsageSummaryV2/statement-families";
+import { fMoney } from "../UsageSummaryV2/usage-pricing";
 
 // Status badge colors
 const STATUS_CONFIG = {
@@ -106,8 +111,18 @@ function invoiceStatus(inv) {
   return STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
 }
 
-const OLDER_PAYMENTS_TEXT =
-  "Only the most recent payments are listed. Ask support for the receipt of an older one.";
+/** What the invoice list says about older rows that are not in it, or "". */
+function olderRowsText(history) {
+  const invoices = history?.older_invoices_left_out === true;
+  const payments = history?.older_payments_left_out === true;
+  if (invoices && payments)
+    return "Only the most recent invoices and payments are listed. Ask support for an older one.";
+  if (invoices)
+    return "Only the most recent invoices are listed. Ask support for an older one.";
+  if (payments)
+    return "Only the most recent payments are listed. Ask support for the receipt of an older one.";
+  return "";
+}
 
 export function formatBillingPeriod(period) {
   if (typeof period !== "string") return period ?? "";
@@ -218,6 +233,9 @@ function CurrentPeriodSummary({ data }) {
   }
 
   const planPrice = billingPlanPriceLabel(data);
+  // On these plans `line_items` are last month's older meters, which do not add
+  // up to this total.
+  const inStatement = hasStatementTotals(data);
 
   return (
     <Section variant="panel">
@@ -269,8 +287,17 @@ function CurrentPeriodSummary({ data }) {
         </Box>
       </Stack>
 
+      {inStatement && (
+        <>
+          <StatementTotalLines overview={data} />
+          <Button size="small" href={paths.dashboard.settings.usageSummary}>
+            See usage by family
+          </Button>
+        </>
+      )}
+
       {/* Line items */}
-      {data.line_items?.length > 0 && (
+      {!inStatement && data.line_items?.length > 0 && (
         <TableContainer>
           <Table size="small">
             <TableBody>
@@ -393,6 +420,123 @@ function formatInvoicePlans(inv, detail = null) {
 function formatInvoicePeriod({ period_start: start, period_end: end }) {
   return !end || start === end ? start : `${start} — ${end}`;
 }
+
+function InvoiceLine({ item, indent }) {
+  return (
+    <TableRow>
+      <TableCell sx={indent ? { pl: 5 } : undefined}>
+        <Typography variant="caption">
+          {formatInvoiceLineDescription(item)}
+        </Typography>
+      </TableCell>
+      <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
+        <Typography variant="caption">
+          {item.quantity
+            ? `${Number(item.quantity).toLocaleString()} ${item.unit || ""}`
+            : "—"}
+        </Typography>
+      </TableCell>
+      <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
+        <Typography variant="caption">
+          {item.unit_price ? fCurrency(item.unit_price, true) : "—"}
+        </Typography>
+      </TableCell>
+      <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
+        <Typography
+          variant="caption"
+          fontWeight={500}
+          color={item.amount < 0 ? "success.main" : "text.primary"}
+        >
+          {item.amount < 0 ? "-" : ""}
+          {fCurrency(Math.abs(item.amount))}
+        </Typography>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+InvoiceLine.propTypes = {
+  item: PropTypes.object.isRequired,
+  indent: PropTypes.bool,
+};
+
+function InvoiceFamilyLines({ group }) {
+  const [open, setOpen] = useState(false);
+  const { family, lines, subtotal } = group;
+  return (
+    <>
+      <TableRow data-testid={`invoice-family-${family.key}`}>
+        <TableCell colSpan={3}>
+          <IconButton
+            size="small"
+            aria-label={`${open ? "Hide" : "Show"} ${family.label} lines`}
+            aria-expanded={open}
+            onClick={() => setOpen((shown) => !shown)}
+          >
+            <Iconify
+              icon="solar:alt-arrow-right-linear"
+              width={14}
+              sx={{ transform: open ? "rotate(90deg)" : "none" }}
+            />
+          </IconButton>
+          <Typography variant="caption" fontWeight={500}>
+            {family.label}
+          </Typography>
+          {family.settlement === "passthrough" && (
+            <Typography variant="caption" color="text.secondary">
+              {" "}
+              billed at cost
+            </Typography>
+          )}
+          {family.settlement === "prepaid" && (
+            <Typography variant="caption" color="text.secondary">
+              {" "}
+              paid from your credit balance
+            </Typography>
+          )}
+        </TableCell>
+        <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
+          <Typography variant="caption" fontWeight={500}>
+            {fMoney(subtotal)}
+          </Typography>
+        </TableCell>
+      </TableRow>
+      {open &&
+        lines.map((item, i) => (
+          <InvoiceLine key={`${item.dimension}-${i}`} item={item} indent />
+        ))}
+    </>
+  );
+}
+
+InvoiceFamilyLines.propTypes = {
+  group: PropTypes.shape({
+    family: PropTypes.object.isRequired,
+    lines: PropTypes.array.isRequired,
+    subtotal: PropTypes.number.isRequired,
+  }).isRequired,
+};
+
+/** An invoice's lines: usage by family, everything else as it was issued. */
+function InvoiceLines({ items }) {
+  const grouped = groupInvoiceLines(items);
+  const plain = grouped ? grouped.other : items;
+  return (
+    <>
+      {grouped?.families.map((group) => (
+        <InvoiceFamilyLines key={group.family.key} group={group} />
+      ))}
+      {plain.map((item, i) => (
+        <InvoiceLine
+          key={`${item.line_type}-${item.dimension || ""}-${i}`}
+          item={item}
+        />
+      ))}
+    </>
+  );
+}
+
+InvoiceLines.propTypes = { items: PropTypes.array.isRequired };
 
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
@@ -581,52 +725,7 @@ function InvoiceRow({ inv }) {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {detail.line_items.map((item, i) => (
-                      <TableRow
-                        key={`${item.line_type}-${item.dimension || ""}-${i}`}
-                      >
-                        <TableCell>
-                          <Typography variant="caption">
-                            {formatInvoiceLineDescription(item)}
-                          </Typography>
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          <Typography variant="caption">
-                            {item.quantity
-                              ? `${Number(item.quantity).toLocaleString()} ${item.unit || ""}`
-                              : "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          <Typography variant="caption">
-                            {item.unit_price
-                              ? fCurrency(item.unit_price, true)
-                              : "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          <Typography
-                            variant="caption"
-                            fontWeight={500}
-                            color={
-                              item.amount < 0 ? "success.main" : "text.primary"
-                            }
-                          >
-                            {item.amount < 0 ? "-" : ""}
-                            {fCurrency(Math.abs(item.amount))}
-                          </Typography>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    <InvoiceLines items={detail.line_items} />
                   </TableBody>
                 </Table>
               ) : (
@@ -675,6 +774,7 @@ function InvoiceHistory() {
   }
 
   const invoices = history?.invoices || [];
+  const olderText = olderRowsText(history);
   // The payment provider's own invoices, or only card payments, are missing.
   const incomplete = !history || history.incomplete === true;
   const missing = history?.missing === "payments" ? "payments" : "invoices";
@@ -696,14 +796,10 @@ function InvoiceHistory() {
         <EmptyState
           icon="solar:document-text-linear"
           title={
-            history.older_payments_left_out
-              ? "No recent invoices or payments"
-              : "No invoices yet"
+            olderText ? "No recent invoices or payments" : "No invoices yet"
           }
           description={
-            history.older_payments_left_out
-              ? OLDER_PAYMENTS_TEXT
-              : "An invoice appears here as soon as it is issued."
+            olderText || "An invoice appears here as soon as it is issued."
           }
           sx={{ pt: 6, pb: 6 }}
         />
@@ -761,9 +857,9 @@ function InvoiceHistory() {
           ))}
         </TableBody>
       </Table>
-      {history.older_payments_left_out && (
+      {olderText && (
         <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-          {OLDER_PAYMENTS_TEXT}
+          {olderText}
         </Typography>
       )}
     </TableContainer>

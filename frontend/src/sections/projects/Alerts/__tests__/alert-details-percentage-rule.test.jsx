@@ -100,11 +100,11 @@ describe("Alert rule details for a percentage change monitor", () => {
   });
 });
 
-// Saved before the update: the alert is still judged by a band of standard
-// deviations around its average, stddev x (1 + p/100), until a threshold
-// changes.
+// Saved before the update: the worker and the chart judge it by the same
+// percentage of the previous period as any other percentage alert, so it
+// reads the same sentence.
 describe("Alert rule details for a percentage alert on its earlier rule", () => {
-  it("states the standard deviation band for critical and warning", () => {
+  it("says the percentage and the comparison for critical and warning", () => {
     renderRule(
       percentageRule({
         threshold_rule: "earlier",
@@ -116,39 +116,19 @@ describe("Alert rule details for a percentage alert on its earlier rule", () => 
 
     expect(
       screen.getByText(
-        "If Count of errors is more than 5 standard deviations above its average over the last 7 days",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "If Count of errors is more than 4 standard deviations above its average over the last 7 days",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(
         "If Count of errors is more than 400% higher compared to previous period",
       ),
-    ).not.toBeInTheDocument();
-  });
-
-  it("says why it keeps the rule and how to switch to the current one", () => {
-    renderRule(
-      percentageRule({
-        threshold_rule: "earlier",
-        critical_threshold_value: 400,
-        warning_threshold_value: 300,
-        auto_threshold_time_window: 10080,
-      }),
-    );
-
+    ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Saved before the update, so this alert keeps its earlier rule. Change a threshold and save to switch to the current rule: more than 400% higher than the previous period.",
+        "If Count of errors is more than 300% higher compared to previous period",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/standard deviation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(SAVED_BEFORE)).not.toBeInTheDocument();
   });
 
-  it("says below and lower for a Below rule", () => {
+  it("says lower for a Below rule", () => {
     renderRule(
       percentageRule({
         threshold_rule: "earlier",
@@ -161,14 +141,11 @@ describe("Alert rule details for a percentage alert on its earlier rule", () => 
 
     expect(
       screen.getByText(
-        "If Count of errors is more than 1.5 standard deviations below its average over the last hour",
+        "If Count of errors is more than 50% lower compared to previous period",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Saved before the update, so this alert keeps its earlier rule. Change a threshold and save to switch to the current rule: more than 50% lower than the previous period.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/standard deviation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(SAVED_BEFORE)).not.toBeInTheDocument();
   });
 
   it("leaves a static value rule saved before the update as it was", () => {

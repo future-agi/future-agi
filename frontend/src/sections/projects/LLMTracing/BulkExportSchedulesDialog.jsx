@@ -16,6 +16,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
+import Label from "src/components/label";
 import axios, { endpoints } from "src/utils/axios";
 import IntegrationAdminOnly from "src/sections/settings/integrations/IntegrationAdminOnly";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
@@ -101,6 +102,10 @@ const progressLabel = ({ enabled, last_status, next_run_at }) => {
   return `Next run after ${new Date(next_run_at).toLocaleString()}`;
 };
 
+// Any save, even with no field changed, makes the saving admin the run
+// principal, so a failed schedule can be saved as it is.
+const rebindsOnSave = (schedule) => schedule.last_status === "failed";
+
 const replaceSchedule = (list, id, data, fallback) =>
   list.map((item) =>
     item.id === id ? (data?.id ? data : { ...item, ...fallback }) : item,
@@ -158,7 +163,7 @@ function WarehouseEditForm({ schedule, onSaved, onCancel }) {
     WAREHOUSE_FIELDS[kind].every(
       ([key]) => WAREHOUSE_OPTIONAL.has(key) || destination[key],
     ) &&
-    Object.keys(changes).length > 0;
+    (Object.keys(changes).length > 0 || rebindsOnSave(schedule));
 
   const save = async () => {
     if (savingRef.current || !canSave) return;
@@ -320,7 +325,7 @@ function S3ScheduleEditForm({ schedule, onSaved, onCancel }) {
     !saving &&
     credentialCount !== 1 &&
     Boolean(destination.bucket && destination.region) &&
-    Object.keys(changes).length > 0;
+    (Object.keys(changes).length > 0 || rebindsOnSave(schedule));
 
   const save = async () => {
     if (savingRef.current || !canSave) return;
@@ -583,12 +588,33 @@ export default function BulkExportSchedulesDialog({ projectId, onClose }) {
                           .join(" · ")}
                       </Typography>
                       {schedule.last_status === "failed" && (
-                        <Typography variant="caption" color="error.main">
-                          {`Last attempt failed: ${
-                            schedule.last_error ||
-                            "Export could not be completed."
-                          }`}
-                        </Typography>
+                        <Stack
+                          direction="column"
+                          spacing={0.25}
+                          sx={{ mt: 0.5 }}
+                        >
+                          <Stack
+                            direction="row"
+                            spacing={1}
+                            alignItems="center"
+                          >
+                            <Label color="error">Last run failed</Label>
+                            {canManage && (
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                              >
+                                Save the schedule to run it as you.
+                              </Typography>
+                            )}
+                          </Stack>
+                          <Typography variant="caption" color="error.main">
+                            {`Last attempt failed: ${
+                              schedule.last_error ||
+                              "Export could not be completed."
+                            }`}
+                          </Typography>
+                        </Stack>
                       )}
                     </Stack>
                     <IntegrationAdminOnly allowed={canManage}>

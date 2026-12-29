@@ -396,7 +396,11 @@ export function TraceCell({
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
   // A figure cell can be styled by its table (compare right-aligns them).
-  const figureSx = numSx ? { ...numCellSx, ...numSx } : numCellSx;
+  const figureSxFor = (key) => ({
+    ...numCellSx,
+    ...metricColWidthSx(key),
+    ...numSx,
+  });
   switch (columnKey) {
     case "callDetails":
       // Indented past the group row's chevron so a call reads as nested
@@ -528,10 +532,7 @@ export function TraceCell({
     }
     case "csat":
       return (
-        <TableCell
-          sx={{ ...figureSx, ...metricColWidthSx("csat") }}
-          onClick={open}
-        >
+        <TableCell sx={figureSxFor("csat")} onClick={open}>
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}
@@ -549,10 +550,7 @@ export function TraceCell({
       const value =
         columnKey === "turns" ? (rawValue > 0 ? rawValue : null) : rawValue;
       return (
-        <TableCell
-          sx={{ ...figureSx, ...metricColWidthSx(columnKey) }}
-          onClick={open}
-        >
+        <TableCell sx={figureSxFor(columnKey)} onClick={open}>
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}

@@ -649,6 +649,12 @@ class AlertChannelConfig(GatewayAdminContractModel):
     type: str | None = None
     url: str | None = None
     headers: dict[str, str] | None = None
+    signing_secret: str | None = Field(
+        None, validation_alias=AliasChoices("signing_secret", "signingSecret")
+    )
+    routing_key: str | None = Field(
+        None, validation_alias=AliasChoices("routing_key", "routingKey")
+    )
 
 
 class AlertingConfig(GatewayAdminContractModel):
@@ -1306,6 +1312,7 @@ class OrgConfig(GatewayAdminContractModel):
 
 
 class CreateKeyRequest(GatewayAdminContractModel):
+    key_type: Literal["platform_sandbox"] | None = Field(None, validation_alias=AliasChoices('key_type', 'keyType'))
     metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str
     owner: str | None = None

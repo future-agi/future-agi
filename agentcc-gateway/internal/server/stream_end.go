@@ -16,6 +16,9 @@ import (
 // open: such an event (common.KeepsAlive), or comments. A relayed stream has not
 // begun with it, and does not end with it.
 func keepsAlive(ev streaming.Event) bool {
+	if ev.TextDelta {
+		return false
+	}
 	for line := range bytes.Lines(ev.Raw) {
 		if !eventLine(line) {
 			return common.KeepsAlive(ev.Name, line)

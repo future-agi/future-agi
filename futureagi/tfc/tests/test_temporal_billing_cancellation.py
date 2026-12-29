@@ -102,6 +102,13 @@ def _cloud_invoice_loop(monkeypatch, do_work):
         lambda *args, **kwargs: Decimal(0),
         raising=False,
     )
+    # These organizations have no contract. An older service does not look for one.
+    monkeypatch.setattr(
+        billing_v2_views,
+        "contract_term_for_close",
+        lambda *args, **kwargs: None,
+        raising=False,
+    )
     invoices = Mock()
     invoices.values_list.return_value = []
     monkeypatch.setattr(Invoice.objects, "filter", Mock(return_value=invoices))

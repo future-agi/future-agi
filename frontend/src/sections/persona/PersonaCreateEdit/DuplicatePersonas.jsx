@@ -92,7 +92,7 @@ const DuplicatePersonas = ({ open, onClose, personaId }) => {
             >
               Duplicate persona
             </Typography>
-            <IconButton onClick={handleClose}>
+            <IconButton aria-label="Close" onClick={handleClose}>
               <Iconify icon="solar:close-linear" color="text.primary" />
             </IconButton>
           </Box>

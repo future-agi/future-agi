@@ -79,12 +79,8 @@ const LEGACY_CURSOR_FIELDS = new Set(["cursor", "cursor_mode"]);
 const unknownFieldMessage = (value) =>
   typeof value === "string" && /unknown field/i.test(value);
 
-/**
- * Match only the strict-validation response emitted by API versions that
- * predate the additive list cursor fields. Invalid/expired cursors and other
- * HTTP 400 responses must remain visible to the caller.
- */
-export const isLegacyListCursorValidationError = (error) => {
+/** A strict-validation 400 that names one of `fields` as an unknown field. */
+const isUnknownFieldValidationError = (error, fields) => {
   if (error?.response?.status !== 400) return false;
 
   const body = error?.response?.data;
@@ -92,7 +88,7 @@ export const isLegacyListCursorValidationError = (error) => {
 
   const details = body.details;
   if (details && typeof details === "object") {
-    for (const field of LEGACY_CURSOR_FIELDS) {
+    for (const field of fields) {
       const messages = details[field];
       if (
         (Array.isArray(messages) && messages.some(unknownFieldMessage)) ||
@@ -107,17 +103,57 @@ export const isLegacyListCursorValidationError = (error) => {
   const messages = [body.detail, body.message, body.error, body.result].filter(
     (value) => typeof value === "string",
   );
-  if (
-    attr &&
-    LEGACY_CURSOR_FIELDS.has(attr) &&
-    messages.some(unknownFieldMessage)
-  ) {
-    return true;
-  }
+  return Boolean(
+    attr && fields.has(attr) && messages.some(unknownFieldMessage),
+  );
+};
 
+/**
+ * Match only the strict-validation response emitted by API versions that
+ * predate the additive list cursor fields. Invalid/expired cursors and other
+ * HTTP 400 responses must remain visible to the caller.
+ */
+export const isLegacyListCursorValidationError = (error) => {
+  if (isUnknownFieldValidationError(error, LEGACY_CURSOR_FIELDS)) return true;
+  if (error?.response?.status !== 400) return false;
+
+  const body = error?.response?.data;
+  if (!body || typeof body !== "object") return false;
+
+  const messages = [body.detail, body.message, body.error, body.result].filter(
+    (value) => typeof value === "string",
+  );
   return messages.some((message) =>
     /(?:^|\b)(?:cursor_mode|cursor)\s*:\s*unknown field\b/i.test(message),
   );
+};
+
+const ATTRIBUTE_KEYS_FIELD = new Set(["attribute_keys"]);
+
+/**
+ * One-shot compatibility request for an API deployment whose span list
+ * predates `attribute_keys`: on its "Unknown field" 400 the read is repeated
+ * without the field (that deployment serves full rows).
+ */
+export const requestListWithLegacyAttributeKeysFallback = async ({
+  request,
+  params,
+}) => {
+  if (typeof request !== "function") {
+    throw new Error("List request is required");
+  }
+  try {
+    return await request(params);
+  } catch (error) {
+    if (
+      params?.attribute_keys === undefined ||
+      !isUnknownFieldValidationError(error, ATTRIBUTE_KEYS_FIELD)
+    ) {
+      throw error;
+    }
+    const { attribute_keys: _attributeKeys, ...legacyParams } = params;
+    return request(legacyParams);
+  }
 };
 
 export const legacyNumberedListParams = (
@@ -299,6 +335,7 @@ export const createListCursorPagination = ({
   pageOffset = 0,
   maxCompletedPages = OBSERVE_GRID_MAX_BLOCKS_IN_CACHE,
   maxCursorCheckpoints = OBSERVE_CURSOR_MAX_CHECKPOINTS,
+  maxCarriedPrefixes = Math.min(maxCompletedPages * 20, maxCursorCheckpoints),
 } = {}) => {
   if (typeof pageParam !== "string" || pageParam.length === 0) {
     throw new Error("Invalid list page parameter");
@@ -314,6 +351,13 @@ export const createListCursorPagination = ({
     maxCursorCheckpoints <= maxCompletedPages
   ) {
     throw new Error("Invalid list cursor checkpoint cache size");
+  }
+  if (
+    !Number.isInteger(maxCarriedPrefixes) ||
+    maxCarriedPrefixes < maxCompletedPages ||
+    maxCarriedPrefixes > maxCursorCheckpoints
+  ) {
+    throw new Error("Invalid carried list prefix cache size");
   }
 
   let mode = UNKNOWN_MODE;
@@ -336,6 +380,10 @@ export const createListCursorPagination = ({
   ]);
   const transportCursorByPage = new Map();
   const bufferedVisiblePageByPage = new Map();
+  // Rows carried into a page from the previous page's response. The page's
+  // checkpoint starts after them, so the two are only valid together: a
+  // checkpoint is dropped with its evicted prefix.
+  const carriedPrefixByPage = new Map();
   // Keep only the same number of completed pages AG Grid can retain. Cursor
   // tokens have a separate generous bound so normal backward navigation works
   // without retaining an unbounded token graph on very long sessions.
@@ -480,6 +528,7 @@ export const createListCursorPagination = ({
       cursorByPage,
       transportCursorByPage,
       bufferedVisiblePageByPage,
+      carriedPrefixByPage,
       completedVisiblePageByPage,
     ]) {
       for (const retainedPage of map.keys()) {
@@ -502,6 +551,7 @@ export const createListCursorPagination = ({
     rememberCursorForPage(0, null, initialCursor);
     transportCursorByPage.clear();
     bufferedVisiblePageByPage.clear();
+    carriedPrefixByPage.clear();
     completedVisiblePageByPage.clear();
     cursorSuccessorByInput.clear();
   };
@@ -515,6 +565,7 @@ export const createListCursorPagination = ({
     rememberCursorForPage(0, null, initialCursor);
     transportCursorByPage.clear();
     bufferedVisiblePageByPage.clear();
+    carriedPrefixByPage.clear();
     completedVisiblePageByPage.clear();
     cursorSuccessorByInput.clear();
   };
@@ -674,9 +725,40 @@ export const createListCursorPagination = ({
     cursorByPage.delete(pageNumber + 1);
   };
 
+  const forgetCarriedPage = (pageNumber) => {
+    carriedPrefixByPage.delete(pageNumber);
+    if (pageNumber !== 0) cursorByPage.delete(pageNumber);
+  };
+
+  const rememberCarriedPrefix = (pageNumber, prefix) => {
+    carriedPrefixByPage.delete(pageNumber);
+    carriedPrefixByPage.set(pageNumber, prefix);
+    while (carriedPrefixByPage.size > maxCarriedPrefixes) {
+      forgetCarriedPage(carriedPrefixByPage.keys().next().value);
+    }
+  };
+
+  const carriedVisiblePage = (pageNumber) => {
+    const prefix = carriedPrefixByPage.get(pageNumber);
+    if (!prefix) return null;
+    if (prefix.metadata?.has_more === true) {
+      const checkpoint = cursorCheckpointForPage(pageNumber);
+      if (!checkpoint || checkpoint.token !== prefix.metadata.next_cursor) {
+        forgetCarriedPage(pageNumber);
+        return null;
+      }
+    }
+    carriedPrefixByPage.delete(pageNumber);
+    carriedPrefixByPage.set(pageNumber, prefix);
+    // Reinstall the original transport objects so completion recognises a
+    // page made only of carried rows.
+    cacheBufferedVisiblePage(pageNumber, { ...prefix, rows: [...prefix.rows] });
+    return { ...prefix, rows: [...prefix.rows] };
+  };
+
   const bufferedVisiblePage = (pageNumber) => {
     const buffered = bufferedVisiblePageByPage.get(pageNumber);
-    if (!buffered) return null;
+    if (!buffered) return carriedVisiblePage(pageNumber);
     if (buffered.metadata?.has_more === true) {
       const checkpoint = cursorCheckpointForPage(pageNumber);
       if (!checkpoint || checkpoint.token !== buffered.metadata.next_cursor) {
@@ -781,7 +863,8 @@ export const createListCursorPagination = ({
             "Buffered list page lost its continuation cursor",
           );
         }
-        cursorByPage.delete(pageNumber);
+        // This page keeps its checkpoint: its retained carried prefix supplies
+        // the rows, so a revisit needs no transport request.
         rememberCursorForPage(
           pageNumber + 1,
           metadata.next_cursor,
@@ -803,11 +886,12 @@ export const createListCursorPagination = ({
       recordResponse(pageNumber, metadata);
     }
     if (overflowRows.length > 0) {
-      cacheBufferedVisiblePage(pageNumber + 1, {
-        rows: [...overflowRows],
-        response,
-        metadata,
-      });
+      const carried = { rows: [...overflowRows], response, metadata };
+      cacheBufferedVisiblePage(pageNumber + 1, carried);
+      rememberCarriedPrefix(pageNumber + 1, carried);
+    } else {
+      // An older prefix no longer matches the next page's new checkpoint.
+      carriedPrefixByPage.delete(pageNumber + 1);
     }
   };
 
@@ -840,6 +924,7 @@ export const createListCursorPagination = ({
       cursorBoundaries: admittedCursorBoundaries.size,
       cursorTransitions: cursorSuccessorByInput.size,
       bufferedPages: bufferedVisiblePageByPage.size,
+      carriedPages: carriedPrefixByPage.size,
       completedPages: completedVisiblePageByPage.size,
     }),
     isCurrent: (requestGeneration) => requestGeneration === generation,

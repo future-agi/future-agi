@@ -1,6 +1,7 @@
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import Any, Literal, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
@@ -254,7 +255,10 @@ def _restore_url(url: str | None, stored: str | None, moved: bool) -> str | None
         raise CredentialsNeedReentry(
             "Enter the websocket URL's credentials again to change where it connects."
         )
-    new, old = urlsplit(url), urlsplit(stored)
+    try:
+        new, old = urlsplit(url), urlsplit(stored)
+    except ValueError:
+        raise CredentialsNeedReentry(ENDPOINT_URL_UNREADABLE) from None
     old_values: defaultdict[str, list[str]] = defaultdict(list)
     for name, value in parse_qsl(old.query, keep_blank_values=True):
         old_values[name].append(value)
@@ -445,15 +449,27 @@ def _refuse_unreadable_credential_sets(
 def _endpoint_key_stored(agent: AgentDefinition, providers: Iterable[Any]) -> bool:
     """Whether the agent holds a key: on itself, on any of its credential rows, or
     in any of its versions' harness credential sets a reader may send under any of
-    ``providers``. A set that can't be read counts as holding one."""
+    ``providers``. A set that can't be read counts as holding one. A version pinned
+    to another endpoint than the agent's keeps its key to itself: it does not count.
+    """
     if str(agent.api_key or "").strip():
         return True
-    if _agent_credential_rows(agent).exclude(api_key="").exists():
-        return True
-    found = _credential_sets_with_endpoint_keys(
+    rows = (
+        _agent_credential_rows(agent)
+        .exclude(api_key="")
+        .select_related("agent_version")
+    )
+    sets = _credential_sets_with_endpoint_keys(
         agent, providers=providers, unreadable=True
     )
-    return next(found, None) is not None
+    holders = chain(
+        (row.agent_version for row in rows),
+        (runtime.agent_version for runtime, _, _ in sets),
+    )
+    return any(
+        not url or same_endpoint(url, agent.websocket_url)
+        for url in map(pinned_endpoint, holders)
+    )
 
 
 def config_endpoint(agent_payload: Any) -> str:
@@ -463,6 +479,23 @@ def config_endpoint(agent_payload: Any) -> str:
     if not isinstance(config, Mapping):
         return ""
     return str(config.get("url") or config.get("endpoint_url") or "").strip()
+
+
+def pinned_endpoint(version: AgentVersion | None) -> str:
+    from simulate.models import HarnessAgentVersionRuntime
+
+    if version is None:
+        return ""
+    url = str((version.configuration_snapshot or {}).get("websocket_url") or "").strip()
+    payload = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=version.pk,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+        )
+        .values_list("agent_payload", flat=True)
+        .first()
+    )
+    return url if same_endpoint(url, config_endpoint(payload)) else ""
 
 
 def fresh_endpoint_key(incoming: Mapping[str, Any]) -> str:
@@ -520,6 +553,7 @@ def clear_moved_endpoint_keys(
     providers: Iterable[Any],
     keep_row_id: Any = None,
     keep_definition_key: bool,
+    live_version: AgentVersion | None = None,
 ) -> None:
     """After the endpoint URL moved or the provider changed, clear every key stored
     for the old destination.
@@ -529,7 +563,9 @@ def clear_moved_endpoint_keys(
     typed in this save; the definition's own key unless ``keep_definition_key``
     (this save set it to the typed key); and the endpoint key entries of every
     harness credential set a reader may send under any of ``providers``, the
-    provider before the save and the one after (``serves_endpoint_key``). Every
+    provider before the save and the one after (``serves_endpoint_key``). An active
+    ``live_version`` pinned to its own endpoint (``pinned_endpoint``) keeps its set's
+    key and its own row's, unless that row is also the agent's legacy row. Every
     other entry and file of a set is kept as it is. While such a set can't be
     decoded, nothing is cleared and ``CredentialsNeedReentry`` is raised, so the
     caller's transaction rolls the save back; the set itself is never touched.
@@ -547,6 +583,12 @@ def clear_moved_endpoint_keys(
     rows = _agent_credential_rows(agent).exclude(api_key="")
     if keep_row_id is not None:
         rows = rows.exclude(pk=keep_row_id)
+    kept_version_id = None
+    if live_version and live_version.is_active and pinned_endpoint(live_version):
+        kept_version_id = live_version.pk
+        rows = rows.exclude(
+            agent_version_id=kept_version_id, agent_definition__isnull=True
+        )
     rows.update(api_key="", updated_at=timezone.now())
     if not keep_definition_key:
         definition = AgentDefinition._base_manager.using("default").filter(pk=agent.pk)
@@ -554,6 +596,8 @@ def clear_moved_endpoint_keys(
         if agent.api_key:
             agent.api_key = ""
     for runtime, secret_set, held in sets:
+        if kept_version_id and runtime.agent_version_id == kept_version_id:
+            continue
         for name in held:
             del secret_set.env[name]
         runtime.credential_blob = _encode(secret_set)

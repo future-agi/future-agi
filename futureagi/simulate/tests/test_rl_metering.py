@@ -633,7 +633,9 @@ def test_bind_rl_ephemeral_gateway_key_mints_on_platform_org_not_customer_org(
     captured_create: dict = {}
 
     class _FakeAdminClient:
-        def create_key(self, *, name, owner, models, metadata, expires_at):
+        def create_key(
+            self, *, name, owner, models, metadata, expires_at, key_type=None
+        ):
             captured_create.update(
                 {
                     "name": name,
@@ -641,6 +643,7 @@ def test_bind_rl_ephemeral_gateway_key_mints_on_platform_org_not_customer_org(
                     "models": models,
                     "metadata": dict(metadata),
                     "expires_at": expires_at,
+                    "key_type": key_type,
                 }
             )
             return {"id": f"gw-platform-key-{session.id}", "key": "sk-platform-test"}
@@ -664,6 +667,7 @@ def test_bind_rl_ephemeral_gateway_key_mints_on_platform_org_not_customer_org(
 
     assert key_id == f"gw-platform-key-{session.id}"
     assert sim_env["AGENTCC_API_KEY"] == "sk-platform-test"
+    assert captured_create["key_type"] == "platform_sandbox"
     meta = captured_create["metadata"]
     assert meta["org_id"] == platform_org_id
     assert meta["org_id"] != str(session.organization_id)
@@ -740,7 +744,9 @@ def test_ephemeral_platform_key_ingested_logs_enforce_gateway_billing_floor(
     captured_create: dict = {}
 
     class _FakeAdminClient:
-        def create_key(self, *, name, owner, models, metadata, expires_at):
+        def create_key(
+            self, *, name, owner, models, metadata, expires_at, key_type=None
+        ):
             captured_create.update(
                 {
                     "name": name,
@@ -851,7 +857,9 @@ def test_ephemeral_platform_key_settle_uses_stored_owning_org_after_platform_org
     assert len({platform_org_a.id, platform_org_b.id, session.organization_id}) == 3
 
     class _FakeAdminClient:
-        def create_key(self, *, name, owner, models, metadata, expires_at):
+        def create_key(
+            self, *, name, owner, models, metadata, expires_at, key_type=None
+        ):
             return {
                 "id": f"gw-stored-org-{change_mode}-{session.id}",
                 "key": "sk-platform-stored-org",

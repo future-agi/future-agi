@@ -65,5 +65,23 @@ for (const entry of ["dataset", "experimentId"]) {
         );
       },
     );
+
+    it.each(["doc", "docx"])("opens %s documents as private", (type) => {
+      route[entry] = "synthetic-id";
+      const url = `/stored.${type}`;
+      const { container } = render(
+        <FileCellRenderer
+          value={url}
+          valueInfos={{ document_url: url }}
+          editable
+          formattedValueReason={() => ""}
+        />,
+      );
+      fireEvent.click(container.querySelector(".icon-actions button"));
+      expect(openPreview).toHaveBeenCalledOnce();
+      expect(openPreview).toHaveBeenCalledWith(
+        expect.objectContaining({ url, type, isPublic: false }),
+      );
+    });
   });
 }

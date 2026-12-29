@@ -47,11 +47,18 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Lower
 from django.db.models.lookups import Exact
 from django.utils import timezone
 
 from tracer.services.topics import freshness
+from tracer.utils.score_filter import (
+    THUMBS_DOWN_WORDS,
+    THUMBS_TRIM,
+    THUMBS_UP_WORDS,
+    thumb_of,
+    thumbs_word,
+)
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -84,6 +91,15 @@ MAX_KEY_LENGTH = 200
 
 EVAL_PREFIX = "eval:"
 ATTR_PREFIX = "attr:"
+# The resolved id of a thumbs annotation's votes (``votes_id``): never
+# accepted from a request (``parse_id``), only from ``votes_measure``.
+VOTES_PREFIX = "thumbs:"
+# A thumbs annotation's stored word as a vote, matched as ``thumbs_word``
+# gives it in SQL and Python alike: 1.0 down, 0.0 up.
+VOTE_WORDS: dict[str, float] = {
+    **dict.fromkeys(sorted(THUMBS_DOWN_WORDS), 1.0),
+    **dict.fromkeys(sorted(THUMBS_UP_WORDS), 0.0),
+}
 ALIASES = {"sentiment": "sentiment_avg"}
 
 # Fact outcomes, by API bucket (CONTRACT §2.2).
@@ -395,7 +411,7 @@ def kind_of(measure_id: str) -> str:
         return kind
     if measure_id.startswith(EVAL_PREFIX):
         return EVAL
-    if measure_id.startswith(ATTR_PREFIX):
+    if measure_id.startswith(ATTR_PREFIX) or votes_key(measure_id) is not None:
         return MEAN
     raise ValueError("Choose a measure of this project.")
 
@@ -409,6 +425,8 @@ def unit_of(measure_id: str) -> str:
         return unit
     if measure_id.startswith(EVAL_PREFIX) or measure_id.startswith(ATTR_PREFIX):
         return PCT
+    if votes_key(measure_id) is not None:
+        return PCT
     raise ValueError("Choose a measure of this project.")
 
 
@@ -420,6 +438,8 @@ def higher_is_better(measure_id: str) -> bool:
         return True
     if measure_id.startswith(ATTR_PREFIX):
         return not _LOWER_IS_BETTER.search(measure_id[len(ATTR_PREFIX) :])
+    if votes_key(measure_id) is not None:
+        return False
     raise ValueError("Choose a measure of this project.")
 
 
@@ -524,6 +544,49 @@ def _attr_value(key: str, prefix: str):
     )
 
 
+def vote_value(key: str, prefix: str):
+    """A unit's thumbs annotation vote (``vote_of`` in SQL): JSON true or an
+    up word 0.0, JSON false or a down word 1.0, anything else NULL."""
+    field = _f(prefix, "attrs")
+    value, text = KeyTransform(key, field), KeyTextTransform(key, field)
+    return Case(
+        When(
+            Exact(_typeof(value), Value("boolean")),
+            then=Case(
+                When(Exact(text, Value("true")), then=Value(0.0)),
+                default=Value(1.0),
+                output_field=FloatField(),
+            ),
+        ),
+        When(
+            Exact(_typeof(value), Value("string")),
+            then=Case(
+                *(
+                    When(Exact(_thumbs_word(text), Value(word)), then=Value(vote))
+                    for word, vote in VOTE_WORDS.items()
+                ),
+                default=Value(None),
+                output_field=FloatField(),
+            ),
+        ),
+        default=Value(None),
+        output_field=FloatField(),
+    )
+
+
+def _thumbs_word(text):
+    """``thumbs_word`` in SQL."""
+    return Lower(
+        Func(text, Value(THUMBS_TRIM), function="BTRIM", output_field=CharField())
+    )
+
+
+def vote_of(raw: Any) -> float | None:
+    """One unit's thumbs annotation vote from its stored value: true is up."""
+    thumb = thumb_of(raw)
+    return None if thumb is None else (1.0 if thumb == "down" else 0.0)
+
+
 def _eval_entry(eval_id: str, prefix: str):
     return KeyTransform(eval_id, _f(prefix, "evals"))
 
@@ -551,6 +614,31 @@ def _count_if(condition):
 def _signal_q(prefix: str, name: str) -> Q:
     path = f"{prefix}signals__{name}"
     return Q(**{path: 1}) | Q(**{path: True}) | Q(**{path: "1"})
+
+
+# A silent failure (F032): on MIN_N units or more, errors logged on at most
+# SILENT_MAX_ERRORS of them, yet a signal at SILENT_LIFT times its baseline
+# and SILENT_POINTS above it. The one rule the Topics list, its change
+# cards, the topic page and Explore all read.
+SILENT_LIFT = 2.0
+SILENT_POINTS = 0.10
+SILENT_MAX_ERRORS = 0.02
+MIN_N = 30
+
+
+def silent_on(n: int, errored: int, rate: float, base: float) -> bool:
+    """Whether one signal at ``rate`` makes ``n`` units with ``errored``
+    of them erroring a silent failure against the baseline ``base``. A rate
+    exactly on an edge (2x, or +10 points) counts, float noise aside."""
+    if n < MIN_N or errored / n > SILENT_MAX_ERRORS:
+        return False
+    return rate >= SILENT_LIFT * base - 1e-9 and rate >= base + SILENT_POINTS - 1e-9
+
+
+def handoff_expected(expected_handoff: bool, signal: str) -> bool:
+    """Asking for a person is the right outcome on a hand-off topic, so that
+    signal is never a silent failure there."""
+    return bool(expected_handoff) and signal == "asked_human"
 
 
 def _error_q(prefix: str) -> Q:
@@ -605,8 +693,9 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
 
     ``readings`` and ``rate_counts`` say how many units a value is over.
     ``thumbs_down_rate`` names no attribute by itself: resolve it to its
-    ``attr:`` id first (``resolve_thumbs``)."""
-    measure_id = parse_id(measure_id)
+    ``attr:`` or ``thumbs:`` id first (``resolve_thumbs``); a ``thumbs:`` id
+    reads as an attribute that only answers yes or no."""
+    measure_id = _known(measure_id)
     kind = kind_of(measure_id)
     if measure_id == "thumbs_down_rate":
         raise ValueError("Resolve thumbs_down_rate to its attribute first.")
@@ -638,6 +727,10 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
             "m_v": PercentileCont(_json_number("latency_ms", metrics), percentile),
             "m_n": _count_typed(KeyTransform("latency_ms", metrics), "number"),
         }
+    voted = votes_key(measure_id)
+    if voted is not None:
+        vote = vote_value(voted, prefix)
+        return {"m_v": Avg(vote), "m_n": Count(vote), "m_b": Count(vote)}
     if measure_id.startswith(ATTR_PREFIX):
         key = measure_id[len(ATTR_PREFIX) :]
         held = KeyTransform(key, _f(prefix, "attrs"))
@@ -654,6 +747,9 @@ def held_under(measure_id: str) -> tuple[str, str] | None:
     unit is stored under (an attribute's, an eval's): a unit without the key
     has no reading of it, and counts for none of ``aggregates``. None for a
     measure every unit may have a reading of."""
+    voted = votes_key(measure_id)
+    if voted is not None:
+        return "attrs", voted
     for prefix, field in ((ATTR_PREFIX, "attrs"), (EVAL_PREFIX, "evals")):
         if measure_id.startswith(prefix):
             return field, measure_id[len(prefix) :]
@@ -698,7 +794,7 @@ def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
     for any other (an eval read by its mean score, a number)."""
     kind = kind_of(measure_id)
     n = int(row.get("m_n") or 0)
-    if measure_id.startswith(ATTR_PREFIX):
+    if measure_id.startswith(ATTR_PREFIX) or votes_key(measure_id) is not None:
         if not n or int(row.get("m_b") or 0) != n:
             return None
         return int(round(float(row.get("m_v") or 0) * n)), n
@@ -722,27 +818,58 @@ _page_days: ContextVar[tuple[datetime, datetime] | None] = ContextVar(
 
 
 def thumbs_key(attrs_rows) -> str | None:
-    """The attribute key that holds thumbs-down votes (yes/no values), from a
-    sample of facts' ``attrs``; None when the project sends none. A key whose
-    values are never read back (``reserved_value_key``) is never picked."""
+    """The attribute key that holds thumbs-down votes, from a sample of facts'
+    ``attrs``; None when the project sends none. Only values read as votes
+    count (``_holds_vote``). A key whose values are never read back
+    (``reserved_value_key``) is never picked."""
     seen: Counter[str] = Counter()
     for attrs in attrs_rows or []:
         if not isinstance(attrs, dict):
             continue
         for key, value in attrs.items():
-            if isinstance(value, bool) and isinstance(key, str) and _votes(key):
+            if isinstance(key, str) and _holds_vote(key, _vote_form(value)):
                 seen[key] += 1
     return _most_held(seen)
 
 
-def _votes(key: str) -> bool:
-    """Whether an attribute key names thumbs-down votes, and may be read."""
-    if reserved_value_key(key):
+def _annotation_votes(key: str) -> bool:
+    """Whether a key holds a thumbs annotation's votes (true is up), and may
+    be read: an ``annotation.`` key naming a thumb."""
+    if not isinstance(key, str) or reserved_value_key(key):
         return False
     lowered = key.lower()
-    return bool(_THUMBS_DOWN.search(key)) or (
-        lowered.startswith("annotation.") and "thumb" in lowered
+    return (
+        lowered.startswith("annotation.")
+        and "thumb" in lowered
+        and bool(_ATTR_KEY.match(key))
     )
+
+
+def _sdk_votes(key: str) -> bool:
+    """Whether a key an SDK sends names thumbs-down votes (true is down)."""
+    if reserved_value_key(key) or key.lower().startswith("annotation."):
+        return False
+    return bool(_THUMBS_DOWN.search(key))
+
+
+def _vote_form(value: Any) -> str | None:
+    """A value's vote form: "bool" for a yes/no, "word" for a vote word,
+    else None."""
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, str) and thumbs_word(value) in VOTE_WORDS:
+        return "word"
+    return None
+
+
+def _holds_vote(key: str, form: str | None) -> bool:
+    """Whether a value of this form under this key is a vote: an annotation
+    vote key takes either form, an SDK key only yes/no."""
+    if form is None:
+        return False
+    if _annotation_votes(key):
+        return True
+    return form == "bool" and _sdk_votes(key)
 
 
 def _most_held(seen: Mapping[str, int]) -> str | None:
@@ -752,7 +879,7 @@ def _most_held(seen: Mapping[str, int]) -> str | None:
 
 
 def resolve_thumbs(measure_id: str, facts_qs) -> str | None:
-    """``thumbs_down_rate`` as the ``attr:`` id it reads (None when the
+    """``thumbs_down_rate`` as the id it reads (``votes_id``; None when the
     project has no thumbs-down attribute); any other id unchanged. Inside
     ``one_votes_measure`` it is the window's, else the one these facts hold
     (``votes_measure``)."""
@@ -827,9 +954,29 @@ def page_days(window) -> tuple[datetime, datetime]:
     return days
 
 
+def votes_id(key: str) -> str:
+    """The resolved id of the votes under ``key``: ``thumbs:`` for a thumbs
+    annotation's, else ``attr:``."""
+    return f"{VOTES_PREFIX if _annotation_votes(key) else ATTR_PREFIX}{key}"
+
+
+def votes_key(measure_id: Any) -> str | None:
+    """The thumbs annotation key a ``thumbs:`` id reads; None for any other
+    id, or for one whose key is not such a key."""
+    if not isinstance(measure_id, str) or not measure_id.startswith(VOTES_PREFIX):
+        return None
+    key = measure_id[len(VOTES_PREFIX) :]
+    return key if _annotation_votes(key) else None
+
+
+def _known(measure_id: Any) -> str:
+    """A resolved ``thumbs:`` id as it is, else ``parse_id``'s."""
+    return measure_id if votes_key(measure_id) is not None else parse_id(measure_id)
+
+
 def votes_measure(facts_qs) -> str | None:
-    """The ``attr:`` id of the attribute the facts' thumbs-down votes are
-    under. It is found in the newest facts, as the catalog that offers the
+    """The resolved id (``votes_id``) of the attribute the facts' thumbs-down
+    votes are under. It is found in the newest facts, as the catalog that offers the
     measure finds it: rows taken in no order come in the table's, which puts
     a session written again since it was read, as a voted one is, after
     every other. When few sessions vote, and none of those does, it is
@@ -838,7 +985,7 @@ def votes_measure(facts_qs) -> str | None:
     key = thumbs_key(newest.values_list("attrs", flat=True)[:SAMPLE_SIZE])
     if key is None:
         key = _voted_key(newest)
-    return f"{ATTR_PREFIX}{key}" if key and _ATTR_KEY.match(key) else None
+    return votes_id(key) if key and _ATTR_KEY.match(key) else None
 
 
 def _voted_key(newest) -> str | None:
@@ -857,25 +1004,38 @@ def _voted_key(newest) -> str | None:
     looked = newest.filter(started_at__gte=edge[0]) if edge else newest
     sql, params = store.sql_of(looked.order_by().values(v_attrs=F("attrs")))
     thumb = "%thumb%"
+    # The value's form, as ``_vote_form`` gives it (the trim and the words
+    # come first: they are bound in the select list, before the facts' query).
+    form = (
+        "CASE WHEN jsonb_typeof(e.value) = 'boolean' THEN 'bool' "
+        "WHEN jsonb_typeof(e.value) = 'string' "
+        "AND LOWER(BTRIM(e.value #>> '{}', %s)) = ANY(%s) THEN 'word' END"
+    )
     with connections[newest.db].cursor() as cursor:
         cursor.execute(
-            f"SELECT e.key, COUNT(*) FROM ({sql}) AS u CROSS JOIN LATERAL "
+            f"SELECT e.key, {form}, COUNT(*) FROM ({sql}) AS u CROSS JOIN LATERAL "  # noqa: S608 - Django's compiled subquery; values are bound
             """jsonb_each(CASE WHEN jsonb_typeof(u."v_attrs") = 'object' """
             """THEN u."v_attrs" ELSE '{}'::jsonb END) AS e """
             """WHERE u."v_attrs"::text ILIKE %s """
-            "AND jsonb_typeof(e.value) = 'boolean' AND e.key ILIKE %s "
-            "GROUP BY 1",
-            (*params, thumb, thumb),
+            "AND jsonb_typeof(e.value) IN ('boolean', 'string') "
+            "AND e.key ILIKE %s "
+            "GROUP BY 1, 2",
+            (THUMBS_TRIM, list(VOTE_WORDS), *params, thumb, thumb),
         )
         found = cursor.fetchall()
-    return _most_held({key: int(n) for key, n in found if _votes(key)})
+    # A key's two forms are two rows: summed, never one kept over the other.
+    seen: Counter[str] = Counter()
+    for key, held, n in found:
+        if _holds_vote(key, held):
+            seen[key] += int(n)
+    return _most_held(seen)
 
 
 # ── One number ──────────────────────────────────────────────────────────────
 def reading(measure_id: str, facts_qs) -> tuple[float | None, int]:
     """``value`` over a queryset of facts, with how many of them have a
     reading of the measure (``readings``)."""
-    resolved = resolve_thumbs(parse_id(measure_id), facts_qs)
+    resolved = resolve_thumbs(_known(measure_id), facts_qs)
     if resolved is None:
         return None, 0
     row = facts_qs.order_by().aggregate(**aggregates(resolved, ""))
@@ -934,6 +1094,9 @@ def _unit_value(measure_id: str, fact: dict):
         passed = entry.get("passed")
         flag = 1.0 if passed is True else 0.0 if passed is False else None
         return (flag, _finite(entry.get("score")))
+    voted = votes_key(measure_id)
+    if voted is not None:
+        return vote_of((fact.get("attrs") or {}).get(voted))
     if measure_id.startswith(ATTR_PREFIX):
         # Every caller passes an id parse_id accepted (or thumbs_key's key),
         # so the key is never one whose values are not read back.
@@ -958,12 +1121,12 @@ def _percentile(values: list[float], q: float) -> float:
 
 def reading_python(measure_id: str, rows: list[dict]) -> tuple[float | None, int]:
     """``reading`` over plain fact-like dicts (``store.report_facts``)."""
-    measure_id = parse_id(measure_id)
+    measure_id = _known(measure_id)
     if measure_id == "thumbs_down_rate":
         key = thumbs_key(row.get("attrs") for row in rows or [])
         if not key:
             return None, 0
-        measure_id = f"{ATTR_PREFIX}{key}"
+        measure_id = votes_id(key)
     read = [_unit_value(measure_id, row) for row in rows or []]
     if measure_id.startswith(EVAL_PREFIX):
         passed = [r[0] for r in read if r and r[0] is not None]

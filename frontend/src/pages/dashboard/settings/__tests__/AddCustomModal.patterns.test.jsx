@@ -208,6 +208,8 @@ describe("Add Model", () => {
         model_provider: provider,
         input_token_cost: 0,
         output_token_cost: 1.5,
+        match_pattern: "",
+        match_priority: 0,
         config_json: config,
       });
       await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
@@ -239,6 +241,8 @@ describe("Add Model", () => {
       model_provider: "custom",
       input_token_cost: 0,
       output_token_cost: 1.5,
+      match_pattern: "",
+      match_priority: 0,
       config_json: {
         api_base: "https://example.test/v1/chat/completions",
         custom_provider: true,
@@ -262,5 +266,65 @@ describe("Add Model", () => {
     expect(screen.getByLabelText(/Model Name/)).toHaveValue("");
     expect(screen.getByLabelText(/API Base URL/)).toHaveValue("");
     expect(screen.getByLabelText("Custom Value")).toHaveValue("");
+  });
+
+  it("sends the pattern and priority, and holds an invalid one back", async () => {
+    renderPage();
+    fireEvent.click(screen.getByLabelText(/Model Provider/));
+    fireEvent.click(await screen.findByText("Open AI", { exact: true }));
+    await fill([
+      ["Model Name", "acme-provider"],
+      ["Input Token Cost Per Million Tokens", "0"],
+      ["Output Token Cost Per Million Tokens", "1.5"],
+      ["API Key", "synthetic-openai-key"],
+    ]);
+    expect(screen.getByLabelText("Also price models matching")).toHaveValue("");
+    expect(screen.getByLabelText("Match priority")).toHaveValue(0);
+
+    const submit = screen.getByRole("button", { name: "Add custom model" });
+    await change("Also price models matching", "acme-?");
+    expect(submit).toBeDisabled();
+    await change("Also price models matching", "acme-*");
+    await change("Match priority", "2.5");
+    expect(submit).toBeDisabled();
+    await change("Match priority", "7");
+    await addModel();
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      model_name: "acme-provider",
+      match_pattern: "acme-*",
+      match_priority: 7,
+      input_token_cost: 0,
+      output_token_cost: 1.5,
+    });
+  });
+
+  it("keeps an invalid pattern visible and correctable after switching to a model at its own address", async () => {
+    renderPage();
+    fireEvent.click(screen.getByLabelText(/Model Provider/));
+    fireEvent.click(await screen.findByText("Open AI", { exact: true }));
+    await change("Also price models matching", "acme-?");
+    fireEvent.click(screen.getByLabelText("Configure Custom Model"));
+    await fill([
+      [/Model Name/, "acme-http"],
+      [/Input Token Cost Per Million Tokens/, "0"],
+      [/Output Token Cost Per Million Tokens/, "1.5"],
+      [/API Base URL/, "https://example.test/v1/chat/completions"],
+      ["Custom Key", "x_api_key"],
+      ["Custom Value", "synthetic-header-key"],
+    ]);
+    expect(screen.getByLabelText("Also price models matching")).toHaveValue(
+      "acme-?",
+    );
+    expect(
+      screen.getByRole("button", { name: "Add custom model" }),
+    ).toBeDisabled();
+    await change("Also price models matching", "acme-*");
+    await addModel();
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      model_name: "acme-http",
+      model_provider: "custom",
+      match_pattern: "acme-*",
+      match_priority: 0,
+    });
   });
 });

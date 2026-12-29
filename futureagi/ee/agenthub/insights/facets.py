@@ -14,6 +14,7 @@ out."""
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -279,6 +280,21 @@ def _coerce_attribute(kind: str, value):
     return None if value is None else str(value)[:120]
 
 
+def _coerce_bool(value):
+    """Parse model booleans without Python's truthiness trap."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "yes", "1"}:
+            return True
+        if normalized in {"false", "no", "0", "none", "null", ""}:
+            return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return math.isfinite(value) and value != 0
+    return False
+
+
 def normalise(raw: dict, attributes: list[dict]) -> dict:
     """Validated facets from a model reply; anything malformed is dropped."""
     raw = raw if isinstance(raw, dict) else {}
@@ -304,7 +320,7 @@ def normalise(raw: dict, attributes: list[dict]) -> dict:
         "topic": " ".join(str(raw.get("topic", "")).split())[:80],
         "outcome": outcome if outcome in OUTCOMES else "unclear",
         "sentiment": sentiment,
-        "failure_present": bool(raw.get("failure_present")),
+        "failure_present": _coerce_bool(raw.get("failure_present")),
         "failure_mode": failure_mode,
         "language": " ".join(str(raw.get("language", "")).split())[:40],
         "broke_at_turn": broke,

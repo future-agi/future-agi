@@ -32,7 +32,6 @@ import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
 import ScenarioView from "./ScenarioView";
 import { isEmptyPersona } from "./persona.utils";
-import { passedByEvalId } from "src/components/traceDetail/evalVerdict";
 
 const TABS = {
   ANALYTICS: "analytics",
@@ -226,8 +225,14 @@ const VoiceRightPanel = ({
   //  - arrays of { name, score, reason, ... }
   // The shared EvalsTabView uses a canonical 0-100 score and eval_name
   // field so the trace drawer's traffic-light bucketing kicks in.
-  const passedById = useMemo(
-    () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
+  const servedById = useMemo(
+    () =>
+      new Map(
+        (isSimulate && Array.isArray(data?.evaluations)
+          ? data.evaluations
+          : []
+        ).map((one) => [String(one?.id), one]),
+      ),
     [isSimulate, data],
   );
   const isPreScaledObserveOutput = !isSimulate && Boolean(data?.eval_outputs);
@@ -243,6 +248,7 @@ const VoiceRightPanel = ({
 
     return rows.map(([id, e], i) => {
       const rawValue = e?.score ?? e?.output ?? e?.value;
+      const served = servedById.get(String(e?.id ?? id));
       let score = null;
       let scoreLabel;
       let scoreItems;
@@ -298,7 +304,10 @@ const VoiceRightPanel = ({
         score,
         score_label: scoreLabel,
         score_items: scoreItems,
-        passed: passedById[String(e?.id ?? id)],
+        passed: served?.passed,
+        required: served?.required,
+        optional: served?.optional,
+        passThreshold: served?.pass_threshold,
         explanation: e?.reason || e?.explanation || e?.skipped_reason,
         error: e?.error === true,
         skipped: e?.skipped === true || e?.status === "skipped",
@@ -334,7 +343,7 @@ const VoiceRightPanel = ({
         },
       };
     });
-  }, [evalRows, passedById, isPreScaledObserveOutput]);
+  }, [evalRows, servedById, isPreScaledObserveOutput]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {

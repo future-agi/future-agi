@@ -118,11 +118,21 @@ func anomalyChannels(global config.AlertingConfig, tenants *tenant.Store, orgEgr
 	}
 	if global.Enabled {
 		for _, ch := range global.Channels {
+			secret := ch.SigningSecret
+			if ch.Type == "pagerduty" {
+				secret = ch.RoutingKey
+			}
 			switch ch.Type {
 			case "webhook":
-				add(ch.Name, alertpkg.NewWebhookChannel(ch.URL, ch.Headers))
+				add(ch.Name, alertpkg.NewWebhookChannelWithSecret(ch.URL, ch.Headers, secret))
 			case "slack":
 				add(ch.Name, alertpkg.NewSlackChannel(ch.URL))
+			case "teams":
+				add(ch.Name, alertpkg.NewTeamsChannel(ch.URL))
+			case "google_chat":
+				add(ch.Name, alertpkg.NewGoogleChatChannel(ch.URL))
+			case "pagerduty":
+				add(ch.Name, alertpkg.NewPagerDutyChannel(ch.URL, secret))
 			case "log":
 				add(ch.Name, &alertpkg.LogChannel{})
 			default:
@@ -143,11 +153,21 @@ func anomalyChannels(global config.AlertingConfig, tenants *tenant.Store, orgEgr
 			continue
 		}
 		name := "org:" + ch.Name
+		secret := ch.SigningSecret
+		if ch.Type == "pagerduty" {
+			secret = ch.RoutingKey
+		}
 		switch ch.Type {
 		case "webhook":
-			add(name, alertpkg.NewWebhookChannelWithClient(client, ch.URL, ch.Headers))
+			add(name, alertpkg.NewWebhookChannelWithClientAndSecret(client, ch.URL, ch.Headers, secret))
 		case "slack":
 			add(name, alertpkg.NewSlackChannelWithClient(client, ch.URL))
+		case "teams":
+			add(name, alertpkg.NewTeamsChannelWithClient(client, ch.URL))
+		case "google_chat":
+			add(name, alertpkg.NewGoogleChatChannelWithClient(client, ch.URL))
+		case "pagerduty":
+			add(name, alertpkg.NewPagerDutyChannelWithClient(client, ch.URL, secret))
 		case "log":
 			add(name, &alertpkg.LogChannel{})
 		default:
@@ -169,7 +189,7 @@ func sendAnomalyAlert(sender *alertpkg.Sender, channels map[string]alertpkg.Chan
 	}
 	metric = fmt.Sprintf("%s{org_id=%q,auto_paused=\"%t\"}", metric, ev.OrgID, ev.AutoPaused)
 	rule := alertpkg.NewRule(spendguard.EventKindAnomaly, metric, ">", threshold, 5*time.Minute, 0, names)
-	mgr := alertpkg.NewManagerWithChannels([]*alertpkg.Rule{rule}, channels)
+	mgr := alertpkg.NewManagerWithChannels([]*alertpkg.Rule{rule}, channels, ev.OrgID)
 	mgr.Record(metric, value)
 	if sender != nil {
 		sender.Evaluate(ev.OrgID, mgr)

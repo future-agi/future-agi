@@ -1070,17 +1070,16 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       const sessionIds = [...new Set(userFacts.map(f => f.sessionId))].sort();
       // ObserveToolbar.DATE_OPTIONS / useLLMTracingFilters: real menu gestures,
       // no URL-filter or storage injection to hide the user-mode Today default.
-      const pickPastWeek = async () => {
-        await page.getByRole('button', { name: 'Today', exact: true }).click();
-        await page.getByRole('menuitem', { name: 'Past 7D', exact: true }).click();
-      };
-      const pastWeek = async (path: string, open: () => Promise<unknown>) => {
+      // A Users row click carries the list's Past 7D window (userDetailLink.js),
+      // so that action needs no menu gesture.
+      const pastWeek = async (path: string, action?: () => Promise<unknown>) => {
+        if (!action) await page.getByRole('button', { name: 'Today', exact: true }).click();
         const response = await responseAfter(r => {
           if (new URL(r.url()).pathname !== path || r.request().method() === 'OPTIONS') return false;
           const date = (JSON.parse(String(requestBody(r).filters)) as Leaf[]).find(f => f.column_id === 'created_at');
           const range = date?.filter_config.filter_value;
           return Array.isArray(range) && Date.parse(range[1]) - Date.parse(range[0]) >= 6 * 86_400_000;
-        }, open);
+        }, action ?? (() => page.getByRole('menuitem', { name: 'Past 7D', exact: true }).click()));
         const date = (JSON.parse(String(JSON.parse(response.requestJSON).filters)) as Leaf[]).find(f => f.column_id === 'created_at')!;
         expect(date.filter_config.filter_type).toBe('datetime');
         expect(date.filter_config.filter_op).toBe('between');
@@ -1093,10 +1092,10 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       };
       const person = persons.find(u => u.label === shared && u.project === allowed[0])!;
       // The click carries the Users list's own Past 7D window to the user's page.
-      const sessions = await pastWeek(SESSIONS, async () => {
-        await page.locator(`.ag-row[row-id=${JSON.stringify(`${person.project.id}:${person.id}`)}] [col-id="user_id"]`).click();
-        await expect(page).toHaveURL(url => url.pathname === `/dashboard/users/${encodeURIComponent(shared)}`, { timeout: UI_READY });
-      });
+      const sessions = await pastWeek(SESSIONS, () =>
+        page.locator(`.ag-row[row-id=${JSON.stringify(`${person.project.id}:${person.id}`)}] [col-id="user_id"]`).click());
+      await expect(page).toHaveURL(url => url.pathname === `/dashboard/users/${encodeURIComponent(shared)}`
+        && url.searchParams.has('sessionDateFilter') && url.searchParams.has('primaryTraceDateFilter'), { timeout: UI_READY });
       expect(sessions.status).toBe(200);
       const query = JSON.parse(sessions.requestJSON) as Wire;
       expect(query.project_id).toBeUndefined();

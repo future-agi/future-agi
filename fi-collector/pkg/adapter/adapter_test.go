@@ -30,6 +30,10 @@ func buildAttrs() pcommon.Map {
 	m.PutStr("llm.prompt.0.role", "user")  // overflow prefix
 	m.PutStr("input.value", "Hi")          // overflow prefix
 	m.PutStr("raw_log", `{"id":"call_1"}`) // overflow prefix (voice blob, string-typed)
+
+	// Exact-key exception to the "llm.prompt" prefix; its sibling stays overflow.
+	m.PutStr("llm.prompt_template.version", "v2.4")
+	m.PutStr("llm.prompt_template.template", "Answer {question}")
 	return m
 }
 
@@ -88,6 +92,18 @@ func TestSplit(t *testing.T) {
 	}
 	if _, ok := str["raw_log"]; ok {
 		t.Errorf("raw_log must NOT land in attrs_string")
+	}
+	if str["llm.prompt_template.version"] != "v2.4" {
+		t.Errorf("llm.prompt_template.version must land in attrs_string")
+	}
+	if _, ok := of["llm.prompt_template.version"]; ok {
+		t.Errorf("llm.prompt_template.version must NOT overflow")
+	}
+	if _, ok := of["llm.prompt_template.template"]; !ok {
+		t.Errorf("llm.prompt_template.template must overflow")
+	}
+	if _, ok := str["llm.prompt_template.template"]; ok {
+		t.Errorf("llm.prompt_template.template must NOT land in attrs_string")
 	}
 }
 

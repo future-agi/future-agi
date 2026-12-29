@@ -372,6 +372,9 @@ const InsightsView = lazyWithRetry(
 const ScoreAnalyticsView = lazyWithRetry(
   () => import("src/sections/projects/ScoreAnalytics/ScoreAnalyticsView"),
 );
+const DownloadsView = lazyWithRetry(
+  () => import("src/sections/projects/Downloads/DownloadsView"),
+);
 const AskPage = lazyWithRetry(
   () => import("src/sections/projects/LLMTracing/InstantEval/page/AskPage"),
 );
@@ -1638,6 +1641,10 @@ export const dashboardRoutes = (
         {
           path: "score-analytics",
           element: <ScoreAnalyticsView />,
+        },
+        {
+          path: "downloads",
+          element: <DownloadsView />,
         },
         {
           path: "llm-tracing",

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
+import { MD_UP, rulesOf } from "src/utils/__tests__/styleRules";
 import userEvent from "@testing-library/user-event";
 import ErrorChecksList from "../ErrorChecksList";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
@@ -152,6 +153,51 @@ describe("ErrorChecksList", () => {
     expect(screen.getByText("All 3 passed")).toBeInTheDocument();
     expect(screen.getAllByTestId("error-check-row")).toHaveLength(3);
   });
+
+  it("counts a check with no verdict as unscored, not passed", () => {
+    render(
+      <ErrorChecksList
+        checks={[
+          { label: "sentiment", result: "unscored", value: "positive" },
+          { label: "tone", result: "passed", score: 0.9 },
+          { label: "word_count", result: "failed", value: "2 / 10" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("error-checks")).toHaveTextContent(
+      "1 failed · 1 passed · 1 unscored",
+    );
+    const rows = screen.getAllByTestId("error-check-row");
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]).getByText("word_count")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("tone")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("sentiment")).toBeInTheDocument();
+    const segments = Array.from(
+      screen.getByTestId("error-checks-bar").children,
+    ).map((s) => s.getAttribute("data-segment"));
+    expect(segments).toEqual(["failed", "passed", "unscored"]);
+  });
+
+  it("never says passed when no check has a verdict", () => {
+    render(
+      <ErrorChecksList
+        checks={[
+          { label: "sentiment", result: "unscored", value: "positive" },
+          { label: "topic", result: "unscored", value: "billing" },
+        ]}
+      />,
+    );
+
+    const box = screen.getByTestId("error-checks");
+    expect(box).toHaveTextContent("2 unscored");
+    expect(box).not.toHaveTextContent(/passed/);
+    expect(screen.getAllByTestId("error-check-row")).toHaveLength(2);
+    const segments = Array.from(
+      screen.getByTestId("error-checks-bar").children,
+    ).map((s) => s.getAttribute("data-segment"));
+    expect(segments).toEqual(["unscored"]);
+  });
 });
 
 describe("ErrorMetadataPanel checks", () => {
@@ -170,7 +216,9 @@ describe("ErrorMetadataPanel checks", () => {
 
     const panel = container.firstChild;
     expect(getComputedStyle(panel).overflowX).toBe("hidden");
-    expect(getComputedStyle(panel).overflowY).toBe("auto");
+    // jsdom's computed style leaves out @media rules, so the column's own
+    // scrolling from 900 px is read from the rules.
+    expect(rulesOf(panel)[MD_UP]["overflow-y"]).toBe("auto");
     expect(screen.getByText("First seen")).toBeInTheDocument();
 
     // All 12 checks are listed; the 3 failed ones, long name included, lead.

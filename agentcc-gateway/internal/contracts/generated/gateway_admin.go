@@ -615,10 +615,12 @@ type AlertRuleFilter struct {
 }
 
 type AlertChannelConfig struct {
-	Name    *string           `json:"name,omitempty"`
-	Type    *string           `json:"type,omitempty"`
-	URL     *string           `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name          *string           `json:"name,omitempty"`
+	Type          *string           `json:"type,omitempty"`
+	URL           *string           `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SigningSecret *string           `json:"signing_secret,omitempty"`
+	RoutingKey    *string           `json:"routing_key,omitempty"`
 }
 
 type AlertingConfig struct {
@@ -1284,6 +1286,7 @@ type OrgConfig struct {
 }
 
 type CreateKeyRequest struct {
+	KeyType             *string           `json:"key_type,omitempty"`
 	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 	Name                string            `json:"name"`
 	Owner               *string           `json:"owner,omitempty"`

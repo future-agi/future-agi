@@ -11,7 +11,9 @@ from datetime import timedelta
 from threading import Barrier, Lock
 
 import pytest
-from django.db import close_old_connections, connection, connections
+from django.conf import settings
+from django.db import OperationalError, close_old_connections, connection, connections
+from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
@@ -87,6 +89,61 @@ def make_custom_eval_config_for_project(project, custom_eval_config, name):
         mapping=custom_eval_config.mapping or {},
         filters={},
     )
+
+
+def make_logs_entries(task, observation_span, base_config, rows):
+    """One entry per row (oldest first), each on its own eval config.
+
+    A row may set ``created_at``; otherwise rows are one minute apart.
+    """
+    now = timezone.now()
+    for index, row in enumerate(rows):
+        fields = dict(row)
+        created_at = fields.pop(
+            "created_at", now - timedelta(minutes=len(rows) - index)
+        )
+        config = make_custom_eval_config_for_project(
+            task.project, base_config, f"Logs Window Eval {index}"
+        )
+        entry = EvalLogger.objects.create(
+            eval_task_id=str(task.id),
+            observation_span=observation_span,
+            trace=observation_span.trace,
+            custom_eval_config=config,
+            **fields,
+        )
+        EvalLogger.objects.filter(id=entry.id).update(created_at=created_at)
+
+
+ERRORED_ENTRY = {
+    "status": EvalEntryStatus.ERRORED,
+    "error": True,
+    "error_message": "Error during evaluation: boom",
+}
+WARNED_ENTRY = {
+    "status": EvalEntryStatus.COMPLETED,
+    "output_metadata": {
+        "warnings": [
+            {
+                "type": "partial_input",
+                "empty_keys": ["context"],
+                "filled_keys": ["input"],
+                "message": "Some inputs were empty.",
+            }
+        ]
+    },
+}
+
+
+class _RecordingLogger:
+    def __init__(self):
+        self.events = []
+
+    def __getattr__(self, level):
+        def record(event, *args, **kwargs):
+            self.events.append((level, event, kwargs))
+
+        return record
 
 
 def make_sibling_project(project):
@@ -938,6 +995,232 @@ class TestEvalTaskGetLogsAPI:
         assert data["total_count"] == 2
         assert data["success_count"] == 2
         assert data["target_count"] == 1
+        assert data["counts_sampled"] is False
+        assert data["counts_row_limit"] == settings.EVAL_TASK_LOGS_COUNT_ROW_LIMIT
+
+    def test_get_logs_continuous_counts_cover_newest_window_when_over_limit(
+        self,
+        auth_client,
+        eval_task,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        make_logs_entries(
+            eval_task,
+            observation_span,
+            custom_eval_config,
+            [
+                ERRORED_ENTRY,
+                ERRORED_ENTRY,
+                {"status": EvalEntryStatus.COMPLETED},
+                WARNED_ENTRY,
+                {"status": EvalEntryStatus.COMPLETED},
+            ],
+        )
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["total_count"] == 3
+        assert data["success_count"] == 3
+        assert data["errors_count"] == 0
+        assert data["error_groups"] == []
+        assert data["warnings_count"] == 1
+        assert data["counts_sampled"] is True
+        assert data["counts_row_limit"] == 3
+
+    def test_get_logs_continuous_window_tie_on_cutoff(
+        self,
+        auth_client,
+        eval_task,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        now = timezone.now()
+        tied_at = now - timedelta(minutes=2)
+        make_logs_entries(
+            eval_task,
+            observation_span,
+            custom_eval_config,
+            [
+                {"created_at": now - timedelta(minutes=4)},
+                {"created_at": tied_at},
+                {"created_at": tied_at},
+                {"created_at": now - timedelta(minutes=1)},
+                {"created_at": now},
+            ],
+        )
+        ordered = list(
+            EvalLogger.objects.filter(eval_task_id=str(eval_task.id))
+            .order_by("-created_at", "-id")
+            .values_list("id", "created_at")
+        )
+        assert ordered[2][1] == ordered[3][1] == tied_at
+        # Everything outside the first three of the window order errors, so a
+        # cutoff on ``created_at`` alone would count the tied fourth entry.
+        EvalLogger.objects.filter(id__in=[row[0] for row in ordered[3:]]).update(
+            **ERRORED_ENTRY
+        )
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["total_count"] == 3
+        assert data["success_count"] == 3
+        assert data["errors_count"] == 0
+        assert data["counts_sampled"] is True
+
+    def test_get_logs_continuous_exact_at_limit(
+        self,
+        auth_client,
+        eval_task,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        make_logs_entries(
+            eval_task,
+            observation_span,
+            custom_eval_config,
+            [{"status": EvalEntryStatus.COMPLETED}] * 3,
+        )
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["total_count"] == 3
+        assert data["counts_sampled"] is False
+
+    def test_get_logs_historical_total_matches_progress_over_limit(
+        self,
+        auth_client,
+        project,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        task = EvalTask.objects.create(
+            project=project,
+            name="Historical Logs Window Task",
+            filters={},
+            sampling_rate=1.0,
+            run_type=RunType.HISTORICAL,
+            status=EvalTaskStatus.COMPLETED,
+            spans_limit=100,
+        )
+        task.evals.add(custom_eval_config)
+        make_logs_entries(
+            task,
+            observation_span,
+            custom_eval_config,
+            [
+                ERRORED_ENTRY,
+                {"status": EvalEntryStatus.SKIPPED, "skipped_reason": "absent"},
+                {"status": EvalEntryStatus.COMPLETED},
+                WARNED_ENTRY,
+                {"status": EvalEntryStatus.COMPLETED},
+            ],
+        )
+
+        logs = get_result(
+            auth_client.get(
+                "/tracer/eval-task/get_eval_task_logs/",
+                {"eval_task_id": str(task.id)},
+            )
+        )
+        detail = auth_client.get(f"/tracer/eval-task/{task.id}/")
+        listed = auth_client.get("/tracer/eval-task/", {"limit": 100})
+
+        assert detail.status_code == status.HTTP_200_OK
+        assert listed.status_code == status.HTTP_200_OK
+        list_row = next(
+            row for row in listed.json()["results"] if row["id"] == str(task.id)
+        )
+        assert logs["counts_sampled"] is False
+        for progress in (get_result(detail)["progress"], list_row["progress"]):
+            assert logs["total_count"] == progress["dispatched"] == 5
+            assert (
+                logs["success_count"] + logs["errors_count"] == (progress["completed"])
+            )
+            assert logs["skipped_count"] == progress["skipped"]
+
+    def test_get_logs_caps_each_statement_and_other_views_do_not(
+        self, auth_client, eval_task, monkeypatch
+    ):
+        recorded = []
+        real_reads = eval_task_views.application_postgres_reads
+
+        def recording_reads(**kwargs):
+            recorded.append(kwargs)
+            return real_reads(**kwargs)
+
+        monkeypatch.setattr(
+            eval_task_views, "application_postgres_reads", recording_reads
+        )
+
+        logs = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert logs.status_code == status.HTTP_200_OK
+        assert recorded
+        assert all(callable(kwargs["statement_timeout_ms"]) for kwargs in recorded)
+
+        recorded.clear()
+        listed = auth_client.get("/tracer/eval-task/", {"limit": 10})
+
+        assert listed.status_code == status.HTTP_200_OK
+        assert recorded
+        assert all(kwargs["statement_timeout_ms"] is None for kwargs in recorded)
+
+    def test_get_logs_statement_cancel_returns_503(
+        self, auth_client, eval_task, monkeypatch
+    ):
+        real_aggregate = QuerySet.aggregate
+
+        def cancelled_aggregate(queryset, *args, **kwargs):
+            if queryset.model is EvalLogger:
+                raise OperationalError("canceling statement due to statement timeout")
+            return real_aggregate(queryset, *args, **kwargs)
+
+        monkeypatch.setattr(QuerySet, "aggregate", cancelled_aggregate)
+        recording_logger = _RecordingLogger()
+        monkeypatch.setattr(eval_task_views, "logger", recording_logger)
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json()["code"] == "eval_task_read_unavailable"
+        unavailable = [
+            kwargs
+            for _level, event, kwargs in recording_logger.events
+            if event == "eval_task.read_unavailable"
+        ]
+        assert unavailable == [
+            {"action": "get_eval_task_logs", "error_type": "OperationalError"}
+        ]
 
     def test_get_logs_rejects_other_workspace_task(
         self, auth_client, project, user, custom_eval_config
@@ -2384,6 +2667,44 @@ class TestEvalTaskRowTypePersistence:
         assert response.status_code == status.HTTP_200_OK
         data = get_result(response)
         assert data["row_type"] == "traces"
+
+    def test_get_eval_details_returns_weekly_spend_limit(
+        self, auth_client, project, custom_eval_config
+    ):
+        """The task page hydrates the spend limit from get_eval_details."""
+        from decimal import Decimal
+
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
+
+        def create_task(name: str, limit: Decimal | None) -> EvalTask:
+            task = EvalTask.objects.create(
+                project=project,
+                name=name,
+                filters={},
+                sampling_rate=100,
+                run_type=RunType.CONTINUOUS,
+                status=EvalTaskStatus.PENDING,
+                weekly_spend_limit_usd=limit,
+            )
+            task.evals.add(custom_eval_config)
+            return task
+
+        capped = create_task("Capped task", Decimal("5"))
+        uncapped = create_task("Uncapped task", None)
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(capped.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["weekly_spend_limit_usd"] == "5"
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(uncapped.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert "weekly_spend_limit_usd" in result
+        assert result["weekly_spend_limit_usd"] is None
 
     def test_update_eval_task_rejects_row_type_change(self, auth_client, eval_task):
         """row_type is immutable after task creation.

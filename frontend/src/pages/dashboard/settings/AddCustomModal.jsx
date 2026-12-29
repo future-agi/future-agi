@@ -26,6 +26,10 @@ import { customModelValidation, readCredentialText } from "./validation";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ConfigureCustomModel from "./ConfigureCustomModel";
+import CustomModelPatternFields, {
+  validMatchPattern,
+  validMatchPriority,
+} from "src/components/custom-model-dropdown/CustomModelPatternFields";
 import APIKeyForm from "src/components/custom-model-dropdown/APIKeyForm";
 import { ShowComponent } from "src/components/show";
 import {
@@ -161,6 +165,20 @@ const AddCustomModalForm = ({
   isValid,
 }) => {
   const [radioValue, setRadioValue] = useState(RADIO_VALUES.CUSTOM_PROVIDER);
+  const matchPattern = useWatch({ control, name: "matchPattern" }) ?? "";
+  const matchPriority = useWatch({ control, name: "matchPriority" }) ?? 0;
+  const setMatchPattern = (value) =>
+    setValue("matchPattern", value, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  const setMatchPriority = (value) =>
+    setValue("matchPriority", value, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  const matchingValid =
+    validMatchPattern(matchPattern) && validMatchPriority(matchPriority);
   const clearedFieldsRef = useRef({});
   const theme = useTheme();
   const queryClient = useQueryClient();
@@ -218,6 +236,7 @@ const AddCustomModalForm = ({
   });
 
   const onSubmit = (data) => {
+    if (!matchingValid) return;
     let configJson = {};
 
     if (data.modelProvider === MODEL_PROVIDERS.CUSTOM) {
@@ -297,6 +316,8 @@ const AddCustomModalForm = ({
       model_provider: data.modelProvider,
       input_token_cost: data.inputTokenCost,
       output_token_cost: data.outputTokenCost,
+      match_pattern: matchPattern,
+      match_priority: Number(matchPriority),
       config_json: configJson,
     };
 
@@ -516,6 +537,13 @@ const AddCustomModalForm = ({
           </RadioGroup>
         </Stack>
         <Box sx={dynamicFieldsWrapperStyles}>
+          <CustomModelPatternFields
+            pattern={matchPattern}
+            priority={matchPriority}
+            onPatternChange={setMatchPattern}
+            onPriorityChange={setMatchPriority}
+            disabled={loading}
+          />
           <ShowComponent
             condition={radioValue === RADIO_VALUES.CUSTOM_PROVIDER}
           >
@@ -849,7 +877,7 @@ const AddCustomModalForm = ({
             size="small"
             loading={loading}
             aria-label={edit ? "Update custom model" : "Add custom model"}
-            disabled={!isValid}
+            disabled={!isValid || !matchingValid}
           >
             {edit ? "Update" : "Add"} Custom model
           </LoadingButton>

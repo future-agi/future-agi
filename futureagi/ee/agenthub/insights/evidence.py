@@ -21,6 +21,10 @@ Document: ``{"manifest": {...}, "fields": {span alias: {field: text}}}``.
   URLs and URLs carrying a query string (signatures, tokens) never enter the
   text; a source cut short or not parseable has every URL inventoried. Trace
   content is data: it is kept verbatim, never interpreted.
+- A trace linked to a simulation call whose run keeps no recordings has no URL
+  at all, in its text or as media (``_withhold_recordings``). Nor has a trace
+  whose ``resource_attrs``, ``metadata`` or ``attributes_extra`` was cut short
+  or does not parse, since what it links to is unknown.
 - Reads are bounded and fail closed. A cap never drops anything silently:
   what it left out is recorded in ``manifest.limits`` and marked in the text.
 - ``chars`` in the manifest count UTF-16 code units (JavaScript string
@@ -58,7 +62,9 @@ from time import monotonic
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from tracer.services import simulation_recordings as recordings
 from tracer.services.clickhouse.read_budget import (
+    ReadDeadline,
     ReadDeadlineExceeded,
     is_clickhouse_query_error,
     is_read_budget_error,
@@ -68,6 +74,8 @@ from tracer.services.clickhouse.v2.trace_detail_reads import PhysicalSpanIdentit
 SCHEMA = "insights-evidence/v1"
 UNIT_KINDS = ("trace", "session", "user")
 FIELD_ORDER = ("input", "output", "attributes", "events", "status_message", "metadata")
+# Where a span names its simulation call or carries the simulation mark.
+_RECORDING_LINK_SOURCES = ("resource_attrs", "metadata", "attributes_extra")
 
 _KIND_ALIASES = {"traces": "trace", "sessions": "session", "users": "user"}
 _STATUS_MESSAGE_CHARS = 65_536
@@ -2134,6 +2142,7 @@ class EvidenceQueryBuilder:
                         argMax(status, _version) AS latest_status,
                         argMax(status_message, _version)
                             AS latest_status_message,{inner}
+                        argMax(resource_attrs, _version) AS latest_resource_attrs,
                         argMax(tuple(trace_session_id), _version).1
                             AS latest_trace_session_id,
                         argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
@@ -2201,6 +2210,7 @@ _CONTENT_HEAVY_DERIVED = f""",
                         latest_attributes_extra
                     ) AS extra_rest,
                     toJSONString(latest_metadata) AS metadata_full,
+                    toJSONString(latest_resource_attrs) AS resource_attrs_full,
                     arraySort((k, v) -> (lengthUTF8(v), k),
                         mapKeys(latest_attrs_string), mapValues(latest_attrs_string))
                         AS attr_keys,
@@ -2235,6 +2245,9 @@ _CONTENT_HEAVY_OUTER = """
                 substringUTF8(metadata_full, 1, %(evidence_heavy_chars)s)
                     AS metadata_json,
                 lengthUTF8(metadata_full) AS metadata_chars,
+                substringUTF8(resource_attrs_full, 1, %(evidence_heavy_chars)s)
+                    AS resource_attrs_json,
+                lengthUTF8(resource_attrs_full) AS resource_attrs_chars,
                 mapFromArrays(attr_keys, arrayMap(
                     (v, before) -> substringUTF8(v, 1, toUInt64(greatest(
                         toInt64(%(evidence_heavy_chars)s) - toInt64(before), 0))),
@@ -2301,6 +2314,39 @@ class _Reader:
         rows = list(result.data or [])
         if len(rows) > max_rows:
             raise EvidenceUnavailable("result_limit_exceeded")
+        return rows
+
+    def recording_evidence(
+        self,
+        sql: str,
+        params: dict[str, Any],
+        settings: dict[str, Any],
+        timeout_ms: int,
+    ) -> list[dict[str, Any]]:
+        """Run one statement of the recording evidence read
+        (``simulation_recordings.EvidenceExecute``) inside the unit's budget.
+
+        Its caps travel in its own ``SETTINGS`` clause, since application
+        reads drop the ones they are sent with. As ``evidence_execute`` does,
+        it refuses a client that drops that clause and a row read under
+        settings that may have hidden another. An error is raised as it is:
+        a cap overrun withholds the trace, any other is no verdict."""
+        client = getattr(self._analytics, "ch_client", None)
+        recordings._require_own_settings_honoured(client)
+        self.check()
+        cap_ms = min(self._limits.query_timeout_ms, timeout_ms, self.remaining_ms())
+        clause = recordings._settings_clause(settings)
+        result = self._analytics.execute_ch_query(
+            f"/* insights_evidence:recording */\n{sql}\n{clause}",
+            params,
+            timeout_ms=cap_ms,
+            settings=settings,
+            server_execution_cap_ms=cap_ms,
+        )
+        self.query_count += 1
+        rows = list(result.data or [])
+        for row in rows:
+            recordings._require_row_settings_safe(row, require_present=True)
         return rows
 
 
@@ -2432,8 +2478,16 @@ def build_unit_snapshot(
         plan.reasons.add("unit_read_cap")
     rows = _read_content(reader, builder, kept, full, status_only, partial, limits)
     _check_organization((row.get("org_id") for row in rows.values()), organization)
+    read = full | set(partial)
+    sources: dict[int, dict[str, _Source]] = {}
+    for node in kept:
+        reader.check()
+        sources[id(node)] = _span_sources(
+            rows[node.key], node, read_heavy=id(node) in read
+        )
+    _withhold_recordings(reader, organization, project, kept, sources)
 
-    document, sources = _assemble(
+    document, media_sources = _assemble(
         kind=kind,
         key=key,
         project=project,
@@ -2441,9 +2495,10 @@ def build_unit_snapshot(
         ordered=ordered,
         priority=kept,
         selected=selected,
-        full=full | set(partial),
+        full=read,
         partial=set(partial),
         rows=rows,
+        sources=sources,
         limits=limits,
         own_storage=own_storage or default_own_storage_predicate(),
         built_at=now or datetime.now(UTC),
@@ -2452,7 +2507,7 @@ def build_unit_snapshot(
     reader.check()
     return EvidenceSnapshot(
         document=document,
-        media_sources=sources,
+        media_sources=media_sources,
         query_count=reader.query_count,
         elapsed_ms=(monotonic() - reader.started) * 1000,
     )
@@ -2910,6 +2965,12 @@ def _span_sources(
     sources["events"] = _text_source(row, "span_events", "span_events_chars")
     sources["status_message"] = status
     sources["metadata"] = _text_source(row, "metadata_json", "metadata_chars")
+    # Not fields: kept only to decide the trace's recordings, which a link or
+    # a simulation mark in either can withhold (``_withhold_recordings``).
+    sources["resource_attrs"] = _text_source(
+        row, "resource_attrs_json", "resource_attrs_chars"
+    )
+    sources["attributes_extra"] = _Source(parsed, extra.chars, extra.truncated)
     return sources
 
 
@@ -2929,21 +2990,150 @@ def _same_payload(column: _Source, copy: _Source) -> bool:
     return False
 
 
+def _links_unreadable(sources: Mapping[str, _Source]) -> bool:
+    """Whether a value that can link the span to a simulation call, or mark
+    it as one, was cut by its read or is not JSON: what it names is then
+    unknown. A value left unread is not one: the trace's own evidence read
+    covers the whole of it."""
+    for name in _RECORDING_LINK_SOURCES:
+        source = sources.get(name)
+        if source is None or source.unread:
+            continue
+        value = source.value
+        if isinstance(value, str) and value.strip():
+            value = _parse_json(value)
+        if source.truncated or value is _UNPARSED:
+            return True
+    return False
+
+
+def _holds_url(sources: Mapping[str, _Source]) -> bool:
+    """Whether a field to render reads differently on a withheld trace, so
+    its recording verdict is needed."""
+    return any(
+        not recordings.served_alike_in_strict_mode({"value": source.value})
+        for name in FIELD_ORDER
+        if (source := sources.get(name)) is not None and not source.unread
+    )
+
+
+def _read_recording_evidence(
+    reader: _Reader,
+    spans: list[tuple[dict[str, Any], Any, Any]],
+    keys: list[recordings.TraceKey],
+    verdict_free: Iterable[recordings.TraceKey],
+) -> recordings.TraceEvidence:
+    """What every stored row of the traces names, read whole
+    (``read_trace_evidence``). A failed read is no verdict, so the unit is
+    unavailable; a server that never runs the read withholds every trace."""
+    try:
+        return recordings.read_page_trace_evidence(
+            spans,
+            keys,
+            verdict_free,
+            execute=reader.recording_evidence,
+            deadline=ReadDeadline.start(max(_DEADLINE_FLOOR_MS, reader.remaining_ms())),
+        )
+    except recordings.TraceEvidenceLaneDeclined:
+        return recordings.TraceEvidence(strict=dict.fromkeys(keys, "lane_declined"))
+    except recordings.TraceEvidenceUnavailable:
+        reader.check()
+        raise EvidenceUnavailable("recording_evidence_unavailable") from None
+
+
+def _withhold_recordings(
+    reader: _Reader,
+    organization: str,
+    project: str,
+    nodes: Sequence[_Node],
+    sources: dict[int, dict[str, _Source]],
+) -> None:
+    """Take every URL out of the fields of each trace whose recordings are
+    not kept, before any of it is rendered or listed as media.
+
+    A trace is decided whole (``TracePageRecordingGate``), by every stored
+    row of it: a child span that names no call, and one left out or not read
+    under the unit's caps, follow the call their trace is linked to. A trace
+    with a link this read could not see whole (``_links_unreadable``) is
+    withheld too. A unit with no URL to withhold asks nothing."""
+    keys = [recordings.trace_evidence_key(project, node.trace_id) for node in nodes]
+    undecided: set[recordings.TraceKey] = set()
+    unreadable: set[recordings.TraceKey] = set()
+    for node, key in zip(nodes, keys, strict=True):
+        reader.check()
+        if key not in undecided and _holds_url(sources[id(node)]):
+            undecided.add(key)
+        if key not in unreadable and _links_unreadable(sources[id(node)]):
+            unreadable.add(key)
+    if not undecided:
+        return
+
+    spans: list[tuple[dict[str, Any], Any, Any]] = []
+    for node in nodes:
+        held = {
+            name: source.value
+            for name, source in sources[id(node)].items()
+            if not source.unread
+        }
+        # One attributes object per span: the gate knows a span by it.
+        attributes = held.get("attributes", {})
+        spans.append((attributes, held.get("metadata"), held.get("resource_attrs")))
+    evidence = _read_recording_evidence(reader, spans, keys, set(keys) - undecided)
+    if unreadable:
+        strict = {**evidence.strict, **dict.fromkeys(unreadable, "links_unreadable")}
+        evidence = recordings.TraceEvidence(elements=evidence.elements, strict=strict)
+    try:
+        gate = recordings.TracePageRecordingGate(
+            organization,
+            [attributes for attributes, _, _ in spans],
+            keys,
+            span_metadata=[metadata for _, metadata, _ in spans],
+            span_resources=[resources for _, _, resources in spans],
+            evidence=evidence,
+        )
+    except recordings.RecordingLookupUnavailable:
+        raise EvidenceUnavailable("recording_lookup_unavailable") from None
+
+    for node, key, (attributes, _, _) in zip(nodes, keys, spans, strict=True):
+        reader.check()
+        if not gate.withholds_trace(key):
+            continue
+        resolved_sources: dict[str, _Source] = dict(sources[id(node)])
+        for name in FIELD_ORDER:
+            source = resolved_sources.get(name)
+            if source is None or source.unread:
+                continue
+            if name == "attributes":
+                value = _with_cuts(source.value, gate.attributes(attributes, key))
+            else:
+                payload = {"value": source.value}
+                value = gate.payload(payload, attributes, key)["value"]
+            resolved_sources[name] = replace(source, value=value)
+        sources[id(node)] = resolved_sources
+
+
+def _with_cuts(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    """``after``, the attributes ``before`` as served, with the values that
+    were cut or did not parse still marked as such (``_RawText``)."""
+    served = dict(after)
+    for key, value in before.items():
+        if isinstance(value, _RawText) and isinstance(served.get(key), str):
+            served[key] = _raw_text(served[key], value.original)
+    return served
+
+
 def _render_span(
-    row: Mapping[str, Any],
-    node: _Node,
+    sources: Mapping[str, _Source],
     alias: str,
     media: _MediaRegistry,
     limits: EvidenceLimits,
     *,
-    read_heavy: bool,
     cut_reason: str = "source_cap",
 ) -> list[_Draft]:
     """The span's fields in field order (media aliases follow it), each cut
     to ``max_field_chars`` with what was cut recorded. A field cut by its
     read is recorded under ``cut_reason``: ``unit_read_cap`` for a span read
     in part to fit the unit's budget."""
-    sources = _span_sources(row, node, read_heavy=read_heavy)
     tool_names: dict[str, str] = {}
     drafts: list[_Draft] = []
     for name in FIELD_ORDER:
@@ -3018,6 +3208,7 @@ def _assemble(
     selected: set[int],
     full: set[int],
     rows: Mapping[tuple[str, str], Mapping[str, Any]],
+    sources: Mapping[int, Mapping[str, _Source]],
     limits: EvidenceLimits,
     own_storage: Callable[[str], bool],
     built_at: datetime,
@@ -3035,12 +3226,10 @@ def _assemble(
     for node in kept:  # depth-first, so media aliases follow span order
         check()
         drafts[id(node)] = _render_span(
-            rows[node.key],
-            node,
+            sources[id(node)],
             span_alias[id(node)],
             media,
             limits,
-            read_heavy=id(node) in full,
             cut_reason="unit_read_cap" if id(node) in partial else "source_cap",
         )
 

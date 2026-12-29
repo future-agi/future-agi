@@ -131,13 +131,15 @@ def start(
     recent_key: str | None = None,
     sessions_per_month: int | None = None,
     question: str = "",
+    environment: str = "",
 ) -> str:
     """Records a new running preview of the project; returns its id. A
     setup preview fills its units per day on its first read (``daily``); a
     grouping preview never does, and keeps its ``question`` so what it finds
     is noted for New grouping's picks (``found_groupings``). With
     ``recent_key`` the preview is found again by ``recent`` for
-    RECENT_TTL_S."""
+    RECENT_TTL_S. ``environment`` is the one its scope was read in ("" for
+    every environment; see ``same_environment``)."""
     preview_id = str(uuid.uuid4())
     entry = {
         "status": RUNNING,
@@ -154,6 +156,7 @@ def start(
         "daily_state": "pending" if kind == SETUP else "skip",
         "error_code": "",
         "question": str(question or "")[:QUESTION_CHARS],
+        "environment": str(environment or "").strip(),
     }
     cache.set(_key(preview_id), entry, TTL_S)
     if recent_key:
@@ -277,6 +280,14 @@ def recent(project_id, key: str) -> str | None:
     if entry is None or entry.get("status") not in (RUNNING, DONE):
         return None
     return str(preview_id)
+
+
+def same_environment(entry: dict, config) -> bool:
+    """Whether a preview was read in the config's saved environment; an
+    entry without one, and a missing config, mean every environment."""
+    kept = str(entry.get("environment") or "").strip()
+    saved = str(getattr(config, "environment", "") or "").strip()
+    return kept == saved
 
 
 def scope_key(scope, unit: str, reading=None) -> str:

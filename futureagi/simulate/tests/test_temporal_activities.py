@@ -57,6 +57,15 @@ VAPI_API_KEY = os.environ.get("VAPI_API_KEY", "test-api-key-for-testing")
 # ============================================================================
 
 
+def _voice_minutes_are_retired(org_id: str) -> bool:
+    """The rule the billed event follows. It reads the plan from the database, and
+    these tests ask from inside an event loop."""
+    from simulate.services.voice_billing import is_voice_per_minute_retired
+
+    with patch.dict(os.environ, {"DJANGO_ALLOW_ASYNC_UNSAFE": "true"}):
+        return is_voice_per_minute_retired(org_id)
+
+
 def _ee_voice_large():
     return pytest.importorskip("ee.voice.temporal.activities.voice_large")
 
@@ -3074,7 +3083,7 @@ class TestFetchAndPersistCallResultActivity:
         pv2_mod.load_catalog = lambda: retired_cat
         pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
         consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
-        consumer_mod._org_uses_v2_first = lambda _org_id: True
+        consumer_mod.org_uses_v2_first = lambda _org_id: True
         billing_pkg = types.ModuleType("ee.cloud.billing")
         billing_pkg.pricing_v2 = pv2_mod
         billing_pkg.consumer = consumer_mod
@@ -5779,7 +5788,6 @@ class TestVerifiedDerivations:
             await _result_read_env(workflow_run_id="run-2").run(deduct, arg)
 
         from ee.usage.schemas.event_types import BillingEventType
-        from simulate.services.voice_billing import is_voice_per_minute_retired
 
         events = [call.args[0] for call in emit.call_args_list]
         voice_ids = [
@@ -5792,7 +5800,7 @@ class TestVerifiedDerivations:
         assert first == retry
         assert rerun != first
         org_id = str(events[0].org_id)
-        if is_voice_per_minute_retired(org_id):
+        if _voice_minutes_are_retired(org_id):
             m_first, m_retry, m_rerun = model_ids
             assert m_first == m_retry
             assert m_rerun != m_first
@@ -5828,7 +5836,6 @@ class TestVerifiedDerivations:
             await _result_read_env(workflow_run_id="run-1").run(deduct, arg)
 
         from ee.usage.schemas.event_types import BillingEventType
-        from simulate.services.voice_billing import is_voice_per_minute_retired
 
         events = [c.args[0] for c in emit.call_args_list]
         voice_events = [
@@ -5841,7 +5848,7 @@ class TestVerifiedDerivations:
         assert event.amount == pytest.approx(minutes, abs=1e-6)
         assert event.properties["duration_seconds"] == duration_seconds
         org_id = str(event.org_id)
-        if is_voice_per_minute_retired(org_id):
+        if _voice_minutes_are_retired(org_id):
             (model_event,) = model_events
             assert model_event.amount > 0
             assert model_event.properties["duration_seconds"] == duration_seconds
@@ -6619,7 +6626,6 @@ class TestCallResultTrustWorkflow:
         expected_minutes: float | None = None,
     ) -> None:
         from ee.usage.schemas.event_types import BillingEventType
-        from simulate.services.voice_billing import is_voice_per_minute_retired
 
         events = [c.args[0] for c in emit.call_args_list]
         voice_events = [
@@ -6634,7 +6640,7 @@ class TestCallResultTrustWorkflow:
         if expected_minutes is not None:
             assert voice_event.amount == expected_minutes
         org_id = str(voice_event.org_id)
-        if is_voice_per_minute_retired(org_id):
+        if _voice_minutes_are_retired(org_id):
             from uuid import UUID
 
             (model_event,) = model_events

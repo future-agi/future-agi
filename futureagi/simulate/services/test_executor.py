@@ -439,6 +439,15 @@ def claim_text_call_charge(call_execution) -> bool:
     return True
 
 
+def text_call_charge_claimed(call_execution) -> bool:
+    """Whether this attempt of a text call was already charged (its claim,
+    ``claim_text_call_charge``, is on the row as given)."""
+    metadata = call_execution.call_metadata or {}
+    return metadata.get("text_cost_charged_attempt") == _call_attempt_key(
+        call_execution
+    )
+
+
 @contextlib.contextmanager
 def text_call_emission_scope():
     """Record, for the code run inside it, which calls had their TEXT_CALL
@@ -4548,6 +4557,7 @@ class TestExecutor:
 
                 # Store cost information
                 call_execution.cost_cents = int(float(call_data.cost) * 100)
+                cost_breakdown: Any = {}
 
                 if call_data.cost_breakdown.get(self.system_voice_provider):
                     cost_breakdown = call_data.cost_breakdown.get(
@@ -4567,14 +4577,21 @@ class TestExecutor:
                     )
 
                 from simulate.services.voice_billing import (
-                    SYSTEM_ENGINE_COSTS_METADATA_KEY,
+                    clear_system_engine_costs,
+                    mark_system_engine_costs,
                 )
 
                 cost_meta = dict(call_execution.call_metadata or {})
                 if not is_outbound:
-                    cost_meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+                    mark_system_engine_costs(
+                        cost_meta,
+                        stt=cost_breakdown.get("stt"),
+                        llm=cost_breakdown.get("llm"),
+                        tts=cost_breakdown.get("tts"),
+                        total=call_data.cost,
+                    )
                 else:
-                    cost_meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+                    clear_system_engine_costs(cost_meta)
                 call_execution.call_metadata = cost_meta
 
                 # Store analysis and evaluation data
@@ -7531,9 +7548,16 @@ class TestExecutor:
             agent = ToolEvalAgent()
 
             # Get API key and customer info from agent definition for customer call evaluation
-            agent_definition = test_execution.run_test.agent_definition
-            agent_type = agent_definition.agent_type
-            is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
+            agent_definition = (
+                getattr(test_execution, "agent_definition", None)
+                or test_execution.run_test.agent_definition
+            )
+            agent_type = agent_definition.agent_type if agent_definition else None
+            is_text_agent = (
+                agent_type == AgentDefinition.AgentTypeChoices.TEXT
+                or call_execution.simulation_call_type
+                == CallExecution.SimulationCallType.TEXT
+            )
 
             # Handle TEXT (chat) agents differently
             if livekit:

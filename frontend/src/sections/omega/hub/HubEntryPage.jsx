@@ -57,7 +57,6 @@ const TABS = ["card", "files", "versions"];
 // with (EntryHeader), and the reading width of the README text.
 const SIDE = 340;
 const PROSE = 760;
-const PAGE_WIDTH = 1400;
 const COLUMNS = { xs: "minmax(0, 1fr)", lg: `minmax(0, 1fr) ${SIDE}px` };
 // One stack of cards, each the whole width of its column: the side column
 // beside the main one, or each part of it on a narrow page.
@@ -268,7 +267,11 @@ export default function HubEntryPage() {
   // The restore of a removed entry: the private note, and why the last one was
   // refused. Kept here, because the form is drawn anew after a refusal.
   const ref = `${publisher}/${name}`;
-  const [restoring, setRestoring] = useState({ of: ref, note: "", refused: "" });
+  const [restoring, setRestoring] = useState({
+    of: ref,
+    note: "",
+    refused: "",
+  });
   const { note, refused } =
     restoring.of === ref ? restoring : { note: "", refused: "" };
   const keepRestoring = (part) =>
@@ -316,11 +319,7 @@ export default function HubEntryPage() {
 
   if (entry.isLoading || movedTo) {
     return (
-      <HubFrame
-        documentTitle={`${publisher}/${name}`}
-        maxWidth={PAGE_WIDTH}
-        nav={<HubNav />}
-      >
+      <HubFrame documentTitle={`${publisher}/${name}`} nav={<HubNav />}>
         <EntrySkeleton narrow={narrow} />
       </HubFrame>
     );
@@ -706,12 +705,7 @@ export default function HubEntryPage() {
   );
 
   return (
-    <HubFrame
-      documentTitle={data.ref}
-      testId="hub-entry"
-      maxWidth={PAGE_WIDTH}
-      nav={<HubNav />}
-    >
+    <HubFrame documentTitle={data.ref} testId="hub-entry" nav={<HubNav />}>
       <EntryHeader
         key={data.ref}
         entry={data}

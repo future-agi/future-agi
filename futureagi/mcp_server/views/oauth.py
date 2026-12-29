@@ -44,6 +44,7 @@ from mcp_server.oauth_utils import (
     verify_client_secret,
     verify_pkce_code_verifier,
 )
+from mcp_server.provider_refresh_grants import tool_groups
 from mcp_server.refresh_tokens import issue_refresh_token, rotate_refresh_token
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -788,6 +789,7 @@ class MCPOAuthTokenView(APIView):
         cache.delete(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
         cache.delete(f"{LEGACY_CODE_PKCE_PREFIX}{code}")
         session_hash = bound_session_hash
+        scope = tool_groups(auth_code.scope)
 
         with transaction.atomic():
             auth_code.user.refresh_from_db(fields=["is_active", "password"])
@@ -856,7 +858,7 @@ class MCPOAuthTokenView(APIView):
                 client_id=client_id,
                 user_id=auth_code.user.id,
                 org_id=auth_code.organization.id,
-                scope=auth_code.scope,
+                scope=scope,
                 session_hash=session_hash,
                 connection_generation=connection_generation,
                 api_key_id=bound_api_key_id,
@@ -869,7 +871,7 @@ class MCPOAuthTokenView(APIView):
                 org_id=auth_code.organization.id,
                 workspace_id=str(locked_workspace.id),
                 client_id=client_id,
-                scope=auth_code.scope,
+                scope=scope,
                 session_hash=session_hash,
                 connection_id=connection.pk,
                 connection_generation=connection_generation,
@@ -919,7 +921,7 @@ class MCPOAuthTokenView(APIView):
                 "token_type": "Bearer",
                 "expires_in": 3600,
                 "refresh_token": refresh_token,
-                "scope": ",".join(auth_code.scope),
+                "scope": ",".join(scope),
             }
         )
 
@@ -1043,6 +1045,7 @@ class MCPOAuthTokenView(APIView):
             mint_refresh_token=partial(
                 generate_refresh_token, scope_version=scope_version
             ),
+            grant_id=payload.get("grant_id"),
         )
         if not rotation.ok:
             if rotation.count_invalid_attempt:

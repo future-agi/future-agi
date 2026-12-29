@@ -590,7 +590,7 @@ func (p *GuardrailPlugin) requestRedactionsFor(ctx context.Context, rc *models.R
 	if len(r.checks) == 0 {
 		return r
 	}
-	if withBody, ok := rc.PassThrough.(interface{ Body() []byte }); ok && rc.SelectedGuardrailRequest != nil {
+	if withBody, ok := rc.PassThrough.(interface{ Body() []byte }); ok && rc.SelectedGuardrailRequest() != nil {
 		r.body = withBody.Body()
 		if req := requestForChecks(ctx, rc); req != nil {
 			r.read = append(r.read, req.Messages...)
@@ -628,14 +628,15 @@ func (p *GuardrailPlugin) confirmRequestRedactions(ctx context.Context, rc *mode
 	}
 	withBody, ok := rc.PassThrough.(interface{ Body() []byte })
 	sf := sentFields(rc)
-	if !ok || r.body == nil || rc.SelectedGuardrailRequest == nil || textNotIn(rc.SelectedGuardrailRequest.Messages, r.read) == "" {
+	selectedReq := rc.SelectedGuardrailRequest()
+	if !ok || r.body == nil || selectedReq == nil || textNotIn(selectedReq.Messages, r.read) == "" {
 		// Even when all projected text matched r.read (e.g. an identical secret
 		// present in both a rewritten pass-through field and an unread field),
 		// verify unwritten SentFields directly so the unread copy cannot
 		// pass through unredacted.
 		var proj []models.Message
-		if rc.SelectedGuardrailRequest != nil {
-			proj = rc.SelectedGuardrailRequest.Messages
+		if selectedReq != nil {
+			proj = selectedReq.Messages
 		}
 		if c, failed, err := p.unwrittenSentFieldRewrite(ctx, r.checks, outcomes, sf, proj, timeout, false); failed != nil || err != nil {
 			if failed != nil {
@@ -651,7 +652,7 @@ func (p *GuardrailPlugin) confirmRequestRedactions(ctx context.Context, rc *mode
 	}); ok {
 		trail.described, trail.describedNow = changedDescriptions(view.WrittenDescriptions())
 	}
-	c, failed, err := p.unwrittenProjectionRewrite(ctx, r.checks, outcomes, &CheckInput{Request: rc.SelectedGuardrailRequest}, trail, withBody.Body(), sf, timeout, false)
+	c, failed, err := p.unwrittenProjectionRewrite(ctx, r.checks, outcomes, &CheckInput{Request: selectedReq}, trail, withBody.Body(), sf, timeout, false)
 	if failed != nil {
 		err = errors.New("the gateway could not confirm in time that the rewrite is in the body it passes through")
 	}

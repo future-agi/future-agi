@@ -33,6 +33,7 @@ const AddDataset = ({
   currentTab,
   selectAll,
   selectAllFilters,
+  selectAllTopic,
   onSuccess,
   overlay = false,
   about = "Move this span to a dataset or create one",
@@ -177,6 +178,7 @@ const AddDataset = ({
           selectedSpans={selectedSpans}
           selectAll={selectAll}
           selectAllFilters={selectAllFilters}
+          selectAllTopic={selectAllTopic}
           currentTab={currentTab}
           onSuccess={onSuccess}
         />
@@ -189,6 +191,7 @@ const AddDataset = ({
           selectedSpans={selectedSpans}
           selectAll={selectAll}
           selectAllFilters={selectAllFilters}
+          selectAllTopic={selectAllTopic}
           currentTab={currentTab}
           onSuccess={onSuccess}
         />
@@ -206,6 +209,8 @@ AddDataset.propTypes = {
   currentTab: PropTypes.string,
   selectAll: PropTypes.bool,
   selectAllFilters: PropTypes.array,
+  // The Trace list's topic param; narrows select-all to the topic.
+  selectAllTopic: PropTypes.string,
   onSuccess: PropTypes.func,
   // Opened from a drawer that stays in sight beside it.
   overlay: PropTypes.bool,

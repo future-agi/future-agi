@@ -24,9 +24,11 @@ from tracer.services.clickhouse.read_budget import (
 )
 from tracer.utils.monitor import (
     MONITOR_CH_SETTINGS,
-    anomaly_period_values,
+    anomaly_baseline,
+    anomaly_baseline_values,
     build_monitor_ch_builder,
-    evaluation_period_seconds,
+    get_baseline_bucket_seconds,
+    get_evaluation_window_seconds,
     get_interval_kind,
     judge_anomaly,
     percentage_change_threshold,
@@ -36,7 +38,6 @@ from tracer.utils.monitor_anomaly import (
     INSUFFICIENT_HISTORY,
     NORMAL,
     aligned_history_window,
-    max_history_periods,
 )
 
 logger = structlog.get_logger(__name__)
@@ -133,13 +134,19 @@ def _read_graph_rows(
     end: dt_datetime,
     bucket_seconds: int,
     deadline: ReadDeadline,
+    *,
+    null_on_no_spend: bool = False,
 ) -> list[dict[str, Any]]:
     """``{timestamp, value}`` per bucket, within the request deadline."""
     if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
         with monitor_graph_postgres_budget(deadline):
             return builder.series(_as_aware(start), _as_aware(end), bucket_seconds)  # type: ignore[no-any-return]  # builder is Any
     query, params = builder.build_time_series_query(
-        monitor.metric_type, start, end, bucket_seconds
+        monitor.metric_type,
+        start,
+        end,
+        bucket_seconds,
+        **({"null_on_no_spend": True} if null_on_no_spend else {}),
     )
     result = analytics.execute_ch_query(
         query,
@@ -243,7 +250,7 @@ def _get_frequency_seconds(monitor: UserAlertMonitor) -> int:
     DAILY/MONTHLY metrics are evaluated over a trailing day/30 days whatever
     the alert_frequency (``_get_metric_value``), so they graph per day/month.
     """
-    return evaluation_period_seconds(monitor)
+    return get_evaluation_window_seconds(monitor)
 
 
 def _get_display_bucket_seconds(
@@ -682,18 +689,24 @@ def get_anomaly_metric_graph_data(
     *,
     deadline: ReadDeadline | None = None,
 ) -> dict[str, Any]:
-    """One point per evaluation period, each judged against the periods before
+    """One point per evaluation period, each judged against the buckets before
     it with the worker's own rule. Raises on CH errors."""
+    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        NULL_ON_NO_SPEND_METRICS,
+    )
+
     deadline = deadline or start_monitor_graph_deadline()
     period_seconds = _get_frequency_seconds(monitor)
     if not period_seconds:
         return {"graph_data": [], "alert_bar_data": []}
     period = timedelta(seconds=period_seconds)
-    periods = min(monitor.anomaly_history_periods, max_history_periods(period_seconds))
+    baseline = anomaly_baseline(monitor)
+    history_span = timedelta(seconds=baseline.bucket_seconds * baseline.buckets)
     end = _as_aware(time_window_end or timezone.now())
     measured_until = min(end, timezone.now())
     display_start = _as_aware(time_window_start or (end - timedelta(days=7)))
-    read_start, _ = aligned_history_window(display_start, period_seconds, periods)
+    first_period, _ = aligned_history_window(display_start, period_seconds, 0)
+    read_start = first_period - history_span
 
     try:
         builder = _build_monitor_graph_ch_builder(monitor, deadline)
@@ -704,8 +717,9 @@ def get_anomaly_metric_graph_data(
                 AnalyticsQueryService(),
                 read_start,
                 end,
-                period_seconds,
+                baseline.bucket_seconds,
                 deadline,
+                null_on_no_spend=monitor.metric_type in NULL_ON_NO_SPEND_METRICS,
             )
         )
         deadline.remaining_ms(floor_ms=1)
@@ -718,31 +732,41 @@ def get_anomaly_metric_graph_data(
             ) from exc
         raise
 
-    graph_data, alert_bar_data = [], []
-    past: deque[dict[str, Any]] = deque(maxlen=periods)
+    # What each period measured; a 30-day total is the sum of its days.
+    measured: dict[dt_datetime, float] = {}
     for bucket in buckets:
-        start = bucket["timestamp"]
         # A period in which nothing was measured is a gap, not a zero.
-        current = anomaly_period_values(monitor, [bucket], start, start + period)
-        if current and start + period > display_start:
-            status = "insufficient_data"
-            # The period still running holds only part of its value.
-            if start + period <= measured_until:
-                history = anomaly_period_values(
-                    monitor, past, start - period * periods, start
-                )
-                status = _ANOMALY_BAR_STATUS[
-                    judge_anomaly(monitor, current[0], history).state
-                ]
-            graph_data.append({"timestamp": start.isoformat(), "value": current[0]})
-            alert_bar_data.append(
-                {
-                    "start_timestamp": start.isoformat(),
-                    "end_timestamp": (start + period).isoformat(),
-                    "status": status,
-                }
+        if bucket["value"] is None:
+            continue
+        start, _ = aligned_history_window(bucket["timestamp"], period_seconds, 0)
+        before = measured.get(start, 0) if baseline.rolling else 0
+        measured[start] = before + bucket["value"]
+
+    graph_data, alert_bar_data = [], []
+    past: deque[dict[str, Any]] = deque()
+    unread = deque(buckets)
+    for start, value in sorted(measured.items()):
+        while unread and unread[0]["timestamp"] < start:
+            past.append(unread.popleft())
+        while past and past[0]["timestamp"] < start - history_span:
+            past.popleft()
+        if start < first_period:
+            continue
+        status = "insufficient_data"
+        # The period still running holds only part of its value.
+        if start + period <= measured_until:
+            history = anomaly_baseline_values(
+                baseline, past, start - history_span, start
             )
-        past.append(bucket)
+            status = _ANOMALY_BAR_STATUS[judge_anomaly(monitor, value, history).state]
+        graph_data.append({"timestamp": start.isoformat(), "value": value})
+        alert_bar_data.append(
+            {
+                "start_timestamp": start.isoformat(),
+                "end_timestamp": (start + period).isoformat(),
+                "status": status,
+            }
+        )
     return {"graph_data": graph_data, "alert_bar_data": alert_bar_data}
 
 
@@ -768,6 +792,7 @@ def _evaluator_percentage_band(
         hist_start,
         hist_end,
         interval_kind=get_interval_kind(monitor),
+        bucket_seconds=get_baseline_bucket_seconds(monitor),
     )
     result = analytics.execute_ch_query(
         query,

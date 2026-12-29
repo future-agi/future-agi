@@ -23,6 +23,19 @@ ALL_PLANS_SHORTHAND = "_all"
 DimensionSettlement = Literal["metered", "prepaid"]
 
 
+class MonthlyCreditConfig(BaseModel):
+    """The credit that a plan gives each month for some kinds of use."""
+
+    model_config = {"frozen": True}
+
+    amount_usd: Annotated[Decimal, Field(gt=0)] = Decimal("1000.00")
+    months: Annotated[int, Field(gt=0)] = 12
+    categories: Annotated[tuple[str, ...], Field(min_length=1)] = (
+        "observe",
+        "evaluate",
+    )
+
+
 class PlanConfig(BaseModel):
     """Configuration for a single billing plan."""
 
@@ -31,6 +44,7 @@ class PlanConfig(BaseModel):
     display_name: str = Field(..., min_length=1)
     platform_fee: Annotated[Decimal, Field(ge=0)]
     usage_caps: Literal["hard", "soft"]
+    monthly_credit: MonthlyCreditConfig | None = None
 
 
 class DimensionConfig(BaseModel):

@@ -39,7 +39,7 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     refetch: vi.fn(),
   }),
   // Each live card's answer count.
-  useLiveTaskCount: () => 312,
+  useLiveTaskCount: () => ({ count: 312, sampled: false }),
   // Their answer splits: none here.
   useLiveSplits: () => ({}),
 }));

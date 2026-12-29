@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  InputAdornment,
   LinearProgress,
   MenuItem,
   Radio,
@@ -31,13 +32,15 @@ import {
 } from "../api/configApi";
 import { AgentDescription } from "./customize/customizeParts";
 import { describedBody } from "./customize/settingsModel";
+import {
+  capToUsdInput,
+  creditsAsUsd,
+  isUsdInput,
+  usdInputToCap,
+} from "./creditUnit";
 import { useLiveRead } from "./liveApi";
 import { panel, titleStyle } from "../TopicAttention";
 
-const credits = (n) =>
-  Number.isFinite(n)
-    ? n.toLocaleString("en-US", { maximumFractionDigits: 3 })
-    : "–";
 const levels = [
   ["fast", "Fast"],
   ["balanced", "Balanced"],
@@ -117,7 +120,13 @@ export default function LiveSettings({ projectId, config, onClose }) {
   );
   const [model, setModel] = useState(config.reading_model || "fast");
   const [about, setAbout] = useState(config.agent_description ?? "");
-  const [limit, setLimit] = useState(String(config.credits?.cap ?? ""));
+  // In US dollars, as it is shown and typed (creditUnit); as it was when the
+  // dialog opened, though the settings may be read again meanwhile.
+  const [savedLimit] = useState(() => capToUsdInput(config.credits?.cap));
+  const [limit, setLimit] = useState(savedLimit);
+  // The field says "" for text that is no number ("1e309", "-"), as it does
+  // where it is empty: that must not take the limit away.
+  const [limitUnread, setLimitUnread] = useState(false);
   const [redact, setRedact] = useState(config.redact_pii !== false);
   const [stop, setStop] = useState(false);
   const [error, setError] = useState("");
@@ -133,10 +142,10 @@ export default function LiveSettings({ projectId, config, onClose }) {
   const billed = Boolean(pricing.data?.billed);
   const price = pricing.data?.per_1k?.topics?.[model];
   const basic = mode === "basic";
+  const switchingToAI = !basic && config.reading_mode !== "model";
   const rateOK =
     Number(rate) > 0 && Number(rate) <= 100 && Number.isFinite(Number(rate));
-  const capOK =
-    limit === "" || (Number.isFinite(Number(limit)) && Number(limit) >= 0);
+  const capOK = !limitUnread && isUsdInput(limit);
   const busy =
     save.isPending ||
     enable.isPending ||
@@ -163,7 +172,9 @@ export default function LiveSettings({ projectId, config, onClose }) {
       redact_pii: redact,
       ...(!basic ? { reading_model: model } : {}),
       ...describedBody(config, about, basic),
-      ...(billed ? { credit_cap: limit === "" ? null : Number(limit) } : {}),
+      ...((billed && limit !== savedLimit) || switchingToAI
+        ? { credit_cap: usdInputToCap(limit) }
+        : {}),
     });
     if (saved?.reading_mode !== mode)
       throw new Error(
@@ -229,8 +240,8 @@ export default function LiveSettings({ projectId, config, onClose }) {
       <DialogContent>
         {stop ? (
           <Typography variant="body2">
-            Stop sorting new {unit.many}. This does not remove what was already
-            sorted.
+            Stop sorting new {unit.many}. Previously sorted data follows your
+            retention settings.
           </Typography>
         ) : (
           <Stack gap={2} sx={{ pt: 0.75 }}>
@@ -331,12 +342,18 @@ export default function LiveSettings({ projectId, config, onClose }) {
               {billed && (
                 <TextField
                   size="small"
-                  label="Monthly credit limit"
+                  label="Monthly credit limit (USD)"
                   placeholder="Organization limit"
                   type="number"
-                  inputProps={{ min: 0 }}
+                  inputProps={{ min: 0, step: "any" }}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">$</InputAdornment>
+                    ),
+                  }}
                   value={limit}
                   error={!capOK}
+                  onInput={(e) => setLimitUnread(e.target.validity.badInput)}
                   onChange={(e) => {
                     setLimit(e.target.value);
                     setConfirmAI(false);
@@ -348,11 +365,11 @@ export default function LiveSettings({ projectId, config, onClose }) {
             {billed && (
               <Stack direction="row" gap={2} flexWrap="wrap">
                 <Typography variant="s1">
-                  Used this month · {credits(pricing.data.cap?.used)} credits
+                  Used this month · {creditsAsUsd(pricing.data.cap?.used)}
                 </Typography>
                 {!basic && Number.isFinite(price) && (
                   <Typography variant="s1">
-                    Est. {credits(price)} credits / 1,000 {unit.many}
+                    Est. {creditsAsUsd(price)} / 1,000 {unit.many}
                   </Typography>
                 )}
               </Stack>
@@ -400,7 +417,12 @@ export default function LiveSettings({ projectId, config, onClose }) {
                     <Button
                       variant="outlined"
                       color="inherit"
-                      disabled={!canSave || reading.data?.status === "running"}
+                      disabled={
+                        busy ||
+                        cannotQuote ||
+                        !confirmAI ||
+                        reading.data?.status === "running"
+                      }
                       onClick={startPreview}
                     >
                       Preview sample

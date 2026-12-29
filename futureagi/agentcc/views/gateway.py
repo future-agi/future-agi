@@ -161,6 +161,7 @@ from agentcc.services import connector_catalog, mcp_admin
 from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
+    without_removed_channels,
 )
 from agentcc.services.approval_store import (
     NO_STORE_CODE,
@@ -185,6 +186,7 @@ from agentcc.services.config_push import (
     kept_extra_config_secrets,
     lock_org_payload,
     measure_org_payload,
+    org_config_delivery,
     provider_left_out_reason,
     provider_write_error,
     push_all_org_configs_activity,
@@ -1207,6 +1209,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org = self._current_org(request)
             if org:
                 self._enrich_with_org_provider_counts(request, data, org)
+                # Whether the gateway skipped this org's active config, for
+                # the Overview's banner.
+                data["config_delivery"] = org_config_delivery(org.id)
             return self._gm.success_response([data])
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("gateway_list_error", e, READ_FAILED)
@@ -1234,6 +1239,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org = self._current_org(request)
             if org:
                 self._enrich_with_org_provider_counts(request, data, org)
+                # Whether the gateway skipped this org's active config, for
+                # the Overview's banner.
+                data["config_delivery"] = org_config_delivery(org.id)
             return self._gm.success_response(data)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "gateway_retrieve_error", e)
@@ -1824,6 +1832,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             value, lookups=lookups, submitted=False
                         )
                     elif field == "alerting":
+                        # A channel this save deletes leaves its rules too.
+                        value = without_removed_channels(existing, value)
                         reason = alerting_settings_error(value, lookups=lookups)
                         reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":

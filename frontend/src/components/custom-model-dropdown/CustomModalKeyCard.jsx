@@ -22,13 +22,20 @@ import APIKeyReadOnlyView from "./APIKeyReadOnlyView";
 import { Icon } from "@iconify/react";
 import CustomModalAvatar from "./CustomModalAvatar";
 import CustomModelPriceHistory from "./CustomModelPriceHistory";
+import CustomModelPatternFields, {
+  validMatchPattern,
+  validMatchPriority,
+} from "./CustomModelPatternFields";
 
-// This form receives prices and identity only, never a provider configuration.
+// This form receives prices, matching and identity only, never a provider
+// configuration.
 const EditPricesForm = ({
   id,
   modelName,
   inputPrice,
   outputPrice,
+  initialPattern,
+  initialPriority,
   onClose,
 }) => {
   const formId = useId();
@@ -54,7 +61,11 @@ const EditPricesForm = ({
       current[name] === value ? current : { ...current, [name]: value },
     );
   };
+  const [matchPattern, setMatchPattern] = useState(initialPattern ?? "");
+  const [matchPriority, setMatchPriority] = useState(initialPriority ?? 0);
   const isValid =
+    validMatchPattern(matchPattern) &&
+    validMatchPriority(matchPriority) &&
     !Object.values(priceInputErrors).some(Boolean) &&
     Object.values(prices).every(
       (value) =>
@@ -72,6 +83,8 @@ const EditPricesForm = ({
             .filter(([, value]) => value.trim() !== "")
             .map(([field, value]) => [field, Number(value)]),
         ),
+        match_pattern: matchPattern,
+        match_priority: Number(matchPriority),
       }),
     onSuccess: () => {
       [
@@ -116,6 +129,13 @@ const EditPricesForm = ({
               : "Could not update prices. Please try again."}
           </Alert>
         )}
+        <CustomModelPatternFields
+          pattern={matchPattern}
+          priority={matchPriority}
+          onPatternChange={setMatchPattern}
+          onPriorityChange={setMatchPriority}
+          disabled={isPending}
+        />
         {[
           ["input_token_cost", "Input token cost per million tokens"],
           ["output_token_cost", "Output token cost per million tokens"],
@@ -145,6 +165,8 @@ const EditPricesForm = ({
 EditPricesForm.propTypes = {
   id: PropTypes.string.isRequired,
   modelName: PropTypes.string,
+  initialPattern: PropTypes.string,
+  initialPriority: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   inputPrice: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   outputPrice: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   onClose: PropTypes.func.isRequired,
@@ -333,6 +355,8 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
           modelName={modelName}
           inputPrice={inputTokenCost}
           outputPrice={outputTokenCost}
+          initialPattern={data?.matchPattern ?? data?.match_pattern}
+          initialPriority={data?.matchPriority ?? data?.match_priority}
           onClose={() => setOpenPrices(false)}
         />
       )}

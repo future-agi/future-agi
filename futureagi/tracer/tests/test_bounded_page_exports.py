@@ -1,5 +1,6 @@
 import csv
 import io
+import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -8,6 +9,13 @@ from unittest.mock import ANY, MagicMock, patch
 import pytest
 from rest_framework import status
 
+from tracer.serializers.topics_assignments import TraceVoiceCallListTopicQuerySerializer
+from tracer.serializers.trace import (
+    TraceExportQuerySerializer,
+    TraceVoiceCallListQuerySerializer,
+)
+from tracer.tests import test_trace_bookmarks as bookmark_tests
+from tracer.tests import test_traces_of_session_pagination as pagination_tests
 from tracer.utils.helper import (
     FieldConfig,
     get_default_span_config,
@@ -19,6 +27,8 @@ from tracer.views.trace import TraceView, _voice_call_export_projection
 from tracer.views.trace_session import TraceSessionView
 
 pytestmark = pytest.mark.unit
+
+TRACE_EXPORT_URL = "/tracer/trace/get_trace_export_data/"
 
 
 def _request(query_params):
@@ -1448,3 +1458,134 @@ def test_bounded_csv_sanitizes_header_unsafe_filenames():
     assert (
         response["Content-Disposition"] == 'attachment; filename="Prod_US__traces.csv"'
     )
+
+
+def test_trace_export_query_accepts_bookmarked():
+    project_id = "00000000-0000-0000-0000-000000000001"
+
+    serializer = TraceExportQuerySerializer(
+        data={"project_id": project_id, "bookmarked": "true"}
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["bookmarked"] is True
+
+    serializer = TraceExportQuerySerializer(data={"project_id": project_id})
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data.get("bookmarked") is None
+
+
+@pytest.mark.parametrize(
+    "serializer_class",
+    [TraceVoiceCallListQuerySerializer, TraceVoiceCallListTopicQuerySerializer],
+)
+def test_voice_call_queries_refuse_bookmarked(serializer_class):
+    serializer = serializer_class(
+        data={
+            "project_id": "00000000-0000-0000-0000-000000000001",
+            "bookmarked": "true",
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert serializer.errors == {"bookmarked": ["Unknown field."]}
+
+
+def _export_traces_over_http(auth_client, project, rows, **params):
+    """GET the trace export over HTTP with ClickHouse replaced by a reader
+    that applies the builder's ``trace_id in`` predicate to ``rows``."""
+    analytics = pagination_tests.TestTracesOfSessionPagination()._routing_analytics(
+        trace_rows=rows
+    )
+    builder_filters: list[list[dict]] = []
+
+    def read_page(**kwargs):
+        filters = list(kwargs["builder"].filters)
+        builder_filters.append(filters)
+        wanted = next(
+            (
+                set(item["filter_config"]["filter_value"])
+                for item in filters
+                if item.get("column_id") == "trace_id"
+                and item["filter_config"]["filter_op"] == "in"
+            ),
+            None,
+        )
+        page_rows = [row for row in rows if wanted is None or row["trace_id"] in wanted]
+        return bookmark_tests._bounded_page(page_rows, total=len(page_rows))
+
+    with (
+        patch("tracer.views.trace._has_configured_voice_agent", return_value=False),
+        patch("tracer.views.trace._has_voice_conversation_roots", return_value=False),
+        patch("tracer.views.trace.V2AnalyticsQueryService", return_value=analytics),
+        patch("tracer.views.trace.CustomEvalConfig") as eval_configs,
+        patch("tracer.views.trace.get_annotation_labels_for_project", return_value=[]),
+        patch("tracer.views.trace._build_annotation_map_from_scores", return_value={}),
+        patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            side_effect=read_page,
+        ),
+    ):
+        eval_configs.objects.filter.return_value.select_related.return_value = []
+        response = auth_client.get(
+            TRACE_EXPORT_URL, {"project_id": str(project.id), **params}
+        )
+    return response, builder_filters
+
+
+def _exported_trace_ids(response):
+    header, *body = _rows(response)
+    column = header.index("trace_id")
+    return [row[column] for row in body if len(row) == len(header)]
+
+
+def _trace_id_filters(filters):
+    return [item for item in filters if item.get("column_id") == "trace_id"]
+
+
+@pytest.mark.django_db
+def test_bookmarked_trace_export_lists_only_bookmarked_traces(
+    auth_client, observe_project
+):
+    starred, plain = str(uuid.uuid4()), str(uuid.uuid4())
+    bookmark_tests._overlay(observe_project.id, starred)
+    rows = [
+        {"project_id": str(observe_project.id), "trace_id": trace_id}
+        for trace_id in (starred, plain)
+    ]
+
+    response, builder_filters = _export_traces_over_http(
+        auth_client, observe_project, rows, bookmarked="true"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    (trace_filter,) = _trace_id_filters(builder_filters[-1])
+    assert trace_filter["filter_config"]["filter_op"] == "in"
+    assert trace_filter["filter_config"]["filter_value"] == [starred]
+    assert _exported_trace_ids(response) == [starred]
+
+    response, builder_filters = _export_traces_over_http(
+        auth_client, observe_project, rows
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert _trace_id_filters(builder_filters[-1]) == []
+    assert sorted(_exported_trace_ids(response)) == sorted([starred, plain])
+
+
+@pytest.mark.django_db
+def test_bookmarked_voice_export_is_refused_not_exported_unscoped(
+    auth_client, observe_project
+):
+    with (
+        patch("tracer.views.trace._has_configured_voice_agent", return_value=True),
+        patch.object(TraceView, "_list_voice_calls_clickhouse") as voice_list,
+    ):
+        response = auth_client.get(
+            TRACE_EXPORT_URL,
+            {"project_id": str(observe_project.id), "bookmarked": "true"},
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert not response.get("Content-Type", "").startswith("text/csv")
+    assert "bookmarked" in response.content.decode()
+    voice_list.assert_not_called()

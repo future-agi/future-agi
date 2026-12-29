@@ -46,6 +46,12 @@
 # The explicit `bootstrap` dispatch input may be combined only with
 # `components=update-manifest` to publish the first uncertified/manual signed
 # manifest; ordinary tag pushes and dispatches never opt into it.
+# A run that selects `ee`, every stable tag push included, first checks the
+# future-agi/ee commit it pairs with (guard): the `ee_sha` input, vars.EE_SHA
+# or ee's tag of the same version. It stops before the review and before any
+# image is published when ee main cannot build a pinned commit, or when that
+# commit is stale (too far behind EE dev, diverged from it, or older than
+# Pricing V2). `allow_stale_ee` excuses only the second, on a dispatch.
 # One dispatch per version at a time: a second one waiting in the same
 # concurrency group replaces the first that is still waiting.
 #
@@ -85,6 +91,14 @@ on:
         required: false
         default: ""
         type: string
+      allow_stale_ee:
+        description: >-
+          Emergency hotfix only: release `ee` from a commit that is too far
+          behind EE dev, has diverged from it, or predates Pricing V2. Who
+          allowed it, and what was overridden, is written to the run summary.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -110,6 +124,8 @@ jobs:
       components: ${{ steps.v.outputs.components }}
       # `not-needed` only for a dispatch that builds nothing, else `required`.
       backend_gate: ${{ steps.v.outputs.backend_gate }}
+      # The checked future-agi/ee commit; empty when `ee` is not selected.
+      ee_sha: ${{ steps.ee.outputs.ee_sha }}
     steps:
       - id: v
         shell: bash
@@ -258,6 +274,111 @@ jobs:
           fi
           echo "backend_gate=$backend_gate" >> "$GITHUB_OUTPUT"
           echo "components: $components"
+
+      # The EE commit this release pairs with, resolved and checked here, before
+      # the review and before any image is pushed or `latest` moves: a refusal
+      # after that would leave a published platform without its EE image. These
+      # are steps of their own because approve repeats the script above.
+      - uses: actions/create-github-app-token@v2
+        id: ee-read-token
+        if: contains(steps.v.outputs.components, '"ee"')
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: future-agi
+          repositories: ee
+          permission-contents: read
+      - name: Check the EE commit before anything is published
+        id: ee
+        if: contains(steps.v.outputs.components, '"ee"')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.ee-read-token.outputs.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
+          VAR_EE_SHA: ${{ vars.EE_SHA }}
+          # Only a dispatch can set it; a tag push reads false.
+          ALLOW_STALE_EE: ${{ inputs.allow_stale_ee || false }}
+          # The most commits EE dev may have that the paired commit does not.
+          EE_MAX_BEHIND_COMMITS: ${{ vars.EE_MAX_BEHIND_COMMITS || '20' }}
+        run: |
+          set -euo pipefail
+          ee=repos/future-agi/ee
+          raw='Accept: application/vnd.github.raw+json'
+          refuse() { echo "::error::$1"; exit 1; }
+
+          # 1. Which commit: the input, the variable, or ee's tag of this version.
+          ee_ref="${REQUESTED_EE_SHA:-${VAR_EE_SHA:-}}"
+          if [ -n "${ee_ref}" ]; then
+            [[ "${ee_ref}" =~ ^[0-9a-fA-F]{7,40}$ ]] || refuse "'${ee_ref}' is not a valid EE commit SHA"
+            resolved_ee_sha=$(gh api "${ee}/commits/${ee_ref}" --jq '.sha')
+          elif ! resolved_ee_sha=$(gh api "${ee}/commits/${VERSION}" --jq '.sha' 2>/dev/null); then
+            refuse "No explicit EE SHA pin (ee_sha input / vars.EE_SHA) or matching future-agi/ee tag ${VERSION} found; refusing an unpinned EE release"
+          fi
+          [[ "${resolved_ee_sha}" =~ ^[0-9a-f]{40}$ ]] || refuse "Resolved EE commit '${resolved_ee_sha}' is not a 40-char SHA"
+
+          # 2. ee runs its default branch's receiver, whatever commit is sent.
+          # One that does not read client_payload.ee_sha builds ee main and
+          # ignores the pin, so allow_stale_ee cannot excuse it: only a pin on
+          # ee main itself is then what gets built.
+          ee_main=$(gh api "${ee}/commits/main" --jq '.sha')
+          receiver=$(gh api -H "${raw}" "${ee}/contents/.github/workflows/release-image.yml?ref=main")
+          if [[ "${receiver}" != *client_payload.ee_sha* ]]; then
+            [ "${resolved_ee_sha}" = "${ee_main}" ] ||
+              refuse "release-image.yml on ee main (${ee_main}) does not read client_payload.ee_sha: it would build ee main, not ${resolved_ee_sha}. Promote ee dev to ee main first."
+            echo "::warning::release-image.yml on ee main does not read client_payload.ee_sha; it builds ee main, which is the pinned commit now"
+          fi
+
+          # 3. What makes the commit stale: allow_stale_ee can excuse these.
+          stale=()
+          [[ "${EE_MAX_BEHIND_COMMITS}" =~ ^[0-9]+$ ]] || refuse "EE_MAX_BEHIND_COMMITS must be a non-negative integer"
+          # compare/<commit>...dev: ahead_by counts what dev has and the commit
+          # lacks; behind_by counts the commit's own commits that dev lacks.
+          compare=$(gh api "${ee}/compare/${resolved_ee_sha}...dev" --jq '"\(.status) \(.ahead_by) \(.behind_by)"')
+          read -r status missing own <<<"${compare}"
+          [[ "${missing}" =~ ^[0-9]+$ && "${own}" =~ ^[0-9]+$ ]] || refuse "could not compare ${resolved_ee_sha} with EE dev ('${compare}')"
+          if (( 10#${missing} > 10#${EE_MAX_BEHIND_COMMITS} )); then
+            stale+=("it lacks ${missing} commits of EE dev (maximum ${EE_MAX_BEHIND_COMMITS})")
+          fi
+          if [ "${status}" = diverged ]; then
+            stale+=("it has diverged from EE dev: ${own} commits of its own, ${missing} of dev's missing")
+          fi
+          # Pricing V2 and its zero markup ship together: an older EE commit
+          # bills this platform's customers by the old contract.
+          if ! found=$(gh api "${ee}/contents/billing/pricing_v2.py?ref=${resolved_ee_sha}" --jq '.path' 2>&1); then
+            [[ "${found}" == *"HTTP 404"* ]] || refuse "could not read billing/pricing_v2.py at ${resolved_ee_sha}: ${found}"
+            stale+=("it has no billing/pricing_v2.py (Pricing V2)")
+          fi
+          billing=$(gh api -H "${raw}" "${ee}/contents/billing.yaml?ref=${resolved_ee_sha}")
+          markup_line=$(grep -E '^ai_cost_markup:' <<<"${billing}" || true)
+          markup_re='^ai_cost_markup:[[:space:]]*([0-9]+(\.[0-9]+)?)'
+          [[ "${markup_line}" =~ $markup_re ]] || refuse "no readable ai_cost_markup in billing.yaml at ${resolved_ee_sha}"
+          markup="${BASH_REMATCH[1]}"
+          if [[ "${markup}" =~ ^1\.20*$ ]]; then
+            stale+=("its billing.yaml still has ai_cost_markup: ${markup}")
+          fi
+
+          if (( ${#stale[@]} > 0 )); then
+            if [ "${ALLOW_STALE_EE}" != true ]; then
+              for reason in "${stale[@]}"; do
+                echo "::error::EE commit ${resolved_ee_sha} is stale: ${reason}"
+              done
+              refuse "Refusing the release before anything is published. Pin a current EE commit with ee_sha or vars.EE_SHA; for an emergency hotfix, dispatch with allow_stale_ee=true."
+            fi
+            {
+              echo "### allow_stale_ee: ${VERSION} is released with a stale EE commit"
+              echo
+              echo "- EE commit: \`${resolved_ee_sha}\`"
+              echo "- Allowed by: ${GITHUB_TRIGGERING_ACTOR} (run ${GITHUB_RUN_ID}, attempt ${GITHUB_RUN_ATTEMPT})"
+              for reason in "${stale[@]}"; do echo "- Overridden: ${reason}"; done
+            } >> "$GITHUB_STEP_SUMMARY"
+            for reason in "${stale[@]}"; do
+              echo "::warning::allow_stale_ee by ${GITHUB_TRIGGERING_ACTOR}: EE commit ${resolved_ee_sha}: ${reason}"
+            done
+          else
+            echo "EE commit ${resolved_ee_sha} passed: ${status}, ${missing} commits of EE dev missing (maximum ${EE_MAX_BEHIND_COMMITS}), markup ${markup}"
+          fi
+          echo "ee_sha=${resolved_ee_sha}" >> "$GITHUB_OUTPUT"
 
   # The one review of a release run: every other job waits on it. The image
   # builds run in production-auto, which has no reviewers.
@@ -915,25 +1036,14 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ needs.guard.outputs.version }}
-          REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
-          VAR_EE_SHA: ${{ vars.EE_SHA }}
+          # The commit the guard resolved and checked before anything was
+          # published: never resolved again here, so it cannot have moved.
+          RESOLVED_EE_SHA: ${{ needs.guard.outputs.ee_sha }}
         run: |
           set -euo pipefail
-          ee_ref="${REQUESTED_EE_SHA:-${VAR_EE_SHA:-}}"
-          if [ -n "${ee_ref}" ]; then
-            if [[ ! "${ee_ref}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-              echo "::error::'${ee_ref}' is not a valid EE commit SHA"
-              exit 1
-            fi
-            resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${ee_ref}" --jq '.sha')
-          elif resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${VERSION}" --jq '.sha' 2>/dev/null); then
-            :
-          else
-            echo "::error::No explicit EE SHA pin (ee_sha input / vars.EE_SHA) or matching future-agi/ee tag ${VERSION} found; refusing unpinned dispatch-ee"
-            exit 1
-          fi
+          resolved_ee_sha="${RESOLVED_EE_SHA}"
           if [[ ! "${resolved_ee_sha}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Resolved EE commit '${resolved_ee_sha}' is not a 40-char SHA"
+            echo "::error::the guard passed no checked EE commit ('${resolved_ee_sha}'); refusing unpinned dispatch-ee"
             exit 1
           fi
           gh api -X POST repos/future-agi/ee/dispatches \

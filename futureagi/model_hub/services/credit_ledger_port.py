@@ -2260,8 +2260,15 @@ def cost_from_response(model_name: str | None, response: Any) -> Decimal | None:
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
+            from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.response_formatter import (
+                resolve_pricing_model,
+            )
 
-            priced_model = getattr(response, "model", None) or model_name or ""
+            # An answer can name the model without its provider, and the bare
+            # name can carry another provider's price.
+            priced_model = resolve_pricing_model(
+                model_name, getattr(response, "model", None)
+            )
             cost_info = calculate_total_cost(priced_model, usage)
             if cost_info.get("pricing_source") == "available_models":
                 amount = _to_decimal(cost_info.get("total_cost"))

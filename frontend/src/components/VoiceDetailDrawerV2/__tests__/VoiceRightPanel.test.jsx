@@ -238,6 +238,57 @@ describe("VoiceRightPanel", () => {
     expect(screen.getByText(/1 failed/)).toBeInTheDocument();
   });
 
+  it("marks required and optional evals and shows the score each one needs", async () => {
+    renderWithQueryClient(
+      <VoiceRightPanel
+        data={{
+          id: "call-1",
+          module: "simulate",
+          status: "completed",
+          provider: "livekit",
+          transcript: [],
+          eval_metrics: {
+            "eval-task": {
+              id: "eval-task",
+              name: "task_completion",
+              value: 0.65,
+              type: "score",
+            },
+            "eval-tone": {
+              id: "eval-tone",
+              name: "tone",
+              value: "Passed",
+              type: "Pass/Fail",
+            },
+          },
+          evaluations: [
+            {
+              id: "eval-task",
+              passed: false,
+              required: true,
+              optional: false,
+              pass_threshold: 0.7,
+            },
+            {
+              id: "eval-tone",
+              passed: true,
+              required: false,
+              optional: true,
+              pass_threshold: null,
+            },
+          ],
+        }}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Evals" }));
+
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
+    expect(screen.getAllByText(/^pass ≥/)).toHaveLength(1);
+    expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
+  });
+
   it("marks a removed eval and leaves it out of the pass count", async () => {
     renderWithQueryClient(
       <VoiceRightPanel

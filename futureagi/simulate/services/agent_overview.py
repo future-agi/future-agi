@@ -976,11 +976,8 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
 
     direct_counts: dict[UUID, int] = {}
     for av_id, job_rt_id in (
-        HostedHarnessJob.no_workspace_objects.filter(
-            agent_version_id__in=ids,
-            environment__isnull=True,
-            deleted=False,
-        )
+        environment_jobs()
+        .filter(agent_version_id__in=ids)
         .filter(Q(run_test_id__isnull=True) | Q(run_test__deleted=False))
         .values_list("agent_version_id", "run_test_id")
     ):
@@ -989,12 +986,11 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             direct_counts[av_id] = direct_counts.get(av_id, 0) + 1
 
     if rt_to_version:
-        for linked_rt_id in HostedHarnessJob.no_workspace_objects.filter(
-            agent_version__isnull=True,
-            run_test_id__in=list(rt_to_version),
-            environment__isnull=True,
-            deleted=False,
-        ).values_list("run_test_id", flat=True):
+        for linked_rt_id in (
+            environment_jobs()
+            .filter(agent_version__isnull=True, run_test_id__in=list(rt_to_version))
+            .values_list("run_test_id", flat=True)
+        ):
             linked_vid = rt_to_version.get(linked_rt_id)
             if linked_vid is not None:
                 direct_counts[linked_vid] = direct_counts.get(linked_vid, 0) + 1

@@ -247,7 +247,11 @@ class TestOME1608AdminBulkContractSync:
         )
         monkeypatch.setattr(
             "ee.usage.services.scoped_credits.mark_contract_invoice_paid",
-            lambda inv, actor=None: {"paid": True},
+            lambda inv, actor=None, **_payment: {
+                "paid": True,
+                "contract": inv.contract,
+                "contract_activated": True,
+            },
         )
 
         contract = SimpleNamespace(pk="c-paid", organization_id="org-paid")

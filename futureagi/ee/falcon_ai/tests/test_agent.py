@@ -14,7 +14,7 @@ import contextvars
 import json
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 
 import httpx
 import pytest
@@ -526,7 +526,7 @@ class TestAgentRun:
             )
 
         mock_cost.assert_called_once_with(
-            "turing_small", {"prompt_tokens": 10, "completion_tokens": 20}
+            "turing_small", {"prompt_tokens": 10, "completion_tokens": 20}, at=ANY
         )
         credits.assert_called_once_with(0.003)
         event = mock_emit.call_args.args[0]

@@ -226,11 +226,13 @@ def draft_cost() -> float:
     return _price(THINKING, DRAFT_TOKENS)
 
 
-def preview_cost(models: dict | None = None) -> float:
+def preview_cost(models: dict | None = None, units: int | None = None) -> float:
     """Preview reads each of its units whole in one call, on the agent (at
     its ``models``) or the built-in engine, whatever contract a report would
     read them on."""
-    return PREVIEW_UNITS * _price(FAST, READ_TOKENS, models)
+    return max(0, units if units is not None else PREVIEW_UNITS) * _price(
+        FAST, READ_TOKENS, models
+    )
 
 
 def applies() -> bool:
@@ -338,6 +340,7 @@ def charge(
     models: dict | None = None,
     properties: dict | None = None,
     recorded: tuple[float, datetime] | None = None,
+    acknowledged: bool = False,
 ) -> float:
     """Emit the usage event for model calls that cost ``cost_usd``. Returns
     the credits charged (0 when nothing was spent). Never raises: the user's
@@ -357,7 +360,7 @@ def charge(
     extra = dict(properties or {})
     try:
         from ee.usage.schemas.events import UsageEvent
-        from ee.usage.services.emitter import emit
+        from ee.usage.services.emitter import emit, emit_with_ack
 
         properties = {
             **extra,
@@ -389,7 +392,11 @@ def charge(
             properties=properties,
             **given,
         )
-        emit(event)
+        if acknowledged:
+            if not emit_with_ack(event):
+                return 0.0
+        else:
+            emit(event)
     except Exception:
         logger.exception("insight_usage_emit_failed", org_id=str(org_id), source=source)
         return 0.0

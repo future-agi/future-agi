@@ -32,7 +32,11 @@ from typing import Any
 
 from django.db.models import prefetch_related_objects
 
-from evaluations.usage_step import log_unreadable_step
+from evaluations.usage_step import (
+    UsageStep,
+    log_unreadable_step,
+    scheduled_activity,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -63,6 +67,9 @@ class CompositeEvaluationRunner:
     dispatch between single and composite without any shape change at the
     call site.
     """
+
+    # The scheduled activity that evaluates the rows, read by run_prompt.
+    usage_scope: tuple[str, str] | None = None
 
     def __init__(
         self,
@@ -568,6 +575,7 @@ class CompositeEvaluationRunner:
             from model_hub.services.jury_dataset_reports import begin_run
 
             self.jury_run = begin_run(self, rows)
+            self.usage_scope = scheduled_activity()
 
             from model_hub.services.experiment_utils import is_user_eval_stopped
 
@@ -633,6 +641,17 @@ class CompositeEvaluationRunner:
                 )
             raise e
 
+    def _row_usage_step(self, row: Row, column: Column) -> UsageStep | None:
+        """The step this row's composite is, so that a child is billed once when the
+        task runs again. None when the task is not known."""
+        if self.usage_scope is None or self.dataset is None or self.template is None:
+            return None
+        return UsageStep(
+            evaluated=(self.dataset.id, column.id, row.id),
+            run=self.usage_scope,
+            evaluator=(self.user_eval_metric_id, self.template.id),
+        )
+
     def _run_single_row(
         self,
         row: Row,
@@ -663,6 +682,7 @@ class CompositeEvaluationRunner:
                 model=model,
                 source="composite_eval_dataset",
                 weight_overrides=weight_overrides,
+                usage_step=self._row_usage_step(row, column),
             )
 
             self._write_cell(column, row, outcome)

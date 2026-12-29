@@ -65,6 +65,8 @@ PRODUCTION_COMPOSE_HINT = (
 )
 COMPOSE_FILES = (STANDALONE_FILE, DISTRIBUTED_FILE, PRODUCTION_OVERLAY)
 DIGEST = "sha256:" + "a" * 64
+ADMIN_TOKEN = "installed-admin-fixture"
+ADMIN_TOKEN_ENTRY = f"AGENTCC_ADMIN_TOKEN={ADMIN_TOKEN}\n"
 
 
 # ----------------------------------------------------------------- fakes --
@@ -263,8 +265,15 @@ class TempRootTest(unittest.TestCase):
         return Installation(self.root, environ={} if environ is None else environ,
                             runner=runner if runner is not None else Runner(), compose=compose, **kwargs)
 
+    def write_env(self, relative, text=""):
+        """An env file production Compose calls accept: owner-only, with the token."""
+
+        path = self.write(relative, text + ADMIN_TOKEN_ENTRY)
+        path.chmod(0o600)
+        return path
+
     def production_files(self, env_text="FUTURE_AGI_VERSION=v1.0.0\n"):
-        self.write(PRODUCTION_ENV, env_text)
+        self.write_env(PRODUCTION_ENV, env_text)
         self.write(DISTRIBUTED_FILE, "services: {}\n")
         self.write(PRODUCTION_OVERLAY, "services: {}\n")
 
@@ -727,7 +736,8 @@ class ComposePreflightIntegrationTests(TempRootTest):
             text += f"COMPOSE_PROJECT_NAME={project}\n"
         if self.production:
             self.write(".env", "COMPOSE_PROJECT_NAME=ignored-dotenv\nFUTURE_AGI_VERSION=v0.0.0\n")
-        self.write(str(self.env_file.relative_to(self.root)), text)
+        write = self.write_env if self.production else self.write
+        write(str(self.env_file.relative_to(self.root)), text)
 
     def args(self):
         if self.production:
@@ -865,7 +875,10 @@ class ProductionTests(TempRootTest):
         self.assertTrue(inst.production)
         self.assertEqual(inst.env_file, self.root / PRODUCTION_ENV)
         self.assertEqual(inst.relative(inst.env_file), "deploy/.env.production")
-        self.assertEqual(inst.env, {"FUTURE_AGI_VERSION": "v1.0.0"})
+        self.assertEqual(
+            inst.env,
+            {"FUTURE_AGI_VERSION": "v1.0.0", "AGENTCC_ADMIN_TOKEN": ADMIN_TOKEN},
+        )
 
     def test_production_needs_no_checkout_env(self):
         self.production_files()
@@ -1189,6 +1202,42 @@ class RunTests(TempRootTest):
         env = runner.calls[-1][1]["env"].copy()
         self.assertFalse(Path(env.pop("FI_ADMIN_ENV_DIR")).exists())
         self.assertTrue(env == {"PATH": "/bin"})
+
+    def test_production_compose_requires_an_owner_only_env_file(self):
+        self.production_files()
+        runner = Runner()
+        inst = Installation(
+            self.root, production=True, environ={}, runner=runner, compose=COMPOSE
+        )
+        for mode in (0o640, 0o604, 0o620, 0o644):
+            with self.subTest(mode=oct(mode)):
+                inst.env_file.chmod(mode)
+                with self.assertRaisesRegex(EnvFileError, "run chmod 600"):
+                    inst.compose_run("config", "--quiet")
+        self.assertEqual(runner.calls, [])
+        # Only Compose reads the env file: other commands do not depend on its mode.
+        inst.run(["docker", "ps"])
+        inst.env_file.chmod(0o600)
+        inst.compose_run("config", "--quiet")
+        self.assertEqual(
+            runner.commands(),
+            [["docker", "ps"], inst.compose_args("config", "--quiet")],
+        )
+
+    def test_production_compose_requires_the_admin_token(self):
+        self.production_files()
+        runner = Runner()
+        inst = Installation(
+            self.root, production=True, environ={}, runner=runner, compose=COMPOSE
+        )
+        for entry in ("", "AGENTCC_ADMIN_TOKEN=\n", 'AGENTCC_ADMIN_TOKEN=""\n'):
+            with self.subTest(entry=entry):
+                inst.env_file.write_text(
+                    "FUTURE_AGI_VERSION=v1.0.0\n" + entry, encoding="utf-8"
+                )
+                with self.assertRaisesRegex(EnvFileError, "set AGENTCC_ADMIN_TOKEN"):
+                    inst.compose_run("config", "--quiet")
+        self.assertEqual(runner.calls, [])
 
     def test_nonzero_exit_raises_with_description(self):
         runner = Runner(lambda args, kwargs: completed(17, "", "warning\nError: service \"app\" refers to bad\n\n"))
@@ -3043,9 +3092,12 @@ class InstallOverlayEnvAdditions(TempRootTest):
         inst.overlay_env({"FUTURE_AGI_VERSION": "v1.2.0", "FRONTEND_VERSION": None})
         self.assertEqual(inst.subprocess_env(), {"PATH": "/bin", "FUTURE_AGI_VERSION": "v1.2.0",
                                                  "FRONTEND_VERSION": ""})
-        self.assertEqual(inst.env, {"FUTURE_AGI_VERSION": "v1.2.0", "PG_PASSWORD": "file"})
-        self.assertEqual(read_env_file(inst.env_file),
-                         {"FUTURE_AGI_VERSION": "v1.0.0", "FRONTEND_VERSION": "v1.0.0", "PG_PASSWORD": "file"})
+        kept = {"PG_PASSWORD": "file", "AGENTCC_ADMIN_TOKEN": ADMIN_TOKEN}
+        self.assertEqual(inst.env, {"FUTURE_AGI_VERSION": "v1.2.0", **kept})
+        self.assertEqual(
+            read_env_file(inst.env_file),
+            {"FUTURE_AGI_VERSION": "v1.0.0", "FRONTEND_VERSION": "v1.0.0", **kept},
+        )
 
     def test_overlay_values_are_copied(self):
         inst = self.install("")
@@ -3627,10 +3679,11 @@ class InstallRound2IdentityTests(TempRootTest):
 
     def test_production_with_a_custom_env_file_inside_and_outside_the_checkout(self):
         self.production_files()
-        inside = self.write("deploy/prod eu.env", "")
+        inside = self.write_env("deploy/prod eu.env")
         with tempfile.TemporaryDirectory() as tmp:
             outside = Path(tmp).resolve() / "staging.env"
-            outside.write_text("", encoding="utf-8")
+            outside.write_text(ADMIN_TOKEN_ENTRY, encoding="utf-8")
+            outside.chmod(0o600)
             for env_file, shown in ((inside, "deploy/prod eu.env"), (outside, str(outside))):
                 with self.subTest(env_file=shown):
                     inst = Installation(self.root, production=True, env_file=env_file, environ={},
@@ -3644,7 +3697,7 @@ class InstallRound2IdentityTests(TempRootTest):
 
     def test_two_installs_of_one_checkout_differ(self):
         self.production_files()
-        staging = self.write("deploy/.env.staging", "")
+        staging = self.write_env("deploy/.env.staging")
         first = Installation(self.root, production=True, environ={}, runner=self.runner(), compose=COMPOSE)
         second = Installation(self.root, production=True, env_file=staging, environ={},
                               runner=self.runner("staging"), compose=COMPOSE)
@@ -4815,7 +4868,9 @@ class FullStackProductionTests(unittest.TestCase):
         self.env_file = self.root / PRODUCTION_ENV
         self.env_file.write_text(f"FUTURE_AGI_VERSION={self.OLD}\nFRONTEND_VERSION={self.OLD}\n"
                                  "PG_PASSWORD=prod-password-value\n"
+                                 f"AGENTCC_ADMIN_TOKEN={ADMIN_TOKEN}\n"
                                  "FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\nGATEWAY_POOL_MASTER_KEY=operator-pool-key-0123456789abcdef0123456789\n")
+        self.env_file.chmod(0o600)
         self.backup_log = base / "backups.log"
         hook = base / "backup hook.py"
         hook.write_text(f"open({str(self.backup_log)!r}, 'a').write('backup\\n')\n")
@@ -5361,6 +5416,7 @@ class CliRound3FullStackTests(unittest.TestCase):
     def test_the_printed_recovery_for_another_installs_journal_only_recovers_it(self):
         other_env = self.root / "deploy" / "prod eu.env"
         other_env.write_text(self.env_file.read_text())
+        other_env.chmod(0o600)
         other = "./bin/update --production --env-file 'deploy/prod eu.env'"
 
         # The default install's finishing run is killed once it has replaced the backend.
@@ -6314,6 +6370,7 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
             lines.append("AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key")
             lines.append("CODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789")
             (root / PRODUCTION_ENV).write_text("\n".join([*lines, *env_lines]) + "\n", encoding="utf-8")
+            (root / PRODUCTION_ENV).chmod(0o600)
         else:
             text = (ROOT / ".env.example").read_text(encoding="utf-8")
             (root / ".env").write_text(text + "\n" + "".join(line + "\n" for line in env_lines), encoding="utf-8")
@@ -7395,11 +7452,6 @@ class InstallRound5CheckStackTests(TempRootTest):
                 inst = self.inst(production=production, caller_cwd=elsewhere)
                 if production:
                     copy_production_helper(self.root)
-                    # The helper takes an owner-only env file that sets the admin token.
-                    env_file = self.root / PRODUCTION_ENV
-                    with env_file.open("a", encoding="utf-8") as stream:
-                        stream.write("AGENTCC_ADMIN_TOKEN=pasted-current-fixture\n")
-                    env_file.chmod(0o600)
                 commands = re.findall(r"`([^`]+)`", inst.check_stack([])[0])
                 ran = [self.pasted(command, elsewhere) for command in commands]
                 self.assertEqual({directory for directory, _ in ran}, {self.root})
@@ -7575,7 +7627,7 @@ class InstallRound6ShellRuleTests(TempRootTest):
     def production(self, *, env_file=None, **kwargs):
         self.production_files()
         if env_file is not None:
-            self.write(env_file, "FUTURE_AGI_VERSION=v1.0.0\n")
+            self.write_env(env_file, "FUTURE_AGI_VERSION=v1.0.0\n")
             kwargs["env_file"] = self.root / env_file
         return Installation(self.root, production=True, environ={}, runner=Runner(docker_handler()),
                             compose=COMPOSE, **kwargs)
@@ -9035,7 +9087,9 @@ class CheckoutOwnershipTests(TempRootTest):
 
     def test_production_requires_its_actual_env_file_and_accepts_a_custom_file(self):
         self.production_files()
-        custom = self.write("secrets/prod custom.env", "FUTURE_AGI_VERSION=v1.0.0\n")
+        custom = self.write_env(
+            "secrets/prod custom.env", "FUTURE_AGI_VERSION=v1.0.0\n"
+        )
         for env_file in (self.root / PRODUCTION_ENV, custom):
             with self.subTest(env_file=env_file):
                 record = self.record("backend")

@@ -1186,7 +1186,10 @@ export default function ErrorFeedDetailView() {
                   <OverviewTab _error={currentError} />
                 )}
                 {activeTabKey === "traces" && (
-                  <TracesTab error={currentError} />
+                  <TracesTab
+                    key={currentError.cluster_id}
+                    error={currentError}
+                  />
                 )}
                 {activeTabKey === "trends" && (
                   <TrendsTab error={currentError} />

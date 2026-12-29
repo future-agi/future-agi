@@ -82,6 +82,10 @@ def _emitted_for_a_call(*, uses_v2_pricing, and_also=(), **reported):
             "simulate.services.harness_usage._org_uses_v2_pricing",
             return_value=uses_v2_pricing,
         ),
+        patch(
+            "simulate.services.harness_usage._is_new_organization",
+            return_value=False,
+        ),
     ):
         harness_usage.emit_harness_usage(attempt, {"records": records})
     return [(event.event_type, event.amount) for event in emitted]

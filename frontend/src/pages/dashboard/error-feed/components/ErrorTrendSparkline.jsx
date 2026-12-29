@@ -1,17 +1,17 @@
 import React, { useId, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Tooltip, Typography, useTheme } from "@mui/material";
-import { format } from "date-fns";
 import { seriesColor } from "src/theme/data-colors";
+import { formatUtcDate } from "src/sections/settings/BillingV2/contractDates";
 
-// The server counts events by UTC day. This is that day, `back` days earlier,
-// as a local midnight, so its label names the same date in every time zone.
+// The server counts events by UTC day. Keep the seven-day shape for sparse
+// responses while preserving a complete server-provided series when present.
 function utcDay(at, back = 0) {
-  return new Date(
+  return Date.UTC(
     at.getUTCFullYear(),
     at.getUTCMonth(),
     at.getUTCDate() - back,
-  ).getTime();
+  );
 }
 
 function padToRange(data, days = 7) {
@@ -20,7 +20,10 @@ function padToRange(data, days = 7) {
   const buckets = new Map();
   for (let i = days - 1; i >= 0; i--) {
     const timestamp = utcDay(now, i);
-    buckets.set(timestamp, { timestamp, value: 0 });
+    buckets.set(timestamp, {
+      timestamp: new Date(timestamp).toISOString(),
+      value: 0,
+    });
   }
   for (const pt of data) {
     const key = utcDay(new Date(pt.timestamp));
@@ -48,16 +51,21 @@ export default function ErrorTrendSparkline({
   data,
   days = 7,
   maxScale = 4,
+  total,
 }) {
   const theme = useTheme();
   const uid = useId();
   const [hoveredIdx, setHoveredIdx] = useState(null);
 
-  const buckets = useMemo(() => padToRange(data, days), [data, days]);
+  const buckets = useMemo(
+    () => (data?.length >= days ? data : padToRange(data, days)),
+    [data, days],
+  );
   const sum = useMemo(
-    () => buckets.reduce((acc, b) => acc + b.value, 0),
+    () => buckets.reduce((acc, b) => acc + Number(b.value || 0), 0),
     [buckets],
   );
+  const eventTotal = total ?? sum;
 
   const svgWidth = 88;
   const svgHeight = 26;
@@ -80,7 +88,7 @@ export default function ErrorTrendSparkline({
       y: bottomY - (b.value / peak) * plotH,
       value: b.value,
       timestamp: b.timestamp,
-      label: `${format(new Date(b.timestamp), "MMM d")}: ${b.value} event${b.value === 1 ? "" : "s"}`,
+      label: `${formatUtcDate(b.timestamp, { includeYear: false })} (UTC): ${b.value} event${b.value === 1 ? "" : "s"}`,
     }));
   }, [buckets, plotW, plotH, bottomY, peak]);
 
@@ -90,7 +98,7 @@ export default function ErrorTrendSparkline({
     return `${linePath} L${points[points.length - 1].x.toFixed(1)},${bottomY} L${points[0].x.toFixed(1)},${bottomY} Z`;
   }, [linePath, points, bottomY]);
 
-  if (!buckets.length || sum === 0) {
+  if (!buckets.length || !eventTotal) {
     return (
       <Tooltip title={`No events in last ${days} days`} arrow placement="top">
         <Typography typography="s3" color="text.secondary" sx={{ width: "fit-content" }}>
@@ -108,7 +116,7 @@ export default function ErrorTrendSparkline({
 
   return (
     <Tooltip
-      title={hovered ? hovered.label : `${sum} event${sum === 1 ? "" : "s"} in last ${days}d`}
+      title={hovered ? hovered.label : `${eventTotal} event${eventTotal === 1 ? "" : "s"} in last ${days}d`}
       arrow
       placement="top"
     >
@@ -193,10 +201,11 @@ export default function ErrorTrendSparkline({
 ErrorTrendSparkline.propTypes = {
   data: PropTypes.arrayOf(
     PropTypes.shape({
-      timestamp: PropTypes.number,
+      timestamp: PropTypes.string,
       value: PropTypes.number,
     }),
   ),
   days: PropTypes.number,
   maxScale: PropTypes.number,
+  total: PropTypes.number,
 };
