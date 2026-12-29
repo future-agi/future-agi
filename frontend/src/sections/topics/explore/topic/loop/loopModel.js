@@ -215,7 +215,7 @@ export function planTip({ name, line, route, silent, steps = 3, watchStep }) {
   }
   if (silent) {
     const text =
-      "Silent failure: nothing reaches Error Feed, so the eval is the only way to catch it.";
+      "Silent failure: little reaches Error Feed, so the eval is the best way to catch it.";
     parts.push(text);
   }
   parts.push(

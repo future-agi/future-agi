@@ -293,6 +293,33 @@ describe("Deployments list", () => {
     );
   });
 
+  it("shows the expired sign-in banner with Reload page when refresh fails on an open list", async () => {
+    const api = fakeApi();
+    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
+    expect(await screen.findByTestId("deployment-row")).toBeInTheDocument();
+    await failRefetch(
+      queryClient,
+      deploymentKeys.list(workspace.currentWorkspaceId),
+      api.list,
+      new OmegaError({
+        state: "unavailable",
+        status: null,
+        code: "network_error",
+        signInExpired: true,
+      }),
+    );
+    const banner = await screen.findByTestId("deployments-stale");
+    expect(banner).toHaveTextContent("Your sign-in to this site has expired");
+    expect(banner).toHaveTextContent("Reload the page to sign in again");
+    expect(
+      within(banner).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+    expect(
+      within(banner).queryByRole("button", { name: "Try again" }),
+    ).toBeNull();
+    expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
+  });
+
   it.each(refetchErrors)(
     "keeps New deployment available after an empty list's $code refetch failure",
     async (error) => {

@@ -123,7 +123,6 @@ class FeedStats:
     acknowledged: int
     for_review: int
     resolved: int
-    affected_users: int
     reopened: int = 0
 
 
@@ -394,6 +393,8 @@ class HeatmapCell:
 class TrendsTabResponse:
     """Payload for GET /tracer/feed/issues/{cluster_id}/trends/"""
 
+    # IANA key of the zone the day and hour buckets are cut in.
+    time_zone: str
     metrics: list[TrendMetric] = field(default_factory=list)
     events_over_time: list[EventsOverTimePoint] = field(default_factory=list)
     score_trends: list[ScoreTrend] = field(default_factory=list)

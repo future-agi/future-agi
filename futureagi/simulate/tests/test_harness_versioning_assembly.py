@@ -35,9 +35,13 @@ from simulate.services.harness_versioning.backfill import (
 )
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
+    AlreadyLaunched,
     HostedHarnessError,
+    LaunchOutdated,
+    LaunchStopped,
     VersionPicks,
     create_selected_harness_run,
+    next_run_cycle,
     register_attempt,
     rerun_calls_in_run,
     resume_run,
@@ -1957,7 +1961,7 @@ class TestTodaysPath:
 
 class TestLaunchFailure:
     def _broken(self, monkeypatch):
-        def broken(_job):
+        def broken(_job, _launch):
             raise HostedHarnessError("archive_invalid", "unreadable", status_code=422)
 
         monkeypatch.setattr(assembly, "prepare_launch", broken)
@@ -3574,8 +3578,9 @@ class TestSingleFlightCertification:
         assert wait.value.leader_job_id == str(r1.id)
 
         if recovery_mode in {"failed", "canceled", "retry_wait"}:
+            # The attempt that the claim was made for registered and ended.
             HostedHarnessJob.no_workspace_objects.filter(id=r1.id).update(
-                state=recovery_mode
+                state=recovery_mode, current_attempt_number=1
             )
         elif recovery_mode == "cancel_requested":
             HostedHarnessJob.no_workspace_objects.filter(id=r1.id).update(
@@ -3602,6 +3607,28 @@ class TestSingleFlightCertification:
         with pytest.raises(assembly.CertifyWaitRequired) as wait3:
             assembly.prepare_launch(r3)
         assert wait3.value.leader_job_id == str(r2.id)
+
+    def test_a_sibling_waits_for_a_retry_that_is_being_launched(
+        self, user, workspace, storage, settings
+    ):
+        """Its job is in RETRY_WAIT until the retry registers its attempt."""
+        _environment_job, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-retry-launching", count=2
+        )
+        retrying = HostedHarnessJob.no_workspace_objects.filter(id=r1.id)
+        retrying.update(
+            state=HostedHarnessJob.State.RETRY_WAIT, current_attempt_number=1
+        )
+        r1.refresh_from_db()
+        assert assembly.prepare_launch(r1).outcome == "miss"
+
+        with pytest.raises(assembly.CertifyWaitRequired) as wait:
+            assembly.prepare_launch(r2)
+        assert wait.value.leader_job_id == str(r1.id)
+
+        # Once that attempt has failed too, the claim made for it holds nobody up.
+        retrying.update(current_attempt_number=2)
+        assert assembly.prepare_launch(r2).outcome == "miss"
 
     def test_launch_error_pack_failure_and_heartbeat_manage_claim_lifecycle(
         self, user, workspace, storage, gateway, settings
@@ -3962,11 +3989,346 @@ class TestSingleFlightCertification:
         renewed: list[str] = []
         real_renew = assembly.renew_certify_claim
 
-        def track_renew(job):
+        def track_renew(job, *, attempt):
             renewed.append(str(job.id))
-            return real_renew(job)
+            return real_renew(job, attempt=attempt)
 
         monkeypatch.setattr(assembly, "renew_certify_claim", track_renew)
         _launch(gateway, r1)
 
         assert renewed == [str(r1.id), str(r1.id)]
+
+    @staticmethod
+    def _claim(environment):
+        return (_row(environment).certificate or {}).get(assembly.CERTIFY_CLAIM_KEY)
+
+    @staticmethod
+    def _claimed_again(run):
+        """The claim of another launch of the run, which has not registered yet."""
+        current = HostedHarnessJob.no_workspace_objects.get(id=run.id)
+        launch = assembly.CertifyLaunch.begin(current, uuid.uuid4())
+        assembly._claim_certify(run.assembled_bundle_id, current, launch)
+        return launch.claim
+
+    def test_a_launch_claims_for_the_attempt_it_registers(
+        self, user, workspace, storage, gateway, settings
+    ):
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-claims-for", count=1
+        )
+
+        attempt = _launch(gateway, r1)
+
+        claim = self._claim(environment)
+        assert claim["job_id"] == str(r1.id)
+        assert claim["attempt_id"] == str(attempt.id)
+        assert claim["attempt_number"] == attempt.attempt_number
+
+    @pytest.mark.parametrize("claimed_again", [False, True])
+    def test_a_launch_that_cannot_store_its_archive_releases_only_its_own_claim(
+        self, user, workspace, storage, settings, monkeypatch, claimed_again
+    ):
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-unstored", count=1
+        )
+        later = []
+
+        def unavailable(*_args):
+            if claimed_again:
+                later.append(self._claimed_again(r1))
+            raise OSError("the storage is unavailable")
+
+        monkeypatch.setattr(archives, "put_archive", unavailable)
+        launch = assembly.CertifyLaunch.begin(r1, uuid.uuid4())
+
+        with pytest.raises(OSError, match="the storage is unavailable"):
+            assembly.prepare_launch(r1, launch)
+
+        assert launch.claim is None
+        assert self._claim(environment) == (later[0] if claimed_again else None)
+
+    def test_a_claim_outlasts_the_creation_of_its_sandbox(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        """However long the provider may take: siblings wait for it and do not claim."""
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-slow-create", count=1
+        )
+        client = gateway.client
+        client.create_timeout_seconds = 2 * assembly.certify_claim_ttl_seconds()
+        create = client.create
+        until = []
+
+        def deadline():
+            limit = timedelta(seconds=client.create_timeout_seconds)
+            return (timezone.now() + limit).isoformat()
+
+        def created(*args, **kwargs):
+            until.append((self._claim(environment)["expires_at"], deadline()))
+            return create(*args, **kwargs)
+
+        monkeypatch.setattr(client, "create", created)
+        _launch(gateway, r1)
+
+        [(expires_at, latest)] = until
+        assert expires_at > latest
+        # From there on it is renewed by the poll, for its usual lease.
+        assert self._claim(environment)["expires_at"] < deadline()
+
+    @pytest.mark.parametrize("claimed", ["as it starts", "created", "not created"])
+    def test_a_launch_registers_nothing_once_another_one_claimed_its_bundle(
+        self, user, workspace, storage, gateway, settings, monkeypatch, claimed
+    ):
+        """When it has no sandbox yet, with one, and when the provider made none."""
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-claim-taken", count=1
+        )
+        client = gateway.client
+        later = []
+
+        def meanwhile(step):
+            def run(*args, **kwargs):
+                later.append(self._claimed_again(r1))
+                return step(*args, **kwargs)
+
+            return run
+
+        def unavailable(*_args, **_kwargs):
+            raise RuntimeError("the provider is unavailable")
+
+        with monkeypatch.context() as patched:
+            if claimed == "as it starts":
+                step = gateway_module._authoring_archive_for
+                patched.setattr(
+                    gateway_module, "_authoring_archive_for", meanwhile(step)
+                )
+            else:
+                create = client.create if claimed == "created" else unavailable
+                patched.setattr(client, "create", meanwhile(create))
+            with pytest.raises(LaunchOutdated) as refused:
+                _launch(gateway, r1)
+
+        assert refused.value.code == "launch_superseded"
+        assert refused.value.retryable is True
+        assert self._claim(environment) == later[-1]
+        r1.refresh_from_db()
+        assert r1.current_attempt_number == 0
+        assert not r1.attempts.exists()
+        assert (client.params is not None) is (claimed == "created")
+        assert client.deleted is (claimed == "created")
+
+        # A launch that begins now takes over in turn, and registers with its own claim.
+        gateway.client = _Daytona()
+        attempt = _launch(gateway, r1)
+        assert self._claim(environment)["attempt_id"] == str(attempt.id)
+
+    @pytest.mark.parametrize("claimed_again", [False, True])
+    def test_a_launch_refused_ahead_of_its_sandbox_spares_the_one_after_it(
+        self, user, workspace, storage, gateway, settings, monkeypatch, claimed_again
+    ):
+        """It releases its claim, then registers the attempt that failed. In between,
+        another launch of the run can claim the bundle."""
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-prelaunch", count=1
+        )
+        release = HostedHarnessGateway._release_launch_claim
+        later = []
+
+        def refuse(*_args, **_kwargs):
+            raise HostedHarnessError(
+                "bundle_cache_miss_egress", "too many egress domains", status_code=422
+            )
+
+        def released(job, launch):
+            release(job, launch)
+            if claimed_again and not later:
+                later.append(self._claimed_again(r1))
+
+        monkeypatch.setattr(gateway_module, "_with_certify_egress", refuse)
+        monkeypatch.setattr(
+            HostedHarnessGateway, "_release_launch_claim", staticmethod(released)
+        )
+
+        if claimed_again:
+            with pytest.raises(LaunchOutdated) as refused:
+                _launch(gateway, r1)
+            assert refused.value.code == "launch_superseded"
+        else:
+            attempt = _launch(gateway, r1)
+            assert attempt.terminal_failure["code"] == "bundle_cache_miss_egress"
+
+        assert gateway.client.params is None
+        assert self._claim(environment) == (later[0] if claimed_again else None)
+        r1.refresh_from_db()
+        assert (r1.state == HostedHarnessJob.State.FAILED) is not claimed_again
+        assert r1.attempts.exists() is not claimed_again
+
+    def test_a_launch_waits_for_the_run_that_took_its_bundle_over(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        """Its lease ran out while the provider made its sandbox. That is no failed
+        launch of the run, which keeps neither the sandbox nor its browser slot."""
+        environment, (r1, r2) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-lapsed", count=2
+        )
+        create = gateway.client.create
+        taken, freed = [], []
+
+        def create_slowly(*args, **kwargs):
+            lapsed = {
+                **self._claim(environment),
+                "expires_at": timezone.now().isoformat(),
+            }
+            HarnessAssembledBundle._base_manager.filter(
+                id=environment.assembled_bundle_id
+            ).update(certificate={assembly.CERTIFY_CLAIM_KEY: lapsed})
+            taken.append(self._claimed_again(r2))
+            return create(*args, **kwargs)
+
+        monkeypatch.setattr(gateway.client, "create", create_slowly)
+        monkeypatch.setattr(
+            gateway_module,
+            "_release_remote_browser_semaphore_best_effort",
+            lambda job: freed.append(job.id),
+        )
+
+        with pytest.raises(assembly.CertifyWaitRequired) as wait:
+            _launch(gateway, r1)
+
+        assert wait.value.leader_job_id == str(r2.id)
+        assert self._claim(environment) == taken[0]
+        assert gateway.client.deleted
+        assert freed == [r1.id]
+        assert not r1.attempts.exists()
+
+    @pytest.mark.parametrize(
+        ("meanwhile", "code", "attempts"),
+        [
+            ("stopping", None, ["sandbox-1"]),
+            ("ended", "launch_stopped", []),
+            ("launched again", "launch_superseded", ["sandbox-2"]),
+            ("run again", "launch_cycle_superseded", ["sandbox-2"]),
+        ],
+    )
+    def test_a_launch_stopped_as_it_registers_leaves_the_job_to_the_next_one(
+        self,
+        user,
+        workspace,
+        storage,
+        gateway,
+        settings,
+        monkeypatch,
+        meanwhile,
+        code,
+        attempts,
+    ):
+        """It registers its attempt only for the Stop it met to end. A job that moved on
+        keeps the attempt and the claim of its next launch."""
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-stopped", count=1
+        )
+        row = HostedHarnessJob.no_workspace_objects.filter(id=r1.id)
+        later = []
+
+        def stopped(*_args, **_kwargs):
+            assert self._claim(environment)["job_id"] == str(r1.id)
+            if meanwhile == "stopping":
+                row.update(cancel_requested_at=timezone.now())
+            elif meanwhile == "ended":
+                row.update(state=HostedHarnessJob.State.CANCELED)
+            else:
+                if meanwhile == "run again":
+                    job = row.get()
+                    metadata = {**job.payload["metadata"], **next_run_cycle(job)}
+                    row.update(payload={**job.payload, "metadata": metadata})
+                later.append(self._claimed_again(r1))
+                register_attempt(
+                    r1.id,
+                    endpoint_base_url="https://platform.example.com",
+                    provider_ref="sandbox-2",
+                    attempt_id=uuid.UUID(later[0]["attempt_id"]),
+                )
+            raise LaunchStopped()
+
+        monkeypatch.setattr(gateway_module, "register_attempt", stopped)
+
+        if code is None:
+            _launch(gateway, r1)
+        else:
+            with pytest.raises(HostedHarnessError) as refused:
+                _launch(gateway, r1)
+            assert refused.value.code == code
+
+        assert gateway.client.deleted
+        assert self._claim(environment) == (later[0] if later else None)
+        assert list(r1.attempts.values_list("provider_ref", flat=True)) == attempts
+        superseded = HostedHarnessAttempt.State.SUPERSEDED
+        assert not r1.attempts.filter(state=superseded).exists()
+
+    @pytest.mark.parametrize("claimed_again", [False, True])
+    @pytest.mark.parametrize("cut", ["cancelled", "cancelled later", "lease lost"])
+    def test_a_launch_cut_short_releases_only_its_own_claim(
+        self, user, workspace, storage, gateway, settings, claimed_again, cut
+    ):
+        """Cancelled ahead of registering its attempt or after, or left with no lease
+        of its slot, while another launch of the run may have claimed the bundle."""
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-cut-short", count=1
+        )
+        cancelled, lease_lost = threading.Event(), threading.Event()
+        client = gateway.client
+        later = []
+
+        def cut_during(step):
+            def run(*args, **kwargs):
+                assert self._claim(environment)["job_id"] == str(r1.id)
+                if claimed_again and not later:
+                    later.append(self._claimed_again(r1))
+                (lease_lost if cut == "lease lost" else cancelled).set()
+                return step(*args, **kwargs)
+
+            return run
+
+        if cut == "cancelled later":
+            client.sandbox.fs.upload_file = cut_during(client.sandbox.fs.upload_file)
+        else:
+            client.create = cut_during(client.create)
+
+        ending = (
+            HostedHarnessError
+            if cut == "lease lost"
+            else gateway_module._LaunchCancelled
+        )
+        with pytest.raises(ending):
+            gateway.launch(
+                r1,
+                endpoint_base_url="https://platform.example.com",
+                cancel_event=cancelled,
+                abort_event=lease_lost,
+            )
+
+        assert client.deleted
+        assert r1.attempts.exists() is (cut == "cancelled later")
+        assert self._claim(environment) == (later[0] if claimed_again else None)
+
+    def test_a_launch_handed_a_running_attempt_leaves_the_bundle_to_it(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        environment, (r1,) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-handed-back", count=1
+        )
+        running = []
+
+        def already_launched(job_id, *, endpoint_base_url, **_kwargs):
+            registered = register_attempt(job_id, endpoint_base_url=endpoint_base_url)
+            running.append(registered.attempt)
+            raise AlreadyLaunched(registered.attempt)
+
+        monkeypatch.setattr(gateway_module, "register_attempt", already_launched)
+
+        handed_back = _launch(gateway, r1)
+
+        assert handed_back.id == running[0].id
+        assert self._claim(environment) is None
+        HostedHarnessGateway._sync_authoring_progress(handed_back, _fill_sandbox())
+        assert _row(environment).state == HarnessAssembledBundle.State.READY

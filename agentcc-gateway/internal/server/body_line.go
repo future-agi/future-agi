@@ -25,7 +25,8 @@ func (b *unreadBody) Read([]byte) (int, error) { return 0, b.err }
 
 // newBodyLine is the line for large answers, and for the large request bodies of
 // server.max_waiting_bodies. There is a place for each CPU, and with more
-// than one CPU, one of them stays free of bodies.
+// than one CPU, one of them stays free of bodies, except for the small ones that get
+// their turn beside a large one.
 func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
 	places := runtime.GOMAXPROCS(0)
 	bodies := max(places-1, 1)

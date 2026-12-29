@@ -26072,10 +26072,22 @@
                             "$ref": "#/definitions/LangfuseIngestionResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "403": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "default": {
@@ -71975,6 +71987,14 @@
                     },
                     {
                         "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
                         "in": "query",
                         "required": false,
                         "type": "integer",
@@ -130476,6 +130496,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -136728,6 +136754,14 @@
                         "default": 14,
                         "maximum": 90,
                         "minimum": 1
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -150006,7 +150040,7 @@
             "post": {
                 "operationId": "tracer_replay-session_create",
                 "summary": "Create a new replay session in INIT state.",
-                "description": "Request body:\n    project_id: uuid (required)\n    replay_type: \"session\" or \"trace\" (default: \"session\")\n    ids: list of uuids (required if select_all=false)\n    select_all: bool (default: false)",
+                "description": "Request body:\n    project_id: uuid (required)\n    replay_type: \"session\" or \"trace\" (default: \"session\")\n    ids: list of uuids (required if select_all=false; with\n        select_all, the rows left out)\n    select_all: bool (default: false)\n    filters: the grid's filter list (required with a session select_all)",
                 "parameters": [
                     {
                         "name": "data",
@@ -150021,7 +150055,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/CreateReplaySession"
+                            "$ref": "#/definitions/CreateReplaySessionResponse"
                         }
                     },
                     "default": {
@@ -150115,10 +150149,10 @@
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/GenerateScenario"
+                            "$ref": "#/definitions/ReplaySessionResponse"
                         }
                     },
                     "default": {
@@ -152420,7 +152454,7 @@
             },
             "post": {
                 "operationId": "tracer_topics_alerts_create",
-                "description": "Add an alert on a topic (or on the whole project for a drop,\ngrowth or new-topic alert). A second one for the same topic,\ngrouping and condition updates the first.",
+                "description": "Add an alert on a topic (or on the whole project for a drop,\ngrowth or new-topic alert). A second one for the same topic,\ngrouping, condition and measure updates the first.",
                 "parameters": [
                     {
                         "name": "data",
@@ -157015,7 +157049,7 @@
             "post": {
                 "operationId": "tracer_trace-session_get_session_graph_data",
                 "summary": "Fetch time-series session metrics for the observe graph.",
-                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration, avg_traces_per_session — all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
+                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration (also as duration), avg_traces_per_session,\n  total_cost, total_traces_count — all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
                 "parameters": [
                     {
                         "name": "data",
@@ -157185,6 +157219,13 @@
                         "type": "boolean"
                     },
                     {
+                        "name": "attribute_keys",
+                        "in": "query",
+                        "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "topic",
                         "in": "query",
                         "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
@@ -157323,6 +157364,13 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "attribute_keys",
+                        "in": "query",
+                        "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+                        "required": false,
+                        "type": "string"
                     },
                     {
                         "name": "topic",
@@ -158253,6 +158301,14 @@
                         "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "bookmarked",
+                        "in": "query",
+                        "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
                     },
                     {
                         "name": "topic",
@@ -160180,6 +160236,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
                         }
                     },
                     "404": {
@@ -200284,6 +200346,41 @@
                 }
             }
         },
+        "EffectiveOrgBudget": {
+            "required": [
+                "level",
+                "limit",
+                "period",
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "number"
+                },
+                "period": {
+                    "title": "Period",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "throttle_rpm": {
+                    "title": "Throttle rpm",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigActivation": {
             "description": "The last time the version was put back into use, null when it never was.",
             "required": [
@@ -200376,6 +200473,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",
@@ -200536,6 +200636,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",
@@ -220813,6 +220916,26 @@
                 "error": {
                     "title": "Error",
                     "type": "string"
+                },
+                "sampled": {
+                    "title": "Sampled",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "deferred": {
+                    "title": "Deferred",
+                    "type": "integer"
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "complete",
+                        "partial"
+                    ]
                 }
             }
         },
@@ -225499,6 +225622,18 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
+                },
                 "deleted": {
                     "title": "Deleted",
                     "type": "boolean"
@@ -225590,6 +225725,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -225663,7 +225810,9 @@
         "CustomAIModelEditResult": {
             "required": [
                 "model_name",
-                "model_provider"
+                "model_provider",
+                "match_pattern",
+                "match_priority"
             ],
             "type": "object",
             "properties": {
@@ -225694,6 +225843,14 @@
                 "config_json": {
                     "title": "Config json",
                     "type": "object"
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string"
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer"
                 }
             }
         },
@@ -225747,6 +225904,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -312555,13 +312724,13 @@
             "type": "object",
             "properties": {
                 "tags": {
-                    "description": "The scenario's tags; an empty list clears them.",
+                    "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "maxLength": 64
                     },
-                    "maxItems": 20
+                    "maxItems": 100
                 }
             }
         },
@@ -366014,6 +366183,11 @@
                     "title": "Custom end",
                     "type": "string",
                     "format": "date-time"
+                },
+                "timezone": {
+                    "title": "Timezone",
+                    "type": "string",
+                    "minLength": 1
                 }
             },
             "additionalProperties": false
@@ -372165,6 +372339,7 @@
                 "last_run",
                 "run_type",
                 "row_type",
+                "weekly_spend_limit_usd",
                 "run_condition",
                 "webhook_configured",
                 "webhook_condition"
@@ -372484,6 +372659,12 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "run_condition": {
                     "title": "Run condition",
@@ -375929,8 +376110,7 @@
                 "for_review",
                 "reopened",
                 "acknowledged",
-                "resolved",
-                "affected_users"
+                "resolved"
             ],
             "type": "object",
             "properties": {
@@ -375956,10 +376136,6 @@
                 },
                 "resolved": {
                     "title": "Resolved",
-                    "type": "integer"
-                },
-                "affected_users": {
-                    "title": "Affected users",
                     "type": "integer"
                 }
             }
@@ -377584,7 +377760,8 @@
                 "metrics",
                 "events_over_time",
                 "score_trends",
-                "activity_heatmap"
+                "activity_heatmap",
+                "time_zone"
             ],
             "type": "object",
             "properties": {
@@ -377614,6 +377791,11 @@
                             "$ref": "#/definitions/HeatmapCell"
                         }
                     }
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -384177,6 +384359,12 @@
                     "title": "Trace id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "annotation_values": {
                     "title": "Annotation values",
@@ -391692,6 +391880,7 @@
                     "default": "session"
                 },
                 "ids": {
+                    "description": "The picked ids; with select_all, the rows left out of the selection.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -391703,6 +391892,233 @@
                     "title": "Select all",
                     "type": "boolean",
                     "default": false
+                },
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column_id": {
+                                "type": "string",
+                                "description": "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id."
+                            },
+                            "property_id": {
+                                "type": "string",
+                                "description": "Optional stable namespaced Property Registry identity."
+                            },
+                            "display_name": {
+                                "type": "string",
+                                "description": "Optional UI label for chips and saved views."
+                            },
+                            "source": {
+                                "type": "string",
+                                "description": "Optional source surface for mixed-source filters, for example traces, datasets, or simulation."
+                            },
+                            "output_type": {
+                                "type": "string",
+                                "description": "Optional metric output type metadata used by eval and annotation filters."
+                            },
+                            "group": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 2147483647,
+                                "description": "SKILL row-correlation group; omitted means 0. Groups are ANDed."
+                            },
+                            "filter_config": {
+                                "type": "object",
+                                "properties": {
+                                    "filter_type": {
+                                        "type": "string",
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
+                                    },
+                                    "filter_op": {
+                                        "type": "string",
+                                        "description": "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null."
+                                    },
+                                    "filter_value": {
+                                        "description": "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type."
+                                    },
+                                    "col_type": {
+                                        "type": "string",
+                                        "description": "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context."
+                                    },
+                                    "attribute_value_types": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                            ],
+                                            "x-nullable": true
+                                        },
+                                        "description": "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values."
+                                    }
+                                },
+                                "required": [
+                                    "filter_type",
+                                    "filter_op"
+                                ],
+                                "additionalProperties": false
+                            }
+                        },
+                        "required": [
+                            "column_id",
+                            "filter_config"
+                        ],
+                        "additionalProperties": false
+                    },
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                }
+            }
+        },
+        "ReplaySessionSuggestions": {
+            "required": [
+                "agent_name",
+                "agent_description",
+                "agent_type",
+                "scenario_name",
+                "version_name"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_name": {
+                    "title": "Agent name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string"
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scenario_name": {
+                    "title": "Scenario name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_name": {
+                    "title": "Version name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "original_voice_config": {
+                    "title": "Original voice config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "agent_editable": {
+                    "title": "Agent editable",
+                    "type": "boolean"
+                }
+            }
+        },
+        "CreateReplaySessionResponse": {
+            "required": [
+                "project",
+                "replay_type",
+                "exists",
+                "suggestions"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "replay_type": {
+                    "title": "Replay type",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "trace"
+                    ]
+                },
+                "ids": {
+                    "title": "Ids",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "select_all": {
+                    "title": "Select all",
+                    "type": "boolean"
+                },
+                "current_step": {
+                    "title": "Current step",
+                    "type": "string",
+                    "enum": [
+                        "init",
+                        "generating",
+                        "completed"
+                    ]
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_definition_latest_version_id": {
+                    "title": "Agent definition latest version id",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "selected_count": {
+                    "title": "Selected count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "exists": {
+                    "title": "Exists",
+                    "type": "boolean"
+                },
+                "suggestions": {
+                    "$ref": "#/definitions/ReplaySessionSuggestions"
                 }
             }
         },
@@ -391953,6 +392369,84 @@
                     "title": "Generate graph",
                     "type": "boolean",
                     "default": true
+                }
+            }
+        },
+        "ReplaySessionResponse": {
+            "required": [
+                "project",
+                "replay_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "replay_type": {
+                    "title": "Replay type",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "trace"
+                    ]
+                },
+                "ids": {
+                    "title": "Ids",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "select_all": {
+                    "title": "Select all",
+                    "type": "boolean"
+                },
+                "current_step": {
+                    "title": "Current step",
+                    "type": "string",
+                    "enum": [
+                        "init",
+                        "generating",
+                        "completed"
+                    ]
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_definition_latest_version_id": {
+                    "title": "Agent definition latest version id",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "selected_count": {
+                    "title": "Selected count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -395238,31 +395732,6 @@
                 },
                 "model_type": {
                     "title": "Model type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "metadata": {
-                    "title": "Metadata",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "config": {
-                    "title": "Config",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "session_config": {
-                    "title": "Session config",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "tags": {
-                    "title": "Tags",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "organization": {
-                    "title": "Organization",
                     "type": "string",
                     "minLength": 1
                 },
@@ -409511,6 +409980,11 @@
                     "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                     "type": "boolean"
                 },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+                    "type": "string"
+                },
                 "topic": {
                     "title": "Topic",
                     "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
@@ -412186,8 +412660,7 @@
                         "type": "object",
                         "x-string-or-object": true,
                         "description": "A tag name, or a {name, color} object."
-                    },
-                    "maxItems": 50
+                    }
                 }
             }
         },
@@ -412909,6 +413382,16 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "definition": {
+                    "title": "Definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
                 }
             }
         },
@@ -413002,6 +413485,8 @@
                 "no_of_alerts",
                 "last_triggered",
                 "is_mute",
+                "threshold_type",
+                "threshold_rule",
                 "trends"
             ],
             "type": "object",
@@ -413059,6 +413544,23 @@
                 "is_mute": {
                     "title": "Is mute",
                     "type": "boolean"
+                },
+                "threshold_type": {
+                    "title": "Threshold type",
+                    "type": "string",
+                    "enum": [
+                        "static",
+                        "percentage_change",
+                        "anomaly_detection"
+                    ]
+                },
+                "threshold_rule": {
+                    "title": "Threshold rule",
+                    "type": "string",
+                    "enum": [
+                        "earlier",
+                        "current"
+                    ]
                 },
                 "trends": {
                     "type": "array",
@@ -419719,6 +420221,10 @@
                     "title": "Rescore",
                     "type": "object",
                     "x-nullable": true
+                },
+                "rescore_allowed": {
+                    "title": "Rescore allowed",
+                    "type": "boolean"
                 }
             }
         },

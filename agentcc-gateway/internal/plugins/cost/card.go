@@ -63,10 +63,7 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 	} else {
 		candidates = modelCandidates(rc, a.Model)
 	}
-	pr := p.pricer()
-	if !managed {
-		pr = p.pricerFor(rc, a)
-	}
+	pr := p.pricerFor(rc, a)
 	for _, model := range candidates {
 		if card, source, ok := pr.CardAt(a.Provider, model, endpointID(rc, a), managed, billingTime(rc)); ok {
 			if !managed {

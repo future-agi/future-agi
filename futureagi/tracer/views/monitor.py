@@ -44,6 +44,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    MONITOR_DELIVERY_CREDENTIAL_FIELDS,
     UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
     UNSUPPORTED_ALERT_METRIC_TYPES,
     MonitorMetricTypeChoices,
@@ -739,6 +740,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,
+                    "threshold_type": monitor_dict["threshold_type"],
+                    "threshold_rule": monitor_dict["threshold_rule"],
                     "trends": trend_data,
                 }
                 table_data.append(result)
@@ -760,6 +763,19 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Failed to fetch monitors list"
             )
 
+    @staticmethod
+    def _check_monitor_limit(org) -> None:
+        from tfc.ee_gating import EEResource, check_ee_can_create
+
+        current_count = UserAlertMonitor.no_workspace_objects.filter(
+            organization=org, deleted=False
+        ).count()
+        check_ee_can_create(
+            EEResource.MONITORS,
+            org_id=str(org.id),
+            current_count=current_count,
+        )
+
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
         strict_request_validation=False,
@@ -769,20 +785,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        from tfc.ee_gating import EEResource, check_ee_can_create
-        from tracer.models.monitor import UserAlertMonitor
-
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        current_count = UserAlertMonitor.no_workspace_objects.filter(
-            organization=org, deleted=False
-        ).count()
-        check_ee_can_create(
-            EEResource.MONITORS,
-            org_id=str(org.id),
-            current_count=current_count,
-        )
+        self._check_monitor_limit(org)
 
         try:
             data = request.data.copy()
@@ -837,6 +843,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         responses={
             200: UserAlertMonitorDuplicateResponseSerializer,
             400: ApiErrorResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
             404: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
@@ -871,6 +878,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         ):
             return self._gm.bad_request(
                 {"name": f"An alert with the name '{new_name}' already exists."}
+            )
+
+        duplicate_log = {
+            "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
+            "type": "INFO",
+        }
+        if "definition" in data:
+            return self._duplicate_with_definition(
+                request, org, monitor, data["definition"], new_name, duplicate_log
             )
 
         try:
@@ -921,14 +938,45 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
-            logs=[
-                {
-                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                    "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
-                    "type": "INFO",
-                }
-            ],
+            logs=[duplicate_log],
         )
+        return self._gm.success_response(
+            {
+                "id": str(duplicated_monitor.id),
+                "message": f"{duplicated_monitor.name} duplicated successfully",
+            }
+        )
+
+    def _duplicate_with_definition(
+        self,
+        request,
+        org,
+        source: UserAlertMonitor,
+        definition: dict,
+        new_name: str,
+        duplicate_log: dict,
+    ):
+        """Save an edited copy; masked or blank secrets resolve from ``source``."""
+        self._check_monitor_limit(org)
+        payload = {
+            **definition,
+            "name": new_name,
+            "project": source.project_id,
+            "organization": org.id,
+            "workspace": source.workspace_id,
+            "created_by": request.user.id,
+        }
+        try:
+            serializer = self.get_serializer(data=payload)
+            serializer.context["secret_source"] = source
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            duplicated_monitor = serializer.save(logs=[duplicate_log])
+        except Exception:
+            logger.exception("user_alert_monitor_duplicate_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to duplicate alert. Please try again."
+            )
         return self._gm.success_response(
             {
                 "id": str(duplicated_monitor.id),
@@ -1022,6 +1070,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     if getattr(request, "workspace", None):
                         data["workspace"] = request.workspace.id
                     data["created_by"] = request.user.id
+                    # A preview never delivers; a duplicate's form holds masked
+                    # destinations that only its save can resolve.
+                    for field in (
+                        *MONITOR_DELIVERY_CREDENTIAL_FIELDS,
+                        "dynatrace_environment_url",
+                    ):
+                        data.pop(field, None)
                 serializer = self.get_serializer(instance, data=data)
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)

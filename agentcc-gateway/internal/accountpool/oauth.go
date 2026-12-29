@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 const (
@@ -1906,6 +1908,7 @@ func (m *OAuthManager) refreshWithLoader(
 	loadLatest func() (CredentialMaterial, error),
 	persist func(CredentialMaterial) error,
 ) (CredentialMaterial, error) {
+	models.LeaveBodyLine(ctx) // the token endpoint can be slow
 	m.refreshMu.Lock()
 	if call, inFlight := m.refreshGroup[accountID]; inFlight {
 		m.refreshMu.Unlock()
