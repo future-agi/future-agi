@@ -203,7 +203,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	hasSystemCacheControl := false
 	messages := models.MessagesFor(models.RouteMessages, req)
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
 				joined := joinTextParts(parts)
@@ -332,7 +332,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 		am.Role = "user"
 		block := anthropicContentBlock{
 			Type:         "tool_result",
-			ToolUseID:    msg.ToolCallID,
+			ToolUseID:    common.SanitizeToolID(msg.ToolCallID),
 			CacheControl: msg.BlockMark(0).Control(),
 		}
 		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
@@ -375,7 +375,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 			blocks = append(blocks, anthropicContentBlock{
 				Type:  "tool_use",
-				ID:    tc.ID,
+				ID:    common.SanitizeToolID(tc.ID),
 				Name:  tc.Function.Name,
 				Input: input,
 

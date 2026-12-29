@@ -1292,7 +1292,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// path and method under it, exactly as it gates /v1. The native Google
 	// API and the speech vendors' relayed APIs are always served (their
 	// routes above), so they are always gated.
-	keyGatedRoots := append([]string{middleware.GenAIRoot, "/agentcc/account-pools"}, middleware.SpeechRelayRoots()...)
+	keyGatedRoots := append([]string{middleware.GenAIRoot, middleware.GenAIV1AlphaRoot, "/agentcc/account-pools"}, middleware.SpeechRelayRoots()...)
 	if cfg.MCP.Enabled {
 		keyGatedRoots = append(keyGatedRoots, mcpEndpoint(cfg))
 	}

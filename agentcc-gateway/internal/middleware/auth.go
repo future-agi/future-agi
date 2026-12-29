@@ -363,11 +363,30 @@ func isV1Path(p string) bool {
 // pipeline's auth plugin would admit it.
 const GenAIRoot = "/v1beta"
 
+// GenAI versioned roots accepted by official Google SDKs.
+const (
+	GenAIV1Root      = "/v1"
+	GenAIV1AlphaRoot = "/v1alpha"
+)
+
 // isGenAIPath reports whether a request path is at or under GenAIRoot, judged
 // on its canonical form like isV1Path.
+func isGenAIRoot(path, root string) bool {
+	if path == root {
+		return true
+	}
+	if !strings.HasPrefix(path, root+"/models/") {
+		return false
+	}
+	if root == GenAIV1Root || root == GenAIV1AlphaRoot {
+		return strings.Contains(strings.TrimPrefix(path, root+"/models/"), ":")
+	}
+	return true
+}
+
 func isGenAIPath(p string) bool {
 	c := httppath.Canonical(p)
-	return c == GenAIRoot || strings.HasPrefix(c, GenAIRoot+"/")
+	return isGenAIRoot(c, GenAIRoot) || isGenAIRoot(c, GenAIV1Root) || isGenAIRoot(c, GenAIV1AlphaRoot)
 }
 
 // GenAIRequestAPIKey is the raw API key of a native Google GenAI request, in

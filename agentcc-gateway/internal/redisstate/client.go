@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -135,17 +136,24 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 	}
 
 	rdb := redis.NewClient(&redis.Options{
-		Addr:         cfg.Address,
-		Password:     cfg.Password,
-		DB:           cfg.DB,
-		PoolSize:     cfg.PoolSize,
-		DialTimeout:  cfg.Timeout,
-		ReadTimeout:  cfg.Timeout,
-		WriteTimeout: cfg.Timeout,
+		Addr:                  cfg.Address,
+		Password:              cfg.Password,
+		DB:                    cfg.DB,
+		PoolSize:              cfg.PoolSize,
+		DialTimeout:           cfg.Timeout,
+		ReadTimeout:           cfg.Timeout,
+		WriteTimeout:          cfg.Timeout,
+		ContextTimeoutEnabled: true,
 	})
 	rdb.AddHook(callerHook{timeout: cfg.Timeout})
 
-	cb := newCircuitBreaker(3, 15*time.Second)
+	cooldown := 15 * time.Second
+	if raw := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_BREAKER_COOLDOWN")); raw != "" {
+		if parsed, parseErr := time.ParseDuration(raw); parseErr == nil && parsed > 0 {
+			cooldown = parsed
+		}
+	}
+	cb := newCircuitBreaker(3, cooldown)
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
 	defer cancel()
 	if err := rdb.Ping(ctx).Err(); err != nil {

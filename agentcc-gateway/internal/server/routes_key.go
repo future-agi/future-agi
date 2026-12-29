@@ -15,6 +15,7 @@ import (
 // registerKeyRoutes registers caller self-inspection routes for the active API key.
 func (s *Server) registerKeyRoutes(router *Router) {
 	router.Handle("GET", "/v1/key", s.getCallerKeyHandler)
+	router.Handle("GET", "/v1/limits", s.getCallerKeyHandler)
 }
 
 // authenticateCallerKey resolves the authenticated API key from KeyAuth middleware
@@ -35,8 +36,12 @@ func (s *Server) authenticateCallerKey(w http.ResponseWriter, r *http.Request) (
 }
 
 type callerKeyRateLimit struct {
-	RPM int `json:"rpm"`
-	TPM int `json:"tpm"`
+	RPM          int   `json:"rpm"`
+	TPM          int   `json:"tpm"`
+	UsedRPM      int64 `json:"used_rpm,omitempty"`
+	UsedTPM      int64 `json:"used_tpm,omitempty"`
+	RemainingRPM int64 `json:"remaining_rpm,omitempty"`
+	RemainingTPM int64 `json:"remaining_tpm,omitempty"`
 }
 
 type callerKeyCredits struct {
@@ -179,6 +184,23 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	info.RateLimits.RPM, info.RateLimits.TPM = ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgLimits, key)
+	if s.rateLimiter != nil && id.OrgID != "" {
+		if snap, err := s.rateLimiter.UsageSnapshot(r.Context(), id.OrgID); err == nil {
+			for _, identifier := range []string{key.ID, key.Name, key.KeyPrefix} {
+				if bucket, found := snap.Keys[identifier]; found {
+					info.RateLimits.UsedRPM = bucket.Usage.RPM
+					info.RateLimits.UsedTPM = bucket.Usage.TPM
+					if info.RateLimits.RPM > 0 {
+						info.RateLimits.RemainingRPM = maxInt64(int64(info.RateLimits.RPM)-bucket.Usage.RPM, 0)
+					}
+					if info.RateLimits.TPM > 0 {
+						info.RateLimits.RemainingTPM = maxInt64(int64(info.RateLimits.TPM)-bucket.Usage.TPM, 0)
+					}
+					break
+				}
+			}
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -204,4 +226,11 @@ func lookupOrgKeyBudget(budgets *tenant.BudgetsConfig, key *auth.APIKey) (string
 		}
 	}
 	return "", nil
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
 }

@@ -252,7 +252,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	cr.InferenceConfig = cfg
 
 	for _, msg := range models.MessagesFor(models.RouteBedrock, req) {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			for _, block := range textBlocks(msg.Content) {
 				cr.System = append(cr.System, converseSystemMsg{Text: block.Text})
 				if point := cachePoint(block.CacheControl); point != nil {
@@ -379,7 +379,7 @@ func buildConverseMessage(msg models.Message) converseMessage {
 	content, leftOut := buildConverseContentParts(msg.Content)
 	if msg.Role == "tool" {
 		toolResult := &converseToolResult{
-			ToolUseID: msg.ToolCallID,
+			ToolUseID: common.SanitizeToolID(msg.ToolCallID),
 			Content:   content,
 		}
 		if len(toolResult.Content) == 0 {
@@ -405,7 +405,7 @@ func buildConverseMessage(msg models.Message) converseMessage {
 				input = json.RawMessage("{}")
 			}
 			cm.Content = append(cm.Content, converseContentPart{ToolUse: &converseToolUse{
-				ToolUseID: tc.ID,
+				ToolUseID: common.SanitizeToolID(tc.ID),
 				Name:      tc.Function.Name,
 				Input:     input,
 			}})
