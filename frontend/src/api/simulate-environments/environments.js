@@ -306,16 +306,19 @@ export function useRemoveAppliedEvaluation() {
     mutationFn: (
       /** @type {{ id: string, evalConfigId: string }} */ { id, evalConfigId },
     ) => deleteAppliedEvaluation(id, evalConfigId),
-    onSettled: (_data, _error, { id }) => {
+    onSettled: (_data, error, { id }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      refreshEnvironmentRunVerdicts(queryClient, {
-        envId: id,
-        runTestId: runTestIdFor(queryClient, id),
-      });
+      const status = error?.statusCode ?? error?.response?.status;
+      if (!error || status === 404) {
+        queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+        refreshEnvironmentRunVerdicts(queryClient, {
+          envId: id,
+          runTestId: runTestIdFor(queryClient, id),
+        });
+      }
     },
   });
 }

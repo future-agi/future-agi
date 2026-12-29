@@ -120,6 +120,46 @@ describe("useRemoveAppliedEvaluation (§9)", () => {
         ?.isInvalidated,
     ).toBe(true);
   });
+
+  it("reconciles run verdicts on 404 but leaves active run caches untouched on 409/403 refusals", async () => {
+    const { client, wrapper } = makeWrapper();
+    client.setQueryData(harnessEnvironmentKey("env-1"), {
+      overview: { run: { run_test_id: "rt-1" } },
+    });
+    const runKey = ["simulation-run-results-v3", "exec-1", "summary"];
+    const listKey = [...myEnvironmentsListKey(), { page: 1, limit: 25 }];
+    const runTestKey = environmentRunTestKey("rt-1");
+    [runKey, listKey, runTestKey].forEach((key) =>
+      client.setQueryData(key, { cached: true }),
+    );
+
+    deleteAppliedEvaluation.mockRejectedValueOnce({
+      statusCode: 409,
+      detail: "Still building",
+    });
+    const { result } = renderHook(() => useRemoveAppliedEvaluation(), { wrapper });
+    await expect(
+      result.current.mutateAsync({ id: "env-1", evalConfigId: "eval-1" }),
+    ).rejects.toBeTruthy();
+
+    expect(
+      client.getQueryState(harnessEnvironmentKey("env-1"))?.isInvalidated,
+    ).toBe(true);
+    expect(client.getQueryState(runTestKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(runKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(listKey)?.isInvalidated).toBe(false);
+
+    deleteAppliedEvaluation.mockRejectedValueOnce({
+      statusCode: 404,
+      detail: "Already removed",
+    });
+    await expect(
+      result.current.mutateAsync({ id: "env-1", evalConfigId: "eval-1" }),
+    ).rejects.toBeTruthy();
+
+    expect(client.getQueryState(runKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
 });
 
 describe("useSetEvaluationRequirement", () => {
