@@ -1447,6 +1447,7 @@ class ClickHouseFilterBuilder:
         "latency_ms",
         "avg_latency",
         "name",  # trace name = root span name; restrict to root spans to avoid child-span false positives
+        "status",  # trace status = root span status; restrict to root spans so OK does not match ERROR traces via OK children
     }
 
     # System metric column mappings (frontend name -> ClickHouse column)

@@ -224,7 +224,11 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailReadUnavailable,
     read_trace_detail,
 )
+from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    resolve_session_filter_values,
+)
 from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
+from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.current_tags import current_tag_names
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
@@ -3929,6 +3933,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # trace models are never a fallback for this endpoint.
             analytics = V2AnalyticsQueryService()
             try:
+                try:
+                    filters = resolve_session_filter_values(
+                        filters,
+                        project_ids=[project_id],
+                        analytics=analytics,
+                        deadline=deadline,
+                    )
+                except (DatabaseError, ReadDeadlineExceeded) as exc:
+                    raise GraphActionUnavailable(
+                        "Graph action session filter lookup unavailable"
+                    ) from exc
                 if body.get("split_by") == "skill_version":
                     from tracer.services.clickhouse.skill_graph import (
                         fetch_skill_version_graph,
@@ -4871,7 +4886,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_clickhouse_api_read_unavailable_error(exc) or isinstance(
+                exc, ApplicationPostgresReadError
+            ):
                 logger.warning(
                     "observe_trace_list_query_unavailable",
                     project_id=str(
@@ -5024,7 +5041,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
-            if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
+            if (
+                is_read_budget_error(exc)
+                or is_clickhouse_query_error(exc)
+                or isinstance(exc, ApplicationPostgresReadError)
+            ):
                 logger.warning(
                     "voice_call_list_query_unavailable",
                     project_id=str(project_id),
@@ -5758,12 +5779,18 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             TraceListQueryBuilderV2,
         )
 
+        resolved_filters = resolve_session_filter_values(
+            list(filters or []),
+            project_ids=[str(project_id)],
+            analytics=analytics,
+            timeout_ms=TRACE_NAVIGATION_WALL_DEADLINE_MS,
+        )
         builder = TraceListQueryBuilderV2(
             project_id=str(project_id),
             page_number=0,
             page_size=TRACE_NAVIGATION_CANDIDATE_LIMIT,
             eval_count_mode=True,
-            filters=list(filters or []),
+            filters=resolved_filters,
             bounded_internal_scan=True,
             bounded_identity_only=True,
             bounded_bulk_scan=True,
@@ -5780,7 +5807,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         neighbors = read_bounded_filter_neighbors(
             builder=builder,
             analytics=analytics,
-            filters=list(filters or []),
+            filters=resolved_filters,
             key_field="trace_id",
             target_id=str(trace_id),
             scan_limit=TRACE_NAVIGATION_CANDIDATE_LIMIT,
@@ -6131,6 +6158,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     },
                 }
             )
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=scope_project_ids,
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         # Eval configuration metadata is small and remains in PostgreSQL. Never
         # discover data-bearing configs through PG Trace/EvalLogger telemetry:
@@ -7906,6 +7939,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             filters.append(frozen_window_filter(cursor_state))
             page_number = 0
 
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=[str(project_id)],
+            analytics=analytics,
+            deadline=read_deadline,
+        )
+
         # Reject unsupported numbered-page depths before any PG or ClickHouse
         # work.  The builder's scan recommendations depend only on the request
         # shape; eval and annotation projections do not affect this bound.
@@ -8950,6 +8990,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             id=project_version_id,
         )
         project_id = str(project_version.project_id)
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=[project_id],
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         # Eval configuration metadata is a finite project-scoped PG read. Do
         # not put a separate window-wide ClickHouse discovery query in front of

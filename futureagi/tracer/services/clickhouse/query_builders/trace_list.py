@@ -1278,10 +1278,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     ) -> LatestFilterPredicate | None:
         """Return the indexed positive error witness used by Display.
 
-        Trace status has any-span semantics.  A matching trace must therefore
-        have at least one physical error-status row somewhere in its history.
+        Trace status is evaluated on the canonical root span.  A matching
+        trace must therefore have at least one physical error-status row.
         The raw status bloom is a safe candidate superset for equals/IN error
-        filters; the finite global classifier still decides current membership.
+        filters; the finite global classifier still decides current root membership.
         """
 
         for item_index, item in enumerate(self._active_non_time_filters()):
@@ -1303,7 +1303,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 and normalized_values <= {"ERROR", "ERRORED", "FAILED"}
             ):
                 item_plans, residual = self._partition_trace_filter_plans([item])
-                if residual or len(item_plans) != 1 or item_plans[0].scope != "any":
+                if residual or len(item_plans) != 1 or item_plans[0].scope != "root":
                     return None
                 plan = item_plans[0]
                 anchor_param = f"trace_error_status_anchor_values_{item_index}"

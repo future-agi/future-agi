@@ -77,6 +77,7 @@ lookup or the bookmark is silently missed.)
 from __future__ import annotations
 
 import threading
+import uuid
 from collections.abc import Iterable
 from typing import Any
 
@@ -84,7 +85,12 @@ import structlog
 
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2 import get_v2_config
+from tracer.services.clickhouse.v2.deterministic_id import (
+    NS_SESSION,
+    deterministic_trace_session_id,
+)
 from tracer.services.clickhouse.v2.id_remap_sql import (
+    NIL_UUID,
     REMAP_ALIAS,
     resolved_id_expr,
     seeded_survivor_map_subquery,
@@ -118,6 +124,28 @@ _POINT_READ_SETTINGS = {
 # Project ids one statement may bind. Parameters are inlined (about 40 bytes a
 # UUID) and ClickHouse parses at most max_query_size (256 KiB) of a statement.
 _MAX_BOUND_PROJECT_IDS = 4096
+
+_NATIVE_SESSION_FILTER_COLUMNS = frozenset(
+    {"session", "session_id", "trace_session_id"}
+)
+_NON_NATIVE_SESSION_COL_TYPES = frozenset(
+    {"SPAN_ATTRIBUTE", "ANNOTATION", "EVAL_METRIC", "SKILL", "CUSTOM_COLUMN"}
+)
+_SESSION_EXACT_OPS = frozenset({"equals", "in", "not_equals", "not_in"})
+_SESSION_TEXT_MATCH_OPS = frozenset(
+    {"contains", "not_contains", "starts_with", "ends_with"}
+)
+_SESSION_POSITIVE_OPS = frozenset(
+    {"equals", "in", "contains", "starts_with", "ends_with"}
+)
+_MAX_RESOLVED_SESSION_FILTER_IDS = 2048
+_MAX_DETERMINISTIC_FALLBACK_CANDIDATES = 256
+_SESSION_FILTER_OVERFLOW_MESSAGE = (
+    "Session filter matched too many sessions; narrow your filter value"
+)
+_UNMATCHED_SESSION_FILTER_UUID = str(
+    uuid.uuid5(NS_SESSION, "__unmatched_session_filter__")
+)
 
 _client = None
 _client_lock = threading.Lock()
@@ -562,3 +590,441 @@ def resolve_session_fields(
             record["bookmarked"] = ov["bookmarked"]
             record["display_name"] = ov["display_name"]
     return out
+
+
+def _parse_uuid_or_none(raw_value: str) -> str | None:
+    try:
+        return str(uuid.UUID(raw_value))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _extract_session_filter_target(
+    item: Any,
+) -> tuple[str, dict[str, Any], str, list[str]] | None:
+    if not isinstance(item, dict):
+        return None
+    column_id = str(item.get("column_id") or item.get("columnId") or "")
+    if column_id not in _NATIVE_SESSION_FILTER_COLUMNS:
+        return None
+    config_key = "filter_config" if "filter_config" in item else "filterConfig"
+    config = item.get(config_key)
+    if not isinstance(config, dict):
+        return None
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    if col_type in _NON_NATIVE_SESSION_COL_TYPES:
+        return None
+    property_id = str(item.get("property_id") or item.get("propertyId") or "")
+    if property_id.startswith("custom_attribute:"):
+        return None
+
+    from tracer.services.clickhouse.query_builders.filters import normalize_filter_op
+
+    raw_op = str(config.get("filter_op") or config.get("filterOp") or "")
+    filter_op = normalize_filter_op(raw_op)
+    if filter_op not in (_SESSION_EXACT_OPS | _SESSION_TEXT_MATCH_OPS):
+        return None
+
+    raw_value = config.get("filter_value", config.get("filterValue"))
+    if raw_value is None:
+        return None
+    raw_values = raw_value if isinstance(raw_value, (list, tuple)) else [raw_value]
+    values = [
+        str(value).strip()
+        for value in raw_values
+        if value is not None and str(value).strip()
+    ]
+    if not values:
+        return None
+    return config_key, config, filter_op, values
+
+
+def _lookup_overlay_session_ids(
+    project_ids: tuple[str, ...],
+    filter_op: str,
+    values: list[str],
+    *,
+    deadline: ReadDeadline | None,
+    max_resolved_ids: int,
+) -> set[str]:
+    from django.db import DatabaseError, connection, transaction
+    from django.db.models import Q
+
+    from tracer.models.trace_session import TraceSessionOverlay
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+    from tracer.services.postgres_read_policy import (
+        ApplicationPostgresReadError,
+        application_postgres_reads,
+    )
+
+    display_query = Q()
+    for value in values:
+        if filter_op in _SESSION_EXACT_OPS:
+            display_query |= Q(display_name__iexact=value)
+        elif filter_op in {"contains", "not_contains"}:
+            display_query |= Q(display_name__icontains=value)
+        elif filter_op == "starts_with":
+            display_query |= Q(display_name__istartswith=value)
+        else:
+            display_query |= Q(display_name__iendswith=value)
+
+    matched_ids: set[str] = set()
+    try:
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            check_request=deadline.remaining_ms if deadline is not None else None,
+            read_only=True,
+        ):
+            for start_index in range(0, len(project_ids), _MAX_BOUND_PROJECT_IDS):
+                project_chunk = project_ids[
+                    start_index : start_index + _MAX_BOUND_PROJECT_IDS
+                ]
+                remaining_limit = max_resolved_ids + 1 - len(matched_ids)
+                if remaining_limit <= 0:
+                    raise UnsupportedFilterShapeError(_SESSION_FILTER_OVERFLOW_MESSAGE)
+                rows = (
+                    TraceSessionOverlay.objects.filter(project_id__in=project_chunk)
+                    .filter(display_query)
+                    .values_list("trace_session_id", flat=True)[:remaining_limit]
+                )
+                for session_uuid in rows:
+                    if session_uuid:
+                        matched_ids.add(str(session_uuid))
+                if len(matched_ids) > max_resolved_ids:
+                    raise UnsupportedFilterShapeError(_SESSION_FILTER_OVERFLOW_MESSAGE)
+    except DatabaseError as exc:
+        raise ApplicationPostgresReadError(
+            "Session-filter PostgreSQL read unavailable"
+        ) from exc
+    return matched_ids
+
+
+def _lookup_clickhouse_session_ids(
+    analytics: Any,
+    project_ids: tuple[str, ...],
+    filter_op: str,
+    values: list[str],
+    *,
+    seed_uuids: tuple[str, ...],
+    fallback_uuids: tuple[str, ...],
+    deadline: ReadDeadline | None,
+    timeout_ms: int | None,
+    max_resolved_ids: int,
+) -> set[str]:
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+
+    resolved_ids: set[str] = set()
+    for start_index in range(0, len(project_ids), _MAX_BOUND_PROJECT_IDS):
+        project_chunk = project_ids[start_index : start_index + _MAX_BOUND_PROJECT_IDS]
+        params: dict[str, Any] = {
+            "project_ids": tuple(project_chunk),
+            "result_limit": max_resolved_ids + 1,
+        }
+        if filter_op in _SESSION_EXACT_OPS:
+            params["exact_names_lower"] = tuple(
+                sorted({value.lower() for value in values})
+            )
+            match_clause = "lowerUTF8(external_session_id) IN %(exact_names_lower)s"
+        else:
+            needle_clauses: list[str] = []
+            for needle_index, value in enumerate(values):
+                param_name = f"session_needle_{needle_index}"
+                if filter_op in {"contains", "not_contains"}:
+                    params[param_name] = value
+                    needle_clauses.append(
+                        "(positionCaseInsensitiveUTF8("
+                        f"external_session_id, %({param_name})s) > 0 "
+                        "OR positionCaseInsensitiveUTF8("
+                        f"toString(trace_session_id), %({param_name})s) > 0)"
+                    )
+                elif filter_op == "starts_with":
+                    params[param_name] = value.lower()
+                    needle_clauses.append(
+                        "(startsWith("
+                        f"lowerUTF8(external_session_id), %({param_name})s) "
+                        "OR startsWith("
+                        f"lowerUTF8(toString(trace_session_id)), %({param_name})s))"
+                    )
+                else:
+                    params[param_name] = value.lower()
+                    needle_clauses.append(
+                        "(endsWith("
+                        f"lowerUTF8(external_session_id), %({param_name})s) "
+                        "OR endsWith("
+                        f"lowerUTF8(toString(trace_session_id)), %({param_name})s))"
+                    )
+            match_clause = "(" + " OR ".join(needle_clauses) + ")"
+
+        union_branches = [
+            f"""
+            SELECT trace_session_id AS sid
+            FROM latest_trace_sessions
+            WHERE latest_is_deleted = 0
+              AND {match_clause}
+            """
+        ]
+        if seed_uuids:
+            params["seed_uuids"] = list(seed_uuids)
+            union_branches.append(
+                "SELECT arrayJoin(%(seed_uuids)s::Array(UUID)) AS sid"
+            )
+        if fallback_uuids:
+            params["fallback_uuids"] = list(fallback_uuids)
+            union_branches.append(
+                """
+                SELECT sid
+                FROM (SELECT arrayJoin(%(fallback_uuids)s::Array(UUID)) AS sid)
+                WHERE sid NOT IN (
+                    SELECT trace_session_id
+                    FROM latest_trace_sessions
+                    WHERE latest_is_deleted != 0
+                )
+                """
+            )
+
+        query = f"""
+            WITH latest_trace_sessions AS (
+                SELECT
+                    project_id,
+                    trace_session_id,
+                    argMax(tuple(external_session_id), version).1
+                        AS external_session_id,
+                    argMax(is_deleted, version) AS latest_is_deleted
+                FROM trace_sessions
+                PREWHERE project_id IN %(project_ids)s
+                GROUP BY project_id, trace_session_id
+            ), matched_sessions AS (
+                {" UNION DISTINCT ".join(union_branches)}
+            ), expanded_remap AS (
+                SELECT
+                    arrayJoin(
+                        arrayDistinct(arrayConcat(groupArray(old_id), [new_id]))
+                    ) AS sid
+                FROM {_SESSION_REMAP} FINAL
+                WHERE new_id IN (
+                    SELECT new_id
+                    FROM {_SESSION_REMAP} FINAL
+                    ARRAY JOIN [old_id, new_id] AS seed_probe_id
+                    WHERE seed_probe_id IN (SELECT sid FROM matched_sessions)
+                )
+                GROUP BY new_id
+            )
+            SELECT DISTINCT toString(sid) AS trace_session_id
+            FROM (
+                SELECT sid FROM matched_sessions
+                UNION ALL
+                SELECT sid FROM expanded_remap
+            )
+            WHERE sid != toUUID('{NIL_UUID}')
+            ORDER BY trace_session_id
+            LIMIT %(result_limit)s
+        """
+        effective_timeout_ms = (
+            deadline.remaining_ms()
+            if deadline is not None and timeout_ms is None
+            else deadline.remaining_ms(timeout_ms)
+            if deadline is not None
+            else timeout_ms
+        )
+        execute_kwargs: dict[str, Any] = {
+            "settings": {
+                "max_threads": 2,
+                "max_result_rows": max_resolved_ids + 1,
+                "result_overflow_mode": "throw",
+                "timeout_overflow_mode": "throw",
+                **_POINT_READ_SETTINGS,
+            }
+        }
+        if effective_timeout_ms is not None:
+            execute_kwargs["timeout_ms"] = effective_timeout_ms
+        result = analytics.execute_ch_query(query, params, **execute_kwargs)
+        for row in result.data or ():
+            session_uuid = row.get("trace_session_id")
+            if session_uuid:
+                resolved_ids.add(str(session_uuid))
+        if len(resolved_ids) > max_resolved_ids:
+            raise UnsupportedFilterShapeError(_SESSION_FILTER_OVERFLOW_MESSAGE)
+    return resolved_ids
+
+
+def _rewrite_session_filter(
+    item: dict[str, Any],
+    *,
+    config_key: str,
+    config: dict[str, Any],
+    filter_op: str,
+    resolved_ids: set[str],
+) -> dict[str, Any]:
+    sorted_ids = sorted(resolved_ids)
+    is_positive = filter_op in _SESSION_POSITIVE_OPS
+    if is_positive:
+        if not sorted_ids:
+            if filter_op == "equals":
+                rewritten_op = "equals"
+                rewritten_value: Any = _UNMATCHED_SESSION_FILTER_UUID
+            else:
+                rewritten_op = "in"
+                rewritten_value = [_UNMATCHED_SESSION_FILTER_UUID]
+        elif filter_op == "equals" and len(sorted_ids) == 1:
+            rewritten_op = "equals"
+            rewritten_value = sorted_ids[0]
+        else:
+            rewritten_op = "in"
+            rewritten_value = sorted_ids
+    else:
+        if not sorted_ids:
+            if filter_op == "not_equals":
+                rewritten_op = "not_equals"
+                rewritten_value = _UNMATCHED_SESSION_FILTER_UUID
+            else:
+                rewritten_op = "not_in"
+                rewritten_value = [_UNMATCHED_SESSION_FILTER_UUID]
+        elif filter_op == "not_equals" and len(sorted_ids) == 1:
+            rewritten_op = "not_equals"
+            rewritten_value = sorted_ids[0]
+        else:
+            rewritten_op = "not_in"
+            rewritten_value = sorted_ids
+
+    updated_config = dict(config)
+    op_key = (
+        "filter_op"
+        if "filter_op" in config or "filterOp" not in config
+        else "filterOp"
+    )
+    value_key = (
+        "filter_value"
+        if "filter_value" in config or "filterValue" not in config
+        else "filterValue"
+    )
+    updated_config[op_key] = rewritten_op
+    updated_config[value_key] = rewritten_value
+    updated_item = dict(item)
+    updated_item[config_key] = updated_config
+    return updated_item
+
+
+def resolve_session_filter_values(
+    filters: Iterable[dict[str, Any]],
+    *,
+    project_ids: Iterable[object],
+    analytics: Any | None = None,
+    deadline: ReadDeadline | None = None,
+    timeout_ms: int | None = None,
+    max_resolved_ids: int = _MAX_RESOLVED_SESSION_FILTER_IDS,
+) -> list[dict[str, Any]]:
+    """Resolve native ``session``/``session_id``/``trace_session_id`` filter values.
+
+    Translates external session names (``trace_sessions.external_session_id``),
+    UI display names (PostgreSQL ``TraceSessionOverlay.display_name``), and
+    deterministic UUIDv5 fallbacks into the matching canonical and remap-alias
+    ``trace_session_id`` UUIDs so downstream builders compare UUIDs against
+    ``spans.trace_session_id`` using its bloom index.
+
+    Leaves non-session filters, ``SPAN_ATTRIBUTE`` filters named ``session``,
+    and ``is_null``/``is_not_null`` predicates untouched with zero I/O.
+    """
+    filter_list = list(filters or ())
+    scope_project_ids = tuple(
+        dict.fromkeys(
+            str(project_id) for project_id in (project_ids or ()) if project_id
+        )
+    )
+    if not filter_list or not scope_project_ids:
+        return filter_list
+
+    targets = [_extract_session_filter_target(item) for item in filter_list]
+    if not any(target is not None for target in targets):
+        return filter_list
+
+    if analytics is None:
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
+
+        analytics = V2AnalyticsQueryService()
+
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+
+    resolved_filters: list[dict[str, Any]] = []
+    for item, target in zip(filter_list, targets, strict=True):
+        if target is None:
+            resolved_filters.append(item)
+            continue
+
+        config_key, config, filter_op, values = target
+        uuid_values = tuple(
+            dict.fromkeys(
+                parsed
+                for value in values
+                if (parsed := _parse_uuid_or_none(value)) is not None
+            )
+        )
+        name_values = tuple(
+            dict.fromkeys(
+                value for value in values if _parse_uuid_or_none(value) is None
+            )
+        )
+
+        overlay_session_ids: set[str] = set()
+        if filter_op not in _SESSION_EXACT_OPS or name_values:
+            overlay_session_ids = _lookup_overlay_session_ids(
+                scope_project_ids,
+                filter_op,
+                values,
+                deadline=deadline,
+                max_resolved_ids=max_resolved_ids,
+            )
+
+        fallback_uuids: tuple[str, ...] = ()
+        if (
+            filter_op in _SESSION_EXACT_OPS
+            and name_values
+            and len(scope_project_ids) * len(name_values)
+            <= _MAX_DETERMINISTIC_FALLBACK_CANDIDATES
+        ):
+            fallback_uuids = tuple(
+                dict.fromkeys(
+                    str(deterministic_trace_session_id(project_id, name))
+                    for project_id in scope_project_ids
+                    for name in name_values
+                )
+            )
+
+        seed_uuids = tuple(sorted(set(uuid_values) | overlay_session_ids))
+        ch_session_ids = _lookup_clickhouse_session_ids(
+            analytics,
+            scope_project_ids,
+            filter_op,
+            values,
+            seed_uuids=seed_uuids,
+            fallback_uuids=fallback_uuids,
+            deadline=deadline,
+            timeout_ms=timeout_ms,
+            max_resolved_ids=max_resolved_ids,
+        )
+
+        resolved_ids = set(ch_session_ids) | set(overlay_session_ids)
+        if filter_op in _SESSION_EXACT_OPS:
+            resolved_ids.update(uuid_values)
+        if len(resolved_ids) > max_resolved_ids:
+            raise UnsupportedFilterShapeError(_SESSION_FILTER_OVERFLOW_MESSAGE)
+
+        resolved_filters.append(
+            _rewrite_session_filter(
+                item,
+                config_key=config_key,
+                config=config,
+                filter_op=filter_op,
+                resolved_ids=resolved_ids,
+            )
+        )
+
+    return resolved_filters

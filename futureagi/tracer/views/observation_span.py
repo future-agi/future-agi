@@ -232,6 +232,10 @@ from tracer.services.clickhouse.v2.span_selectors import (
     merge_content_rows,
     merged_row_span_attributes,
 )
+from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    resolve_session_filter_values,
+)
+from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.current_tags import current_tag_names
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
@@ -3619,6 +3623,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 failure = _SpanListFailure(
                     "recording_verdict_unavailable", exc_class=type(exc).__name__
                 )
+            elif isinstance(exc, ApplicationPostgresReadError):
+                failure = _SpanListFailure(
+                    "postgres_read_unavailable", exc_class=type(exc).__name__
+                )
             elif is_clickhouse_api_read_unavailable_error(exc):
                 failure = _SpanListFailure.from_read_error(exc, self._span_list_phase)
             else:
@@ -3721,6 +3729,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     },
                 }
             )
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=scope_project_ids,
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         if not cursor_token and _span_filtered_page_depth_exceeded(
             filters, page_number, page_size
@@ -4786,6 +4800,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         project_id = str(project_version.project_id)
         read_deadline = read_deadline or ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=[project_id],
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         if _span_filtered_page_depth_exceeded(filters, page_number, page_size):
             logger.info(
@@ -5289,6 +5309,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
+            evidence_filters = filters
             _property = body["property"]
             interval = body["interval"]
             req_data_config = body["req_data_config"]
@@ -5363,6 +5384,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 else None
             )
             try:
+                try:
+                    filters = resolve_session_filter_values(
+                        filters,
+                        project_ids=[project_id],
+                        analytics=analytics,
+                        deadline=deadline,
+                    )
+                except (DatabaseError, ReadDeadlineExceeded) as exc:
+                    raise GraphActionUnavailable(
+                        "Graph action session filter lookup unavailable"
+                    ) from exc
                 if metric_type == "SYSTEM_METRIC":
                     graph = fetch_system_metric_graph_ch(
                         analytics=analytics,
@@ -5406,7 +5438,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     graph_query_evidence(
                         project_id=project_id,
                         observe_type="span",
-                        filters=filters,
+                        filters=evidence_filters,
                     )
                 )
                 graph = enforce_exact_graph_data_contract(graph)
@@ -6776,12 +6808,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             SpanListQueryBuilderV2,
         )
 
+        analytics = V2AnalyticsQueryService()
+        resolved_filters = resolve_session_filter_values(
+            list(filters or []),
+            project_ids=[str(project_id)],
+            analytics=analytics,
+            timeout_ms=SPAN_NAVIGATION_WALL_DEADLINE_MS,
+        )
         builder = SpanListQueryBuilderV2(
             project_id=str(project_id),
             page_number=0,
             page_size=SPAN_NAVIGATION_CANDIDATE_LIMIT,
             eval_count_mode=project_version_id is None,
-            filters=list(filters or []),
+            filters=resolved_filters,
             project_version_id=(
                 str(project_version_id) if project_version_id is not None else None
             ),
@@ -6796,8 +6835,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
         neighbors = read_bounded_filter_neighbors(
             builder=builder,
-            analytics=V2AnalyticsQueryService(),
-            filters=list(filters or []),
+            analytics=analytics,
+            filters=resolved_filters,
             key_field="id",
             target_id=str(span_id),
             scan_limit=SPAN_NAVIGATION_CANDIDATE_LIMIT,
