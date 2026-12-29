@@ -1194,8 +1194,9 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
-	// The reservation is settled below by recording the actual usage; it is released on every path
-	// (success after the usage is recorded, error, cache hit, dry run).
+	// The reservation is settled below by recording the actual usage, or its own estimate when the
+	// answer has none; it is released on every path (success after the usage is recorded, error,
+	// cache hit, dry run).
 	defer h.releaseAccountPoolReservation(rc)
 	if rc.Flags.AdmissionDryRun != nil || rc.Flags.CacheHit {
 		return
@@ -1279,9 +1280,15 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		return
 	}
 
-	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], http.StatusOK, nil)
+	// 0 is a success with no status of its own.
+	observedStatus := explicitStatus
+	if observedStatus == 0 {
+		observedStatus = http.StatusOK
+	}
+	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], observedStatus, nil)
 
 	if rc.Response == nil || rc.Response.Usage == nil {
+		h.settleAccountPoolEstimate(rc, explicitStatus, 0)
 		return
 	}
 	u := rc.Response.Usage
@@ -1319,6 +1326,10 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 			}
 		}
 	}
+	// A usage object without tokens says as little about them as none does.
+	if totalTokens <= 0 && h.settleAccountPoolEstimate(rc, explicitStatus, usd) {
+		return
+	}
 	h.accountPoolMgr.RecordUsage(accountID, accountpool.CacheUsage{
 		PromptTokens:     int64(u.PromptTokens),
 		CacheReadTokens:  int64(u.PromptDetails.CachedTokens),
@@ -1326,6 +1337,32 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		TotalTokens:      totalTokens,
 		USDUsed:          usd,
 	})
+}
+
+// settleAccountPoolEstimate counts what rc reserved against its account's caps as used, for an
+// answer of the account that does not say how many tokens it used. usd is the cost when that is
+// known, else 0 and the reserved cost counts. It reports whether it settled the reservation: not
+// for a status outside 2xx (0 is a success with no status of its own), a request that a plugin
+// answered before any call, a token count, which uses no quota, or an account without caps, which
+// has no reservation.
+func (h *Handlers) settleAccountPoolEstimate(rc *models.RequestContext, status int, usd float64) bool {
+	if status != 0 && (status < http.StatusOK || status >= http.StatusMultipleChoices) {
+		return false
+	}
+	if rc.Flags.ShortCircuited || rc.EndpointType == "genai_count_tokens" {
+		return false
+	}
+	quota := h.accountPoolMgr.Quota()
+	id := rc.Metadata[accountPoolReservationKey]
+	tokens, reservedUSD, ok := quota.ReservationEstimate(id)
+	if !ok {
+		return false
+	}
+	if usd <= 0 {
+		usd = reservedUSD
+	}
+	quota.Settle(id, tokens, usd)
+	return true
 }
 
 func (s *Server) controlPlaneAccountPoolEndpoint() (string, string) {
