@@ -372245,6 +372245,7 @@
                 "last_run",
                 "run_type",
                 "row_type",
+                "weekly_spend_limit_usd",
                 "run_condition",
                 "webhook_configured",
                 "webhook_condition"
@@ -372564,6 +372565,12 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "run_condition": {
                     "title": "Run condition",
