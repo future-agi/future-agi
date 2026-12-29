@@ -12,7 +12,11 @@ import {
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import React, { useCallback, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { format } from "date-fns";
 import {
@@ -179,7 +183,7 @@ export default function AgentListView({ embedded = false }) {
         },
       }),
     select: (d) => d.data?.result,
-    keepPreviousData: true,
+    placeholderData: keepPreviousData,
     // The page shows its own error with Try again: no second toast.
     meta: { errorHandled: true },
   });
