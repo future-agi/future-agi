@@ -1587,7 +1587,7 @@ def complete_move(
                     moved=(
                         hand_move(_user(move["user_id"]), version.id) if hand else None
                     ),
-                    may_pin=move.get("pins", True),
+                    may_pin=move.get("pins", not landing),
                 )
         except HostedHarnessError as exc:
             return exc.code
