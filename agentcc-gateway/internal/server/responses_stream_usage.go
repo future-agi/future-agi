@@ -27,6 +27,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // maxResponsesDeltaLineBytes bounds the stream line responsesStreamOutput
@@ -64,6 +65,15 @@ func (o *responsesStreamOutput) hasHiddenWork() bool {
 // hasAnyOutput reports whether the stream relayed any text or hidden provider work.
 func (o *responsesStreamOutput) hasAnyOutput() bool {
 	return o.chars > 0 || o.hasHiddenWork()
+}
+
+// event takes the next event of a Messages stream.
+func (o *responsesStreamOutput) event(ev streaming.Event) {
+	if ev.TextDelta && len(ev.Raw) <= maxResponsesDeltaLineBytes {
+		o.chars += ev.TextSize
+		return
+	}
+	o.Write(ev.Raw)
 }
 
 // Write takes the next bytes of the relayed stream, which split lines

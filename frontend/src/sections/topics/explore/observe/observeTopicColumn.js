@@ -203,12 +203,9 @@ export function pickTopicEntry(entries, lens) {
 /** The unit id a list's row is looked up by, as Topics counts units. */
 export function topicUnitIdOf(row, { list, unit }) {
   if (!row) return null;
-  if (list === "sessions") return row.session_id || null;
   // A Trace row on a project whose Topics counts sessions shows its
-  // session's topic. Topics knows the session by its id; the row's
-  // `session.id` (and any `session_id`) is an attribute with the customer's
-  // own name for it.
-  if (unit === "sessions") return row.trace_session_id || null;
+  // session's topic, by the session id the row carries.
+  if (list === "sessions" || unit === "sessions") return row.session_id || null;
   return row.trace_id || null;
 }
 

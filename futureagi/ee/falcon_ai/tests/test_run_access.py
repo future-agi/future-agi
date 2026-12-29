@@ -1213,7 +1213,7 @@ def test_refused_chat_bills_the_model_stream(gateway_only, organization, workspa
             )
             await consumer._ensure_workspace()
 
-    def price(name, usage):
+    def price(name, usage, at=None):
         return {"total_cost": 0.1 if name == model else 0.01}
 
     with (
@@ -2030,7 +2030,7 @@ def test_refused_chat_bills_spend_arriving_after_first_text(
                 )
                 await consumer._ensure_workspace()
 
-    def price(name, usage):
+    def price(name, usage, at=None):
         return {"total_cost": 0.1 if name == model else 0.01}
 
     with (

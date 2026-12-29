@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -8,6 +9,11 @@ import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import { useNavigate, useParams } from "react-router-dom";
 
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 import { statusColors } from "src/utils/runStatus";
 import { copyText } from "../code/clipboard";
 import { useCanManageDeployments } from "../code/manageRole";
@@ -42,11 +48,7 @@ import {
 } from "./lib/deploymentStatus";
 import { UNDELETED, isBusy } from "./lib/format";
 import { holdOf, mayBeGone } from "./lib/holdState";
-import {
-  DEPLOYMENT_TABS,
-  deploymentPath,
-  deploymentsPath,
-} from "./lib/links";
+import { DEPLOYMENT_TABS, deploymentPath, deploymentsPath } from "./lib/links";
 import { isDeploymentGone } from "./lib/queryState";
 
 const TAB_LABELS = {
@@ -193,7 +195,8 @@ function DetailBody({ id, tab }) {
 
   const previousRevision =
     (deployment.revisions || []).find(
-      (r) => canRollBackTo(deployment, r) && r.revision < deployment.liveRevision,
+      (r) =>
+        canRollBackTo(deployment, r) && r.revision < deployment.liveRevision,
     ) ?? null;
 
   const liveRevisionRecord =
@@ -259,9 +262,11 @@ function DetailBody({ id, tab }) {
             }}
           />
           {deployment.region ? <QuietTag>{deployment.region}</QuietTag> : null}
-          {!statusInfo.hold && !statusInfo.isWaiting && !mayBeGone(deployment) && (
-            <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
-          )}
+          {!statusInfo.hold &&
+            !statusInfo.isWaiting &&
+            !mayBeGone(deployment) && (
+              <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
+            )}
           <QuietTag testId="live-revision">
             {servingRevision === null
               ? "No live revision"
@@ -315,7 +320,14 @@ function DetailBody({ id, tab }) {
         </>
       }
       action={
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+          }}
+        >
           {offersTest && canManage && (
             <Button
               size="small"
@@ -357,6 +369,24 @@ function DetailBody({ id, tab }) {
       }
     >
       <HoldNotice deployment={deployment} onDeleted={leave} />
+      {(query.error?.signInExpired || healthQuery.error?.signInExpired) && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          data-testid="deployment-detail-sign-in-expired"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => window.location.reload()}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
+        >
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      )}
       <Box sx={{ mb: 2, "&:empty": { display: "none" } }}>
         <AccessTokenNotice id={deployment.id} />
       </Box>

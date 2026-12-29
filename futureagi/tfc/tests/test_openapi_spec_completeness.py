@@ -27,6 +27,8 @@ _KNOWN_UNLISTED_ROUTED_PATHS = frozenset(
         "/tracer/charts/{}/",
         # Dataset public link reissue: hidden until the link shapes are contracted.
         "/tracer/shared-links/{}/reissue/",
+        # Share link token rotation: hidden alongside reissue.
+        "/tracer/shared-links/{}/rotate/",
         "/tracer/trace-annotation/",
         "/tracer/trace-annotation/{}/",
         "/usage/v2/retention/",

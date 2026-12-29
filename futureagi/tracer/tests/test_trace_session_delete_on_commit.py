@@ -37,7 +37,9 @@ def test_soft_delete_schedules_attachment_sweep_on_commit_per_project(monkeypatc
         def on_commit(fn):
             callbacks.append(fn)
 
-    fake_project = SimpleNamespace(_base_manager=_chain_qs(["proj-a", "proj-b"]))
+    projects = _chain_qs()
+    projects.values_list.return_value = [("proj-a", "org-a"), ("proj-b", "org-b")]
+    fake_project = SimpleNamespace(_base_manager=projects)
     fake_session = SimpleNamespace(no_workspace_objects=_chain_qs(sessions))
     fake_trace = SimpleNamespace(
         no_workspace_objects=_chain_qs([]),
@@ -56,6 +58,12 @@ def test_soft_delete_schedules_attachment_sweep_on_commit_per_project(monkeypatc
     monkeypatch.setattr(ts, "ObservationSpan", fake_span)
     monkeypatch.setattr(ts, "EvalLogger", fake_eval_logger)
     monkeypatch.setattr(ts, "soft_delete_eval_results", lambda *_a, **_kw: None)
+    scores_retired = []
+
+    def retire_scores(project_id, organization_id, session_ids, *, trace_ids):
+        scores_retired.append((project_id, organization_id, session_ids))
+
+    monkeypatch.setattr(ts, "_retire_session_scores", retire_scores)
     monkeypatch.setattr(
         "tracer.services.analysis_retention.retire_analysis_sources",
         lambda **_kw: None,
@@ -94,6 +102,11 @@ def test_soft_delete_schedules_attachment_sweep_on_commit_per_project(monkeypatc
     # The PG session path keeps only the flag-gated per-trace tombstones; the
     # session tombstone task belongs to the CH-only session delete.
     assert session_retired == []
+    # Each project's scores by its own organization.
+    assert scores_retired == [
+        ("proj-a", "org-a", ["sess-1"]),
+        ("proj-b", "org-b", ["sess-2"]),
+    ]
 
     for cb in callbacks:
         cb()

@@ -108,6 +108,33 @@ describe("useAIFilter smart grounding contract", () => {
     );
   });
 
+  it("surfaces the server's limit sentence on a throttled 429", async () => {
+    const sentence =
+      "Your workspace used its smart filter limit. Try again in 30 seconds.";
+    mocks.post.mockRejectedValue({
+      response: {
+        status: 429,
+        data: { code: "throttled", message: sentence },
+      },
+    });
+    const { result } = renderHook(() => useAIFilter(schema));
+
+    await act(async () => {
+      try {
+        await result.current.parseQuery("model gpt", {
+          smart: true,
+          projectId: "project-1",
+          source: "traces",
+        });
+      } catch {
+        // The panel reads the hook state, not the rejection.
+      }
+    });
+
+    await waitFor(() => expect(result.current.limitMessage).toBe(sentence));
+    expect(result.current.refusal).toBeNull();
+  });
+
   it("reads an outage, a timeout or a rate limit as no refusal", () => {
     expect(
       refusalOf({ response: { status: 503, data: { result: "Down" } } }),

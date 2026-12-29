@@ -4021,6 +4021,10 @@
           "allow_sampled": {
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
+          },
+          "attribute_keys": {
+            "type": "string",
+            "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute."
           }
         },
         "additionalProperties": false
@@ -4044,7 +4048,8 @@
             "page_size",
             "cursor",
             "cursor_mode",
-            "allow_sampled"
+            "allow_sampled",
+            "attribute_keys"
           ],
           "body": []
         }
@@ -4205,6 +4210,10 @@
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
           },
+          "attribute_keys": {
+            "type": "string",
+            "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id)."
+          },
           "topic": {
             "type": "string",
             "maxLength": 128,
@@ -4236,6 +4245,7 @@
             "cursor_mode",
             "interval",
             "allow_sampled",
+            "attribute_keys",
             "topic"
           ],
           "body": []
@@ -19830,13 +19840,13 @@
             "type": "string"
           },
           "tags": {
-            "description": "The scenario's tags; an empty list clears them.",
+            "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
             "type": "array",
             "items": {
               "type": "string",
               "maxLength": 64
             },
-            "maxItems": 20
+            "maxItems": 100
           }
         },
         "additionalProperties": false,
@@ -24544,6 +24554,11 @@
                 "title": "Custom end",
                 "type": "string",
                 "format": "date-time"
+              },
+              "timezone": {
+                "title": "Timezone",
+                "type": "string",
+                "minLength": 1
               }
             },
             "additionalProperties": false

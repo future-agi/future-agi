@@ -175,11 +175,6 @@ type RequestContext struct {
 	// to recompute omitted settings for the request being answered.
 	ChatRoute ChatRoute
 
-	// ServedPriceTable is the price-table name of the provider instance that
-	// served the request, set by the server where retries and failover can
-	// switch instances; nil when not set.
-	ServedPriceTable *string
-
 	// FallbackModel and fallback admission tracking fields used by pre-plugin
 	// fallback resolution and provider admission.
 	FallbackModel           string
@@ -720,7 +715,6 @@ func (rc *RequestContext) Release() {
 	rc.RulesRead = ""
 	rc.SecondModelRefusal = nil
 	rc.ChatRoute = ""
-	rc.ServedPriceTable = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
