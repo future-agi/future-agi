@@ -91,8 +91,11 @@ func (*triggerRouteControl) Organizations(context.Context) ([]string, error) {
 	return []string{"org-a"}, nil
 }
 func (c *triggerRouteControl) ConnectedApps(_ context.Context, _ *http.Request, org string) ([]ct.ConnectedApp, error) {
-	if c.err != nil || org != "org-a" {
-		return nil, errors.Join(c.err, &ct.Error{Status: 404, Code: "trigger_not_found"})
+	if c.err != nil {
+		return nil, c.err
+	}
+	if org != "org-a" {
+		return []ct.ConnectedApp{}, nil
 	}
 	return []ct.ConnectedApp{{ConnectorID: "connection", Title: "Fixture", Events: []ct.AppEvent{{EventDescriptor: ct.EventDescriptor{Event: "issue.created"}, Delivery: "webhook"}}}}, nil
 }
@@ -469,8 +472,8 @@ func TestTriggerRouteListsEveryConnectedApp(t *testing.T) {
 	if got = triggerRouteCall(srv, "GET", path, "", false); got.Code != 401 {
 		t.Fatalf("without the admin credential=%d %s", got.Code, got.Body)
 	}
-	if got = triggerRouteCall(srv, "GET", strings.Replace(path, "org-a", "org-b", 1), "", true); got.Code != 404 || !strings.Contains(got.Body.String(), "trigger_not_found") {
-		t.Fatalf("unknown org=%d %s", got.Code, got.Body)
+	if got = triggerRouteCall(srv, "GET", strings.Replace(path, "org-a", "org-b", 1), "", true); got.Code != 200 || strings.TrimSpace(got.Body.String()) != "[]" {
+		t.Fatalf("org without an app=%d %s", got.Code, got.Body)
 	}
 	// "-" is every app in this list only: no trigger can be made for it.
 	if got = triggerRouteCall(srv, "POST", "/-/orgs/org-a/agents/agent-a/triggers", `{"connectorId":"-","event":"issue.created"}`, true); got.Code != 404 {

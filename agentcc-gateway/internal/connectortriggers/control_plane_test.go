@@ -879,15 +879,31 @@ func TestControlPlaneListsTheConnectedAppsOfAnOrg(t *testing.T) {
 	if got := list("org-a"); got != "[]" {
 		t.Fatalf("switched off, signed out and without events: %s", got)
 	}
+	// An org without any app has an empty list: no settings of apps, the empty ones
+	// from before its first connection, all switched off, or not known here at all.
 	set(func(m *tenant.MCPOrgConfig) { m.Enabled = false })
-	for _, org := range []string{"org-a", "org-c", "", "org/a"} {
+	for org, settings := range map[string]string{"org-none": `{}`, "org-empty": `{"mcp":{}}`} {
+		var cfg tenant.OrgConfig
+		if err := json.Unmarshal([]byte(settings), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := tenants.Set(org, &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, org := range []string{"org-a", "org-none", "org-empty", "org-c"} {
+		if got := list(org); got != "[]" {
+			t.Fatalf("%s without any app: %s", org, got)
+		}
+	}
+	for _, org := range []string{"", "org/a"} {
 		if apps, err := cp.ConnectedApps(context.Background(), admin, org); !errors.Is(err, notFound) || apps != nil {
 			t.Fatalf("%q: %v %v", org, apps, err)
 		}
 	}
 	cp.tenantsLoaded = func() (bool, bool) { return true, false }
 	if _, err := cp.ConnectedApps(context.Background(), admin, "org-c"); !errors.Is(err, unavailable) {
-		t.Fatalf("an org that may only be unread is said to be unknown: %v", err)
+		t.Fatalf("an org that may only be unread is said to have no apps: %v", err)
 	}
 }
 

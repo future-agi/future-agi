@@ -738,7 +738,8 @@ type AppEvent struct {
 // ConnectedApps runs after admin authentication, like AdminScope, and lists
 // the connections of org that are signed in and have events, by their id. A
 // personal connection is not among them: it belongs to one person, and the
-// list is the org's.
+// list is the org's. An org that has connected nothing, or has its apps
+// switched off, has an empty list.
 func (c *ControlPlane) ConnectedApps(ctx context.Context, r *http.Request, org string) ([]ConnectedApp, error) {
 	if c == nil || c.tenants == nil {
 		return nil, unavailable
@@ -746,11 +747,14 @@ func (c *ControlPlane) ConnectedApps(ctx context.Context, r *http.Request, org s
 	if !c.authorizeAdminRequest(r) || !validSafeSegment(org) {
 		return nil, notFound
 	}
+	out := []ConnectedApp{}
 	cfg, err := c.settings(org)
+	if errors.Is(err, notFound) {
+		return out, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	out := []ConnectedApp{}
 	for _, id := range slices.Sorted(maps.Keys(cfg.MCP.Servers)) {
 		b, err := c.Resolve(ctx, Scope{Org: org}, id, "", "")
 		if errors.Is(err, notFound) {

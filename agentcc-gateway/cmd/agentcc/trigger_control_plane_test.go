@@ -378,7 +378,7 @@ func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 		t.Fatalf("GET trigger-events for unknown org-b = %d, want 404", code)
 	}
 
-	// The list of all apps names the org's own connections, not the personal one, and is refused for org-b too.
+	// The list of all apps names the org's own connections, not the personal one, and is empty for org-b, which has none.
 	code, body = doHTTPRequest(t, http.MethodGet, baseURL+"/-/orgs/org-a/connectors/-/trigger-events", "", map[string]string{
 		"Authorization": "Bearer " + trigAdminToken,
 	})
@@ -388,7 +388,7 @@ func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 	code, body = doHTTPRequest(t, http.MethodGet, baseURL+"/-/orgs/org-b/connectors/-/trigger-events", "", map[string]string{
 		"Authorization": "Bearer " + adminToken,
 	})
-	if code != http.StatusNotFound || !strings.Contains(body, "trigger_not_found") {
+	if code != http.StatusOK || strings.TrimSpace(body) != "[]" {
 		t.Fatalf("GET trigger-events of all apps for unknown org-b = %d %s", code, body)
 	}
 
