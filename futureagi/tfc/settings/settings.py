@@ -1050,6 +1050,10 @@ WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
 # connection's own address is used.
 AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
+# Bearer token GET /metrics (tfc.views.metrics) requires. Empty: every scrape
+# answers 401.
+METRICS_AUTH_TOKEN = os.getenv("METRICS_AUTH_TOKEN", "").strip()
+
 # Celery Configuration Options
 
 # Tasks run on Temporal (tfc.temporal.drop_in) and no compose file starts a

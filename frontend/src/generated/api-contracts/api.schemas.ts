@@ -73068,6 +73068,7 @@ export interface DashboardQuerySeriesPointApi {
 export interface DashboardQuerySeriesApi {
   name: string;
   data: DashboardQuerySeriesPointApi[];
+  aggregate_value?: number;
 }
 
 export type DerivedMetricInputApiSource =

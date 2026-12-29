@@ -1527,7 +1527,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "completion_tokens": span.completion_tokens,
             "model": span.model,
             "provider": span.provider,
-            "cost": round(span.cost, 6) if span.cost else 0,
+            "cost": round(span.cost, 6) if span.cost is not None else None,
         }
 
     def _list_spans_postgres(
@@ -1780,6 +1780,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         def _resolve_eval_config_ids(project_id):
             configs = list(
                 CustomEvalConfig.no_workspace_objects.filter(
+                    NOT_A_RESCORE_COPY,
                     project_id=project_id,
                     project__organization=_get_request_organization(request),
                     deleted=False,
@@ -1864,6 +1865,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # Build metadata from CH JSON column
         metadata = nonspan_attributes(row.get("metadata_json"))
 
+        # The cost column stores zero for a span with no known price. Serve
+        # null for it, by the rule the trace detail applies to its spans.
+        cost = row.get("cost")
+        if (
+            span_attrs.get("fi.cost.kind") == "unknown"
+            and span_attrs.get("fi.usage.contribution") != "none"
+        ):
+            cost = None
+
         observation_span = {
             "id": str(row["id"]),
             "project": str(row["project_id"]),
@@ -1892,11 +1902,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "total_tokens": row.get("total_tokens"),
             "response_time": None,
             "eval_id": None,
-            "cost": (
-                round(row["cost"], 6)
-                if row.get("cost") and row["cost"] > 0
-                else row.get("cost")
-            ),
+            "cost": round(cost, 6) if cost and cost > 0 else cost,
             "status": row.get("status"),
             "status_message": row.get("status_message"),
             "tags": _parse_json(row.get("tags"), default=[]),
@@ -4590,7 +4596,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "completion_tokens": row.get("completion_tokens"),
                 "model": row.get("model"),
                 "provider": row.get("provider"),
-                "cost": round(cost, 6) if cost else 0,
+                "cost": round(cost, 6) if cost is not None else None,
             }
 
             # Add eval metrics

@@ -126,6 +126,7 @@ from tracer.serializers.trace import (
     UsersQuerySerializer,
     UsersResponseSerializer,
 )
+from tracer.services import trace_tags
 from tracer.services.attachments.control_plane import ControlPlaneReader
 from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
 from tracer.services.clickhouse.graph_action_deadline import (
@@ -195,6 +196,7 @@ from tracer.services.clickhouse.skill_replay_errors import (
     SKILL_LIST_TOO_LARGE_MESSAGE,
     is_skill_replay_overflow,
 )
+from tracer.services.clickhouse.v2 import collector_tombstones
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.query_builders.agent_graph import (
     AgentGraphQueryBuilderV2,
@@ -3395,8 +3397,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     def update_tags(self, request, *args, **kwargs):
         """Update tags for a trace."""
         # The docstring above is the published API description; keep it as is.
-        # With FI_SAVED_TAGS_ENABLED off (the default) this is the Postgres-only
-        # edit of a trace with a Postgres row. With it on, a trace that exists
+        # With FI_SAVED_TAGS_ENABLED off (the default) this edits the Postgres
+        # row (and mirrors it to ClickHouse) or, for a collector-only trace,
+        # the ClickHouse traces row directly. With it on, a trace that exists
         # only in ClickHouse can be tagged too. The PII-scrubbed tags are saved
         # to the Postgres row first, when there is one, and then to the
         # saved-tags table. A failed saved-tags write answers 500 and leaves the
@@ -3462,20 +3465,49 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def _update_tags_postgres_only(self, request, **kwargs):
         """The trace tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
-        Postgres row and its ClickHouse copy, which the trace list reads tags
-        from, with no saved-tags read or write."""
+        Postgres row and its ClickHouse copy, or the ClickHouse ``traces`` row
+        for a collector-only trace, with no saved-tags read or write."""
         try:
             trace_id = kwargs.get("pk")
+            tags = request.validated_data["tags"]
             traces = self.get_queryset().using("default").select_related("project")
-            trace = traces.get(id=trace_id)
-            row = {"project": trace.project, "tags": request.validated_data["tags"]}
+            trace = traces.filter(id=trace_id).first()
+            if trace is not None:
+                row: dict[str, Any] = {"project": trace.project, "tags": tags}
+                scrub_pii_in_trace_rows([row])
+                trace.tags = row["tags"]
+                trace.save(update_fields=["tags", "updated_at"])
+                mirror_traces_on_commit([trace.id])
+                return self._gm.success_response(
+                    {"id": str(trace.id), "tags": trace.tags}
+                )
+            project = (
+                _collector_trace_project(request, trace_id)
+                if collector_tombstones.clickhouse_reads_enabled()
+                else None
+            )
+            if project is None:
+                return self._gm.bad_request("Trace not found")
+            row = {"project": project, "tags": tags}
             scrub_pii_in_trace_rows([row])
-            trace.tags = row["tags"]
-            trace.save(update_fields=["tags", "updated_at"])
-            mirror_traces_on_commit([trace.id])
-            return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
-        except Trace.DoesNotExist:
-            return self._gm.bad_request("Trace not found")
+            try:
+                updated = trace_tags.update_collector_trace_tags(
+                    trace_id=str(UUID(str(trace_id))),
+                    project_ids=[project.id],
+                    tags=row["tags"],
+                )
+            except trace_tags.TraceTagsNotFound:
+                return self._gm.bad_request("Trace not found")
+            except Exception as exc:  # noqa: BLE001 - CH error, logs class only
+                logger.error(
+                    "collector_trace_tags_update_failed",
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.internal_server_error_response("Error updating tags")
+            return self._gm.success_response(updated)
+        except SavedTagsError:
+            logger.error("trace_tags_update_failed", error_type="SavedTagsError")
+            return self._gm.internal_server_error_response("Error updating tags")
         except (OperationalError, InterfaceError):
             raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only

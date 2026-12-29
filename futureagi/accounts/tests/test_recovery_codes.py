@@ -1,5 +1,9 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 import pyotp
 import pytest
+from django.utils import timezone
 
 from accounts.models.recovery_code import RecoveryCode
 from accounts.models.webauthn_credential import WebAuthnCredential
@@ -17,7 +21,14 @@ class TestRecoveryCodes:
         response = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = response.json()["secret"]
         totp = pyotp.TOTP(secret)
-        signed_in_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
+        setup_time = timezone.now() - timedelta(seconds=30)
+        with patch(
+            "accounts.services.totp_service.timezone.now", return_value=setup_time
+        ):
+            response = signed_in_client.post(
+                "/accounts/2fa/totp/confirm/", {"code": totp.at(setup_time)}
+            )
+        assert response.status_code == 200, response.content
         return secret
 
     def test_recovery_codes_generated_on_2fa_setup(self, signed_in_client, user):

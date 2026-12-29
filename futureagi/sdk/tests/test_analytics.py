@@ -25,6 +25,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from sdk.views.analytics import SimulationAnalyticsView
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.run_test import RunTest
@@ -701,6 +702,216 @@ class TestAnalyticsWorkspaceIsolation:
         other_resp = sdk_client.get(url, {param_name: other_org_legacy[param_name]})
         assert other_resp.status_code == status.HTTP_404_NOT_FOUND
         assert other_org_legacy[marker_key] not in other_resp.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+class TestAnalyticsRelatedRecordScope:
+    """A readable run shows only the scenarios and eval templates in scope."""
+
+    @pytest.fixture(params=["member", "default"])
+    def reader(self, request, organization, user, workspace, another_org, sdk_client):
+        """A key's client, its workspace, and the workspace of each record."""
+        clear_workspace_context()
+        if request.param == "member":
+            active, client = _create_workspace_member_client(
+                organization, user, "Reader Workspace", "scope_reader"
+            )
+        else:
+            active, client = workspace, sdk_client
+        sibling = Workspace.no_workspace_objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        readable = {"own", "deleted"}
+        if request.param == "default":
+            # Records saved with no workspace belong to the default workspace.
+            readable.add("legacy")
+        return {
+            "client": client,
+            "workspace": active,
+            "readable": readable,
+            "owners": {
+                "own": (organization, active),
+                "deleted": (organization, active),
+                "sibling": (organization, sibling),
+                "legacy": (organization, None),
+                "other-org": (another_org, None),
+            },
+        }
+
+    @staticmethod
+    def _create_run(organization, workspace, name="scoped-run"):
+        run_test = RunTest.no_workspace_objects.create(
+            name=name,
+            description="Run with related records",
+            organization=organization,
+            workspace=workspace,
+        )
+        execution = TestExecution.objects.create(
+            run_test=run_test,
+            status="completed",
+            started_at=timezone.now(),
+            completed_at=timezone.now(),
+        )
+        return run_test, execution
+
+    @staticmethod
+    def _create_scenario(key, organization, workspace):
+        scenario = Scenarios.no_workspace_objects.create(
+            name=f"{key}-scenario-marker",
+            source="test source",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=organization,
+            workspace=workspace,
+        )
+        if key == "deleted":
+            scenario.delete()
+        return scenario
+
+    @staticmethod
+    def _bind_template(key, organization, workspace, run_test):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"{key}-template-marker",
+            organization=organization,
+            workspace=workspace,
+            owner="system" if key == "builtin" else "user",
+            config={"output": "Pass/Fail"},
+            output_type_normalized="pass_fail",
+        )
+        config = SimulateEvalConfig.objects.create(
+            name=f"{key} check", eval_template=template, run_test=run_test
+        )
+        if key == "deleted":
+            template.delete()
+        return config
+
+    def test_calls_name_only_scenarios_in_scope(self, reader, organization):
+        """Every call is listed; a scenario out of scope is left out of its call."""
+        _, execution = self._create_run(organization, reader["workspace"])
+        scenarios, calls = {}, {}
+        for key, owner in reader["owners"].items():
+            scenarios[key] = self._create_scenario(key, *owner)
+            calls[key] = CallExecution.objects.create(
+                test_execution=execution,
+                scenario=scenarios[key],
+                status="completed",
+                duration_seconds=30,
+            )
+
+        listed = reader["client"].get(RUNS_URL, {"execution_id": str(execution.id)})
+
+        assert listed.status_code == status.HTTP_200_OK
+        call_results = listed.json()["result"]["call_results"]
+        assert call_results["count"] == len(calls)
+        rows = {row["call_execution_id"]: row for row in call_results["results"]}
+        for key, call in calls.items():
+            detail = reader["client"].get(RUNS_URL, {"call_execution_id": str(call.id)})
+            assert detail.status_code == status.HTTP_200_OK
+            for row in (rows[str(call.id)], detail.json()["result"]):
+                assert row["status"] == "completed"
+                assert row["duration_seconds"] == 30
+                if key in reader["readable"]:
+                    assert row["scenario_id"] == str(scenarios[key].id)
+                    assert row["scenario_name"] == scenarios[key].name
+                else:
+                    assert "scenario_id" not in row
+                    assert "scenario_name" not in row
+
+    @pytest.mark.parametrize("lookup", ["execution_id", "run_test_name"])
+    def test_eval_results_cover_only_templates_in_scope(
+        self, reader, organization, lookup
+    ):
+        """Runs and analytics report the evals whose template is in scope."""
+        run_test, execution = self._create_run(organization, reader["workspace"])
+        owners = {**reader["owners"], "builtin": (None, None)}
+        configs = {
+            key: self._bind_template(key, *owner, run_test)
+            for key, owner in owners.items()
+        }
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=self._create_scenario("own", organization, reader["workspace"]),
+            status="completed",
+            eval_outputs={
+                str(config.id): {
+                    "name": config.name,
+                    "status": "completed",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                }
+                for config in configs.values()
+            },
+        )
+        readable = reader["readable"] | {"builtin"}
+        params = {
+            "execution_id": {"execution_id": str(execution.id)},
+            "run_test_name": {"run_test_name": run_test.name},
+        }[lookup]
+
+        runs = reader["client"].get(RUNS_URL, params)
+        analytics = reader["client"].get(ANALYTICS_URL, params)
+
+        assert runs.status_code == status.HTTP_200_OK
+        assert analytics.status_code == status.HTTP_200_OK
+        run_result = runs.json()["result"]
+        if lookup == "run_test_name":
+            (run_result,) = run_result["results"]
+        analytics_result = analytics.json()["result"]
+        for result in (run_result, analytics_result):
+            assert {row["name"] for row in result["eval_results"]} == {
+                f"{key}-template-marker" for key in readable
+            }
+        assert analytics_result["eval_averages"] == {
+            f"avg_{key}_check": 100.0 for key in readable
+        }
+
+        # Asking for an eval by name does not widen the scope.
+        named = reader["client"].get(
+            ANALYTICS_URL, {**params, "eval_name": "own check,sibling check"}
+        )
+        assert named.status_code == status.HTTP_200_OK
+        named_result = named.json()["result"]
+        assert [row["name"] for row in named_result["eval_results"]] == [
+            "own-template-marker"
+        ]
+        assert named_result["eval_averages"] == {"avg_own_check": 100.0}
+
+    def test_run_list_builds_the_template_scope_once(self, reader, organization):
+        """A page of runs shares one template scope."""
+        run_test, _ = self._create_run(organization, reader["workspace"])
+        for _i in range(2):
+            TestExecution.objects.create(run_test=run_test, status="completed")
+
+        with patch(
+            "sdk.views.analytics.visible_eval_template_q",
+            wraps=visible_eval_template_q,
+        ) as scope:
+            response = reader["client"].get(RUNS_URL, {"run_test_name": run_test.name})
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["count"] == 3
+        scope.assert_called_once()
+
+    @pytest.mark.parametrize("url", [METRICS_URL, RUNS_URL, ANALYTICS_URL])
+    def test_run_name_finds_only_runs_in_scope(self, reader, organization, url):
+        """A run name shared by two workspaces finds the reader's own run."""
+        _, own = self._create_run(organization, reader["workspace"])
+        self._create_run(*reader["owners"]["sibling"])
+        self._create_run(*reader["owners"]["sibling"], name="sibling-only-run")
+
+        shared = reader["client"].get(url, {"run_test_name": "scoped-run"})
+        missing = reader["client"].get(url, {"run_test_name": "sibling-only-run"})
+
+        assert shared.status_code == status.HTTP_200_OK
+        result = shared.json()["result"]
+        rows = [result] if url == ANALYTICS_URL else result["results"]
+        assert [row["execution_id"] for row in rows] == [str(own.id)]
+        assert missing.status_code == status.HTTP_404_NOT_FOUND
 
 
 # ===========================================================================

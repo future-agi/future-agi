@@ -1136,13 +1136,13 @@ def _resolve_shared_session(link):
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.query_builders.session_detail import (
         build_session_detail_traces_query,
+        hydrate_session_detail_rows,
     )
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         TRACE_DETAIL_DEADLINE_MS,
     )
     from tracer.services.clickhouse.v2.trajectory_hydration import (
-        hydrate_span_dicts,
         read_state_snapshot,
     )
     from tracer.utils.helper import format_datetime_to_iso
@@ -1191,7 +1191,7 @@ def _resolve_shared_session(link):
     traces_data = list(trace_result.data or [])[:SHARED_SESSION_MAX_TRACES]
 
     if traces_data and read_state.projects_pointers:
-        hydrate_span_dicts(
+        hydrate_session_detail_rows(
             traces_data,
             lambda traj_sql, traj_params: list(
                 analytics.execute_ch_query(

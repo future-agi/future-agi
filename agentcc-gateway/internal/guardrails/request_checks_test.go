@@ -74,3 +74,82 @@ func TestChecksOnRequests(t *testing.T) {
 		})
 	}
 }
+
+// Whether something is expected to read the selected view of a request, as the published
+// configuration says it. The question changes nothing: the first snapshot of an
+// organization is built for the request that follows.
+func TestReadsSelectedRequest(t *testing.T) {
+	checks := func(name string, enabled bool) *tenant.GuardrailConfig {
+		return &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{name: {Enabled: enabled, Action: "block"}}}
+	}
+	keyPolicy := func(key, mode string) *tenant.GuardrailConfig {
+		return &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "p", Mode: mode, KeyIDs: []string{key}, Checks: checks("marked", true).Checks}}}
+	}
+	registry := map[string]Guardrail{
+		"marked":  requestOnly{},
+		"reads":   &mockGuardrail{name: "reads", result: &CheckResult{Pass: true}},
+		"answers": &mockGuardrail{name: "answers", stage: StagePost, result: &CheckResult{Pass: true}},
+	}
+	for name, c := range map[string]struct {
+		rule  string
+		org   *tenant.GuardrailConfig
+		first bool // nothing is published yet
+		none  bool // the organization has no configuration
+		want  bool
+	}{
+		"no checks":                         {org: &tenant.GuardrailConfig{}},
+		"no guardrails":                     {},
+		"no configuration":                  {none: true},
+		"no snapshot yet":                   {first: true, want: true},
+		"a marked rule":                     {rule: "marked"},
+		"a rule without the mark":           {rule: "reads", none: true, want: true},
+		"a marked check":                    {org: checks("marked", true)},
+		"a check without the mark":          {org: checks("reads", true), want: true},
+		"one that is off":                   {org: checks("reads", false)},
+		"one on answers":                    {org: checks("answers", true)},
+		"one that a marked rule stands for": {rule: "marked", org: checks("marked", true)},
+		"the key's policy":                  {org: keyPolicy("key-1", ""), want: true},
+		"one that only monitors":            {org: keyPolicy("key-1", "monitor"), want: true},
+		"another key's policy":              {org: keyPolicy("key-2", "")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.GuardrailsConfig{Enabled: true}
+			if c.rule != "" {
+				cfg.Rules = []config.GuardrailRuleConfig{{Name: c.rule, Stage: "pre", Mode: "sync", Action: "block"}}
+			}
+			tenants := tenant.NewStore()
+			p := NewPlugin(NewEngine(cfg, registry), registry, nil, policy.NewStore(), tenants)
+			if !c.none {
+				tenants.Set("org-1", &tenant.OrgConfig{Guardrails: c.org})
+			}
+			if !c.none && !c.first {
+				if err := p.ReloadOrg("org-1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := p.publishedOrgSnapshot("org-1")
+			if got := p.ReadsSelectedRequest("org-1", "key-1"); got != c.want {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+			if p.publishedOrgSnapshot("org-1") != before {
+				t.Error("a new snapshot was published")
+			}
+		})
+	}
+}
+
+// The question neither starts the rebuild of a snapshot that is older than its
+// configuration nor reads that configuration: the request that follows does the first.
+func TestReadsSelectedRequest_LeavesAnOlderSnapshotAlone(t *testing.T) {
+	registry := map[string]Guardrail{"reads": &mockGuardrail{name: "reads", result: &CheckResult{Pass: true}}}
+	tenants := tenant.NewStore()
+	tenants.Set("org-1", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{}})
+	p := NewPlugin(NewEngine(config.GuardrailsConfig{Enabled: true}, registry), registry, nil, policy.NewStore(), tenants)
+	if err := p.ReloadOrg("org-1"); err != nil {
+		t.Fatal(err)
+	}
+	tenants.Set("org-1", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{"reads": {Enabled: true, Action: "block"}}}})
+	if p.ReadsSelectedRequest("org-1", "key-1") || p.slotFor("org-1").rebuilding.Load() {
+		t.Error("the answer is not that of the published snapshot, or its rebuild has begun")
+	}
+}

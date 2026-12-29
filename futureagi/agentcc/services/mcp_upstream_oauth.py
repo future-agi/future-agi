@@ -774,30 +774,27 @@ def server_label(org_id, server_id: str) -> str:
 
 
 def server_identity(org_id, server_id: str) -> ServerIdentity:
-    """The server as an end user knows it: the catalog app's name when it was
-    added from the catalog and its url is still on the host the catalog's
-    provider serves, else its configured title or name, else its host, else
-    its id; with the catalog app's mark only under the catalog's name. A
-    catalog server whose url was moved to another host is shown by its own
-    title and that real host: the sign-in follows the url, so the catalog's
-    vendor never vouches for it. Never raises for a catalog problem: a page
-    must still be drawn."""
+    """The server as an end user knows it: the catalog app's name and mark
+    when it was added from the catalog and its url is still on the host the
+    catalog's provider serves. Any other server, one added by its address or
+    one whose url was moved to another host, is shown by its configured title
+    or name together with its real host, else by its host, else its id, and
+    with no mark: the title is the organization's own word, and the sign-in
+    follows the url. Never raises for a catalog problem: a page must still be
+    drawn."""
     entry = server_entry(org_id, server_id, include_hidden=True) or {}
-    host = host_of(entry.get("url"))
     card, record = _catalog_record(entry)
-    if card is not None and not _on_catalog_host(entry, record):
-        title = _own_title(entry)
-        if title and host and title != host:
-            return ServerIdentity(f"{title} ({host})")
-        return ServerIdentity(host or title or server_id)
-    icon = _plain_mark(card.get("icon")) if card else None
-    name = card.get("name") if card else None
-    if isinstance(name, str) and name.strip():
-        return ServerIdentity(name.strip(), icon)
+    if card is not None and _on_catalog_host(entry, record):
+        name = card.get("name")
+        if isinstance(name, str) and name.strip():
+            return ServerIdentity(name.strip(), _plain_mark(card.get("icon")))
+    host = host_of(entry.get("url"))
     title = _own_title(entry)
-    if title:
-        return ServerIdentity(title, icon)
-    return ServerIdentity(host or server_id, icon)
+    if title and host and title.lower() != host:
+        if title.lower().endswith(f"({host})"):
+            return ServerIdentity(title)
+        return ServerIdentity(f"{title} ({host})")
+    return ServerIdentity(host or title or server_id)
 
 
 def _own_title(entry: dict) -> str | None:
@@ -835,12 +832,16 @@ def _catalog_record(entry: dict) -> tuple[dict | None, object]:
 
 
 def _on_catalog_host(entry: dict, record) -> bool:
-    """Whether the server is still at the address the catalogue has for it."""
+    """Whether the server is still at the address the catalogue has for it. A
+    record that leaves its host open has no address to compare with, so no
+    server is at it."""
     from agentcc.services import connector_catalog_oauth as catalog
 
     transport = record.get("transport")
     template = transport.get("url") if isinstance(transport, Mapping) else None
     if not isinstance(template, str):
+        return False
+    if not catalog.record_sets_host(template, transport.get("urlVariables")):
         return False
     values = entry.get("url_variables")
     try:

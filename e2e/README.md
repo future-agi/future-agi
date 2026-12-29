@@ -1337,7 +1337,9 @@ contract snapshot decides how it is synced against the tested product commit
   and `sdkgen/check_skills_baseline.py`. The recorded scopes must match the
   product commit, the SQL tools must match the SDK catalog, and the baseline
   slice must match its recorded digest. Partial or mixed (legacy plus scoped)
-  provenance fails the build.
+  provenance fails the build. If the SDK clone does not have the recorded
+  baseline commit (a squash merge can leave it on no branch), CI fetches only
+  that commit by its ID (`--depth=1`), and names the commit if that fails.
 - **Legacy layouts** (`--backend-commit` and `--mcp-tools`): a scoped preview
   whose `sdkgen/contracts/SOURCE.json` names the non-Skills baseline
   (`non_skills_sdk_commit`, `non_skills_slice_sha256`, checked via

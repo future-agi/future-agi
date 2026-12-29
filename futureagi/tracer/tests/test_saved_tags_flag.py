@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from clickhouse_connect.driver.exceptions import DatabaseError
@@ -27,7 +28,11 @@ from tracer.serializers.trace import TraceSerializer
 from tracer.services import trace_tags
 from tracer.services.clickhouse import filter_value_reads
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
-from tracer.services.clickhouse.v2 import physical_span_detail_reads, saved_tags_writer
+from tracer.services.clickhouse.v2 import (
+    collector_tombstones,
+    physical_span_detail_reads,
+    saved_tags_writer,
+)
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
@@ -548,6 +553,153 @@ def test_flag_off_endpoints_are_postgres_only_with_the_old_checks(
     assert _tag_trace(auth_client, trace.id, [{"name": 123}]).status_code == 400
     assert _tag_trace(auth_client, trace.id, [{"name": ""}]).status_code == 400
     assert _tag_trace(auth_client, trace.id, [""]).status_code == 400
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_updates_clickhouse_traces_and_scrubs_pii(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    trace_id = str(uuid4())
+    scoped_lookups: list[tuple[str, list[object]]] = []
+    scrub_projects: list[object] = []
+    collector_writes: list[dict] = []
+
+    def fake_scope(lookup_trace_id, project_ids):
+        scoped_project_ids = list(project_ids)
+        scoped_lookups.append((lookup_trace_id, scoped_project_ids))
+        return str(project.id) if project.id in scoped_project_ids else None
+
+    def fake_scrub(rows):
+        scrub_projects.append(rows[0]["project"].id)
+        rows[0]["tags"] = [
+            "[REDACTED_EMAIL_ADDRESS]" if tag == "alice@example.com" else tag
+            for tag in rows[0]["tags"]
+        ]
+
+    def fake_update(*, trace_id, project_ids, tags):
+        collector_writes.append(
+            {"trace_id": trace_id, "project_ids": list(project_ids), "tags": list(tags)}
+        )
+        return {"id": trace_id, "tags": list(tags)}
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(trace_views, "trace_project_in_scope", fake_scope)
+    monkeypatch.setattr(trace_views, "scrub_pii_in_trace_rows", fake_scrub)
+    monkeypatch.setattr(trace_tags, "update_collector_trace_tags", fake_update)
+
+    response = _tag_trace(
+        auth_client,
+        trace_id,
+        [{"name": "qa-1229-bulk-tag", "color": "#7857FC"}, "alice@example.com"],
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["result"] == {
+        "id": trace_id,
+        "tags": ["qa-1229-bulk-tag", "[REDACTED_EMAIL_ADDRESS]"],
+    }
+    assert scoped_lookups == [(trace_id, [project.id])]
+    assert scrub_projects == [project.id]
+    assert collector_writes == [
+        {
+            "trace_id": trace_id,
+            "project_ids": [project.id],
+            "tags": ["qa-1229-bulk-tag", "[REDACTED_EMAIL_ADDRESS]"],
+        }
+    ]
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_not_found_and_ch_disabled_refuse_with_400(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(trace_views, "trace_project_in_scope", lambda *_: None)
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=AssertionError("must not write when not found")),
+    )
+    missing = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert missing.status_code == 400, missing.content
+    assert b"Trace not found" in missing.content
+
+    monkeypatch.setattr(
+        trace_views, "trace_project_in_scope", lambda *_: str(project.id)
+    )
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=trace_tags.TraceTagsNotFound),
+    )
+    raced = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert raced.status_code == 400, raced.content
+    assert b"Trace not found" in raced.content
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
+    monkeypatch.setattr(
+        trace_views,
+        "trace_project_in_scope",
+        MagicMock(side_effect=AssertionError("must not query ClickHouse when off")),
+    )
+    disabled = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert disabled.status_code == 400, disabled.content
+    assert b"Trace not found" in disabled.content
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_clickhouse_errors_return_500_without_leaking_text(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        trace_views,
+        "trace_project_in_scope",
+        MagicMock(side_effect=SavedTagsError("secret-lookup-detail")),
+    )
+    lookup_error = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert lookup_error.status_code == 500, lookup_error.content
+    assert b"secret-lookup-detail" not in lookup_error.content
+
+    monkeypatch.setattr(
+        trace_views, "trace_project_in_scope", lambda *_: str(project.id)
+    )
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=RuntimeError("secret-prompt-content")),
+    )
+    write_error = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert write_error.status_code == 500, write_error.content
+    assert b"secret-prompt-content" not in write_error.content
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_pii_scrub_failure_writes_nothing(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        trace_views, "trace_project_in_scope", lambda *_: str(project.id)
+    )
+    monkeypatch.setattr(
+        trace_views,
+        "scrub_pii_in_trace_rows",
+        MagicMock(side_effect=RuntimeError("pii-scrub-failed")),
+    )
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=AssertionError("must not write on scrub failure")),
+    )
+
+    response = _tag_trace(auth_client, uuid4(), ["sensitive"])
+    assert response.status_code == 400, response.content
+    assert b"pii-scrub-failed" not in response.content
     assert writes == []
 
 

@@ -163,6 +163,36 @@ def test_source_metadata_names_the_session_and_trace():
     assert source_metadata({"cells": {}}) == {}
 
 
+def test_session_items_carry_the_ids_the_session_is_stored_under():
+    raw = [{"session_id": "sent-1", "source_session_ids": ["own-1", "older-1"]}]
+    [item] = source_items(raw, [{}], "sessions")
+    assert item["session_id"] == "sent-1"
+    assert item["source_session_ids"] == ["own-1", "older-1"]
+    # The row records the session's own id, not the id the trace sent.
+    assert source_metadata(item) == {"source_session_id": "own-1", "metadata": {}}
+    # A trace row names its session by that id already.
+    assert "source_session_ids" not in source_items(raw, [{}], "traces")[0]
+
+
+def test_skip_duplicates_matches_a_session_under_any_of_its_ids():
+    items = [
+        {"temp_id": "0", "session_id": "sent-1", "source_session_ids": ["own-1"]},
+        # The same session again, read without the id the trace sent.
+        {"temp_id": "1", "session_id": "own-1", "source_session_ids": ["own-1"]},
+        {"temp_id": "2", "session_id": "sent-2", "source_session_ids": ["own-2"]},
+    ]
+    kept, skipped = skip_duplicates(None, items, "source_session_id")
+    assert [i["temp_id"] for i in kept] == ["0", "2"]
+    assert skipped == [{"temp_id": "1", "session_id": "own-1"}]
+    assert skip_duplicates(None, items, "none") == (items, [])
+    # A trace is matched by its trace id alone, whatever session it is in.
+    traces = [
+        {"temp_id": "0", "trace_id": "t-1", "session_id": "own-1"},
+        {"temp_id": "1", "trace_id": "t-2", "session_id": "own-1"},
+    ]
+    assert skip_duplicates(None, traces, "source_trace_id") == (traces, [])
+
+
 def test_skip_duplicates_without_dataset_drops_only_batch_repeats():
     items = [
         {"temp_id": "0", "session_id": "s-1"},
@@ -245,10 +275,13 @@ def test_new_dataset_preview_from_session_unwraps_text_and_sets_columns():
         "input",
         "output",
         "session_id",
+        "conversation",
         "metrics",
     ]
     [item] = result["items"]
     assert item["cells"]["input"] == "Reset my password"
+    # Every turn is kept, not only the first question and the last answer.
+    assert item["cells"]["conversation"] == {"turns": session["turns"]}
     assert item["cells"]["session_id"] == "s-1"
     assert item["session_id"] == "s-1"
     assert result["summary"]["add"] == 1

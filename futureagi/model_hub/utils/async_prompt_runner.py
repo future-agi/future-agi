@@ -35,19 +35,25 @@ def _save_execution_results(
     responses,
     value_infos,
     *,
-    run_index,
+    rows,
     max_len,
     prepare_result_slots,
 ):
-    if run_index is not None and isinstance(execution, PromptVersion):
+    """Save the results of a run on its version.
+
+    ``rows`` lists the row numbers to save; the other saved rows keep their
+    values. ``None`` saves every row.
+    """
+    if rows is not None and isinstance(execution, PromptVersion):
         with transaction.atomic():
             locked = PromptVersion.no_workspace_objects.select_for_update().get(
                 pk=execution.pk
             )
             locked_output = prepare_result_slots(locked.output, max_len)
             locked_metadata = prepare_result_slots(locked.metadata, max_len)
-            locked_output[run_index] = responses[run_index]
-            locked_metadata[run_index] = value_infos[run_index]
+            for row in rows:
+                locked_output[row] = responses[row]
+                locked_metadata[row] = value_infos[row]
             now = timezone.now()
             locked.output = locked_output
             locked.metadata = locked_metadata
@@ -67,8 +73,8 @@ def _save_execution_results(
     execution.save(update_fields=["output", "is_draft", "updated_at", "metadata"])
 
 
-def _save_derived_variables(execution, derived_vars, *, run_index):
-    if run_index is not None and isinstance(execution, PromptVersion):
+def _save_derived_variables(execution, derived_vars, *, rows):
+    if rows is not None and isinstance(execution, PromptVersion):
         with transaction.atomic():
             locked = PromptVersion.no_workspace_objects.select_for_update().get(
                 pk=execution.pk
@@ -162,12 +168,23 @@ async def run_template_async(
         responses = _prepare_result_slots(execution.output, max_len)
         value_infos = _prepare_result_slots(execution.metadata, max_len)
 
+        run_version = version_to_run or execution.template_version
+        finished_rows: list[int] = []
+        stopped_row: int | None = None
+        partial_response = ""
+
         for i in indices_to_process:
             variable_combination = {
                 key: values[i] if i < len(values) else None
                 for key, values in variable_names.items()
             }
             try:
+                if ws_manager.stop_seen or await ws_manager.is_streaming_stopped(
+                    str(template.id), run_version
+                ):
+                    stopped_row = i
+                    break
+
                 prompt_messages = config.get("messages", []).copy()
                 model_name = config.get("configuration", {}).get("model")
                 if is_run == "prompt" and _messages_have_media(prompt_messages):
@@ -223,11 +240,16 @@ async def run_template_async(
                     response, value_info = await run_prompt.litellm_response_async(
                         streaming=True,
                         template_id=template.id,
-                        version=version_to_run or execution.template_version,
+                        version=run_version,
                         index=i,
                         max_index=max_len,
                         type="run_prompt",
                     )
+                    if ws_manager.stop_seen:
+                        # The stop cut this row short, so its text is partial.
+                        # The model was called for it: its usage still counts.
+                        stopped_row = i
+                        partial_response = response
                     metadata = value_info.get("metadata", {})
                     token_config = metadata.get("usage", {})
 
@@ -269,6 +291,9 @@ async def run_template_async(
                     except Exception:
                         pass  # Metering failure must not break the action
 
+                    if stopped_row is not None:
+                        break
+
                     responses[i] = response
                     value_infos[i] = value_info.get("metadata")
 
@@ -279,8 +304,14 @@ async def run_template_async(
                 logger.exception(f"Error for index {i}: {e}")
                 responses[i] = str(e)
             else:
+                finished_rows.append(i)
                 continue
 
+            if ws_manager.stop_seen:
+                stopped_row = i
+                break
+
+            finished_rows.append(i)
             await ws_manager.send_error_message(
                 template_id=str(template.id),
                 version=execution.template_version,
@@ -290,19 +321,29 @@ async def run_template_async(
                 output_format=output_format,
             )
 
-        await database_sync_to_async(_save_execution_results)(
-            execution,
-            responses,
-            value_infos,
-            run_index=run_index,
-            max_len=max_len,
-            prepare_result_slots=_prepare_result_slots,
-        )
+        # A stopped run saves only the rows it finished. With none finished, the
+        # version stays as it was.
+        rows: list[int] | None = None
+        if stopped_row is not None:
+            rows = finished_rows
+        elif run_index is not None:
+            rows = [run_index]
+        has_results = stopped_row is None or bool(finished_rows)
+
+        if has_results:
+            await database_sync_to_async(_save_execution_results)(
+                execution,
+                responses,
+                value_infos,
+                rows=rows,
+                max_len=max_len,
+                prepare_result_slots=_prepare_result_slots,
+            )
 
         # Extract derived variables from JSON outputs
         response_format = config.get("configuration", {}).get("response_format")
 
-        if is_json_response_format(response_format):
+        if has_results and is_json_response_format(response_format):
             try:
                 # Extract derived variables from the first output
                 if execution.output and execution.output[0]:
@@ -315,10 +356,37 @@ async def run_template_async(
                         await database_sync_to_async(_save_derived_variables)(
                             execution,
                             derived_vars,
-                            run_index=run_index,
+                            rows=rows,
                         )
             except Exception as e:
                 logger.warning(f"Failed to extract derived variables: {e}")
+
+        # No row follows the last one to find a stop that arrived during its model
+        # call, so read the flag again. The row finished and its result is saved.
+        if stopped_row is None and await ws_manager.is_streaming_stopped(
+            str(template.id), run_version
+        ):
+            stopped_row = finished_rows[-1] if finished_rows else 0
+
+        if stopped_row is not None:
+            logger.info(
+                "prompt_run_stopped",
+                template_id=str(template.id),
+                version=run_version,
+                finished_rows=len(finished_rows),
+                total_rows=total_iterations,
+            )
+            # The last message of a stopped run, in place of all_completed.
+            await ws_manager.cleanup_streaming_data(str(template.id), run_version)
+            await ws_manager.send_stopped_message(
+                template_id=str(template.id),
+                version=run_version,
+                partial_response=partial_response,
+                result_index=stopped_row,
+                num_results=max_len,
+                output_format=output_format,
+            )
+            return
 
         await ws_manager.send_all_completed_message(
             template_id=str(template.id), version=execution.template_version
