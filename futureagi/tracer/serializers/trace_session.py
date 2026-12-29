@@ -18,6 +18,10 @@ from tracer.serializers.filters import (
     session_bounded_filter_list_query_param_field,
     session_filter_list_query_param_field,
 )
+from tracer.serializers.trace import (
+    JSONOrCommaSeparatedStringListField,
+    validate_attribute_keys,
+)
 from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
@@ -125,6 +129,14 @@ class TraceSessionListQuerySerializer(StrictInputSerializer):
             "total, or true to opt in explicitly to lower-bound totals."
         ),
     )
+    attribute_keys = JSONOrCommaSeparatedStringListField(
+        required=False,
+        help_text=(
+            "JSON-encoded list of custom attribute keys to hydrate. A key no "
+            "root span of a session carries resolves to its latest live member "
+            "span value by (start_time, span_id)."
+        ),
+    )
 
     def validate(self, attrs):
         from tracer.services.clickhouse.query_builders.session_list import (
@@ -132,6 +144,7 @@ class TraceSessionListQuerySerializer(StrictInputSerializer):
         )
 
         attrs = super().validate(attrs)
+        attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
         if any(
             not SessionListQueryBuilder.is_sortable_column(item.get("column_id"))
             for item in attrs.get("sort_params") or []

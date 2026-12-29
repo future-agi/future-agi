@@ -236,6 +236,7 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 			rc.UpdateAttempt(attempts[len(attempts)-1].AttemptID, func(a *models.Attempt) { a.UsageEstimated = true })
 		}
 	}
+	recordServedBy(rc, ep)
 	rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, req.Model)
 	if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
 		rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()

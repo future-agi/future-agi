@@ -103,7 +103,12 @@ DailyBars.propTypes = {
 };
 
 /** A name, a bar for its count and the count, one line per item. */
-export function CountBars({ items, labelWidth = 170 }) {
+export function CountBars({
+  items,
+  labelWidth = 170,
+  valueWidth = 56,
+  format = formatCount,
+}) {
   const max = Math.max(1, ...items.map((item) => item.value ?? 0));
   return (
     <Stack gap={0.75}>
@@ -112,7 +117,7 @@ export function CountBars({ items, labelWidth = 170 }) {
           key={item.key ?? item.label}
           sx={{
             display: "grid",
-            gridTemplateColumns: `${labelWidth}px minmax(0,1fr) 56px`,
+            gridTemplateColumns: `${labelWidth}px minmax(0,1fr) ${valueWidth}px`,
             alignItems: "center",
             gap: 1,
           }}
@@ -133,7 +138,7 @@ export function CountBars({ items, labelWidth = 170 }) {
             color="text.secondary"
             sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}
           >
-            {formatCount(item.value ?? 0)}
+            {format(item.value ?? 0)}
           </Typography>
         </Box>
       ))}
@@ -141,6 +146,9 @@ export function CountBars({ items, labelWidth = 170 }) {
   );
 }
 CountBars.propTypes = {
+  // How a bar's number is said.
+  format: PropTypes.func,
+  valueWidth: PropTypes.number,
   items: PropTypes.arrayOf(
     PropTypes.shape({
       key: PropTypes.string,

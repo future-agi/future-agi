@@ -508,3 +508,68 @@ def _raise_denied(
             non_retryable=True,
         )
     raise FeatureUnavailable(feature, detail=detail, upgrade_cta=upgrade_cta)
+
+
+def org_stores_logs_as_before(org_id: str | None) -> bool:
+    """Return True when Cloud billing marks ``org_id`` as storing gateway logs
+    without an explicit storage choice.
+
+    Returns False in OSS or when the Cloud billing package is absent. Lookup
+    errors propagate so callers fail closed instead of waiving storage billing.
+    """
+    if not org_id or is_oss():
+        return False
+    try:
+        from ee.cloud.billing.existing_companies import stores_logs_as_before
+    except ImportError:
+        return False
+    return bool(stores_logs_as_before(str(org_id)))
+
+
+def org_uses_v2_first(org_id: str | None) -> bool:
+    """Return True unless Cloud billing confirms ``org_id`` uses legacy V1 pricing.
+
+    Returns True in OSS or when the Cloud billing package is absent. Runtime
+    lookup errors propagate so callers fail closed.
+    """
+    if not org_id or is_oss():
+        return True
+    try:
+        from ee.cloud.billing import consumer as billing_consumer
+    except ImportError:
+        return True
+    # Prefer the public port when the paired EE package exports it; fall back to
+    # the legacy name only while the pinned EE release lacks the public symbol.
+    uses_v2_fn = (
+        getattr(billing_consumer, "org_uses_v2_first", None)
+        or billing_consumer._org_uses_v2_first
+    )
+    return bool(uses_v2_fn(str(org_id)))
+
+
+def org_has_simulation_time_free(org_id: str | None, month: str) -> bool:
+    """Return True when Cloud billing exempts ``org_id`` from simulation compute
+    charges for ``month``.
+
+    Returns False in OSS or when the Cloud billing package is absent. Runtime
+    lookup errors propagate so callers fail closed.
+    """
+    if not org_id or is_oss():
+        return False
+    try:
+        from ee.cloud.billing import consumer as billing_consumer
+        from ee.cloud.billing.existing_companies import Companies
+    except ImportError:
+        return False
+    uses_v2_fn = (
+        getattr(billing_consumer, "org_uses_v2_first", None)
+        or billing_consumer._org_uses_v2_first
+    )
+    companies = Companies([str(org_id)])
+    return bool(
+        companies.has_simulation_time_free(
+            str(org_id),
+            month,
+            on_new_names=uses_v2_fn(str(org_id), None, companies),
+        )
+    )

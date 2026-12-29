@@ -137,6 +137,10 @@ NEVER_FINISHED = (
     "Resume or rerun the task, then recalculate."
 )
 CHANGED_MEANWHILE = "This result has changed. Refresh the page and try again."
+SEVERAL_TASK_RESULTS = (
+    "More than one result exists for this evaluator on this span, so "
+    "Recalculate cannot tell which one to recompute."
+)
 
 
 class RecalculationRefused(Exception):

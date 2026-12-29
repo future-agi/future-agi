@@ -414,9 +414,29 @@ export function CreateError({ error, names = [] }) {
       unexplained(error)
     : null;
   return (
-    <Alert severity="error" variant="outlined" data-testid="deploy-error">
+    <Alert
+      severity="error"
+      variant="outlined"
+      data-testid="deploy-error"
+      action={
+        error.signInExpired ? (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => window.location.reload()}
+          >
+            {copy.reloadLabel || "Reload page"}
+          </Button>
+        ) : undefined
+      }
+    >
       {!reason && <strong>{copy.title}. </strong>}
       {reason || copy.description || error.message}
+      {error.signInExpired && (
+        <Box component="span" sx={{ display: "block", mt: 0.5 }}>
+          The deployment may have started all the same: look in the list first.
+        </Box>
+      )}
       {copy.hint && (
         <Box component="span" sx={{ display: "block", mt: 0.5 }}>
           {copy.hint}

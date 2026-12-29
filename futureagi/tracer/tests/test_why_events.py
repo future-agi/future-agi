@@ -19,7 +19,7 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import query_service
 from tracer.services.clickhouse.v2.query_builders import why_events as sql
-from tracer.services.why import events, explain, lanes
+from tracer.services.why import events, explain, lanes, topic_compare
 from tracer.services.why.collectors import model, prompt
 
 EVENTS = "/tracer/why/events/"
@@ -345,6 +345,37 @@ def test_a_version_whose_spans_lose_their_link_is_not_a_new_prompt(
     origin, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
     assert origin == prompt.FROM_PROMPTS
     assert all(event["ramp"] is None for event in found)
+
+
+@pytest.mark.django_db
+def test_a_pair_two_visible_templates_share_is_no_version_of_either(
+    observe_project, user, workspace
+):
+    start, end = window()
+    twins = []
+    for _ in range(2):
+        template = PromptTemplate.objects.create(
+            name="Support",
+            organization=observe_project.organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        twins.append(
+            PromptVersion.objects.create(
+                original_template=template, template_version="v2"
+            )
+        )
+    PromptVersion.objects.filter(id__in=[v.id for v in twins]).update(
+        created_at=start - timedelta(days=2)
+    )
+    rows = [prow(H0, 4), prow(H1, 6, name="Support", version="v2")]
+    _, found = prompt.collect(observe_project, start, end, prompt_reads(rows))
+    assert [(event["label"], event["ref"]) for event in found] == [("Support v2", "")]
+    # The topic compare resolves the pair by the same rule: to neither.
+    sep = topic_compare.TEMPLATE_SEP
+    for version in twins:
+        got, _ = topic_compare.prompt_values(observe_project, str(version.id), [])
+        assert f"Support{sep}v2" not in got
 
 
 @pytest.mark.django_db
