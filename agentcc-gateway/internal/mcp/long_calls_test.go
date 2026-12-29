@@ -123,14 +123,16 @@ func TestTheRecordOfACallThatWentOn(t *testing.T) {
 	h.s.toolTimeout = time.Nanosecond
 	for _, tc := range []struct {
 		places int
+		tool   string
 		want   meter.Class
 	}{
-		{1, meter.Class{Outcome: OutcomeError, ErrorClass: "unknown", ErrorOrigin: "upstream", ErrorCode: "upstream_error"}},
-		{0, meter.Class{Outcome: OutcomeTimeout, ErrorClass: "timeout", ErrorOrigin: "upstream", ErrorCode: "upstream_error"}},
+		{1, "up_broken", meter.Class{Outcome: OutcomeError, ErrorClass: "unknown", ErrorOrigin: "upstream", ErrorCode: "upstream_error"}},
+		// It answers only after the call has ended: an answer in time is recorded as it.
+		{0, "up_slow", meter.Class{Outcome: OutcomeTimeout, ErrorClass: "timeout", ErrorOrigin: "upstream", ErrorCode: "upstream_error"}},
 	} {
 		h.sink.reset()
 		h.s.long = newLongCalls(tc.places, tc.places)
-		h.call(t, "up_broken", nil)
+		h.call(t, tc.tool, nil)
 		rec := h.sink.only(t)
 		got := meter.Class{Outcome: rec.Outcome, ErrorClass: string(rec.ErrorClass), ErrorOrigin: string(rec.ErrorOrigin), ErrorCode: rec.ErrorCode}
 		if got != tc.want {
