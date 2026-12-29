@@ -208907,24 +208907,16 @@ export const TracerTraceUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerTraceUpdateTagsBodyTagsMax = 50;
-
 export const TracerTraceUpdateTagsBody = zod.object({
-  tags: zod
-    .array(
-      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
-    )
-    .max(tracerTraceUpdateTagsBodyTagsMax),
+  tags: zod.array(
+    zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+  ),
 });
 
-export const tracerTraceUpdateTagsResponseTagsMax = 50;
-
 export const TracerTraceUpdateTagsResponse = zod.object({
-  tags: zod
-    .array(
-      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
-    )
-    .max(tracerTraceUpdateTagsResponseTagsMax),
+  tags: zod.array(
+    zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+  ),
 });
 
 export const TracerUserAlertLogsListQueryParams = zod.object({
