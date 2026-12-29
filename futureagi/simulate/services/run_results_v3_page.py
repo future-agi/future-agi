@@ -104,6 +104,7 @@ CALL_VALUE_FIELDS = (
     "result_stopped_skip",
     "result_persona_name",
     "result_scenario_name",
+    "result_shown_scenario",
     "result_situation",
     # The scenario a call is a trial of, its trial and its actors, for scenario rows.
     "result_scenario_ref",
@@ -271,7 +272,7 @@ def facets_cache_spec(
         )
         # A deleted call moves the run's total and nothing else in this key.
         return (
-            f"simulate:v3:facets:outcomes-v7:{GRADING_RULES_VERSION}:{execution.id}"
+            f"simulate:v3:facets:outcomes-v8:{GRADING_RULES_VERSION}:{execution.id}"
             f":{version.timestamp()}:{count}",
             FACETS_CACHE_TIMEOUT,
         )
@@ -279,7 +280,7 @@ def facets_cache_spec(
     if wm is None:
         return None, FACETS_CACHE_TIMEOUT
     return (
-        f"simulate:v3:facets:outcomes-v7:{GRADING_RULES_VERSION}:{execution.id}"
+        f"simulate:v3:facets:outcomes-v8:{GRADING_RULES_VERSION}:{execution.id}"
         f":{execution.status}:{version.timestamp()}:{wm.token}",
         CACHE_TIMEOUT,
     )
@@ -287,7 +288,7 @@ def facets_cache_spec(
 
 # Compare's facts derive from a run's whole-run rows and hold the stamp those
 # rows were cached with; rows cached again under a new stamp drop them.
-COMPARE_FACTS_SHAPE = "compare-facts:v8"
+COMPARE_FACTS_SHAPE = "compare-facts:v9"
 
 
 def _score_expressions(

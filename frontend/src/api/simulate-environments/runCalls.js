@@ -170,15 +170,11 @@ export function mapCallRow(
     rawAttemptNumber >= 1
       ? rawAttemptNumber
       : null;
-  const scenarioName = liveViewEnabled
-    ? row?.scenario ||
-      row?.source_scenario_key ||
-      row?.customer_name ||
-      "Untitled scenario"
-    : row?.source_scenario_key ||
-      row?.scenario ||
-      row?.customer_name ||
-      "Untitled scenario";
+  const scenarioName =
+    row?.scenario ||
+    row?.source_scenario_key ||
+    row?.customer_name ||
+    "Untitled scenario";
   const trialAttemptLabel = liveViewEnabled
     ? formatTrialAttemptLabel(trialIndex, attemptNumber)
     : trialIndex

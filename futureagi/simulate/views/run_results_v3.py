@@ -120,6 +120,7 @@ from simulate.services.run_results_v3 import (
     OUTCOME_LABELS,
     build_call_rows,
     build_evaluation_catalog,
+    call_scenario_name,
     function_calls,
     receipt_sub_goal_names,
 )
@@ -2247,6 +2248,9 @@ def _call_detail_etag(call: CallExecution, *, workspace: Any = None) -> str:
             "agent_name",
         ),
         "scenario": _obj_stamp(scenario, "name", "description"),
+        "scenario_name": call_scenario_name(
+            call, source_scenario or getattr(call, "hosted_registration", None)
+        ),
         "source_scenario": _obj_stamp(source_scenario, "name", "persona"),
         "hosted_registration": _obj_stamp(getattr(call, "hosted_registration", None)),
         "scenario_graph": _scenario_graph_stamp(scenario_id),
@@ -2581,7 +2585,7 @@ def _csv_rows(
                 _escape_csv_cell(value)
                 for value in [
                     row["id"],
-                    row.get("source_scenario_key") or row["scenario"],
+                    row["scenario"],
                     row.get("trial_index"),
                     rollup["result"] if rollup else None,
                     rollup["trials_passed"] if rollup else None,
