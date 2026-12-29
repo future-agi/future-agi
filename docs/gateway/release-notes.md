@@ -1333,10 +1333,11 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   under `refused_classes`). They are named, too. Write their characters as a range,
   for Old Persian `[\x{103A0}-\x{103D5}]`.
 - `patterns` of a keyword-blocklist and `custom_patterns` of an MCP security check are
-  read the same way. The gateway passes over a pattern that it cannot read, and the
-  answer names it now. MCP security has patterns and limits of its own, so it is always
-  saved. In a policy on a key inside the settings it runs only when its `config` names
-  the `provider`, as before. The note says so where it does not.
+  read the same way, and the answer names one that the gateway cannot read. A
+  keyword-blocklist passes over such a pattern. An MCP security check with one is saved,
+  and fails every tool call that it validates (`validate_inputs`, `validate_outputs`)
+  until the pattern is corrected. In a policy on a key inside the settings it runs only
+  when its `config` names the `provider`, as before. The note says so where it does not.
 - In a policy on a key one such pattern of input-validation or of a keyword-blocklist
   stops the whole check, and calls with the key are refused while the policy is enforced
   and the check blocks, unless guardrails fail open. The note says so, and a new pattern
@@ -1357,8 +1358,8 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   are refused there in any case, as before.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
-  call, that the rest works, or that it may let through or block other calls than you
-  mean.
+  call, that it fails every tool call that it validates, that the rest works, or that it
+  may let through or block other calls than you mean.
 - `guardrail-configs/validate-cel` names the mistakes that the gateway finds. An
   unknown field of `request` is none, because a request may have fields of its own.
   It can answer `valid: false` for a rule that a save still takes, with a note.
@@ -1366,6 +1367,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 
 Proof: `TestSavedRulesActAsTheAppSays`,
 `TestPatternsCompileAsTheAppSays`,
+`TestCustomInjectionPatterns_InvalidEntryRefuses`,
 `test_a_new_check_that_would_never_act_is_refused`,
 `test_a_part_is_judged_with_what_is_stored`,
 `test_a_stored_text_is_refused_on_no_way`.
