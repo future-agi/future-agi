@@ -505,6 +505,40 @@ def _prepare_result_slots(existing: Any, size: int) -> list[Any]:
     return slots
 
 
+def _run_was_stopped(ws_manager: Any, template_id: Any, version: str) -> bool:
+    """Whether the current run was stopped by a user or replaced by a newer run."""
+    return ws_manager.is_streaming_stopped(str(template_id), version) is True
+
+
+def _save_stopped_row(
+    execution: PromptVersion, index: int, response: Any, metadata: Any, size: int
+) -> None:
+    """Keep the partial text of a stopped row only where the row has no output.
+
+    A stopped row holds the text streamed so far, often none. The saved row may
+    be a finished answer, from before this run or from a newer one, and must not
+    be replaced by it. The rows the run did not reach stay as they are; a slot
+    for each of the ``size`` rows tells readers that the run is over.
+    """
+    with transaction.atomic():
+        locked = PromptVersion.no_workspace_objects.select_for_update().get(
+            pk=execution.pk
+        )
+        output = _prepare_result_slots(locked.output, size)
+        if not output[index]:
+            saved_metadata = _prepare_result_slots(locked.metadata, size)
+            output[index] = response
+            saved_metadata[index] = metadata
+            locked.output = output
+            locked.metadata = saved_metadata
+            locked.is_draft = False
+            locked.updated_at = timezone.now()
+            locked.save(update_fields=["output", "is_draft", "updated_at", "metadata"])
+        execution.output = locked.output
+        execution.metadata = locked.metadata
+        execution.is_draft = locked.is_draft
+
+
 def handle_media(item: dict, model_name: str):
     """
     Handle media files in messages.
@@ -2445,6 +2479,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     version_to_run if version_to_run else execution.template_version
                 ),
                 execution_id=str(execution.id) if execution else None,
+                run_index=run_index,
                 process_type="run_prompt" if is_run == "prompt" else "run_evaluation",
                 total_iterations=total_iterations,
             )
@@ -2524,12 +2559,35 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
             cache.delete(run_error_key)
 
+            def stopped_streaming():
+                return (
+                    is_run == "prompt"
+                    and not is_sdk
+                    and _run_was_stopped(ws_manager, template.id, effective_version)
+                )
+
+            def leave_stopped_row(index, response, row_metadata):
+                # The run that replaced this one saves the rows itself.
+                if ws_manager.was_superseded() is not True:
+                    _save_stopped_row(execution, index, response, row_metadata, max_len)
+                ws_manager.cleanup_streaming_data_for_indices(
+                    template_id=str(template.id),
+                    version=execution.template_version,
+                    min_index=index,
+                    max_index=index + 1,
+                )
+
             for i in indices_to_process:
+                if stopped_streaming():
+                    leave_stopped_row(i, "", {})
+                    break
+
                 # Map the current index to the variable values
                 variable_combination = {
                     key: values[i] if i < len(values) else None
                     for key, values in variable_names.items()
                 }
+                row_metadata = None
                 try:
                     # Replace variables and get the response for this index
                     prompt_messages = config.get("messages").copy() or []
@@ -2608,6 +2666,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             "run_prompt",
                         )
                         metadata = value_info.get("metadata", {})
+                        row_metadata = metadata
                         token_config = metadata.get("usage", {})
                         # print("old token config is here:",token_config)
                         token_config = {
@@ -2741,6 +2800,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
 
+                # A finished row has metadata. Without it the stop cut the row
+                # short, or the row failed after the stop.
+                if not row_metadata and stopped_streaming():
+                    leave_stopped_row(i, responses[i], value_infos[i])
+                    break
+
                 if run_index is not None:
                     with transaction.atomic():
                         locked = (
@@ -2789,6 +2854,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     ws_manager.cleanup_streaming_data_for_indices(
                         template_id=str(template.id),
                         version=execution.template_version,
+                        min_index=run_index,
                         max_index=run_index + 1,
                     )
                 else:
@@ -2813,6 +2879,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return run_error_result(safe_prompt_run_error(e))
         finally:
+            if not is_sdk:
+                with contextlib.suppress(Exception):
+                    ws_manager.end_session(
+                        str(template.id), version_to_run or execution.template_version
+                    )
             if pending_run_id is not None:
                 pending_key = (
                     f"prompt_template_{template.id}_"
