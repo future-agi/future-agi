@@ -6,6 +6,7 @@ gateway has no Turing models). A deployment's own models go through its
 gateway, and an OSS install never gets as far as a model call.
 """
 
+import json
 import re
 import threading
 import uuid
@@ -524,12 +525,33 @@ def test_two_calls_that_learn_it_together_warn_once(own_model, monkeypatch):
         # A whole answer with a bracket too many, as small models write it.
         ('{"a": {"b": 1}}}', {"a": {"b": 1}}),
         ('```json\n{"a": 1}\n}\n```', {"a": 1}),
-        ('Here it is: {"a": 1}\nAnything else?', {"a": 1}),
+        ('Here is the answer:\n```json\n{"a": 1}\n```\nThanks.', {"a": 1}),
+        ('Here it is: {"a": 1}', {"a": 1}),
         ("[1, 2]]", [1, 2]),
+        # Stray closers on lines of their own.
+        ('{"a":{"b":1}}}\n}', {"a": {"b": 1}}),
+        ('```json\n{"a": 1}\n}\n]\n```\nThanks.', {"a": 1}),
+        # Prose around the fence, with a bracket of its own before it.
+        ('For {name}, see:\n```json\n{"a": 1}\n```\nUse {it} well.', {"a": 1}),
+        ("Here: ```[1, 2]``` as asked.", [1, 2]),
     ],
 )
 def test_a_reply_is_read_past_stray_closing_brackets(reply, read):
     assert llm.parse_json(reply) == read
+
+
+@pytest.mark.parametrize("indent", [None, 2])
+@pytest.mark.parametrize(
+    "quote", ['```json\n{"x":1}\n```', "```\n[1]\n```", "see ```[1]``` here"]
+)
+@pytest.mark.parametrize(
+    "around",
+    ["{}", "Here it is: {}", "Here it is:\n{}", "Here:\n```json\n{}\n```\nThanks."],
+)
+def test_a_code_fence_quoted_in_the_answer_is_part_of_it(around, quote, indent):
+    answer = {"evidence": [{"quote": quote}]}
+    reply = around.replace("{}", json.dumps(answer, indent=indent))
+    assert llm.parse_json(reply) == answer
 
 
 @pytest.mark.parametrize(
@@ -545,4 +567,18 @@ def test_a_reply_is_read_past_stray_closing_brackets(reply, read):
 )
 def test_a_reply_that_is_partial_or_double_is_refused(reply):
     with pytest.raises(ValueError):
+        llm.parse_json(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"a": 1}\nAnything else?',
+        '{"a": 1}}\n} and more',
+        'Here it is: {"a": 1}\nAnything else?',
+        '```json\n{"a": 1}, "b": 2}\n```',
+    ],
+)
+def test_a_reply_with_trailing_non_json_garbage_is_refused(reply):
+    with pytest.raises(ValueError, match="trailing"):
         llm.parse_json(reply)

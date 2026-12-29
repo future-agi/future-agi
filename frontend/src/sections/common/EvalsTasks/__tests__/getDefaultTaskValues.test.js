@@ -115,6 +115,21 @@ describe("getDefaultTaskValues time window", () => {
   });
 });
 
+describe("getDefaultTaskValues weekly spend limit", () => {
+  it.each([
+    ["5.000000", 5],
+    ["0.250000", 0.25],
+    [null, null],
+    [undefined, null],
+  ])("maps the API value %j to the form value %j", (apiValue, formValue) => {
+    const v = getDefaultTaskValues(
+      { ...task(null, {}, "continuous"), weekly_spend_limit_usd: apiValue },
+      null,
+    );
+    expect(v.weekly_spend_limit_usd).toBe(formValue);
+  });
+});
+
 describe("getDefaultTaskValues run condition and webhook hydration", () => {
   it("hydrates run_condition, webhook_saved, and webhook_condition from task details", () => {
     const runCondition = {

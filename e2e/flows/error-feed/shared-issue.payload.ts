@@ -186,6 +186,7 @@ export const SHARED_ISSUE = {
     ],
     score_trends: [],
     activity_heatmap: [],
+    time_zone: "UTC",
   },
   sidebar: {
     timeline: {

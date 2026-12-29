@@ -660,13 +660,45 @@ def test_the_silent_card_thresholds(observe_project):
     result = by_topic(cards(observe_project))
     card = result[str(quiet.id)]
     assert card["kind"] == "silent"
-    assert card["title"] == "Order status: users struggle, no error logged"
+    assert card["title"] == "Order status: users struggle, few errors logged"
     assert card["chip"] == "no_errors"
     assert "of users asked again" in card["tooltip"]
-    assert card["tooltip"].endswith("Error Feed shows nothing.")
+    assert card["tooltip"].endswith("Error Feed shows little.")
     # Too few units, or errors logged: no silent card.
     assert str(small.id) not in result or result[str(small.id)]["kind"] != "silent"
     assert str(noisy.id) not in result or result[str(noisy.id)]["kind"] != "silent"
+
+
+def test_no_silent_card_for_asking_for_a_person_on_a_hand_off_topic(observe_project):
+    live(observe_project)
+    human = topic(observe_project, "Talk to a human", expected_handoff=True)
+    desk = topic(observe_project, "Help desk")
+    rest = topic(observe_project, "Billing")
+    for owner in (human, desk):
+        many(
+            observe_project,
+            owner,
+            40,
+            40,
+            signals={"asked_human": 1},
+            metrics={"error_count": 0},
+        )
+    many(
+        observe_project,
+        rest,
+        300,
+        300,
+        signals={"asked_human": 0},
+        metrics={"error_count": 0},
+    )
+    silent = {
+        card["topic_id"]
+        for card in cards(observe_project)["cards"]
+        if card["kind"] == "silent"
+    }
+    # The same counts on a topic where a hand-off is not expected: a card.
+    assert str(desk.id) in silent
+    assert str(human.id) not in silent
 
 
 def two_models(project, owner):

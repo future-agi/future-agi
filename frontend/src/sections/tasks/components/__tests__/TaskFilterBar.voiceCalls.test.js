@@ -138,6 +138,20 @@ describe("TaskFilterBar voice-call filter contract", () => {
     },
   );
 
+  it("asks the span list for no row attributes, and only for span rows", () => {
+    const build = (rowType) =>
+      buildTaskPreviewListParams({
+        rowType,
+        projectId: "project-1",
+        apiFilters: [],
+      });
+
+    expect(build("spans").attribute_keys).toBe("[]");
+    for (const rowType of ["traces", "sessions", "voiceCalls"]) {
+      expect(build(rowType)).not.toHaveProperty("attribute_keys");
+    }
+  });
+
   it("maps Live Preview Status to the normalized voice-list alias", () => {
     const formRows = convertNewToOld(
       [

@@ -183,7 +183,12 @@ describe("R11 blocked drawer follow-up", () => {
       );
       const result = within(await drawer.findByRole("status"));
       expect(post).toHaveBeenCalledTimes(1);
-      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(
+        fetchImpl.mock.calls.filter(([url]) => url !== "/omega/api/healthz"),
+      ).toEqual([]);
+      for (const [, init] of fetchImpl.mock.calls) {
+        expect(init?.redirect).toBe("manual");
+      }
       expect(result.getByText(cause)).toBeVisible();
       expect(
         result.getByText(

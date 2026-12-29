@@ -12,6 +12,7 @@ import {
   LIST_CURSOR_CONTINUATION_LIMIT_ERROR_CODE,
   LIST_CURSOR_MODES,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
   resumeEmptyListPage,
   shareInFlightListPage,
@@ -171,6 +172,59 @@ describe("list cursor pagination", () => {
       cursor_mode: true,
       cursor: "signed-continuation",
     });
+  });
+
+  it("repeats a span read without attribute_keys on an API that predates it", async () => {
+    const legacyRows = { data: { result: { table: [{ span_id: "s1" }] } } };
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(legacyUnknownFieldError("attribute_keys"))
+      .mockResolvedValueOnce(legacyRows);
+
+    await expect(
+      requestListWithLegacyAttributeKeysFallback({
+        request,
+        params: { project_id: "p1", attribute_keys: "[]" },
+      }),
+    ).resolves.toBe(legacyRows);
+    expect(request.mock.calls).toEqual([
+      [{ project_id: "p1", attribute_keys: "[]" }],
+      [{ project_id: "p1" }],
+    ]);
+  });
+
+  it("keeps other attribute_keys 400s, such as the budget error, visible", async () => {
+    const budgetError = {
+      response: {
+        status: 400,
+        data: {
+          code: "attribute_keys_over_budget",
+          details: { attribute_keys: ["Too many attribute keys."] },
+        },
+      },
+    };
+    const request = vi.fn().mockRejectedValue(budgetError);
+
+    await expect(
+      requestListWithLegacyAttributeKeysFallback({
+        request,
+        params: { project_id: "p1", attribute_keys: '["a"]' },
+      }),
+    ).rejects.toBe(budgetError);
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("does not retry an unknown-field 400 for another field", async () => {
+    const error = legacyUnknownFieldError("cursor_mode");
+    const request = vi.fn().mockRejectedValue(error);
+
+    await expect(
+      requestListWithLegacyAttributeKeysFallback({
+        request,
+        params: { project_id: "p1", attribute_keys: "[]", cursor_mode: true },
+      }),
+    ).rejects.toBe(error);
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it("retries page zero once without cursor fields on a legacy API", async () => {

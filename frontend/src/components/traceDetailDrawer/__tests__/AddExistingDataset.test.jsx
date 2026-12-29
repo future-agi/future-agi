@@ -366,4 +366,73 @@ describe("AddExistingDataset", () => {
       filters: gridFilters,
     });
   });
+
+  async function submitAndGetPayload(props) {
+    GET.mockResolvedValueOnce({
+      data: {
+        result: {
+          columns: [{ id: "col-1", name: "input.text", data_type: "text" }],
+        },
+      },
+    });
+    POST.mockResolvedValueOnce({
+      data: { status: true, result: { status: "processing" } },
+    });
+    await selectDatasetAndSubmit(props);
+    expect(POST).toHaveBeenCalledTimes(1);
+    return POST.mock.lastCall[1];
+  }
+
+  it("sends list_topic with select-all on the Trace tab", async () => {
+    const payload = await submitAndGetPayload({
+      selectAll: true,
+      currentTab: "trace",
+      selectedTraces: ["deselected-trace"],
+      selectAllFilters: [],
+      selectAllTopic: "want:topic-1",
+    });
+    expect(payload).toMatchObject({
+      select_all: true,
+      trace_ids: ["deselected-trace"],
+      filters: [],
+      list_topic: "want:topic-1",
+    });
+  });
+
+  it("sends list_topic on the Trace tab with a selected span", async () => {
+    const payload = await submitAndGetPayload({
+      selectAll: true,
+      currentTab: "trace",
+      selectedNode: "span-9",
+      selectedTraces: ["deselected-trace"],
+      selectAllFilters: [],
+      selectAllTopic: "want:topic-1",
+    });
+    expect(payload).toMatchObject({
+      trace_ids: ["deselected-trace"],
+      list_topic: "want:topic-1",
+    });
+  });
+
+  it.each([
+    [
+      "without select-all",
+      { selectAll: false, selectAllTopic: "want:topic-1" },
+    ],
+    [
+      "on Spans",
+      {
+        selectAll: true,
+        currentTab: "spans",
+        selectedTraces: [],
+        selectedSpans: ["deselected-span"],
+        selectAllFilters: [],
+        selectAllTopic: "want:topic-1",
+      },
+    ],
+    ["when unset", { selectAll: true, selectAllFilters: [] }],
+  ])("omits list_topic %s", async (_label, props) => {
+    const payload = await submitAndGetPayload(props);
+    expect(payload).not.toHaveProperty("list_topic");
+  });
 });

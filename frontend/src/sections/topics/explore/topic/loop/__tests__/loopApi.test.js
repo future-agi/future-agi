@@ -22,6 +22,7 @@ import {
   createTopicDataset,
   deleteEvalTask,
   fetchCases,
+  fetchDatasetColumns,
   loopPoll,
   replaceEvalTask,
   useTopicLoop,
@@ -37,6 +38,26 @@ beforeEach(() => {
   http.get.mockReset();
   http.post.mockResolvedValue({ data: { status: true } });
   vi.mocked(fetchTopicSessions).mockReset();
+});
+
+describe("the columns of a dataset", () => {
+  it("are read without its rows", async () => {
+    http.get.mockResolvedValue({
+      data: {
+        result: { column_config: [{ name: "input" }, { name: "Tone" }] },
+      },
+    });
+    expect(await fetchDatasetColumns(ID)).toEqual(["input", "Tone"]);
+    expect(http.get).toHaveBeenCalledWith(
+      `/model-hub/develops/${ID}/get-dataset-table/`,
+      { params: { column_config_only: true } },
+    );
+  });
+
+  it("are never taken for none where the answer has none", async () => {
+    http.get.mockResolvedValue({ data: { result: {} } });
+    await expect(fetchDatasetColumns(ID)).rejects.toThrow("No columns");
+  });
 });
 
 describe("what the loop made", () => {
@@ -248,5 +269,14 @@ describe("Undo for Create eval", () => {
     expect(http.post).not.toHaveBeenCalled();
     http.post.mockRejectedValue(new Error("offline"));
     expect(await cancelEvalRun("p1", "run-1")).toBe(false);
+  });
+
+  it("takes a run that finished by itself for one that is stopped", async () => {
+    http.post.mockRejectedValue({
+      statusCode: 400,
+      status: false,
+      result: "The run has finished.",
+    });
+    expect(await cancelEvalRun("p1", "run-1")).toBe(true);
   });
 });
