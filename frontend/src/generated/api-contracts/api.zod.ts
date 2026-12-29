@@ -30283,6 +30283,14 @@ export const ModelHubCustomModelsReadParams = zod.object({
 
 export const modelHubCustomModelsReadResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsReadResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsReadResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsReadResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsReadResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsReadResponseProviderMax = 50;
 
 export const ModelHubCustomModelsReadResponse = zod.object({
@@ -30292,6 +30300,16 @@ export const ModelHubCustomModelsReadResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsReadResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsReadResponseMatchPatternMax)
+    .regex(modelHubCustomModelsReadResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsReadResponseMatchPriorityMin)
+    .max(modelHubCustomModelsReadResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -30319,6 +30337,14 @@ export const ModelHubCustomModelsCreateBody = zod.object({
 
 export const modelHubCustomModelsCreateResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsCreateResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsCreateResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsCreateResponseProviderMax = 50;
 
 export const ModelHubCustomModelsCreateResponse = zod.object({
@@ -30328,6 +30354,16 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsCreateResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateResponseMatchPatternMax)
+    .regex(modelHubCustomModelsCreateResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateResponseMatchPriorityMin)
+    .max(modelHubCustomModelsCreateResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -30341,6 +30377,12 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
 });
 
 export const modelHubCustomModelsCreateCreateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsCreateCreateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateCreateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsCreateCreateBody = zod.object({
   model_provider: zod.string().min(1),
@@ -30351,6 +30393,16 @@ export const ModelHubCustomModelsCreateCreateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsCreateCreateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateCreateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsCreateCreateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateCreateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsCreateCreateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsCreateCreateResponse = zod.object({
@@ -30383,10 +30435,19 @@ export const ModelHubCustomModelsEditListResponse = zod.object({
     model_provider: zod.string().min(1),
     key: zod.looseObject({}).optional(),
     config_json: zod.looseObject({}).optional(),
+    match_pattern: zod.string(),
+    match_priority: zod.number(),
   }),
 });
 
 export const modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin =
+  -2147483648;
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
   id: zod.guid(),
@@ -30397,6 +30458,16 @@ export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsEditPartialUpdateResponse = zod.object({
