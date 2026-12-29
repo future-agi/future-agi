@@ -16517,7 +16517,6 @@ def test_numeric_presence_selects_the_right_spans_in_clickhouse(
         builder._system_metric_expression(name, alias="s"),
         operator,
         is_string=False,
-        alias="s",
     )
     sinks = TestNumericSystemMetricPresenceFilters
     assert span_predicate in sinks._eval_sql(DashboardQueryBuilder, filter_item)
