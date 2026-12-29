@@ -408,8 +408,13 @@ def recorded_call_chat_turns(
             if content and role in ("user", "task", "assistant"):
                 turns.append((role, content, _time_number(item.get("start_time_ms"))))
 
-    if all(offset_ms is not None for _, _, offset_ms in turns):
-        return [(offset_ms / 1000, role, content) for role, content, offset_ms in turns]
+    timed = [
+        (offset_ms / 1000, role, content)
+        for role, content, offset_ms in turns
+        if offset_ms is not None
+    ]
+    if len(timed) == len(turns):
+        return timed
 
     last_reply = max(
         (index for index, turn in enumerate(turns) if turn[0] == "assistant"),

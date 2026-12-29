@@ -67,16 +67,24 @@ class ToolEvalAgent:
             max_tokens: Maximum tokens for LLM response
             llm: Optional pre-configured LLM instance
         """
-        if llm:
-            self.llm = llm
-        else:
-            self.llm = LLM(
-                is_judge=True,
-                model_name=model_name,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                provider=provider,
-            )
+        self._llm: Any = llm
+        self._llm_config: dict[str, Any] = {
+            "is_judge": True,
+            "model_name": model_name,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "provider": provider,
+        }
+
+    @property
+    def llm(self) -> Any:
+        if self._llm is None:
+            self._llm = LLM(**self._llm_config)
+        return self._llm
+
+    @llm.setter
+    def llm(self, value: Any) -> None:
+        self._llm = value
 
     @property
     def vapi_service(self):

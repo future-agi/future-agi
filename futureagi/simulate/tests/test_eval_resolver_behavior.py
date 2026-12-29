@@ -3237,7 +3237,7 @@ class TestToolEvaluationGate:
         stub_agent.llm.model_name = "gpt-4o-mini"
         stub_agent.llm.cost = {"total_cost": 0.0}
         stub_agent._evaluate_single_tool_call = Mock(
-            return_value={"result": True, "summary": "Correct tool invocation."}
+            return_value={"result": "Passed", "summary": "Correct tool invocation."}
         )
         with (
             patch(
@@ -3375,6 +3375,54 @@ class TestToolEvaluationGate:
                 read_chat = adapter.return_value.get_tool_call_transcript
 
         read_chat.assert_called_once_with(chat_call_execution)
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize("path", ["executor", "temporal"])
+    def test_recorded_tool_call_gets_its_column_even_when_judge_llm_is_unconfigured(
+        self, path, test_execution, chat_call_execution, agent_definition
+    ):
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+        from simulate.temporal.activities import xl
+
+        test_execution.run_test.enable_tool_evaluation = True
+        test_execution.run_test.save(update_fields=["enable_tool_evaluation"])
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                {"speaker_role": "user", "content": "Check my order 42."},
+                {"speaker_role": "assistant", "content": "Order 42 is delivered."},
+            ],
+        )
+        self._record_one_call(chat_call_execution)
+
+        with patch(
+            "ee.agenthub.tool_eval_agent.tool_eval_agent.LLM",
+            side_effect=ValueError(
+                "GOOGLE_APPLICATION_CREDENTIALS environment variable must be set"
+            ),
+        ):
+            if path == "executor":
+                TestExecutor(initialize_voice_service=False)._run_tool_evaluation(
+                    chat_call_execution, test_execution
+                )
+            else:
+                xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+
+        chat_call_execution.refresh_from_db()
+        test_execution.refresh_from_db()
+        assert [row["name"] for row in chat_call_execution.tool_outputs.values()] == [
+            "get_order #1"
+        ]
+        assert [row["status"] for row in chat_call_execution.tool_outputs.values()] == [
+            "failed"
+        ]
+        columns = chat_call_execution.evaluation_data["tool_column_order"]
+        assert [col["column_name"] for col in columns] == ["get_order #1"]
+        assert [
+            col["column_name"]
+            for col in test_execution.execution_metadata["column_order"]
+            if col.get("type") == "tool_evaluation"
+        ] == ["get_order #1"]
 
     @pytest.mark.requires_ee
     def test_inline_chat_tool_calls_take_precedence_over_provider_tool_calls(
