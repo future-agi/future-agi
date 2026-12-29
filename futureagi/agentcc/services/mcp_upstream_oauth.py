@@ -1617,7 +1617,7 @@ def _look_error(response, state: str, redirect_uri: str = "") -> str | None:
     URI (``redirect_uri``, else ``callback_url()``) that carries no state but
     ``state``. Never raises."""
     try:
-        if response.status in (400, 401):
+        if response.status in (400, 401, 422):
             kind = response.headers.get("Content-Type") or ""
             kind = kind.split(";", 1)[0].strip().lower()
             if kind != "application/json" and not kind.endswith("+json"):
@@ -1910,7 +1910,11 @@ def _sign_in_client(
         raise ConnectRefused(refused.code, str(refused), refused.status) from None
     if org_app_result is not None:
         found, client_ref = org_app_result
-        client = connect_clients.Client(client_ref.client_id, connect_clients.ORG, connect_clients.POST)
+        client = connect_clients.Client(
+            client_ref.client_id,
+            connect_clients.ORG,
+            connect_clients.auth_method(None, found.auth_methods) or connect_clients.POST,
+        )
         return found, client, True, callback_url()
     found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(

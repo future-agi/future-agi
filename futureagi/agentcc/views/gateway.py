@@ -1581,7 +1581,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMutationResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
-            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -3753,8 +3752,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             payload["reason"] = caps["reason"]
         org = self._current_org(request)
         asks = payload["enabled"] and "reason" not in payload
-        if org and servers and isinstance(servers, dict) and asks:
-            payload |= server_status(str(org.id), servers)
         if org and payload.get("enabled") is True:
             try:
                 live = get_gateway_client().mcp_status(org_id=str(org.id))

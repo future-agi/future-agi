@@ -546,6 +546,19 @@ class GatewayClient:
 
     # --- MCP ---
 
+    def key_limits(self, key_id):
+        payload = self._request("GET", f"/-/keys/{quote(str(key_id), safe='')}/limits")
+        if not isinstance(payload, dict):
+            payload = {}
+        result = {**payload, "object": "gateway.limits"}
+        result.setdefault("rate_limits", {})
+        result.setdefault("budgets", [])
+        result.setdefault("credits", {})
+        result.setdefault("account_pools", [])
+        if "reset_at" in result and "resets_at" not in result:
+            result["resets_at"] = result.pop("reset_at")
+        return result
+
     def mcp_status(self, org_id: str | None = None):
         """Get org-scoped live MCP runtime status from the gateway."""
         params = {"org_id": str(org_id).strip()} if org_id else None

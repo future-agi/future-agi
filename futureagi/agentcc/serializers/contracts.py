@@ -177,6 +177,8 @@ class GatewayStatusSerializer(serializers.Serializer):
     mcp_enabled = serializers.BooleanField(required=False)
     tools_enabled = serializers.BooleanField(required=False)
     triggers_enabled = serializers.BooleanField(required=False)
+    max_request_timeout_ms = serializers.IntegerField(required=False, allow_null=True)
+    default_request_timeout_ms = serializers.IntegerField(required=False, allow_null=True)
 
 
 class GatewayConfigLoggingSerializer(serializers.Serializer):
@@ -549,11 +551,9 @@ class GatewayMCPServerUpdateResultSerializer(GatewayMutationResultSerializer):
     gateway_synced = serializers.BooleanField(
         help_text="Configuration sync only; this does not confirm an MCP connection."
     )
-    connection_state = serializers.CharField()
+    connection_state = serializers.ChoiceField(choices=("configured", "connecting", "connected", "error"))
     mcp_enabled = serializers.BooleanField(required=False)
     mcp_turned_on = serializers.BooleanField(required=False)
-    live_status_unavailable = serializers.BooleanField(required=False)
-    access_default = serializers.CharField(required=False, allow_blank=True)
 
 
 class GatewayMCPServerUpdateResponseSerializer(GatewayMutationResponseSerializer):

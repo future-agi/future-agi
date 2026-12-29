@@ -107,6 +107,10 @@ class AgentccManagedModelsViewSet(ViewSet):
             "available": False,
             "enabled": _managed_models_enabled(active),
             "balance_usd": None,
+            "allow_data_collection": bool(
+                isinstance(getattr(active, "managed_models", None), dict)
+                and getattr(active, "managed_models", {}).get("allow_data_collection")
+            ),
         }
         try:
             credits = get_gateway_client().get_org_credits(str(org.id))

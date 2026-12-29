@@ -538,7 +538,7 @@ def list_console_models(organization, workspace=None, *, user=None):
 
     byos = {"available": False, "providers": [], "error": None}
     try:
-        headers = {"X-Org-Id": org_id, "X-Account-Pool-User-Id": str(user.pk) if user else "workspace"}
+        headers = {"X-Org-Id": org_id, "X-Account-Pool-User-Id": str(user.pk) if user and getattr(user, "pk", None) is not None else "workspace", "X-Account-Pool-Role": str(getattr(user, "role", "workspace")) if user else "workspace"}
         response = client.account_pools_request("GET", "/-/account-pools/models", headers=headers)
         pool = response[1] if isinstance(response, tuple) else response
         pool_models = pool.get("models", []) if isinstance(pool, dict) else []
@@ -564,7 +564,7 @@ def list_console_models(organization, workspace=None, *, user=None):
         key=lambda r: (
             0 if r["top"] else 1,
             r["top_rank"] or 0,
-            0 if r["billing_mode"] == "byok" else 1,
+            0 if r["billing_mode"] == "byok" else (1 if r["billing_mode"] == "byos" else 2),
             (r["vendor"] or "").lower(),
             r["name"].lower(),
             r["model"],

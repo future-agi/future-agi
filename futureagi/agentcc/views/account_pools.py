@@ -17,6 +17,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
@@ -24,6 +25,7 @@ from agentcc import permissions as agentcc_perms
 from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
+    AccountPoolItemSerializer,
     AccountPoolMutationResponseSerializer,
     AccountPoolOAuthCallbackQuerySerializer,
     AccountPoolOAuthCallbackResponseSerializer,
@@ -639,10 +641,15 @@ class AccountPoolsCollectionView(APIView):
         return Response(body or {}, status=gw_status)
 
 
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
 class AccountPoolsUsageView(APIView):
     """Proxy one pooled account usage snapshot to the gateway."""
     permission_classes = [IsAuthenticated]
+    @swagger_auto_schema(responses={200: AccountPoolItemSerializer})
     def get(self, request, account_id):
+        if not _SAFE_ID_RE.fullmatch(str(account_id)):
+            return Response({"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST)
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
@@ -653,7 +660,10 @@ class AccountPoolsUsageView(APIView):
 class AccountPoolsUsageRefreshView(APIView):
     """Proxy one pooled account usage refresh to the gateway."""
     permission_classes = [IsAuthenticated]
+    @swagger_auto_schema(responses={200: AccountPoolItemSerializer})
     def post(self, request, account_id):
+        if not _SAFE_ID_RE.fullmatch(str(account_id)):
+            return Response({"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST)
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err

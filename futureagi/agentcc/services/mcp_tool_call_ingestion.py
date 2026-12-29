@@ -14,7 +14,7 @@ from typing import Any
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import DataError, IntegrityError, transaction
+from django.db import DataError, DatabaseError, IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -458,7 +458,10 @@ def _settle_managed_tool_calls(organization, calls):
         except Exception as exc:  # noqa: BLE001 - boundary exception handling
             evidence = dict(call.evidence or {})
             evidence["settlement_retry_pending"] = True
-            AgentccToolCall.objects.filter(pk=call.pk).update(evidence=evidence)
+            try:
+                AgentccToolCall.objects.filter(pk=call.pk).update(evidence=evidence)
+            except DatabaseError:
+                logger.warning("mcp_managed_tool_retry_flag_persist_failed", event_id=call.event_id)
             logger.warning(
                 "mcp_managed_tool_settlement_failed",
                 organization_id=str(organization.pk),
