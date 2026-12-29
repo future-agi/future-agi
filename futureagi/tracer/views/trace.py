@@ -91,6 +91,7 @@ from tracer.serializers.filters import (
     PageDepthExceededErrorSerializer,
 )
 from tracer.serializers.topics_assignments import (
+    TraceExportTopicQuerySerializer,
     TraceListTopicQuerySerializer,
     TraceObserveListTopicQuerySerializer,
     TraceVoiceCallListTopicQuerySerializer,
@@ -107,7 +108,6 @@ from tracer.serializers.trace import (
     TraceDetailResponseSerializer,
     TraceEvalNamesQuerySerializer,
     TraceEvalNamesResponseSerializer,
-    TraceExportQuerySerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
     TraceListTableRowSerializer,
@@ -170,6 +170,10 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     TRACE_SIMULATION_EXCLUSION_FILTER,
     TRACE_SIMULATION_ONLY_FILTER,
     UnsupportedFilterShapeError,
+)
+from tracer.services.clickhouse.query_builders.trace_list import (
+    choice_labels,
+    per_choice_from_str_lists,
 )
 from tracer.services.clickhouse.query_builders.user_list import (
     UnsupportedBoundedUserListQuery,
@@ -257,6 +261,7 @@ from tracer.services.simulation_visibility import (
     resolve_simulation_filter,
 )
 from tracer.services.topics.observe_filter import (
+    TOPIC_NOT_APPLIED_MESSAGE,
     TRACE_LIST_MAX_IDS,
     TopicTooLarge,
     apply_topic_filter,
@@ -265,6 +270,7 @@ from tracer.services.topics.observe_filter import (
     holds_topic,
     project_of_query,
     project_of_version,
+    topic_not_applied,
 )
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
@@ -1208,11 +1214,8 @@ def _pivot_voice_detail_eval_rows(
             kind = output_type.replace("/", "_").replace(" ", "_").upper()
             # Scalar output_str is also populated by numeric and Pass/Fail
             # evaluators. Only choice templates may use it as a choice label.
-            choice_rows = (
-                completed if kind in {"", "CHOICE", "CHOICES", "DETERMINISTIC"} else []
-            )
-            parsed_choice_lists: list[list[str]] = []
-            for eval_row in choice_rows:
+            choice_lists: list[list[Any]] = []
+            for eval_row in completed:
                 raw_choices = eval_row.get("output_str_list")
                 if isinstance(raw_choices, str):
                     try:
@@ -1248,24 +1251,11 @@ def _pivot_voice_detail_eval_rows(
                             else [parsed_choice]
                         )
                 if isinstance(raw_choices, (list, tuple)):
-                    labels = [
-                        str(value) for value in raw_choices if value not in (None, "")
-                    ]
-                    if labels:
-                        parsed_choice_lists.append(labels)
+                    choice_lists.append(list(raw_choices))
 
-            if parsed_choice_lists:
-                choice_counts: dict[str, int] = {}
-                for choices in parsed_choice_lists:
-                    for choice in set(choices):
-                        choice_counts[choice] = choice_counts.get(choice, 0) + 1
-                total = len(parsed_choice_lists)
-                pivoted[config_id] = {
-                    "per_choice": {
-                        choice: round(100.0 * count / total, 2)
-                        for choice, count in choice_counts.items()
-                    }
-                }
+            per_choice = per_choice_from_str_lists(choice_lists, output_type)
+            if per_choice:
+                pivoted[config_id] = {"per_choice": per_choice}
                 continue
 
             float_values = [
@@ -3595,6 +3585,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if eval_id := query.get("eval_id"):
                 project_configs = project_configs.filter(pk=eval_id)
+            if eval_ref := query.get("eval_ref"):
+                project_configs = project_configs.filter(
+                    Q(pk=eval_ref) | Q(eval_template_id=eval_ref)
+                )
             project_config_ids = [
                 str(cid) for cid in project_configs.values_list("id", flat=True)
             ]
@@ -4775,6 +4769,20 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     )
                     .values_list("id", flat=True)
                 )
+                # No visible observe/experiment project is an exact empty
+                # scope. An empty list would fall back to the single-project
+                # predicate and bind ``project_id=None`` in ClickHouse.
+                if not org_project_ids:
+                    return attach_topic_meta(
+                        self._gm.success_response(
+                            {
+                                "metadata": {"total_rows": 0},
+                                "table": [],
+                                "config": get_default_trace_config(),
+                            }
+                        ),
+                        topic_meta,
+                    )
             else:
                 project = (
                     _project_queryset_for_request(request).filter(id=project_id).first()
@@ -5492,9 +5500,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 continue
             if isinstance(scores, dict):
                 if scores.get("per_choice"):
-                    metric_entry["output"] = [
-                        k for k, v in scores["per_choice"].items() if v > 0
-                    ]
+                    metric_entry["output"] = choice_labels(scores["per_choice"])
                 elif "str_list" in scores and scores["str_list"]:
                     metric_entry["output"] = scores["str_list"]
                 elif "avg_score" in scores or "pass_rate" in scores:
@@ -5830,7 +5836,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.bad_request("Trace navigation could not be loaded")
 
     @validated_request(
-        query_serializer=TraceExportQuerySerializer,
+        query_serializer=TraceExportTopicQuerySerializer,
         responses={
             200: openapi.Response(
                 "Bounded trace or voice-call CSV export; a terminal comment "
@@ -5848,6 +5854,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             read_deadline = ReadDeadline.start(TRACE_LIST_WALL_DEADLINE_MS)
             validated_data = request.validated_query_data
+            topic = validated_data.get("topic")
             project_id = str(validated_data["project_id"])
 
             project = (
@@ -5873,6 +5880,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 if page_response.status_code != status.HTTP_200_OK:
                     return page_response
+                if topic_not_applied(topic, page_response):
+                    return self._gm.bad_request(TOPIC_NOT_APPLIED_MESSAGE)
                 result = page_response.data or {}
                 export_rows, fieldnames = _voice_call_export_projection(
                     result.get("results"),
@@ -5897,6 +5906,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if page_response.status_code != status.HTTP_200_OK:
                 return page_response
+            if topic_not_applied(topic, page_response):
+                return self._gm.bad_request(TOPIC_NOT_APPLIED_MESSAGE)
             result = page_response.data.get("result", {})
             table = result.get("table") or []
             fieldnames = list(dict.fromkeys(key for row in table for key in row))
@@ -9366,6 +9377,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             eval_map = builder.pivot_eval_results(
                 [(list(row.values())) for row in eval_result.data],
                 list(eval_result.data[0].keys()) if eval_result.data else [],
+                # Same type source as session detail and the call drawer.
+                output_types={
+                    str(config.id): (
+                        derive_output_type(config.eval_template)
+                        if config.eval_template
+                        else None
+                    )
+                    for config in eval_configs
+                },
             )
 
         user_result = enrichment_results.get("users")
@@ -9625,6 +9645,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 project_id=project_id,
                 filters=filters,
                 refresh=refresh,
+                observe_type=query["observe_type"],
                 **tenant_scope,
             )
             return self._gm.success_response(result)

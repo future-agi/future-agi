@@ -42,12 +42,8 @@ from tracer.models.topics import (
 from tracer.serializers.topics_rate import (
     DEFAULT_LENS,
     DEFAULT_MEASURE,
-    MAX_SPAN,
-    SPAN_TOO_LONG,
-    START_AFTER_END,
     TopicsRateQuerySerializer,
     TopicsRateResponseSerializer,
-    rate_window,
 )
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
@@ -325,11 +321,7 @@ class TopicsRateView(TopicsLicenseRequired, APIView):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        start, end = rate_window(data.get("start"), data.get("end"))
-        if start >= end:
-            return self._gm.bad_request(START_AFTER_END)
-        if end - start > MAX_SPAN:
-            return self._gm.bad_request(SPAN_TOO_LONG)
+        start, end = data["start"], data["end"]
         lens = data.get("lens") or DEFAULT_LENS
         measure = data.get("measure") or DEFAULT_MEASURE
         topic_id = (data.get("topic_id") or "").strip() or None

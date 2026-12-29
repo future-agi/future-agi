@@ -15,7 +15,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import RefuseOrgApiKeyChanges, RefusesWorkspaceBoundKey
 from accounts.services.token_service import issue_tokens
 from accounts.services.workspace_membership import create_workspace_membership
-from accounts.tests._api_key_tenant import add_user, make_key, make_organization
+from accounts.tests._api_key_tenant import add_user, join, make_key, make_organization
 from accounts.utils import lock_account_and_membership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -167,6 +167,42 @@ def test_system_key_is_not_limited_to_its_workspace():
     request = _authenticated(key, header=str(key.workspace_id))
 
     assert bound_key_names_other_workspace(request, "another-workspace") is False
+
+
+def test_system_key_refuses_a_workspace_of_another_organization():
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    key = make_key(organization, owner, key_type="system")
+    Workspace.no_workspace_objects.filter(pk=key.workspace_id).update(
+        is_active=False, is_default=False
+    )
+    usable = Workspace.no_workspace_objects.create(
+        name="Usable workspace",
+        organization=organization,
+        created_by=owner,
+        is_active=True,
+        is_default=True,
+    )
+    _grant(owner, usable, Level.WORKSPACE_ADMIN)
+    # The key's user may use the named workspace; only its organization differs.
+    other_organization = make_organization()
+    join(owner, other_organization, level=Level.OWNER)
+    named = Workspace.no_workspace_objects.create(
+        name="Workspace of another organization",
+        organization=other_organization,
+        created_by=owner,
+        is_active=True,
+        is_default=True,
+    )
+    _grant(owner, named, Level.WORKSPACE_ADMIN)
+
+    with pytest.raises(PermissionDenied) as exc_info:
+        _authenticated(key, header=str(named.id))
+
+    assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+    assert exc_info.value.detail.code == SELECTION_CODE
+    # With no workspace named, the same key acts in its organization's default.
+    assert _authenticated(key).workspace.id == usable.id
 
 
 def test_a_request_without_a_key_is_not_limited():

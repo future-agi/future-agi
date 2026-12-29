@@ -4,6 +4,7 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { FURTHER } from "../trackModel";
+import { higherIsWorse } from "../topicPageModel";
 
 // What Close the loop says and creates on a live topic page: its three
 // steps, the goal line, the eval's question, which sessions went wrong, the
@@ -924,11 +925,11 @@ export const othersOn = (alerts, shown) =>
 
 /**
  * How often an alert of this kind tells: a drop is told again while it lasts,
- * once the `days` it was judged on have passed, the others each time the line
- * is crossed.
+ * once the `days` it was judged on have passed, the others (and a way back
+ * below on a `measure` where higher is worse) each time the line is crossed.
  */
-export function tellsWhen(kind, days) {
-  if (kind !== "measure_below")
+export function tellsWhen(kind, days, measure) {
+  if (kind !== "measure_below" || higherIsWorse(measure))
     return "It sits in Alerts and tells you each time this happens, at most once a day.";
   const every = days > 1 ? `every ${days} days` : "every day";
   return `It sits in Alerts and tells you when it drops, then ${every} while it stays below.`;

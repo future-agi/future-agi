@@ -6312,6 +6312,14 @@ const TOPIC_CHECK_LANES = ["prompt", "model", "agent"];
 // One change's check over a topic's sessions, offered once the generated
 // API contract lists it.
 const TOPIC_CHECK_PATH = "/tracer/why/check/";
+// The compare stage's reason for a metric it cannot compare on the same days.
+const METRIC_NOT_SUPPORTED = "metric_not_supported";
+
+// The run found the metric is not a mean of its traces or sessions, so no
+// change on it can be compared.
+export function metricNotComparable(explanation) {
+  return explanation?.result?.compare_reason === METRIC_NOT_SUPPORTED;
+}
 
 // A prompt or model change someone marked by hand, saved as
 // "model:marked-<id>:<when>". A release marker is the agent lane's own.
@@ -6341,6 +6349,7 @@ export function isMarkedChange(event) {
  * before the API contract lists its route.
  */
 export function checkItRequest(explanation, event) {
+  if (metricNotComparable(explanation)) return null;
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "topic_measure") {
     if (!isContractedApiPath(TOPIC_CHECK_PATH)) return null;

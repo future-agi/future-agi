@@ -31,6 +31,7 @@ import pytest
 from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse import graph_dispatch, session_graph
 from tracer.services.clickhouse.graph_dispatch import (
+    OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION,
     OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
 )
 
@@ -110,6 +111,37 @@ def test_trace_graph_background_schedule_identity_is_versioned(monkeypatch):
     )
     (call,) = scheduled
     assert call["identity"]["payload_version"] == OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+
+
+def test_annotation_graph_unaffordable_identity_is_versioned(monkeypatch):
+    scheduled = []
+    monkeypatch.setattr(
+        graph_dispatch,
+        "_affordable_raw_log_membership_read",
+        lambda **_: graph_dispatch._GraphReadUnaffordable(estimated_rows=None),
+    )
+    monkeypatch.setattr(
+        graph_dispatch,
+        "_schedule_unaffordable_graph_read",
+        lambda **call: scheduled.append(call) or call["pending_payload"],
+    )
+    label_id = str(uuid4())
+    graph_dispatch.fetch_annotation_graph_ch(
+        analytics=_Analytics(),
+        project_id=PROJECT,
+        filters=[_MODEL_FILTER],
+        interval="day",
+        req_data_config={"id": label_id, "output_type": "numeric"},
+        observe_type="trace",
+        organization_id=ORG,
+    )
+    (call,) = scheduled
+    assert call["namespace"] == "observe-annotation-graph"
+    assert (
+        call["identity"]["payload_version"] == OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION
+    )
+    # The reader derives output_type from the label, so it is no cache key.
+    assert call["identity"]["req_data_config"] == {"id": label_id}
 
 
 def test_users_graph_identity_is_versioned(monkeypatch):
@@ -675,6 +707,35 @@ def test_every_graph_keyed_by_the_version_carries_the_one_computed(namespace, pa
 
     assert graph_dispatch._snapshot_has_current_version(namespace, stamped)
     assert graph_dispatch._without_graph_payload_version(stamped) == payload
+
+
+@pytest.mark.parametrize(
+    "computed",
+    [
+        pytest.param(None, id="no-version"),
+        # What a worker before the annotation version stamped.
+        pytest.param(7, id="pre-annotation-version"),
+    ],
+)
+def test_annotation_snapshot_an_older_worker_computed_is_a_miss(computed):
+    old = {"data": []}
+    if computed is not None:
+        old[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD] = computed
+
+    assert not graph_dispatch._snapshot_has_current_version(
+        "observe-annotation-graph", old
+    )
+
+    stamped = graph_dispatch.stamp_graph_payload_version(
+        "observe-annotation-graph", {"data": []}
+    )
+    assert (
+        stamped[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD]
+        == OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION
+    )
+    assert graph_dispatch._snapshot_has_current_version(
+        "observe-annotation-graph", stamped
+    )
 
 
 def test_the_agent_graph_keeps_its_own_version():
