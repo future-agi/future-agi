@@ -580,7 +580,7 @@ export default function WatchStep({
           error={error}
           busy={pending}
           confirmLabel={pending ? "Saving…" : "Save alert"}
-          confirmTip={tellsWhen(kind, judgedOn)}
+          confirmTip={tellsWhen(kind, judgedOn, targetMeasure)}
           confirmDisabled={invalid}
           onConfirm={submit}
           extraAction={

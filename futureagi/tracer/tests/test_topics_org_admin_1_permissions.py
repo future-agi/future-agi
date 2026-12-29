@@ -572,7 +572,6 @@ BOUNDS = [
     ("E32", "setup_preview", 10),
     ("E31", "lens_preview", 30),
     ("E27", "split_suggest", 30),
-    ("E28", "add_preview", 60),
     ("E13", "root_cause", 30),
     ("E29", "track", 60),
     ("E34", "explain_map", 120),
@@ -616,6 +615,32 @@ def test_each_hourly_bound_answers_429(
 
     assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, (
         route_id,
+        response.status_code,
+        response.content[:300],
+    )
+    assert response.json()["code"] == "rate_limited"
+
+
+def test_the_add_preview_bound_answers_429(organization, workspace, scene, monkeypatch):
+    from tracer.services.topics import add_preview
+    from tracer.views.topics import edit_tools
+
+    def unavailable(*args, **kwargs):
+        raise add_preview.PreviewUnavailable()
+
+    # The first call passes the bound; nothing past it is under test here.
+    monkeypatch.setattr(add_preview, "preview", unavailable)
+    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_HOUR", 1)
+    routes = {r[0]: r for r in _routes(scene)}
+    _, method, path, payload = routes["E28"]
+    client = _lenient(_member_client(organization, workspace))
+
+    first = _call(client, method, path, payload)
+    response = _call(client, method, path, payload)
+
+    assert first.status_code != status.HTTP_429_TOO_MANY_REQUESTS, first.content
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, (
         response.status_code,
         response.content[:300],
     )

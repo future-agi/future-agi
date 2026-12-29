@@ -409,7 +409,7 @@ func statusClass(rc *models.RequestContext) string {
 	if len(rc.Errors) == 0 {
 		return ""
 	}
-	lastErr := rc.Errors[len(rc.Errors)-1]
+	lastErr := routing.BudgetHopError(rc, rc.Errors[len(rc.Errors)-1])
 	if rc.Metadata["call_end"] == "client_cancelled" || errors.Is(lastErr, context.Canceled) {
 		return ""
 	}
@@ -448,7 +448,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		return v.(*alertpkg.Manager)
 	}
 
-	// Build channels from org config. An org's webhook and slack channels
+	// Build channels from org config. Webhook, Slack and Teams channels
 	// send through the guarded egress client, so an org-set URL cannot reach
 	// the operator's internal network.
 	client := p.dialer.CallbackClient(alertpkg.ChannelTimeout)
