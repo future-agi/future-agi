@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rules
+version: 1.0.0
+name: Breachless
+description: Prop firm rules for 50+ firms, each in the firm's own words with source link and check date.
+vendor:
+  name: Breachless
+  domains:
+  - breachless.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://breachless.dev/ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://breachless.dev/ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

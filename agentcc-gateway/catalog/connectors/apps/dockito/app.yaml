@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dockito
+version: 1.0.0
+name: Dockito
+description: One home for docs, live sheets, Slides, boards, API docs and DB designs, made by Humans and AI.
+vendor:
+  name: Dockito
+  domains:
+  - dockito.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://dockito.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dockito.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: cloudflare-ai-gateway
+version: 1.0.0
+name: Cloudflare AI Gateway
+description: Inspect Cloudflare AI Gateway logs, caching, and model routing via remote MCP.
+vendor:
+  name: Cloudflare
+  domains:
+  - cloudflare.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- ai
+- cloud
+tags:
+- cloudflare
+- gateway
+- observability
+docsUrl: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

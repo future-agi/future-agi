@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: capacities-capacities
+version: 1.0.0
+name: Capacities
+description: Connect an AI assistant to a Capacities space (objects, daily notes, search).
+vendor:
+  name: Capacities
+  domains:
+  - capacities.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://docs.capacities.io/developer/model-context-protocol
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.capacities.io/developer/model-context-protocol
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

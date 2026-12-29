@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cloudcompare
+version: 1.0.0
+name: CloudCompare cloud pricing
+description: 'Free, read-only cloud infrastructure pricing: plans, list prices and monthly cost estimates.'
+vendor:
+  name: CloudCompare cloud pricing
+  domains:
+  - cloudcompare.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://cloudcompare.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cloudcompare.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

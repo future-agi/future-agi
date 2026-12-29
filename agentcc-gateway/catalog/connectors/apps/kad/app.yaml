@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kad
+version: 1.0.0
+name: kad.dev
+description: 'Deploy and run web apps from your agent: live URL, Postgres, S3 storage, a version per commit.'
+vendor:
+  name: kad.dev
+  domains:
+  - kad.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://kad.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kad.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

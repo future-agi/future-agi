@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fablock
+version: 1.0.0
+name: FabLock
+description: Deterministic PCB pre-fab sign-off (G1-G6) for KiCad, IPC-2581 & Gerber via RAM-only MCP.
+vendor:
+  name: FabLock
+  domains:
+  - fablock.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://fablock.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fablock.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

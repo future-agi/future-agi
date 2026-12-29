@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: framera
+version: 1.0.0
+name: Framera AI
+description: Make AI videos, images and voice-overs from a chat. See the price before any credits are used.
+vendor:
+  name: Framera AI
+  domains:
+  - framera.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://framera.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://framera.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

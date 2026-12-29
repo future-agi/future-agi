@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: shiny-gen
+version: 1.0.0
+name: Shiny Gen
+description: 'AI game maker: build, run, screenshot and play-test Godot and retro console games in a live project'
+vendor:
+  name: Shiny Gen
+  domains:
+  - shinygen.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://shinygen.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://shinygen.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

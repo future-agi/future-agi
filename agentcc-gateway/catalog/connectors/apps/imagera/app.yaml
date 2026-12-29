@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: imagera
+version: 1.0.0
+name: Imagera
+description: Generate and edit images, video, voice and music, and upscale media on Imagera credits.
+vendor:
+  name: Imagera
+  domains:
+  - imagera.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://imagera.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://imagera.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

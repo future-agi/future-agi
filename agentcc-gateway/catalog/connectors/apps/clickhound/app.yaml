@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clickhound
+version: 1.0.0
+name: 'ClickHound: Google Search Console'
+description: Hosted Google Search Console MCP server. Read-only clicks, rankings and index status for your agent.
+vendor:
+  name: 'ClickHound: Google Search Console'
+  domains:
+  - clickhound.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://clickhound.dev/google-search-console-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clickhound.dev/google-search-console-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

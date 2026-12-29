@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: social
+version: 1.0.0
+name: Antwork
+description: Draft, schedule, and publish social posts for your workspace straight from your AI.
+vendor:
+  name: Antwork
+  domains:
+  - antwork.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://antwork.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://antwork.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

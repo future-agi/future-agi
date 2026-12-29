@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: deutero
+version: 1.0.0
+name: Deutero
+description: 'AI-moderated research interviews: design, run and analyze interview studies with real participants'
+vendor:
+  name: Deutero
+  domains:
+  - deutero.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.deutero.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.deutero.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

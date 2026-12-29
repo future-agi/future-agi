@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: elucid8
+version: 1.0.0
+name: eLucid8
+description: 'Write, compile and run eLucid8 programs: equations over named dimensions, computed on demand.'
+vendor:
+  name: eLucid8
+  domains:
+  - elucid8-lang.org
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://elucid8-lang.org
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://elucid8-lang.org
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

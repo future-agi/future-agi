@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: invisit
+version: 1.0.0
+name: invisit
+description: 'Cookieless web analytics: traffic, sources, AI referrals, funnels, heatmaps and web vitals.'
+vendor:
+  name: invisit
+  domains:
+  - invisit.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://invisit.dev/docs/api/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://invisit.dev/docs/api/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

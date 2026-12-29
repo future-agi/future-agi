@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: foodphoto-studio
+version: 1.0.0
+name: FoodPhoto
+description: Create food photos, menus and restaurant campaigns. Account-based paid service with Stripe checkout.
+vendor:
+  name: FoodPhoto
+  domains:
+  - foodphoto.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://foodphoto.ai/mcp/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://foodphoto.ai/mcp/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

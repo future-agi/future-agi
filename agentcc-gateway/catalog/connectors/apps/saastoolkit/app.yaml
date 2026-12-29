@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: saastoolkit
+version: 1.0.0
+name: Saastoolkit
+description: Turn website visitors into paying customers, and let AI run chat, contacts, email and funnels.
+vendor:
+  name: Saastoolkit
+  domains:
+  - saastoolkit.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://saastoolkit.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://saastoolkit.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

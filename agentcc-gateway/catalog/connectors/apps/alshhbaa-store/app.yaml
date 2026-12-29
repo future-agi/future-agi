@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: alshhbaa-store
+version: 1.0.0
+name: Alshhbaa Copperware — نحاسيات الشهباء
+description: Luxury chandeliers and lighting catalog MCP server for shop.alshhbaa.com
+vendor:
+  name: Alshhbaa Copperware — نحاسيات الشهباء
+  domains:
+  - alshhbaa.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://github.com/Alshhbaa/alshhbaa-agent-kit
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/Alshhbaa/alshhbaa-agent-kit
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

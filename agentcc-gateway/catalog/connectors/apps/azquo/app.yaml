@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: azquo
+version: 1.0.0
+name: Azquo
+description: 'Shared memory for AI agents: a hierarchical database where totals add up and writes are attributed.'
+vendor:
+  name: Azquo
+  domains:
+  - azquo.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://azquo.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://azquo.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

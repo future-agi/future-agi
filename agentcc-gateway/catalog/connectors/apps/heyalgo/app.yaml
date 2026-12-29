@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: heyalgo
+version: 1.0.0
+name: HeyAlgo
+description: Find in-market B2B buyers, launch multi-channel outreach, and manage replies inside your LLM.
+vendor:
+  name: HeyAlgo
+  domains:
+  - heyalgo.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://heyalgo.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://heyalgo.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

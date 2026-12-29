@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kive
+version: 1.0.0
+name: Kive
+description: Create on-brand product shots and brand visuals from your Kive workspace, right in the chat.
+vendor:
+  name: Kive
+  domains:
+  - kive.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://kive.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kive.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

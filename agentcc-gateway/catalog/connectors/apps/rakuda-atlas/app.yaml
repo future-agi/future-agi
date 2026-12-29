@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rakuda-atlas
+version: 1.0.0
+name: RAKUDA Atlas
+description: Search Japanese companies, departments and hiring signals; export CSV/XLSX with authentication.
+vendor:
+  name: RAKUDA Atlas
+  domains:
+  - rakuda.co
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://atlas.rakuda.co/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://atlas.rakuda.co/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

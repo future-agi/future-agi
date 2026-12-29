@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-1clickreport
+version: 1.0.0
+name: 1ClickReport
+description: Marketing analyst for your ads, analytics, search, social and revenue data. 139 tools, OAuth.
+vendor:
+  name: 1ClickReport
+  domains:
+  - 1clickreport.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.1clickreport.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.1clickreport.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

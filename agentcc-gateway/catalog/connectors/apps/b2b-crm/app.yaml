@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: b2b-crm
+version: 1.0.0
+name: B2B Crm
+description: Explore 47 B2B buyer lead industries, global market hubs, and 24/7 WhatsApp/IG AI CRM plans.
+vendor:
+  name: B2B Crm
+  domains:
+  - geminilead.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://geminilead.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://geminilead.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

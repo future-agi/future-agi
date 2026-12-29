@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rempa
+version: 1.0.0
+name: Rempa
+description: 'AI visibility (GEO): how ChatGPT, Gemini and Google AI talk about your brand, with an action plan.'
+vendor:
+  name: Rempa
+  domains:
+  - rempa.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://rempa.ai/autopilot/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rempa.ai/autopilot/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

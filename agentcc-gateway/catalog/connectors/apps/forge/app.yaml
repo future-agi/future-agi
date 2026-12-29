@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: forge
+version: 1.0.0
+name: Forge
+description: 'AI film pre-production: scripts, characters, storyboards, shots; image, video and sound generation.'
+vendor:
+  name: Forge
+  domains:
+  - forgecinema.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://forgecinema.ai/mcp.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://forgecinema.ai/mcp.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

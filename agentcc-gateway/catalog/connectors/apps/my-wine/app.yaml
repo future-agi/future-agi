@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: my-wine
+version: 1.0.0
+name: My wine
+description: Find wines and compare live merchant prices in your region. Fair-deal search, My wine OAuth login.
+vendor:
+  name: My wine
+  domains:
+  - mywine.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://mywine.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mywine.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

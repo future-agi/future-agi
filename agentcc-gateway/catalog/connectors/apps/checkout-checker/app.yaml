@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: checkout-checker
+version: 1.0.0
+name: DontBreak checkout checker
+description: Can shoppers buy? An AI shopper walks a store to the checkout in a real browser. Free.
+vendor:
+  name: DontBreak checkout checker
+  domains:
+  - dontbreak.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://dontbreak.io/connector/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dontbreak.io/connector/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

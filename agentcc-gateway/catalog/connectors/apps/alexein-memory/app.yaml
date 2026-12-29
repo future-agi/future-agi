@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: alexein-memory
+version: 1.0.0
+name: Alexein AI
+description: 'Persistent personal memory for AI assistants: search what you told it before and save new facts.'
+vendor:
+  name: Alexein AI
+  domains:
+  - alexein.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://docs.alexein.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.alexein.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

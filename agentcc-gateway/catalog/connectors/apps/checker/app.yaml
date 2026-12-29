@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: checker
+version: 1.0.0
+name: TestAIsec white-hat checker
+description: Passive white-hat check for MCP servers and websites. Plain report, no email.
+vendor:
+  name: TestAIsec white-hat checker
+  domains:
+  - testaisec.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://testaisec.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://testaisec.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aynrand-dev
+version: 1.0.0
+name: aynrand.dev
+description: 'Ayn Rand for builders: open Objectivist models and open-source code via MCP.'
+vendor:
+  name: aynrand.dev
+  domains:
+  - aynrand.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://aynrand.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aynrand.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

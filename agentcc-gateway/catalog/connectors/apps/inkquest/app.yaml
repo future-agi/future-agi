@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: inkquest
+version: 1.0.0
+name: InkQuest
+description: Browse free InkQuest stories, openings, and HSK recommendations.
+vendor:
+  name: InkQuest
+  domains:
+  - inkquest.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://inkquest.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://inkquest.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

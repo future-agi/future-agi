@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-2ds
+version: 1.0.0
+name: 2ds · Visibilidad en IA
+description: Comprueba si una web está preparada para asistentes de IA y qué arreglar; servicios de 2ds.
+vendor:
+  name: 2ds · Visibilidad en IA
+  domains:
+  - 2ds.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.2ds.dev/conector
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.2ds.dev/conector
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

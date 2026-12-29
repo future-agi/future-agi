@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: allpdfmagic
+version: 1.0.0
+name: AllPDFMagic
+description: PDF tools + invoice extraction, bank statement parsing, GST reconciliation & GSTIN validation.
+vendor:
+  name: AllPDFMagic
+  domains:
+  - allpdfmagic.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://www.allpdfmagic.com/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.allpdfmagic.com/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

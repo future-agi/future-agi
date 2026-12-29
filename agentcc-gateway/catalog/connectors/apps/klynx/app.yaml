@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: klynx
+version: 1.0.0
+name: Klynx
+description: 'Real photos from real kitchens, bars, salons and shops: enhanced, captioned, published or scheduled.'
+vendor:
+  name: Klynx
+  domains:
+  - klynx.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://app.klynx.ai/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.klynx.ai/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

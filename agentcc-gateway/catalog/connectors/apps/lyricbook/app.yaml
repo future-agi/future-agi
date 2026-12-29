@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lyricbook
+version: 1.0.0
+name: lyricbook
+description: Transcribe lyrics, chords and vocal melody from a song's audio, with timing and translation.
+vendor:
+  name: lyricbook
+  domains:
+  - lyricbook.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://lyricbook.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lyricbook.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

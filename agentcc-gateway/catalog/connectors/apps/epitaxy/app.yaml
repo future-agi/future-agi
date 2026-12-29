@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: epitaxy
+version: 1.0.0
+name: 'Epitaxy: test firmware on a real ESP32'
+description: 'Run firmware on a real ESP32-S3: flash it, drive and measure its pins, get pass or fail.'
+vendor:
+  name: 'Epitaxy: test firmware on a real ESP32'
+  domains:
+  - epitaxy.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://epitaxy.dev/docs/agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://epitaxy.dev/docs/agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

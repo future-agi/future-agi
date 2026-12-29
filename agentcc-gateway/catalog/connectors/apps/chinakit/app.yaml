@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: chinakit
+version: 1.0.0
+name: ChinaKit — China Travel, Visa, Meds, Tax & Payment.
+description: Verify China 240h TWOV transit, customs meds, work permit points, expat IIT & CAAC limits.
+vendor:
+  name: ChinaKit — China Travel, Visa, Meds, Tax & Payment.
+  domains:
+  - chinakit.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://chinakit.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://chinakit.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: minimax-h4-mcp
+version: 1.0.0
+name: MiniMax H4 & H3 Video MCP — BeatAPI
+description: 'MiniMax H4 MCP on BeatAPI: live MiniMax H3 (4-30s up to 2K, multimodal refs, from metered.02/s).'
+vendor:
+  name: MiniMax H4 & H3 Video MCP — BeatAPI
+  domains:
+  - beatapi.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://beatapi.io/minimax-h3-api
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://beatapi.io/minimax-h3-api
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

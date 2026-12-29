@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cordex
+version: 1.0.0
+name: Cordex
+description: 'WhatsApp CRM: inbox, contacts, deals, campaigns, AI agents, automations, ads and reports.'
+vendor:
+  name: Cordex
+  domains:
+  - cordex.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://app.cordex.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.cordex.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

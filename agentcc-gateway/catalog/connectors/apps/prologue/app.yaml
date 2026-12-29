@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: prologue
+version: 1.0.0
+name: Prologue AI
+description: Direct AI video, image, music and storyboard production from any MCP client.
+vendor:
+  name: Prologue AI
+  domains:
+  - prologue.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://prologue.ai/integrations
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://prologue.ai/integrations
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: creditpolicy
+version: 1.0.0
+name: CreditPolicy
+description: Search Australian lender credit policies, compare lenders and pre-vet deals, with citations.
+vendor:
+  name: CreditPolicy
+  domains:
+  - creditpolicy.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://creditpolicy.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://creditpolicy.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

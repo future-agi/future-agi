@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sound-effects
+version: 1.0.0
+name: Blipsmith Sound Effects
+description: 'Game sound effects from a text prompt: game-ready WAVs with seamless loops and variations.'
+vendor:
+  name: Blipsmith Sound Effects
+  domains:
+  - blipsmith.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://blipsmith.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://blipsmith.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

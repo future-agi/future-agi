@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cloudhike
+version: 1.0.0
+name: CloudHike
+description: A full backend your AI coding agent can set up over MCP
+vendor:
+  name: CloudHike
+  domains:
+  - cloudhike.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://cloudhike.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cloudhike.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
