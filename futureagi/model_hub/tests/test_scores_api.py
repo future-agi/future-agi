@@ -364,6 +364,49 @@ class TestCreateScore:
         resp = auth_client.post(SCORE_URL, payload, format="json")
         assert resp.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.mark.parametrize("managers_scoped", [True, False])
+    def test_create_rejects_a_label_of_another_organization(
+        self, auth_client, user, observation_span, monkeypatch, managers_scoped
+    ):
+        """The view names the organization itself: it does not lean on the one
+        the managers read from the request's context."""
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+
+        foreign_org = Organization.objects.create(name="Foreign Label Org")
+        foreign_workspace = Workspace.objects.create(
+            name="Foreign Label Workspace",
+            organization=foreign_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        foreign_label = AnnotationsLabels.no_workspace_objects.create(
+            name="Foreign Rating",
+            type=AnnotationTypeChoices.STAR.value,
+            settings={"no_of_stars": 5},
+            organization=foreign_org,
+            workspace=foreign_workspace,
+        )
+        if not managers_scoped:
+            for bound in ("get_current_workspace", "get_current_organization"):
+                monkeypatch.setattr(f"tfc.utils.base_model.{bound}", lambda: None)
+
+        resp = auth_client.post(
+            SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "label_id": str(foreign_label.id),
+                "value": {"rating": 3},
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_404_NOT_FOUND, resp.data
+        assert "Label not found" in str(resp.data)
+        assert not Score.no_workspace_objects.filter(label=foreign_label).exists()
+
     def test_create_rejects_same_org_other_workspace_trace(
         self, auth_client, user, star_label
     ):
@@ -391,6 +434,163 @@ class TestCreateScore:
             is_default=True,
             deleted=False,
         ).exists()
+
+
+@pytest.mark.django_db
+class TestLabelOfAnotherProject:
+    """A project's label is not saved on another project's trace or span,
+    unless somebody put the label in the queue the answer is given in."""
+
+    @pytest.fixture
+    def make_label(self, organization, workspace):
+        def make(project):
+            return AnnotationsLabels.objects.create(
+                name="Other Rating",
+                type=AnnotationTypeChoices.STAR.value,
+                settings={"no_of_stars": 5},
+                organization=organization,
+                workspace=workspace,
+                project=project,
+            )
+
+        return make
+
+    @pytest.fixture
+    def other_label(self, organization, workspace, make_label):
+        from model_hub.models.ai_model import AIModel
+        from tracer.models.project import Project
+
+        return make_label(
+            Project.objects.create(
+                name="Other Score Project",
+                organization=organization,
+                workspace=workspace,
+                model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+                trace_type="observe",
+            )
+        )
+
+    def _save(self, client, span, labels, *, bulk, item=None, **notes):
+        given = [{"label_id": str(one.id), "value": {"rating": 4}} for one in labels]
+        return client.post(
+            f"{SCORE_URL}bulk/" if bulk else SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": span.id,
+                **({"scores": given} if bulk else given[0]),
+                **({"queue_item_id": str(item.id)} if item else {}),
+                **notes,
+            },
+            format="json",
+        )
+
+    def _item(self, client, span, label):
+        """The span's item in its default queue, made by a first answer."""
+        response = self._save(client, span, [label], bulk=False)
+        assert response.status_code == status.HTTP_200_OK, response.data
+        return QueueItem.objects.get(observation_span_id=span.id, deleted=False)
+
+    @pytest.mark.parametrize("explicit_item", [False, True])
+    def test_a_single_score_is_refused(
+        self, auth_client, observation_span, star_label, other_label, explicit_item
+    ):
+        item = None
+        if explicit_item:
+            item = self._item(auth_client, observation_span, star_label)
+
+        response = self._save(
+            auth_client, observation_span, [other_label], bulk=False, item=item
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+        assert "Label not found" in str(response.data)
+        assert not Score.no_workspace_objects.filter(label=other_label).exists()
+        # Nothing was put in the queue for it either.
+        assert QueueItem.no_workspace_objects.filter(
+            observation_span_id=observation_span.id
+        ).count() == int(explicit_item)
+
+    @pytest.mark.parametrize("explicit_item", [False, True])
+    def test_a_bulk_save_keeps_only_the_labels_of_the_project(
+        self, auth_client, observation_span, star_label, other_label, explicit_item
+    ):
+        item = None
+        if explicit_item:
+            item = self._item(auth_client, observation_span, star_label)
+
+        response = self._save(
+            auth_client,
+            observation_span,
+            [other_label, star_label],
+            bulk=True,
+            item=item,
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        result = response.data["result"]
+        assert result["errors"] == [f"Label not found: {other_label.id}"]
+        assert [one["label_id"] for one in result["scores"]] == [str(star_label.id)]
+        assert not Score.no_workspace_objects.filter(label=other_label).exists()
+
+    @pytest.mark.parametrize(
+        ("notes", "items"),
+        [({}, 0), ({"span_notes": ""}, 0), ({"span_notes": "Look here"}, 1)],
+        ids=["no-notes", "cleared-notes", "a-note"],
+    )
+    def test_a_bulk_save_of_no_label_leaves_no_empty_item(
+        self, auth_client, observation_span, other_label, notes, items
+    ):
+        """An item is made for the answers. With all of them refused it stays
+        only for a note that was kept on it."""
+        response = self._save(
+            auth_client, observation_span, [other_label], bulk=True, **notes
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["result"] == {
+            "scores": [],
+            "errors": [f"Label not found: {other_label.id}"],
+        }
+        assert not Score.no_workspace_objects.filter(label=other_label).exists()
+        kept = QueueItem.objects.filter(
+            observation_span_id=observation_span.id, deleted=False
+        )
+        assert kept.count() == items
+
+    def test_a_bulk_save_of_no_label_keeps_an_answered_item(
+        self, auth_client, observation_span, star_label, other_label
+    ):
+        item = self._item(auth_client, observation_span, star_label)
+        before = QueueItem.objects.filter(pk=item.pk).values().get()
+
+        response = self._save(auth_client, observation_span, [other_label], bulk=True)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert QueueItem.objects.filter(pk=item.pk).values().get() == before
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_a_label_the_queue_holds_is_saved(
+        self, auth_client, observation_span, star_label, other_label, bulk
+    ):
+        """The label pickers offer every label of the workspace."""
+        item = self._item(auth_client, observation_span, star_label)
+        AnnotationQueueLabel.objects.create(queue=item.queue, label=other_label)
+
+        response = self._save(auth_client, observation_span, [other_label], bulk=bulk)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert Score.objects.get(label=other_label).queue_item_id == item.pk
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_a_label_of_no_project_is_saved(
+        self, auth_client, observation_span, make_label, bulk
+    ):
+        label = make_label(None)
+
+        response = self._save(auth_client, observation_span, [label], bulk=bulk)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert Score.objects.filter(label=label, deleted=False).count() == 1
 
 
 @pytest.mark.django_db
@@ -996,6 +1196,7 @@ class TestRemoveFromDefaultQueue:
         "action",
         [
             "take back",
+            "edit",
             "save",
             "bulk save",
             "submit",
@@ -1021,6 +1222,7 @@ class TestRemoveFromDefaultQueue:
         item_url = f"{queue_url}items/{score.queue_item_id}/"
         requests = {
             "take back": ("delete", f"{SCORE_URL}{score.pk}/", None),
+            "edit": ("patch", f"{SCORE_URL}{score.pk}/", {"value": {"rating": 5}}),
             "save": ("post", SCORE_URL, {**source, **given}),
             "bulk save": ("post", f"{SCORE_URL}bulk/", {**source, "scores": [given]}),
             "submit": (
@@ -1981,6 +2183,147 @@ class TestDeleteScore:
         # Score still exists but is soft-deleted
         assert Score.all_objects.filter(pk=score_id).exists()
         assert not Score.all_objects.filter(pk=score_id, deleted=False).exists()
+
+
+@pytest.mark.django_db
+class TestEditScoreMeanwhile:
+    """An edit reads the score again once it holds the item: what was done to
+    the score before that is neither undone nor answered with."""
+
+    @pytest.fixture
+    def score(self, auth_client, observation_span, star_label):
+        response = auth_client.post(
+            SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "label_id": str(star_label.id),
+                "value": {"rating": 3},
+                "notes": "first",
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        return Score.no_workspace_objects.get(pk=response.data["result"]["id"])
+
+    def _meanwhile(self, monkeypatch, score, **changes):
+        """``changes`` land just before the edit gets the item."""
+        from model_hub.views import scores as views
+
+        hold = views.hold_queue_item
+
+        def change_then_hold(item_id):
+            Score.no_workspace_objects.filter(pk=score.pk).update(**changes)
+            return hold(item_id)
+
+        monkeypatch.setattr(views, "hold_queue_item", change_then_hold)
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    def test_a_score_deleted_meanwhile_is_not_edited(
+        self, auth_client, score, monkeypatch, method
+    ):
+        self._meanwhile(monkeypatch, score, deleted=True)
+
+        response = getattr(auth_client, method)(
+            f"{SCORE_URL}{score.pk}/", {"value": {"rating": 5}}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+        row = Score.all_objects.get(pk=score.pk)
+        assert (row.deleted, row.value) == (True, {"rating": 3})
+
+    def test_an_edit_answers_with_what_another_one_saved_meanwhile(
+        self, auth_client, score, monkeypatch
+    ):
+        self._meanwhile(monkeypatch, score, value={"rating": 4})
+
+        response = auth_client.patch(
+            f"{SCORE_URL}{score.pk}/", {"notes": "second"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["value"] == {"rating": 4}
+        score.refresh_from_db()
+        assert (score.value, score.notes) == ({"rating": 4}, "second")
+
+    @pytest.mark.parametrize("keeps_answer", [False, True])
+    def test_an_answer_whose_item_went_meanwhile(
+        self, auth_client, score, monkeypatch, keeps_answer
+    ):
+        """It is not edited on an item that is gone. Removing a default queue's
+        item leaves its answers without one, and those can be edited."""
+        from model_hub.views import scores as views
+
+        hold, item_id = views.hold_queue_item, score.queue_item_id
+
+        def remove_then_hold(held_id):
+            QueueItem.no_workspace_objects.filter(pk=item_id).update(deleted=True)
+            if keeps_answer:
+                Score.no_workspace_objects.filter(pk=score.pk).update(queue_item=None)
+            return hold(held_id)
+
+        monkeypatch.setattr(views, "hold_queue_item", remove_then_hold)
+
+        response = auth_client.patch(
+            f"{SCORE_URL}{score.pk}/", {"value": {"rating": 5}}, format="json"
+        )
+
+        score.refresh_from_db()
+        if keeps_answer:
+            assert response.status_code == status.HTTP_200_OK, response.data
+            assert (score.value, score.queue_item_id) == ({"rating": 5}, None)
+        else:
+            assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+            assert (score.value, score.queue_item_id) == ({"rating": 3}, item_id)
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("revisions_enabled", [False, True])
+    def test_an_edit_waits_for_a_delete_that_came_first(
+        self, auth_client, score, settings, revisions_enabled
+    ):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        from django.db import connection, connections, transaction
+
+        from model_hub.utils.annotation_queue_helpers import hold_queue_item
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
+        def edit():
+            try:
+                return auth_client.patch(
+                    f"{SCORE_URL}{score.pk}/", {"value": {"rating": 5}}, format="json"
+                )
+            finally:
+                connections.close_all()
+
+        settings.FI_SESSIONS_PG_REVISIONS_ENABLED = revisions_enabled
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with cooperative_pg_response_writer(), transaction.atomic():
+                assert hold_queue_item(score.queue_item_id)
+                editing = pool.submit(edit)
+                deadline = time.monotonic() + 15
+                with connection.cursor() as cursor:
+                    while True:
+                        assert not editing.done(), "the edit did not wait"
+                        cursor.execute(
+                            "SELECT 1 FROM pg_locks WHERE NOT granted "
+                            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                        )
+                        if cursor.fetchone():
+                            break
+                        assert time.monotonic() < deadline, "the edit never came"
+                        time.sleep(0.02)
+                    # Fail promptly if the waiting edit already holds the score.
+                    cursor.execute("SET LOCAL lock_timeout = '2s'")
+                Score.no_workspace_objects.filter(pk=score.pk).update(deleted=True)
+            response = editing.result(timeout=15)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+        row = Score.all_objects.get(pk=score.pk)
+        assert (row.deleted, row.value) == (True, {"rating": 3})
 
 
 # ---------------------------------------------------------------------------
