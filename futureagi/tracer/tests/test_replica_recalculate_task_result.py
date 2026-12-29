@@ -3195,3 +3195,55 @@ def test_a_failed_recovery_does_not_cost_the_put_back_recheck_its_tick():
     recheck.assert_called_once()
     assert result["recovery_failed"] is True
     assert result["put_back_recheck"] == {"rechecked": 2}
+
+
+# -- several live results for one span and config ------------------------------
+
+
+def _copy_of(eval_task, config):
+    """A second task over the same config, as Duplicate task creates it."""
+    from tracer.tests.eval_task_factories import make_task
+
+    copy = make_task(project=eval_task.project, name="Copy of the task")
+    copy.evals.add(config)
+    return copy
+
+
+@pytest.mark.parametrize("second", ["task", "untasked"])
+def test_recalculate_with_several_live_results_is_refused(
+    replica,
+    auth_client,
+    user,
+    observation_span,
+    custom_eval_config,
+    eval_task,
+    stub_run_eval,
+    stub_cost_log,
+    second,
+):
+    """The request names only the span and config, so it cannot say which
+    result to recompute: refused with why, and nothing changes."""
+    from tracer.services.eval_tasks.recalculate import SEVERAL_TASK_RESULTS
+
+    _previous, feedback = _write_result(
+        replica, eval_task, observation_span, custom_eval_config, user
+    )
+    if second == "task":
+        _task_result(
+            _copy_of(eval_task, custom_eval_config),
+            observation_span,
+            custom_eval_config,
+        )
+    else:
+        _inline_result(observation_span, custom_eval_config)
+    before = _snapshot(observation_span, custom_eval_config)
+
+    response = _recalculate(auth_client, observation_span, custom_eval_config, feedback)
+
+    assert response.status_code == 400
+    assert SEVERAL_TASK_RESULTS in str(response.data)
+    assert _snapshot(observation_span, custom_eval_config) == before
+    assert len(before) == 2
+    assert not _recalculation_rows().exists()
+    assert Feedback.objects.get(pk=feedback.pk).action_type is None
+    assert stub_run_eval.requests == []

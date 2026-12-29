@@ -410,11 +410,18 @@ def test_can_delete_traces_with_api_key_policy_present(monkeypatch):
 
     workspace = object()
     project = SimpleNamespace(organization_id="org-1", workspace=workspace)
+    no_workspace_project = SimpleNamespace(organization_id="org-1", workspace=None)
     viewer = SimpleNamespace(
         pk="viewer-id",
         is_authenticated=True,
         is_active=True,
         can_write_to_workspace=lambda _ws: True,
+    )
+    viewer_without_write = SimpleNamespace(
+        pk="viewer-id",
+        is_authenticated=True,
+        is_active=True,
+        can_write_to_workspace=lambda _ws: False,
     )
     admin = SimpleNamespace(
         pk="admin-id",
@@ -429,9 +436,14 @@ def test_can_delete_traces_with_api_key_policy_present(monkeypatch):
         can_write_to_workspace=lambda _ws: False,
     )
 
-    assert can_delete_traces(viewer, project) is False
+    # The workspace write check decides for a project in a workspace.
+    assert can_delete_traces(viewer, project) is True
+    assert can_delete_traces(viewer_without_write, project) is False
     assert can_delete_traces(admin, project) is True
     assert can_delete_traces(readonly_member, project) is False
+    # With no workspace, the organization Viewer role is refused.
+    assert can_delete_traces(viewer, no_workspace_project) is False
+    assert can_delete_traces(admin, no_workspace_project) is True
 
 
 def test_public_automation_rules_list_detail_enable_disable_with_persisted_rule(
