@@ -46,7 +46,7 @@ const (
 	lookEvery  = 10 * time.Millisecond
 )
 
-// kind is what a stream is in the line. The lower goes first.
+// kind is what a stream is in the line.
 type kind int8
 
 const (
