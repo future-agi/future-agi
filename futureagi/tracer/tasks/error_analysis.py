@@ -180,6 +180,11 @@ def analyze_single_trace(
 
         result = agent.summarize()
 
+        # The agent logs a failed save and goes on. Without the stored analysis the
+        # feed has nothing to show, so it is a failed run: refunded and not billed.
+        if result.get("analysis_id", "") is None:
+            raise RuntimeError("The analysis could not be saved")
+
         error_count = len(result.get("errors", []))
         logger.info(
             f"Successfully analyzed trace {trace_id} - found {error_count} errors"

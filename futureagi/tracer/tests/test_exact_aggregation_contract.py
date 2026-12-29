@@ -2678,6 +2678,27 @@ def test_deferral_cleanup_error_keeps_the_nonfailure_disposition(monkeypatch):
 
 @pytest.mark.unit
 @pytest.mark.django_db
+def test_deferred_start_writes_the_queued_marker_and_no_busy_backoff(monkeypatch):
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "test-deferred-queued"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    assert cache_module._exact_refresh_queued(namespace, identity) is False
+    _refuse_exact_refresh_admission(monkeypatch)
+
+    assert cache_module.start_exact_refresh(namespace, identity, token) == "deferred"
+
+    assert cache_module._exact_refresh_queued(namespace, identity) is True
+    assert cache.get(cache_module._busy_backoff_key(namespace, identity)) is None
+    assert exact_refresh_state(namespace, identity) is None
+    assert not refresh_claim_is_current(namespace, identity, token)
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
 def test_expired_unstarted_dispatch_is_reclaimed_by_an_ordinary_poll(monkeypatch):
     """A terminal Temporal pre-activity failure is reclaimed without TTL wait."""
 

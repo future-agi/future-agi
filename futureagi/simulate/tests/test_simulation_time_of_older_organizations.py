@@ -117,3 +117,71 @@ def test_the_credit_ledger_takes_nothing_for_a_training_session(before):
         organization=org, kind=ManagedCreditEntry.Kind.USAGE_DEBIT
     )
     assert taken.exists() != before
+
+
+def _counted_for_a_call(org):
+    """A call that costs half a dollar, reported by the simulation of this organization."""
+    emitted = []
+    call = {
+        "id": str(uuid4()),
+        "action": "text_call",
+        "scenario_key": "s1",
+        "amount": 1000,
+        "occurred_at": timezone.now().isoformat(),
+        "funding": "platform",
+        "provider_cost_usd": 0.5,
+    }
+    job = SimpleNamespace(
+        id=uuid4(), organization_id=org.id, workspace_id=None, test_execution_id=None
+    )
+    with (
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        patch.object(
+            harness_usage, "_expected_harness_call_action", return_value="text_call"
+        ),
+        patch.object(
+            harness_usage,
+            "_billable_records_with_receipts",
+            return_value=[(call, None)],
+        ),
+        patch.object(
+            harness_usage, "_bounded_usage_timestamp", side_effect=lambda _a, at: at
+        ),
+    ):
+        harness_usage.emit_harness_usage(
+            SimpleNamespace(id=uuid4(), job=job), {"records": [call]}
+        )
+    return [event.event_type for event in emitted]
+
+
+@pytest.mark.parametrize("plan", ["free", "scale"])
+def test_an_older_organization_counts_the_call_and_a_new_one_its_cost(plan):
+    """Staff can put a new organization on an older plan."""
+    older = _organization(plan, before=True)
+    new = _organization(plan, before=False)
+
+    assert _counted_for_a_call(older) == ["text_call"]
+    assert _counted_for_a_call(new) == ["rl_environment_model_micros"]
+
+
+def test_pre_v2_lookup_error_propagates_instead_of_misclassifying():
+    org = _organization("scale", before=False)
+    with (
+        patch.object(
+            existing_companies, "is_from_before", side_effect=RuntimeError("db down")
+        ),
+        pytest.raises(RuntimeError, match="db down"),
+    ):
+        _counted_for_a_call(org)
+
+
+def test_v2_pricing_lookup_error_propagates_instead_of_failing_open():
+    org = _organization("scale", before=True)
+    with (
+        patch(
+            "ee.cloud.billing.consumer.org_uses_v2_first",
+            side_effect=RuntimeError("db down"),
+        ),
+        pytest.raises(RuntimeError, match="db down"),
+    ):
+        harness_usage._org_uses_v2_pricing(str(org.id))

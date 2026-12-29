@@ -3115,6 +3115,451 @@ class TestToolEvaluationGate:
             "b": "second",
         }
 
+    @pytest.mark.requires_ee
+    def test_hosted_chat_reads_recorded_provider_tool_calls_when_chat_rows_have_none(
+        self, test_execution, chat_call_execution, agent_definition
+    ):
+        """Hosted harness text runs store plain text turns in ChatMessageModel and
+        project sealed tool_trace rows into provider_call_data['livekit']['tool_calls'].
+        Both TestExecutor and ChatToolCallAdapter must extract and grade those calls."""
+        from ee.agenthub.tool_eval_agent.adapters import ChatToolCallAdapter
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        self._chat_agent(agent_definition)
+        test_execution.run_test.enable_tool_evaluation = True
+        test_execution.run_test.save(update_fields=["enable_tool_evaluation"])
+
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                {
+                    "speaker_role": "user",
+                    "content": "What are your FAQ topics and shipping_time policy?",
+                    "start_time_ms": 4500,
+                },
+                {
+                    "speaker_role": "assistant",
+                    "content": "Standard shipping takes 3-5 business days.",
+                    "start_time_ms": 9500,
+                },
+            ],
+        )
+        chat_call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "span_id": "span-list",
+                        "name": "list_faq_topics",
+                        "arguments": None,
+                        "ok": True,
+                        "error": "",
+                        "result": ["return_policy", "shipping_time"],
+                        "start_time_ms": 7400,
+                        "call_execution_id": str(chat_call_execution.id),
+                    },
+                    {
+                        "span_id": "span-lookup",
+                        "name": "lookup_faq",
+                        "arguments": {"topic": "shipping_time"},
+                        "ok": True,
+                        "error": "",
+                        "result": "Standard shipping takes 3-5 business days.",
+                        "start_time_ms": 7420,
+                        "call_execution_id": str(chat_call_execution.id),
+                    },
+                    {
+                        "span_id": "span-foreign",
+                        "name": "foreign_tool",
+                        "arguments": {"x": 1},
+                        "ok": True,
+                        "result": "should not leak",
+                        "start_time_ms": 7430,
+                        "call_execution_id": "00000000-0000-0000-0000-000000000000",
+                    },
+                ]
+            }
+        }
+        chat_call_execution.save(update_fields=["provider_call_data"])
+
+        agent = ToolEvalAgent(llm=Mock())
+        call_data = agent._get_chat_data_from_database(chat_call_execution)
+        extracted = agent._extract_tool_calls(call_data)
+        assert [
+            (c["tool_call_id"], c["tool_name"], c["arguments"], c["result"])
+            for c in extracted
+        ] == [
+            (
+                "span-list",
+                "list_faq_topics",
+                {},
+                ["return_policy", "shipping_time"],
+            ),
+            (
+                "span-lookup",
+                "lookup_faq",
+                {"topic": "shipping_time"},
+                "Standard shipping takes 3-5 business days.",
+            ),
+        ]
+        assert any(
+            item["speaker_role"] == "user" and "shipping_time" in item["content"]
+            for item in extracted[0]["context_before"]
+        )
+
+        adapter_msgs = ChatToolCallAdapter().get_tool_call_transcript(
+            chat_call_execution
+        )
+        adapter_data = agent.evaluate_tool_calls(adapter_msgs)
+        assert [
+            (c["tool_call_id"], c["tool_name"], c["arguments"], c["result"])
+            for c in adapter_data["tool_calls_data"]
+        ] == [
+            (
+                "span-list",
+                "list_faq_topics",
+                {},
+                ["return_policy", "shipping_time"],
+            ),
+            (
+                "span-lookup",
+                "lookup_faq",
+                {"topic": "shipping_time"},
+                "Standard shipping takes 3-5 business days.",
+            ),
+        ]
+        assert any(
+            m.role == "user" and "shipping_time" in m.content for m in adapter_msgs
+        )
+
+        stub_agent = ToolEvalAgent(llm=Mock())
+        stub_agent.llm.model_name = "gpt-4o-mini"
+        stub_agent.llm.cost = {"total_cost": 0.0}
+        stub_agent._evaluate_single_tool_call = Mock(
+            return_value={"result": "Passed", "summary": "Correct tool invocation."}
+        )
+        with (
+            patch(
+                "simulate.services.test_executor.ToolEvalAgent",
+                return_value=stub_agent,
+            ),
+            patch(
+                "simulate.services.test_executor.log_and_deduct_cost_for_api_request",
+                return_value=Mock(status=APICallStatusChoices.PROCESSING.value),
+            ),
+        ):
+            TestExecutor(initialize_voice_service=False)._run_tool_evaluation(
+                chat_call_execution, test_execution
+            )
+
+        chat_call_execution.refresh_from_db()
+        assert chat_call_execution.tool_outputs
+        names = sorted(row["name"] for row in chat_call_execution.tool_outputs.values())
+        assert names == ["list_faq_topics #1", "lookup_faq #1"]
+        assert all(
+            row["status"] == "completed" and row["value"] == "Passed"
+            for row in chat_call_execution.tool_outputs.values()
+        )
+
+    def _record_one_call(self, call_execution):
+        call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "span_id": "span-order",
+                        "name": "get_order",
+                        "arguments": {"order_id": "42"},
+                        "ok": True,
+                        "result": {"status": "delivered"},
+                        "start_time_ms": 7400,
+                        "call_execution_id": str(call_execution.id),
+                    }
+                ]
+            }
+        }
+        call_execution.save(update_fields=["provider_call_data"])
+
+    def _contexts_around_the_call(self, call_execution):
+        from ee.agenthub.tool_eval_agent.adapters import ChatToolCallAdapter
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+
+        agent = ToolEvalAgent(llm=Mock())
+        [from_database] = agent._extract_tool_calls(
+            agent._get_chat_data_from_database(call_execution)
+        )
+        [from_adapter] = agent.evaluate_tool_calls(
+            ChatToolCallAdapter().get_tool_call_transcript(call_execution)
+        )["tool_calls_data"]
+        return [
+            (
+                [(i["speaker_role"], i["content"]) for i in call["context_before"]],
+                [i["content"] for i in call["context_after"]],
+            )
+            for call in (from_database, from_adapter)
+        ]
+
+    @pytest.mark.requires_ee
+    def test_the_scenario_task_reaches_the_judge_as_the_task(self, chat_call_execution):
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                {
+                    "speaker_role": "task",
+                    "content": "Check order 42.",
+                    "start_time_ms": 1000,
+                },
+                {
+                    "speaker_role": "assistant",
+                    "content": "Order 42 is delivered.",
+                    "start_time_ms": 9000,
+                },
+            ],
+        )
+        self._record_one_call(chat_call_execution)
+
+        for before, _after in self._contexts_around_the_call(chat_call_execution):
+            assert before == [("task", "Check order 42.")]
+
+    @pytest.mark.requires_ee
+    def test_an_untimed_chat_keeps_its_stored_order_around_recorded_calls(
+        self, chat_call_execution
+    ):
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                {"speaker_role": "user", "content": "Check my order 42."},
+                {"speaker_role": "assistant", "content": "Order 42 is delivered."},
+            ],
+        )
+        self._record_one_call(chat_call_execution)
+
+        for before, after in self._contexts_around_the_call(chat_call_execution):
+            assert [content for _role, content in before] == ["Check my order 42."]
+            assert "Order 42 is delivered." in after
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize("path", ["executor", "temporal"])
+    def test_a_text_call_on_a_voice_agent_is_graded_from_its_chat(
+        self, path, test_execution, chat_call_execution, agent_definition
+    ):
+        from simulate.temporal.activities import xl
+
+        assert agent_definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        test_execution.run_test.enable_tool_evaluation = True
+        test_execution.run_test.save(update_fields=["enable_tool_evaluation"])
+
+        with (
+            patch("simulate.services.test_executor.ToolEvalAgent") as executor_judge,
+            patch(
+                "ee.agenthub.tool_eval_agent.tool_eval_agent.ToolEvalAgent"
+            ) as temporal_judge,
+            patch(
+                "ee.agenthub.tool_eval_agent.adapters.ChatToolCallAdapter"
+            ) as adapter,
+        ):
+            executor_judge.return_value._extract_tool_calls.return_value = []
+            temporal_judge.return_value.evaluate_tool_calls.return_value = {
+                "tool_calls_data": [],
+                "conversation_context": [],
+            }
+            if path == "executor":
+                TestExecutor()._run_tool_evaluation(chat_call_execution, test_execution)
+                read_chat = executor_judge.return_value._get_chat_data_from_database
+            else:
+                xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+                read_chat = adapter.return_value.get_tool_call_transcript
+
+        read_chat.assert_called_once_with(chat_call_execution)
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize("path", ["executor", "temporal"])
+    def test_recorded_tool_call_gets_its_column_even_when_judge_llm_is_unconfigured(
+        self, path, test_execution, chat_call_execution, agent_definition
+    ):
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+        from simulate.temporal.activities import xl
+
+        test_execution.run_test.enable_tool_evaluation = True
+        test_execution.run_test.save(update_fields=["enable_tool_evaluation"])
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                {"speaker_role": "user", "content": "Check my order 42."},
+                {"speaker_role": "assistant", "content": "Order 42 is delivered."},
+            ],
+        )
+        self._record_one_call(chat_call_execution)
+
+        with patch(
+            "ee.agenthub.tool_eval_agent.tool_eval_agent.LLM",
+            side_effect=ValueError(
+                "GOOGLE_APPLICATION_CREDENTIALS environment variable must be set"
+            ),
+        ):
+            if path == "executor":
+                TestExecutor(initialize_voice_service=False)._run_tool_evaluation(
+                    chat_call_execution, test_execution
+                )
+            else:
+                xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+
+        chat_call_execution.refresh_from_db()
+        test_execution.refresh_from_db()
+        assert [row["name"] for row in chat_call_execution.tool_outputs.values()] == [
+            "get_order #1"
+        ]
+        assert [row["status"] for row in chat_call_execution.tool_outputs.values()] == [
+            "failed"
+        ]
+        columns = chat_call_execution.evaluation_data["tool_column_order"]
+        assert [col["column_name"] for col in columns] == ["get_order #1"]
+        assert [
+            col["column_name"]
+            for col in test_execution.execution_metadata["column_order"]
+            if col.get("type") == "tool_evaluation"
+        ] == ["get_order #1"]
+
+    @pytest.mark.requires_ee
+    def test_inline_chat_tool_calls_take_precedence_over_provider_tool_calls(
+        self, chat_call_execution
+    ):
+        from ee.agenthub.tool_eval_agent.adapters import ChatToolCallAdapter
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+
+        self._ingest_harness_chat(chat_call_execution)
+        chat_call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "span_id": "duplicate-trace",
+                        "name": "lookup_order",
+                        "arguments": {"order_id": "123"},
+                        "ok": True,
+                        "result": {"status": "shipped"},
+                    }
+                ]
+            }
+        }
+        chat_call_execution.save(update_fields=["provider_call_data"])
+
+        agent = ToolEvalAgent(llm=Mock())
+        extracted = agent._extract_tool_calls(
+            agent._get_chat_data_from_database(chat_call_execution)
+        )
+        assert sorted(c["tool_call_id"] for c in extracted) == ["c1", "c2"]
+
+        adapter_calls = agent.evaluate_tool_calls(
+            ChatToolCallAdapter().get_tool_call_transcript(chat_call_execution)
+        )["tool_calls_data"]
+        assert sorted(c["tool_call_id"] for c in adapter_calls) == ["c1", "c2"]
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        "offsets",
+        [
+            (None, None, None, None, None),
+            (1000, 2000, 2500, 3000, 4000),
+            (1000, 2000, 2000, 2000, 2000),
+            (1000, 2000, None, None, 4000),
+            (None, None, 2500, None, None),
+        ],
+        ids=["untimed", "timed", "same-time", "calls-untimed", "only-calls-timed"],
+    )
+    def test_inline_tool_calls_keep_their_stored_order_whatever_is_timed(
+        self, offsets, chat_call_execution
+    ):
+        from ee.agenthub.tool_eval_agent.adapters import ChatToolCallAdapter
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+
+        segments = [
+            {"speaker_role": "user", "content": "Where are my orders?"},
+            {"speaker_role": "assistant", "content": "Let me check."},
+            {
+                "speaker_role": "tool_calls",
+                "content": "",
+                "tool_calls": [
+                    {"id": "c1", "name": "lookup_order", "arguments": {"id": "1"}},
+                    {"id": "c2", "name": "lookup_order", "arguments": {"id": "2"}},
+                ],
+            },
+            {"speaker_role": "tool_call_result", "content": "shipped"},
+            {"speaker_role": "assistant", "content": "The first one shipped."},
+        ]
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                segment if offset is None else {**segment, "start_time_ms": offset}
+                for segment, offset in zip(segments, offsets, strict=True)
+            ],
+        )
+
+        agent = ToolEvalAgent(llm=Mock())
+        for calls in (
+            agent._extract_tool_calls(
+                agent._get_chat_data_from_database(chat_call_execution)
+            ),
+            agent.evaluate_tool_calls(
+                ChatToolCallAdapter().get_tool_call_transcript(chat_call_execution)
+            )["tool_calls_data"],
+        ):
+            assert [(c["tool_call_id"], c["result"]) for c in calls] == [
+                ("c1", "shipped"),
+                ("c2", None),
+            ]
+            for call in calls:
+                assert [i["content"] for i in call["context_before"]] == [
+                    "Let me check."
+                ]
+            assert [i["content"] for i in calls[0]["context_after"]] == [
+                "The first one shipped."
+            ]
+
+    @pytest.mark.requires_ee
+    def test_livekit_voice_adapter_keeps_dropping_null_arguments(
+        self, chat_call_execution
+    ):
+        from ee.agenthub.tool_eval_agent.adapters import LiveKitToolCallAdapter
+
+        chat_call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "span_id": "voice-null-args",
+                        "name": "list_faq_topics",
+                        "arguments": None,
+                        "ok": True,
+                        "result": ["shipping_time"],
+                        "start_time_ms": 1000,
+                        "call_execution_id": str(chat_call_execution.id),
+                    },
+                    {
+                        "span_id": "voice-dict-args",
+                        "name": "lookup_faq",
+                        "arguments": {"topic": "shipping_time"},
+                        "ok": True,
+                        "result": "3-5 business days",
+                        "start_time_ms": 2000,
+                        "call_execution_id": str(chat_call_execution.id),
+                    },
+                ]
+            }
+        }
+        chat_call_execution.save(update_fields=["provider_call_data"])
+
+        messages = LiveKitToolCallAdapter().get_tool_call_transcript(
+            chat_call_execution
+        )
+        tool_calls = [m for m in messages if m.role == "tool_call"]
+        assert [(m.tool_call_id, m.content, m.arguments) for m in tool_calls] == [
+            ("voice-dict-args", "lookup_faq", {"topic": "shipping_time"})
+        ]
+
 
 # --- Grading a harness run's evals again ------------------------------------
 

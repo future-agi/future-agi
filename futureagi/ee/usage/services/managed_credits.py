@@ -878,6 +878,44 @@ def adjust(
     )
 
 
+def take_back(
+    org: Organization,
+    micros: int,
+    *,
+    bucket: Bucket,
+    idempotency_key: str,
+    reason: str,
+    actor: User | None,
+) -> tuple[ManagedCreditEntry | None, bool]:
+    """Remove up to ``micros`` of granted credit from ``bucket``, and from no other.
+
+    For a grant whose payment did not arrive. What was spent already is not turned
+    into debt: at most the bucket's balance is taken, and the entry says how much
+    that was. ``(None, False)`` when the bucket is empty.
+    """
+    if Bucket(bucket) not in (Bucket.PROMO, Bucket.COMMIT):
+        raise ManagedCreditError("only promo or commit credit can be taken back")
+    wanted = _positive(micros)
+    key = _caller_key(Kind.ADJUSTMENT, org, idempotency_key)
+    with transaction.atomic():
+        account = _locked_account(org)
+        existing = _existing(key, org, Kind.ADJUSTMENT)
+        if existing is not None:
+            return existing, False
+        amount = min(wanted, _buckets(account).get(Bucket(bucket)))
+        if amount == 0:
+            return None, False
+        return _write(
+            org,
+            Kind.ADJUSTMENT,
+            -amount,
+            key,
+            from_bucket=Bucket(bucket),
+            note=reason,
+            created_by=actor,
+        )
+
+
 def expire(
     org: Organization, micros: int, *, idempotency_key: str
 ) -> tuple[ManagedCreditEntry, bool]:
@@ -1113,6 +1151,7 @@ def _write(
     repaid_by: tuple[tuple[Bucket, int], ...] = (),
     usage_funding: str | None = None,
     conflict=None,
+    from_bucket: Bucket | None = None,
     **fields: Any,
 ) -> tuple[ManagedCreditEntry, bool]:
     with transaction.atomic():
@@ -1127,6 +1166,7 @@ def _write(
                 spend_alloc,
                 usage_funding,
                 repaid_by,
+                from_bucket,
             )
             after = funding.apply(before, alloc) if alloc is not None else before
         except funding.FundingError as exc:
@@ -1264,8 +1304,17 @@ def _write(
 
 
 def _allocate(
-    kind, amount, buckets, bucket, spend_alloc, usage_funding, repaid_by=()
+    kind,
+    amount,
+    buckets,
+    bucket,
+    spend_alloc,
+    usage_funding,
+    repaid_by=(),
+    from_bucket=None,
 ) -> Allocation | None:
+    if from_bucket is not None:
+        return funding.allocate_reversal(buckets, -amount, from_bucket)
     if kind == Kind.SPEND:
         return funding.allocate_debit(buckets, -amount) if amount < 0 else Allocation()
     if kind == Kind.USAGE_DEBIT:

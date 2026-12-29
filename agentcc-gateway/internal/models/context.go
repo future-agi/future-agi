@@ -233,10 +233,8 @@ type RequestContext struct {
 	GuardrailRequest  *ChatCompletionRequest
 	GuardrailResponse *ChatCompletionResponse
 
-	// SelectedGuardrailRequest is a complete, inspection-only view for selected
-	// key policies. It must not replace legacy org/static inspection views or the
-	// typed request forwarded to the provider (completions, embeddings, speech).
-	SelectedGuardrailRequest *ChatCompletionRequest `json:"-"`
+	// selectedGuardrailRequest is what SelectedGuardrailRequest returns.
+	selectedGuardrailRequest *ChatCompletionRequest
 	// SelectedGuardrailResponse holds complete native output without expanding
 	// the legacy response used by org/static checks, accounting and observers.
 	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
@@ -648,6 +646,19 @@ func (rc *RequestContext) KeyHasNoPolicy() bool {
 	return ok && held.HasNoKeyPolicy(orgID, keyID)
 }
 
+// SelectedGuardrailRequest is a complete, inspection-only view for selected key
+// policies, or nil. It must not replace the inspection views of an organization's checks
+// and the config file's rules, or the typed request forwarded to the provider
+// (completions, embeddings, speech).
+func (rc *RequestContext) SelectedGuardrailRequest() *ChatCompletionRequest {
+	return rc.selectedGuardrailRequest
+}
+
+// SetSelectedGuardrailRequest sets what SelectedGuardrailRequest returns.
+func (rc *RequestContext) SetSelectedGuardrailRequest(req *ChatCompletionRequest) {
+	rc.selectedGuardrailRequest = req
+}
+
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
 // the answer (a guardrail's post-stage block drops rc.Response and records
 // its 403 content_blocked on rc), or nil when no answer was withheld. Call it
@@ -733,7 +744,7 @@ func (rc *RequestContext) Release() {
 	rc.MessagesThinkingIntent = MessagesThinkingIntent{}
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
-	rc.SelectedGuardrailRequest = nil
+	rc.selectedGuardrailRequest = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
 	rc.asked = askedFields{}

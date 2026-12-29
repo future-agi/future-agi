@@ -188,7 +188,7 @@ const FileCellRenderer = ({
   );
   const onPreviewClick = () => {
     setOpenPreviewPdfDrawer({
-      isPublic: true,
+      isPublic: false,
       name: fileName,
       type: fileType,
       // The dataset and experiment APIs return snake_case document metadata.

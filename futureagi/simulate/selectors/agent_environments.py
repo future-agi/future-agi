@@ -28,6 +28,7 @@ from django.db.models import (
 from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce
 
+from simulate.constants.hosted_harness import DELETE_CANCEL_REASON
 from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 
@@ -322,10 +323,15 @@ def unversioned_under_outer_agent(queryset: _Jobs) -> _Jobs:
 
 
 def environment_jobs() -> QuerySet[HostedHarnessJob]:
-    """Every live environment, adaptations included; no run of one, in any tenant."""
+    """Every live environment, adaptations included; no run of one, in any tenant.
+
+    Excludes environments with a deferred delete in flight so a deleted environment
+    disappears from listings immediately while sandbox cleanup and billing still
+    settle against the underlying ``HostedHarnessJob`` row.
+    """
     return HostedHarnessJob.no_workspace_objects.filter(
         environment__isnull=True, deleted=False
-    )
+    ).exclude(cancel_reason=DELETE_CANCEL_REASON)
 
 
 def pending_adaptation_parent() -> Exists:

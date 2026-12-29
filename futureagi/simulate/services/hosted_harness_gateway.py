@@ -115,9 +115,9 @@ from simulate.services.harness_credentials import (
     staged_file_in_workspace,
 )
 from simulate.services.harness_environment_evidence import (
-    INTERNAL_TABLES,
     _secret_safe,
     has_verified_system_prompt,
+    is_internal_table,
 )
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
@@ -5294,7 +5294,8 @@ def _refuse_misdirected_endpoint_key(
     non-voice agent whose set ``serves_endpoint_key`` names (a voice agent's URL,
     or a set a move doesn't clear, changes freely), and the version's own
     ``config.url``, each one that is set. A version with neither has no endpoint
-    for the key, so it is refused.
+    for the key, so it is refused. A version pinned to its own endpoint
+    (``pinned_endpoint``) is bound to that one alone.
 
     The version is the pending child or the pin (``version_id``). A job pinned to
     none takes its environment's version, as ``environment_credential_values``
@@ -5308,6 +5309,7 @@ def _refuse_misdirected_endpoint_key(
         ENDPOINT_CONNECTORS,
         ENDPOINT_KEY_ENV_NAMES,
         config_endpoint,
+        pinned_endpoint,
         same_endpoint,
         serves_endpoint_key,
     )
@@ -5354,8 +5356,12 @@ def _refuse_misdirected_endpoint_key(
         )
         # The endpoint URL binds a key only where its moves clear the key: a
         # non-voice agent's set that ``serves_endpoint_key`` names.
-        if logical(provider) in STORAGE or not serves_endpoint_key(
-            (provider,), runtime
+        if (
+            logical(provider) in STORAGE
+            or not serves_endpoint_key((provider,), runtime)
+            or pinned_endpoint(
+                AgentVersion.no_workspace_objects.filter(id=version_id).first()
+            )
         ):
             stored = ""
         own = config_endpoint(getattr(runtime, "agent_payload", None))
@@ -18103,7 +18109,11 @@ def _seeded_stores(build_output: Any) -> list[dict[str, Any]]:
             continue
         counts = record.get("row_counts")
         tables = [
-            {"name": str(name), "rows": rows, "internal": name in INTERNAL_TABLES}
+            {
+                "name": str(name),
+                "rows": rows,
+                "internal": is_internal_table(str(name)),
+            }
             for name, rows in sorted((counts or {}).items())
             if type(rows) is int and rows >= 0
         ]

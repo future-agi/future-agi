@@ -14,7 +14,9 @@ import {
 } from "src/api/simulate-environments/runLifecycle";
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
+import { refreshEnvironmentViews } from "./environmentViews";
 import { automaticRunOutcome } from "./automaticRun";
+import { agentKeys } from "src/api/agents/agentKeys";
 import {
   ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -429,6 +431,8 @@ export function refreshAfterRunStart(queryClient, envId, runTestId) {
     queryKey: ["run-test-executions", runTestId],
   });
   queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+  refreshEnvironmentViews(queryClient);
+  queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
 }
 
 export function useEnvironmentRuns(

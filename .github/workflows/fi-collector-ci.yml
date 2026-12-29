@@ -33,6 +33,12 @@ on:
       - "futureagi/tracer/tests/fixtures/custom_pattern_cases.json"
       # Read by go test (pkg/auth) and mounted by benchmark/ci-compose.yml.
       - "futureagi/tracer/utils/helper.py"
+      # Read by go test (pkg/auth): the workspace write rule it copies.
+      - "futureagi/tfc/constants/levels.py"
+      - "futureagi/tfc/constants/roles.py"
+      - "futureagi/accounts/models/organization_membership.py"
+      - "futureagi/accounts/models/workspace.py"
+      - "futureagi/accounts/authentication.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
       # The collector's pricing schedule is a copy of this file; go test checks it.
       - "agentcc-gateway/internal/modeldb/price_schedule.json"
@@ -63,6 +69,11 @@ on:
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
       - "futureagi/tracer/tests/fixtures/custom_pattern_cases.json"
       - "futureagi/tracer/utils/helper.py"
+      - "futureagi/tfc/constants/levels.py"
+      - "futureagi/tfc/constants/roles.py"
+      - "futureagi/accounts/models/organization_membership.py"
+      - "futureagi/accounts/models/workspace.py"
+      - "futureagi/accounts/authentication.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
       # The collector's pricing schedule is a copy of this file; go test checks it.
       - "agentcc-gateway/internal/modeldb/price_schedule.json"
@@ -175,6 +186,11 @@ jobs:
             'futureagi/ee/usage/tests/fixtures/collector_observe_add.json'
             'futureagi/tracer/tests/fixtures/custom_pattern_cases.json'
             'futureagi/tracer/utils/helper.py'
+            'futureagi/tfc/constants/levels.py'
+            'futureagi/tfc/constants/roles.py'
+            'futureagi/accounts/models/organization_membership.py'
+            'futureagi/accounts/models/workspace.py'
+            'futureagi/accounts/authentication.py'
             'futureagi/.ci/clickhouse-storage-policy.xml'
             'agentcc-gateway/internal/modeldb/price_schedule.json'
             '.github/workflows/fi-collector-ci.yml'
@@ -327,6 +343,11 @@ jobs:
               TestClickHouseDirectObservedCatalogFromOTLPHTTP \
               TestValidateKeyReadsTheAgentOfAnIngestKey \
               TestValidateKeyFallsBackWhenTheColumnDisappears \
+              TestValidateKeyWorkspaceGrantOfBoundPersonalKey \
+              TestValidateKeyRefusesBoundKeyAfterDemotionToViewer \
+              TestValidateKeyGrantQueryErrorKeepsKeyColumnChecks \
+              TestValidateKeyGrantLegacySchema \
+              TestValidateKeyDemotedViewerRefusedOverHTTP \
               TestRoutingColumnCheckSeesBothColumns \
               TestRoutingColumnStateIsSharedThroughNew \
               TestEnsureSimulationProject \

@@ -24,6 +24,7 @@ CORPUS_STATUSES = [
     "\terror",
     "Failed",
     "failed",
+    "timed_out",
 ]
 CORPUS_OUTPUTS = [
     _ABSENT,

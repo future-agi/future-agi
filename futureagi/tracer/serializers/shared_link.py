@@ -169,6 +169,9 @@ class SharedLinkResolvedTraceSerializer(serializers.Serializer):
 
 class SharedLinkResolvedSummarySerializer(serializers.Serializer):
     total_spans = serializers.IntegerField(required=False)
+    total_duration_ms = serializers.FloatField(required=False, allow_null=True)
+    total_tokens = serializers.IntegerField(required=False, allow_null=True)
+    total_cost = serializers.FloatField(required=False, allow_null=True)
 
 
 class SharedLinkResolvedDataSerializer(serializers.Serializer):

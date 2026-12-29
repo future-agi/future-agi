@@ -1,4 +1,4 @@
-import { Box } from "@mui/material";
+import { Box, Button } from "@mui/material";
 import React, {
   useCallback,
   useEffect,
@@ -29,26 +29,39 @@ import RunAgentPanel from "./RunAgentPanel/RunAgentPanel";
 import { useGetVersionDetail } from "src/api/agent-playground/agent-playground";
 import { useQueryClient } from "@tanstack/react-query";
 import { VERSION_STATUS } from "../utils/constants";
-import { useParams, useSearchParams, Navigate } from "react-router-dom";
+import {
+  useParams,
+  useSearchParams,
+  Navigate,
+  useNavigate,
+} from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import useExecutionSync from "../hooks/useExecutionSync";
 import useCanEditAgent from "../hooks/useCanEditAgent";
+import useLoadError from "../hooks/useLoadError";
+import useRecoveryVersion from "../hooks/useRecoveryVersion";
 import { PLAYGROUND_AGENTS_PATH } from "../agentsTabs";
 import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
+import VersionLoadError from "../components/VersionLoadError";
+import { parseUrlVersionId } from "../utils/parseUrlVersionId";
 
 const SELECTION_PANEL_WIDTH = "230px";
 
 export default function AgentBuilder() {
   const { agentId } = useParams();
+  const navigate = useNavigate();
   const { isReadOnly } = useCanEditAgent();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawUrlversionId = searchParams.get("version");
+  const urlVersionId = parseUrlVersionId(rawUrlversionId);
   const { globalVariablesDrawerOpen, setGlobalVariablesDrawerOpen } =
     useGlobalVariablesDrawerStoreShallow((state) => ({
       globalVariablesDrawerOpen: state.open,
       setGlobalVariablesDrawerOpen: state.setOpen,
     }));
   const {
+    currentAgent,
     nodes,
     selectedNode,
     clearSelectedNode,
@@ -56,6 +69,7 @@ export default function AgentBuilder() {
     updateVersion,
     clearAllExecutionStates,
   } = useAgentPlaygroundStoreShallow((state) => ({
+    currentAgent: state.currentAgent,
     selectedNode: state.selectedNode,
     clearSelectedNode: state.clearSelectedNode,
     loadVersion: state.loadVersion,
@@ -70,9 +84,21 @@ export default function AgentBuilder() {
 
   // Load version data from API on mount
   const graphId = agentId;
-  const versionId = rawUrlversionId;
-  const { data: versionData, isLoading: isVersionLoading } =
-    useGetVersionDetail(graphId, versionId, { staleTime: Infinity });
+  const fallbackVersionId = parseUrlVersionId(currentAgent?.version_id);
+  const versionId = urlVersionId ?? fallbackVersionId;
+  const versionQuery = useGetVersionDetail(graphId, versionId, {
+    staleTime: Infinity,
+    meta: { errorHandled: true },
+  });
+  const {
+    data: versionData,
+    isLoading: isVersionLoading,
+    refetch: refetchVersion,
+  } = versionQuery;
+  const versionLoad = useLoadError(versionQuery);
+  const hasVersionLoadError = versionLoad.failed;
+  const recovery = useRecoveryVersion(graphId, versionId, hasVersionLoadError);
+  const hasMissingVersion = !versionId && Boolean(currentAgent);
 
   useEffect(() => {
     if (!versionData) return;
@@ -211,7 +237,44 @@ export default function AgentBuilder() {
     setShowOutput(false);
   }, [setShowOutput]);
 
+  const handleRecover = useCallback(() => {
+    if (!recovery?.id) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set("version", recovery.id);
+    setSearchParams(nextParams, { replace: true });
+  }, [recovery?.id, searchParams, setSearchParams]);
+
   const renderCanvasContent = () => {
+    if (hasVersionLoadError) {
+      return (
+        <VersionLoadError
+          error={versionLoad.error}
+          onRetry={() => refetchVersion()}
+          retrying={versionLoad.retrying}
+          recoveryLabel={recovery?.label}
+          onRecover={handleRecover}
+        />
+      );
+    }
+    if (hasMissingVersion) {
+      return (
+        <ErrorState
+          role="alert"
+          title="No version available"
+          detail="This agent does not have a version to load."
+          action={
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              onClick={() => navigate(PLAYGROUND_AGENTS_PATH)}
+            >
+              Back to agents
+            </Button>
+          }
+        />
+      );
+    }
     if (isVersionLoading || !showGraph) {
       return (
         <Box
@@ -264,7 +327,12 @@ export default function AgentBuilder() {
           <NodeSelectionPanel
             width={SELECTION_PANEL_WIDTH}
             disabled={
-              isLoadingTemplate || isRunning || isVersionLoading || isReadOnly
+              isLoadingTemplate ||
+              isRunning ||
+              isVersionLoading ||
+              hasVersionLoadError ||
+              hasMissingVersion ||
+              isReadOnly
             }
           />
           <Box
@@ -290,7 +358,9 @@ export default function AgentBuilder() {
               })}
             >
               {renderCanvasContent()}
-              <BuilderActions hasNodes={hasNodes} />
+              {!hasVersionLoadError && !hasMissingVersion && (
+                <BuilderActions hasNodes={hasNodes} />
+              )}
             </Box>
             <NodeDrawer
               open={isDrawerOpen && !isLoadingTemplate}

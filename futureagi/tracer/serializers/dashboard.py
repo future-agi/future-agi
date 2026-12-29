@@ -5,7 +5,6 @@ from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from rest_framework import serializers
 
-from accounts.serializers.user import UserSerializer
 from model_hub.services.experiment_schedules import valid_timezone
 from tracer.constants.dashboard import (
     DASHBOARD_AGGREGATIONS,
@@ -22,6 +21,7 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     skill_filter_list_field,
 )
+from tracer.serializers.saved_view import SavedViewCreatorSerializer
 from tracer.services.clickhouse.query_builders.dashboard import CALENDAR_PRESETS
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_BREAKDOWN_COLUMNS,
@@ -553,8 +553,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
 
 
 class DashboardSerializer(serializers.ModelSerializer):
-    created_by = UserSerializer(read_only=True)
-    updated_by = UserSerializer(read_only=True)
+    created_by = SavedViewCreatorSerializer(read_only=True)
+    updated_by = SavedViewCreatorSerializer(read_only=True)
     widget_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -584,8 +584,8 @@ class DashboardSerializer(serializers.ModelSerializer):
 
 
 class DashboardDetailSerializer(serializers.ModelSerializer):
-    created_by = UserSerializer(read_only=True)
-    updated_by = UserSerializer(read_only=True)
+    created_by = SavedViewCreatorSerializer(read_only=True)
+    updated_by = SavedViewCreatorSerializer(read_only=True)
     widgets = serializers.SerializerMethodField()
 
     class Meta:
@@ -1081,6 +1081,7 @@ class DashboardQueryResultSerializer(serializers.Serializer):
     query_cached = serializers.BooleanField(required=False)
     query_refresh_failed = serializers.BooleanField(required=False)
     query_refreshing = serializers.BooleanField(required=False)
+    query_queued = serializers.BooleanField(required=False)
     query_snapshot_version_ceiling = serializers.IntegerField(
         min_value=1, required=False
     )

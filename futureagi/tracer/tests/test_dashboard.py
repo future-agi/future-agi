@@ -6119,6 +6119,27 @@ class TestDashboardQueryBuilder:
         )
         assert serializer.is_valid(), serializer.errors
 
+    def test_queued_pending_payload_keeps_query_queued(self):
+        now = "2026-09-01T00:00:00+00:00"
+        pending = {
+            "metrics": [],
+            "time_range": {"start": now, "end": now},
+            "granularity": "day",
+            "query_complete": False,
+            "query_status": "pending",
+            "query_sampled": False,
+            "query_refreshing": True,
+            "query_refresh_failed": False,
+            "query_queued": True,
+        }
+
+        serializer = DashboardQueryApiResponseSerializer(
+            data={"status": True, "result": pending}
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["result"]["query_queued"] is True
+
     def test_breakdown_query_prunes_partitions(self):
         """A latency average broken down by a custom span attribute must emit
         the created_at partition-prune bound while preserving the start_time

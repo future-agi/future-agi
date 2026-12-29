@@ -294,8 +294,8 @@ type ConvertOptions struct {
 	// Gate must be open for any span to be extracted. Nil is closed: rows
 	// are byte-identical to dedup off whatever Trajectory says.
 	Gate trajectory.DedupGate
-	// BillingKey is the request's usage event key (its single trace id in
-	// hex, or "" for a request with several traces). Items are classified
+	// BillingKey is the request's usage event key (made of its single trace
+	// id and its span ids, or "" for a request with several traces). Items are classified
 	// for its committer token (trajectory.SeenCommitterToken), so an item
 	// earns credit only when a different billing key committed it.
 	BillingKey string

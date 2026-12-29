@@ -20,6 +20,7 @@ import { formatTime } from "./audioHelper";
 import { useAudioPlayback } from "./context-provider/useAudioPlayback";
 import { getRandomId } from "src/utils/utils";
 import logger from "src/utils/logger";
+import { safePlay } from "src/utils/safePlay";
 import { ShowComponent } from "../show";
 import { getCachedValue } from "./common";
 import Iconify from "../iconify";
@@ -107,7 +108,7 @@ const TestAudioPlayer = ({
     (value, isPlaying = false) => {
       const isCurrentPlayer = isPlaying ? true : activePlayer === playerId;
       if (value) {
-        wavesurfer?.current?.play();
+        safePlay(wavesurfer?.current);
       } else {
         wavesurfer?.current?.pause();
       }
@@ -266,7 +267,7 @@ const TestAudioPlayer = ({
       // Auto-start playback after ready
       wavesurfer.current.once("ready", () => {
         setIsLoading(false);
-        wavesurfer.current.play();
+        safePlay(wavesurfer.current);
         setActivePlayer(playerId);
       });
     } catch (e) {
@@ -370,7 +371,7 @@ const TestAudioPlayer = ({
   // Handle global play state changes
   useEffect(() => {
     if (isPlaying) {
-      wavesurfer?.current?.play();
+      safePlay(wavesurfer?.current);
     } else {
       wavesurfer?.current?.pause();
     }

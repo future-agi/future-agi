@@ -43,7 +43,24 @@ from tracer.tasks.bulk_export import process_bulk_export
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 ERROR_RESPONSES = dict.fromkeys((400, 401, 403, 404), ApiErrorResponseSerializer)
+RECENT_EXPORTS_LIMIT = 50
 logger = structlog.get_logger(__name__)
+
+
+def _settle_stale_job(job):
+    """Lazily settle a one-shot job whose worker timed out or never ran."""
+    if job.status == "queued" and job.schedule_id is None:
+        expire_queued_export(job.id)
+        job.refresh_from_db()
+    if (
+        job.status == "running"
+        and job.started_at
+        and timezone.now() - job.started_at
+        > timedelta(seconds=JOB_TIMEOUT_SECONDS + 300)
+    ):
+        fail_export(job.id, "Export timed out. Please retry.")
+        job.refresh_from_db()
+    return job
 
 
 def _status(job, *, include_download=False):
@@ -81,13 +98,20 @@ class BulkExportCreateView(APIView):
         project = get_object_or_404(
             project_queryset_for_request(request), pk=data["project_id"]
         )
-        return Response(
-            {
-                "fields": get_export_columns(
-                    data["row_type"], project.pk, data["filters"]
-                )
-            }
+        if data.get("row_type"):
+            return Response(
+                {
+                    "fields": get_export_columns(
+                        data["row_type"], project.pk, data["filters"]
+                    )
+                }
+            )
+        jobs = list(
+            BulkExportJob.objects.filter(
+                project=project, schedule__isnull=True, destination={}
+            ).order_by("-created_at")[:RECENT_EXPORTS_LIMIT]
         )
+        return Response({"jobs": [_status(_settle_stale_job(job)) for job in jobs]})
 
     # One-off exports read rows the caller can already view and record only the
     # caller's own job, so workspace Viewers may start them.
@@ -163,15 +187,5 @@ class BulkExportDetailView(APIView):
         )
         # Activity timeouts/process termination cannot execute a Python finally.
         # Bound both worker execution and the queue wait for one-shot jobs.
-        if job.status == "queued" and job.schedule_id is None:
-            expire_queued_export(job.id)
-            job.refresh_from_db()
-        if (
-            job.status == "running"
-            and job.started_at
-            and timezone.now() - job.started_at
-            > timedelta(seconds=JOB_TIMEOUT_SECONDS + 300)
-        ):
-            fail_export(job.id, "Export timed out. Please retry.")
-            job.refresh_from_db()
+        _settle_stale_job(job)
         return Response(_status(job, include_download=True))

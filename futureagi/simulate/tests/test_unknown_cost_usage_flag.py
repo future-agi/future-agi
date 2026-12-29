@@ -121,6 +121,9 @@ def usage_events(monkeypatch, settings, llm_cost, scenario_rows):
         def __init__(self, *args, **kwargs):
             self.llm = llm()
 
+        def model_costs(self):
+            return [("cases", llm_cost.value, {})]
+
         @classmethod
         def from_serialized_agent_definition(cls, *args, **kwargs):
             return cls()
@@ -446,18 +449,24 @@ def test_the_amount_comes_from_the_billing_helper_so_its_log_line_is_written(
 def test_a_known_price_is_billed_and_not_flagged(run, request, usage_events, llm_cost):
     run(request)
     (event,) = usage_events
-    assert event["amount"] == pytest.approx(1.0)
-    assert float(event["properties"]["raw_cost_usd"]) == pytest.approx(0.01)
+    # Scenario creation bills several model objects, each at the stubbed cost:
+    # the graph, the rows and the categories, or the graph and the cases.
+    objects = {_run_create_dataset_scenario: 3, _run_create_script_scenario: 2}
+    billed = objects.get(run, 1)
+    assert event["amount"] == pytest.approx(1.0 * billed)
+    assert float(event["properties"]["raw_cost_usd"]) == pytest.approx(0.01 * billed)
     assert "pricing_source" not in event["properties"]
 
 
 @pytest.mark.integration
 @READERS
 def test_a_run_with_no_cost_at_all_is_not_flagged(run, request, usage_events, llm_cost):
-    # The branch description's cost is {} when it fails: a cost of 0, not an
-    # unknown one.
     llm_cost.value = {}
     run(request)
+    if run is _run_process_single_branch:
+        # The branch description's cost is {} when its call failed: no event.
+        assert usage_events == []
+        return
     (event,) = usage_events
     assert event["amount"] == 0
     assert "pricing_source" not in event["properties"]

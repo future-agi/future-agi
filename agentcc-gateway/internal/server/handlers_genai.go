@@ -300,7 +300,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
 			grReq.Model = model // Google's body has none: it stands in the address
-			rc.SelectedGuardrailRequest = grReq
+			rc.SetSelectedGuardrailRequest(grReq)
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
 			rc.GuardrailInputUnsupported = "GenAI input contains content without a complete text projection"

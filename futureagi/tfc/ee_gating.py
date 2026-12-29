@@ -573,3 +573,46 @@ def org_has_simulation_time_free(org_id: str | None, month: str) -> bool:
             on_new_names=uses_v2_fn(str(org_id), None, companies),
         )
     )
+
+
+def is_org_from_before_pricing_v2(org_id: str | None) -> bool:
+    """Return True when Cloud billing marks ``org_id`` as existing before Pricing V2.
+
+    Returns False in OSS or when the Cloud billing package is absent. Lookup
+    errors propagate so callers choose the explicit fail-closed policy.
+    """
+    if not org_id or is_oss():
+        return False
+    try:
+        from ee.cloud.billing import existing_companies
+    except ImportError:
+        return False
+    return bool(existing_companies.is_from_before(str(org_id)))
+
+
+def wallet_after_current_month(
+    org: Any,
+    wallet_micros: int,
+    *,
+    frozen: bool = False,
+) -> tuple[int, bool] | None:
+    """Return ``(left_micros, balance_exhausted)`` after current-month Developer usage."""
+    if is_oss():
+        return None
+    try:
+        from ee.cloud.billing import billing_v2_views
+    except ImportError:
+        return None
+    fn = getattr(billing_v2_views, "wallet_after_current_month", None)
+    if fn is None:
+        return None
+    try:
+        left: tuple[int, bool] | None = fn(org, wallet_micros, frozen=frozen)
+        return left
+    except Exception:  # noqa: BLE001 - fall back to stored ledger balance on read error
+        logger.warning(
+            "ee_wallet_after_current_month_failed",
+            extra={"org_id": str(getattr(org, "id", ""))},
+            exc_info=True,
+        )
+        return None

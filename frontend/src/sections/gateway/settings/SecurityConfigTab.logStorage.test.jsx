@@ -77,6 +77,11 @@ const choose = (label) => {
   fireEvent.click(within(screen.getByRole("listbox")).getByText(label));
 };
 const OFF = "Off: do not store request logs";
+const turnOn = async () => {
+  choose("Raw gateway logs");
+  fireEvent.click(await screen.findByRole("button", { name: "Store logs" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+};
 const NOTHING = /This gateway does not log requests/;
 // An answer that comes when `send` is called.
 const later = () => {
@@ -159,7 +164,7 @@ describe("SecurityConfigTab gateway request log storage", () => {
     post.mockResolvedValue({ data: { status: true } });
     render(<Tab />);
     await waitFor(() => expect(select()).toHaveTextContent(OFF));
-    choose("Raw gateway logs");
+    await turnOn();
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/usage/v2/retention/update/", {
         gateway_log_storage_mode: "raw_050",
@@ -174,6 +179,20 @@ describe("SecurityConfigTab gateway request log storage", () => {
     // Read again, so the box and the banners follow what is applied.
     expect(get).toHaveBeenCalledTimes(2);
     expect(select()).toHaveTextContent("Raw gateway logs");
+  });
+
+  it("asks before it begins to store, and saves nothing on Cancel", async () => {
+    get.mockResolvedValue(applied("off"));
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent(OFF));
+    choose("Raw gateway logs");
+    const words =
+      /The text of new requests and answers is stored from now on\./;
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText(words)).toBeNull());
+    expect(post).not.toHaveBeenCalled();
+    expect(select()).toHaveTextContent(OFF);
   });
 
   it("asks again when it opens, and shows no mode before the answer", async () => {
@@ -213,7 +232,7 @@ describe("SecurityConfigTab gateway request log storage", () => {
     post.mockReturnValue(saved);
     render(<Tab />);
     await waitFor(() => expect(select()).toHaveTextContent(OFF));
-    choose("Raw gateway logs");
+    await turnOn();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(select()).toHaveTextContent("Raw gateway logs");
     expect(section().queryByText(NOTHING)).toBeNull();
@@ -234,7 +253,7 @@ describe("SecurityConfigTab gateway request log storage", () => {
     post.mockResolvedValue({ data: { status: true } });
     render(<Tab />);
     await waitFor(() => expect(select()).toHaveTextContent(OFF));
-    choose("Raw gateway logs");
+    await turnOn();
     expect(
       await section().findByText("The log storage mode could not be read."),
     ).toBeInTheDocument();
@@ -387,7 +406,7 @@ describe("SecurityConfigTab gateway request log storage", () => {
     post.mockRejectedValue(error);
     render(<Tab />);
     await waitFor(() => expect(select()).toHaveTextContent(OFF));
-    choose("Raw gateway logs");
+    await turnOn();
     await waitFor(() =>
       expect(enqueueSnackbar.mock.calls).toEqual([
         [shown, { variant: "error" }],

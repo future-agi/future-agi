@@ -15,7 +15,7 @@ from io import BytesIO
 from urllib.parse import urljoin, urlparse
 
 import numpy as np
-from evaluations.usage_step import single_run_event_id, usage_event_id_kwargs
+from evaluations.usage_step import usage_event_id_kwargs
 from tfc.utils.lazy_extras import av
 from tfc.utils.lazy_extras import soundfile as sf
 import structlog
@@ -877,7 +877,11 @@ def upload_image_to_s3(
     org_id=None,
     key_prefix: str | None = None,
     usage_event_id: str | None = None,
+    inline_counted: bool = False,
 ):
+    # ``inline_counted``: data sent inline is already counted with the request
+    # that carried it, so only bytes fetched from elsewhere are counted here.
+    fetched = False
     try:
         # Supported image formats
         supported_formats = {
@@ -913,6 +917,7 @@ def upload_image_to_s3(
                 # Check if the provided URL is valid
                 if is_valid_url(img_base64_str):
                     img_bytes = download_image_from_url(img_base64_str)
+                    fetched = True
                 else:
                     raise ValueError(get_storage_error_message("INVALID_URL"))
             else:
@@ -966,7 +971,7 @@ def upload_image_to_s3(
             content_type=supported_formats[format_detected],
         )
 
-        if org_id:
+        if org_id and (fetched or not inline_counted):
             try:
                 from ee.usage.schemas.event_types import BillingEventType
             except ImportError:
@@ -1591,7 +1596,6 @@ def upload_file_to_s3(
     bucket_name=os.getenv("MINIO_BUCKET_NAME"),
     file_bytes=None,
     file_name=None,
-    org_id=None,
 ):
     """
     Upload a file to S3 for Knowledge Base.
@@ -1599,6 +1603,9 @@ def upload_file_to_s3(
     Can be called with either:
     - filepath: Path to local file (reads file from disk)
     - file_bytes + file_name: File content as bytes with filename (uploads directly from memory)
+
+    Counts no usage: the caller reports it once the file's rows are stored
+    (emit_kb_storage_usage).
 
     Args:
         filepath: Path to local file (optional if file_bytes provided)
@@ -1652,38 +1659,6 @@ def upload_file_to_s3(
             client=minio_client,
         )
 
-        if org_id:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-
-            if (
-                emit is not None
-                and UsageEvent is not None
-                and BillingEventType is not None
-            ):
-                emit(
-                    UsageEvent(
-                        event_id=single_run_event_id(),
-                        org_id=str(org_id),
-                        event_type=BillingEventType.KB_STORAGE,
-                        amount=len(file_bytes),
-                        properties={
-                            "source": "kb_upload",
-                            "kb_id": str(kb_id) if kb_id else None,
-                        },
-                    )
-                )
-
         # Return the object URL of the uploaded file; models and users read
         # knowledge base files through signed links or the download route.
         url = get_object_url(bucket_name, object_key)
@@ -1694,6 +1669,33 @@ def upload_file_to_s3(
     except Exception as e:
         logger.exception(f"Error uploading file to S3: {str(e)}")
         raise ValueError(get_error_message("ERROR_FILE_UPLOAD").format(str(e))) from e
+
+
+def emit_kb_storage_usage(
+    org_id: object, kb_id: object, file_id: object, size: int
+) -> None:
+    """Count the stored bytes of one knowledge base file, once per file."""
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+
+    emit(
+        UsageEvent(
+            event_id=str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"futureagi:kb-file:{file_id}")
+            ),
+            org_id=str(org_id),
+            event_type=BillingEventType.KB_STORAGE,
+            amount=size,
+            properties={
+                "source": "kb_upload",
+                "kb_id": str(kb_id) if kb_id else None,
+            },
+        )
+    )
 
 
 def _parse_uuid(value: object) -> uuid.UUID | None:
@@ -2511,7 +2513,11 @@ def upload_audio_to_s3(
     object_key=None,
     org_id=None,
     usage_event_id: str | None = None,
+    inline_counted: bool = False,
 ):
+    # ``inline_counted``: data sent inline is already counted with the request
+    # that carried it, so only bytes fetched from elsewhere are counted here.
+    fetched = False
     try:
         # Defer object_key generation until we know the audio format so
         # the URL carries a .mp3/.wav/etc. suffix that frontend renderers
@@ -2547,7 +2553,11 @@ def upload_audio_to_s3(
                 dict_data = json.loads(audio_data)
                 if isinstance(dict_data, dict) and "bytes" in dict_data:
                     return upload_audio_to_s3(
-                        dict_data, bucket_name, object_key, org_id
+                        dict_data,
+                        bucket_name,
+                        object_key,
+                        org_id,
+                        inline_counted=inline_counted,
                     )
             except json.JSONDecodeError:
                 try:
@@ -2557,7 +2567,11 @@ def upload_audio_to_s3(
                     dict_data = ast.literal_eval(audio_data)
                     if isinstance(dict_data, dict) and "bytes" in dict_data:
                         return upload_audio_to_s3(
-                            dict_data, bucket_name, object_key, org_id
+                            dict_data,
+                            bucket_name,
+                            object_key,
+                            org_id,
+                            inline_counted=inline_counted,
                         )
                 except MediaToolUnavailable:
                     raise
@@ -2577,6 +2591,7 @@ def upload_audio_to_s3(
                 # Check if the provided URL is valid
                 if is_valid_url(str(audio_data)):
                     audio_bytes = download_audio_from_url(str(audio_data))
+                    fetched = True
                     content_type = "audio/mpeg"  # Default content type for URLs
                 else:
                     raise ValueError(get_error_message("INVALID_URL"))
@@ -2604,6 +2619,7 @@ def upload_audio_to_s3(
                     # Read the file directly
                     with open(file_path, "rb") as f:
                         audio_bytes = f.read()
+                    fetched = True
 
                     # Determine content type based on extension
                     file_ext = os.path.splitext(file_path)[1].lower().lstrip(".")
@@ -2701,7 +2717,7 @@ def upload_audio_to_s3(
             object_key=object_key,
         )
 
-        if org_id:
+        if org_id and (fetched or not inline_counted):
             try:
                 from ee.usage.schemas.event_types import BillingEventType
             except ImportError:
@@ -2858,7 +2874,11 @@ def upload_video_to_s3(
     thumbnail=False,
     org_id=None,
     usage_event_id: str | None = None,
+    inline_counted: bool = False,
 ):
+    # ``inline_counted``: data sent inline is already counted with the request
+    # that carried it, so only bytes fetched from elsewhere are counted here.
+    fetched = False
     try:
         _generated_object_key = object_key is None
 
@@ -2876,6 +2896,7 @@ def upload_video_to_s3(
             )
             response.raise_for_status()
             video_bytes = response.content
+            fetched = True
             content_type = response.headers.get("Content-Type", "video/mp4")
         elif str(video_data).startswith("data:video"):
             header, encoded = str(video_data).split(",", 1)
@@ -2887,6 +2908,8 @@ def upload_video_to_s3(
                 content_type = "video/mp4"
             except (binascii.Error, TypeError):
                 raise ValueError("Invalid video data provided.")  # noqa: B904
+
+        metered = org_id and (fetched or not inline_counted)
 
         # Generated keys, the thumbnail's too, sit under the uploader's
         # organization when it is known (upload_key_prefix).
@@ -2921,7 +2944,7 @@ def upload_video_to_s3(
                     content_type="image/jpeg",
                 )
 
-                if org_id:
+                if metered:
                     try:
                         from ee.usage.schemas.event_types import BillingEventType
                     except ImportError:
@@ -2954,7 +2977,7 @@ def upload_video_to_s3(
                 return url, thumbnail_url
             except Exception as e:
                 logger.warning(f"Failed to extract thumbnail: {str(e)}")
-                if org_id:
+                if metered:
                     try:
                         from ee.usage.schemas.event_types import BillingEventType
                     except ImportError:
@@ -2984,7 +3007,7 @@ def upload_video_to_s3(
                         )
                 return url, None
         else:
-            if org_id:
+            if metered:
                 try:
                     from ee.usage.schemas.event_types import BillingEventType
                 except ImportError:

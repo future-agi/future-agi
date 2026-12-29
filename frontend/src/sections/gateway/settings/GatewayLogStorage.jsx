@@ -56,7 +56,8 @@ export default function GatewayLogStorage({
   // The mode being saved, until the config is read again.
   const [savingMode, setSavingMode] = useState(null);
   const saving = useRef(false);
-  // The mode somebody chose instead of one that cannot be chosen again.
+  // The mode somebody chose instead of one that cannot be chosen again, or to begin
+  // to store what people send.
   const [leavingFor, setLeavingFor] = useState(null);
   const [asksToLeave, setAsksToLeave] = useState(false);
 
@@ -170,7 +171,8 @@ export default function GatewayLogStorage({
           value={mode}
           onChange={(event) => {
             const nextMode = event.target.value;
-            if (leavesLogModeForGood(appliedMode, nextMode)) {
+            const beginsToStore = appliedMode === "off" && nextMode !== "off";
+            if (beginsToStore || leavesLogModeForGood(appliedMode, nextMode)) {
               setLeavingFor(nextMode);
               setAsksToLeave(true);
             } else {
@@ -202,9 +204,17 @@ export default function GatewayLogStorage({
       )}
       <ConfirmDialog
         open={asksToLeave}
-        title={`Change to ${labelOf(leavingFor)}?`}
-        message={`You cannot choose ${labelOf(appliedMode)} again for now. It stores the same as Raw gateway logs at the moment.`}
-        confirmLabel="Change mode"
+        title={
+          appliedMode === "off"
+            ? "Store gateway request logs?"
+            : `Change to ${labelOf(leavingFor)}?`
+        }
+        message={
+          appliedMode === "off"
+            ? "The text of new requests and answers is stored from now on. Billing, Data retention says whether it has a storage price."
+            : `You cannot choose ${labelOf(appliedMode)} again for now. It stores the same as Raw gateway logs at the moment.`
+        }
+        confirmLabel={appliedMode === "off" ? "Store logs" : "Change mode"}
         onClose={() => setAsksToLeave(false)}
         onExited={() => setLeavingFor(null)}
         onConfirm={() => {
