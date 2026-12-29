@@ -352,7 +352,7 @@ def _reconnected(agent, validated, user) -> Response:
     try:
         version = manual_version(agent, prompt=prompt, user=user)
     except HostedHarnessError as exc:
-        if exc.code == "prompt_in_source":
+        if exc.code in ("prompt_in_source", "managed_by_environment"):
             return _already_connected(
                 agent,
                 "This agent is already connected; its system prompt was left unchanged",
@@ -700,8 +700,14 @@ class CreateAgentDefinitionView(APIView):
                         agent_type=validated["agent_type"],
                     )
                 if project_selection.has_any:
-                    _refuse_environment_owned(found, project_selection)
                     with transaction.atomic():
+                        lock_org_project_links(found.organization_id)
+                        if project_selection.project_id is not None:
+                            lock_project_row(
+                                found.organization_id, project_selection.project_id
+                            )
+                        found.refresh_from_db()
+                        _refuse_environment_owned(found, project_selection)
                         apply_production_project_selection(
                             agent_definition=found,
                             selection=project_selection,
