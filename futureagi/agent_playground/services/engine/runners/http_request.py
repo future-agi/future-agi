@@ -30,7 +30,6 @@ Output:
 
 import base64
 import json
-import re
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -42,10 +41,9 @@ from agent_playground.services.engine.utils.json_path import resolve_variable
 from agent_playground.services.http_request_config import (
     validate_http_request_config,
 )
+from agent_playground.utils.placeholders import render_placeholders
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.ssrf_httpx import refuse_internal_name
-
-_PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*(?P<placeholder>.*?)\s*\}\}")
 
 _MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
@@ -86,14 +84,13 @@ def interpolate_template(text: str, inputs: dict[str, Any]) -> str:
         ValueError: If a placeholder cannot be resolved.
     """
 
-    def _replace(match: re.Match) -> str:
-        variable_name = match.group("placeholder")
+    def _resolve(variable_name: str) -> str:
         value = resolve_variable(variable_name, inputs)
         if isinstance(value, (dict, list)):
             return json.dumps(value)
         return str(value)
 
-    return _PLACEHOLDER_PATTERN.sub(_replace, text)
+    return render_placeholders(text, _resolve)
 
 
 def interpolate_structure(value: Any, inputs: dict[str, Any]) -> Any:
