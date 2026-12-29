@@ -737,9 +737,7 @@ _SYSTEM_METRIC_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
-_RAW_ONLY_SYSTEM_METRICS = frozenset(
-    {"cost", *DERIVED_ATTRIBUTE_METRIC_OUTPUT_COLUMNS}
-)
+_RAW_ONLY_SYSTEM_METRICS = frozenset({"cost", *DERIVED_ATTRIBUTE_METRIC_OUTPUT_COLUMNS})
 
 
 def _resolved_system_metric(

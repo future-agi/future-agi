@@ -1756,9 +1756,7 @@ def _merge_exact_trace_contribution_rows(
             or (
                 bool(rows)
                 and all(
-                    isinstance(row, dict)
-                    and sum_column in row
-                    and count_column in row
+                    isinstance(row, dict) and sum_column in row and count_column in row
                     for row in rows
                 )
             )

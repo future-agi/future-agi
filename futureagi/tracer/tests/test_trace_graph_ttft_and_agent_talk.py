@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 from tracer.services.clickhouse import exact_graph_reads, graph_dispatch
+from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
 from tracer.services.clickhouse.query_builders.time_series import TimeSeriesQueryBuilder
 from tracer.services.clickhouse.query_builders.voice_call_list import (
     VOICE_CALL_ROOT_FILTER,
@@ -300,9 +301,7 @@ def test_fetch_system_metric_graph_fails_closed_when_derived_column_missing(
     monkeypatch.setattr(
         graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: None
     )
-    monkeypatch.setattr(
-        graph_dispatch, "estimate_raw_graph_scan_rows", lambda **_: 100
-    )
+    monkeypatch.setattr(graph_dispatch, "estimate_raw_graph_scan_rows", lambda **_: 100)
     analytics = SimpleNamespace(
         supports_per_query_read_settings=True,
         execute_ch_query=mock.Mock(
@@ -324,19 +323,16 @@ def test_fetch_system_metric_graph_fails_closed_when_derived_column_missing(
         ),
     )
 
-    response = graph_dispatch.fetch_system_metric_graph_ch(
-        analytics=analytics,
-        project_id=PROJECT,
-        filters=list(FILTERS),
-        interval="hour",
-        metric_id=metric_id,
-        observe_type="trace",
-    )
-
     assert output_column not in analytics.execute_ch_query.return_value.columns
-    assert response["query_status"] == "degraded"
-    assert response["query_error_code"] == "query_failed"
-    assert response["data"] == []
+    with pytest.raises(BoundedGraphReadError, match="query_failed"):
+        graph_dispatch.fetch_system_metric_graph_ch(
+            analytics=analytics,
+            project_id=PROJECT,
+            filters=list(FILTERS),
+            interval="hour",
+            metric_id=metric_id,
+            observe_type="trace",
+        )
 
 
 @pytest.mark.unit
