@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -311,6 +312,23 @@ type RequestOnlyChecker interface {
 func readsInspectionRequest(g Guardrail) bool {
 	_, not := g.(RequestOnlyChecker)
 	return !not
+}
+
+// ComputingChecker is implemented by checks that only compute: Check calls no service and
+// waits for nothing. On an answer that waits for its checks they run in turn (checkTurn).
+// A check that wraps another one has the mark only by its own method.
+type ComputingChecker interface {
+	ComputesOnly() bool
+}
+
+// checkTurn waits for the turn of g on the answer of ctx, when g only computes. leave ends
+// it, see answer.CheckTurn. wanted is false when ctx ended while g waited: g need not run.
+func checkTurn(ctx context.Context, g Guardrail) (leave func(), wanted bool) {
+	if c, ok := g.(ComputingChecker); !ok || !c.ComputesOnly() || !answer.ChecksTakeTurns(ctx) {
+		return func() {}, true
+	}
+	leave = answer.CheckTurn(ctx, 0)
+	return leave, ctx.Err() == nil
 }
 
 // RequestTextChecker is implemented by checks that inspect only request

@@ -32,6 +32,9 @@ func (g *LeakageGuardrail) Stage() guardrails.Stage { return guardrails.StagePos
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *LeakageGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *LeakageGuardrail) ComputesOnly() bool { return true }
+
 // Check detects data leakage and code injection patterns in responses.
 func (g *LeakageGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if input == nil || input.Response == nil {

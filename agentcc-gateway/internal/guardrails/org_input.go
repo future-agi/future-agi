@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 )
 
 // InputRemediator is implemented by checks that intentionally rewrite content.
@@ -104,6 +106,12 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	return &owned, nil
 }
 
+// cloneInTurn is cloneCheckInput in a turn of the answer (answer.CheckTurn).
+func cloneInTurn(ctx context.Context, input *CheckInput) (*CheckInput, error) {
+	defer answer.CheckTurn(ctx, 0)()
+	return cloneCheckInput(input)
+}
+
 func (p *GuardrailPlugin) runOrgCheck(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
 	var action Action
 	if input != nil {
@@ -121,6 +129,8 @@ func (p *GuardrailPlugin) runOrgCheckForRule(ctx context.Context, c orgCheck, in
 }
 
 func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail, input *CheckInput, action Action, applyThreshold bool, threshold float64, timeout time.Duration, failOpen bool) *CheckResult {
+	leave := answer.CheckTurn(ctx, 0)
+	defer leave() // when there is no copy
 	owned, err := cloneCheckInput(input)
 	if err != nil {
 		// No check ran. Apply the same explicit failure policy and record it.
@@ -139,6 +149,7 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 			beforeResponse, _ = json.Marshal(owned.Response.Choices)
 		}
 	}
+	leave()
 	cr := p.runGuardrailSafe(ctx, g, owned, timeout, failOpen)
 	if messages, descriptions := published(g, cr, applyThreshold, threshold); mutates && (messages || descriptions) {
 		// Only wire-backed content is remediated. Projections still report the

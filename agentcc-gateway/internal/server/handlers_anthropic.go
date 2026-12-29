@@ -918,11 +918,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		applyAnthropicStreamUsage(rc, &usage, output.chars)
 		chain.ended(ctx, nativeReason != capbudget.NativeCompleted, clientGone)
 		chain.book(rc)
-		answer.giveTo(rc)
+		checks := checksContext(ctx, held, detach)
+		answer.giveTo(checks, rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 		if errs != nil {
@@ -1601,9 +1602,10 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
 		// After the usage: the tee has finished writing the capture.
-		giveChecksTheStreamedAnswer(rc, capture)
+		checks := checksContext(ctx, held, detach)
+		giveChecksTheStreamedAnswer(checks, rc, capture)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		streamCancel()
 		opened.cancel()

@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The checks at the end of a streamed answer take turns
+
+- A guardrail that can block an answer reads the whole answer before the caller gets it, so
+  the gateway keeps a streamed answer until its guardrails have read it. When it is large, the
+  guardrails that the gateway computes itself now read it in its turn, like the other work on
+  large answers (see "Large answers take turns").
+- The time limit of such a guardrail starts with its turn. A wait takes nothing from it.
+- Guardrails that ask another service do not wait for a turn, and neither do those on small
+  answers and on answers that go out while they are read.
+
+**Who notices:** nobody has to change anything. **What to do:** nothing.
+
+Proof: `TestTheChecksOfAHeldStreamTakeTurns`, `TestTheTimeOfACheckStartsWithItsTurn`,
+`TestOtherChecksStartAtOnce`, `TestTheCheckOfAStreamThatIsNotHeldStartsAtOnce`,
+`TestTheLastCheckOfTheStreamingCheckerTakesATurn`.
+
 ### A key budget whose key is gone does not stop other saves
 
 - A budget of a gateway key can outlive its key: the key was deleted or renamed, or v1.68

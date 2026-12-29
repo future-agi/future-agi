@@ -199,6 +199,9 @@ func (g *ContentModerationGuardrail) Stage() guardrails.Stage { return guardrail
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *ContentModerationGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *ContentModerationGuardrail) ComputesOnly() bool { return true }
+
 // Check evaluates messages for harmful content.
 func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if err := ctx.Err(); err != nil {

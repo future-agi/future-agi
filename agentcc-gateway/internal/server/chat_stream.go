@@ -103,9 +103,12 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// deadline, or a client gone, fails, and under fail_open (off by default) a
 	// failed check would pass text the client then gets unread. Each check
 	// keeps its own timeout.
-	checkerCtx := streamCtx
+	checkerCtx, lastCheckCtx := streamCtx, streamCtx
 	if held != nil {
 		checkerCtx = context.WithoutCancel(ctx)
+		// Only the check at the end waits for its turn: the relay does not
+		// stop for the others.
+		lastCheckCtx = checksContext(ctx, held, false)
 	}
 
 	// Track the last usage from stream chunks so we can populate rc.Response
@@ -218,9 +221,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if streamChecker != nil && !rc.Flags.StreamGuardrailBlocked && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
 			rc.Flags.NoAnswerToCheck = true
 		}
-		capture.applyTo(rc.Response)
+		checks := checksContext(ctx, held, detach)
+		capture.giveTo(checks, rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		h.recordGenerationFor(rc)
 		if detach {
@@ -294,7 +298,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if held == nil || !checkerBlocks {
 			return nil
 		}
-		if res := streamChecker.Finish(checkerCtx); res.Blocked {
+		if res := streamChecker.Finish(lastCheckCtx); res.Blocked {
 			return markStreamBlocked(rc, res)
 		}
 		return nil
@@ -484,7 +488,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				answered := false
 				var blockErr *models.APIError
 				if streamChecker != nil {
-					if res := streamChecker.Finish(checkerCtx); res.Blocked {
+					if res := streamChecker.Finish(lastCheckCtx); res.Blocked {
 						blockErr = markStreamBlocked(rc, res)
 						if held == nil && !hold.pending() {
 							sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(blockErr)))

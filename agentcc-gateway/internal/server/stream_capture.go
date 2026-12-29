@@ -2,10 +2,12 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -350,6 +352,15 @@ func (c *streamCapture) hasText() bool {
 		}
 	}
 	return false
+}
+
+// giveTo is applyTo in a turn of the answer. ctx is that of the checks (checksContext).
+func (c *streamCapture) giveTo(ctx context.Context, resp *models.ChatCompletionResponse) {
+	if c == nil {
+		return
+	}
+	defer answer.CheckTurn(ctx, c.size)()
+	c.applyTo(resp)
 }
 
 // applyTo runs before post-plugins. Partial captures carry an explicit marker

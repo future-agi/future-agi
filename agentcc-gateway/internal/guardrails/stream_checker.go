@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
@@ -287,9 +288,12 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 		return &StreamCheckResult{}
 	}
 
+	leave := answer.CheckTurn(ctx, sc.textLen)
+	resp := sc.answer()
+	leave()
 	input := &CheckInput{
 		Request:            sc.request,
-		Response:           sc.answer(),
+		Response:           resp,
 		Metadata:           sc.metadata,
 		CallerMetadataKeys: sc.callerKeys,
 	}

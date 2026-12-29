@@ -580,11 +580,12 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		flushes.Rest()
 		closeStream()
 		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
-		answer.giveTo(rc)
+		checks := checksContext(ctx, held, detach)
+		answer.giveTo(checks, rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
@@ -1192,9 +1193,10 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
 		}
 		// After the usage: the tee has finished writing the capture.
-		giveChecksTheStreamedAnswer(rc, capture)
+		checks := checksContext(ctx, held, detach)
+		giveChecksTheStreamedAnswer(checks, rc, capture)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
 			outcomeErr = rc.Errors[len(rc.Errors)-1]

@@ -29,6 +29,9 @@ func (g *HallucinationGuardrail) Stage() guardrails.Stage { return guardrails.St
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *HallucinationGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *HallucinationGuardrail) ComputesOnly() bool { return true }
+
 // Check looks for hallucination indicators in LLM responses.
 func (g *HallucinationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if input == nil || input.Response == nil {
