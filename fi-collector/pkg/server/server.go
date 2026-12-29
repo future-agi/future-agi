@@ -201,6 +201,7 @@ type Server struct {
 	refusals        Refusals
 	pendMu          sync.Mutex
 	pend            []map[string]any
+	pendingSince    time.Time
 	pendRowOrgs     []string
 	pendCurated     *curatedwriter.Batch
 	pendTraj        *trajectory.Batch
@@ -652,6 +653,13 @@ func (s *Server) writerStats() chwriter.Stats {
 		return chwriter.Stats{}
 	}
 	return s.writer.Snapshot()
+}
+
+func (s *Server) writerClock() time.Time {
+	if s.writer != nil {
+		return s.writer.Clock()
+	}
+	return time.Now()
 }
 
 // logShutdownDeadline logs the deadline WARN, its row counts since shutdown began.
@@ -1204,6 +1212,9 @@ func (s *Server) enqueueParcels(parcels ...parcel) enqueueOutcome {
 	for _, p := range parcels {
 		s.appendLocked(p)
 	}
+	if s.writer != nil {
+		s.writer.SetQueueMetrics(uint64(len(s.pend)), s.pendingSince, 0)
+	}
 	shouldKick := len(s.pend) >= s.cfg.BatchMaxRows
 	s.pendMu.Unlock()
 	if shouldKick {
@@ -1224,6 +1235,9 @@ func (s *Server) appendLocked(p parcel) {
 	}
 	base := len(s.pend)
 	s.pend = append(s.pend, rows...)
+	if s.pendingSince.IsZero() {
+		s.pendingSince = s.writerClock()
+	}
 	rowOrg := p.organizationID
 	if rowOrg == "" && p.usage != nil {
 		rowOrg = p.usage.orgID
@@ -1333,6 +1347,7 @@ func (s *Server) flusher(tick <-chan time.Time) {
 func (s *Server) drainNow(ctx context.Context) {
 	s.pendMu.Lock()
 	batch := s.pend
+	batchSince := s.pendingSince
 	rowOrgs := s.pendRowOrgs
 	curated := s.pendCurated
 	traj := s.pendTraj
@@ -1342,6 +1357,7 @@ func (s *Server) drainNow(ctx context.Context) {
 	rootRows, propertyRows := s.pendRootRows, s.pendPropertyRows
 	leases := s.pendLeases
 	s.pend = nil
+	s.pendingSince = time.Time{}
 	s.pendRowOrgs = nil
 	s.pendCurated = nil
 	s.pendTraj = nil
@@ -1352,11 +1368,22 @@ func (s *Server) drainNow(ctx context.Context) {
 	s.pendLeases, s.pendLeased = nil, 0
 	seq := s.drainSeq
 	s.drainSeq++
+	drainStarted := s.writerClock()
+	var ingestLag time.Duration
+	if !batchSince.IsZero() {
+		ingestLag = drainStarted.Sub(batchSince)
+		if ingestLag < 0 {
+			ingestLag = 0
+		}
+	}
+	if s.writer != nil {
+		s.writer.SetQueueMetricsAt(seq, uint64(len(s.pend)), s.pendingSince, ingestLag)
+	}
 	// The curated rows' RMT version (latest wins) is stamped at the swap, in
 	// swap order, not when the write happens: drains that run at once may
 	// write in any order, and an earlier batch must not out-version a later
 	// one.
-	stamp := time.Now().UTC()
+	stamp := s.writerClock().UTC()
 	if !stamp.After(s.curatedStamp) {
 		stamp = s.curatedStamp.Add(time.Microsecond) // DateTime64(6)
 	}
@@ -1392,6 +1419,11 @@ func (s *Server) drainNow(ctx context.Context) {
 			ctx, batch, rowOrgs, roots, rootRows, property, propertyRows, curated,
 		)
 		if len(batch) == 0 {
+			if s.writer != nil {
+				s.pendMu.Lock()
+				s.writer.SetQueueMetricsAt(seq, uint64(len(s.pend)), s.pendingSince, 0)
+				s.pendMu.Unlock()
+			}
 			s.settleUsage(ctx, usages, false, nil, false, stamp)
 			return
 		}

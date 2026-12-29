@@ -613,7 +613,9 @@ func degradedReasons(stats chwriter.Stats) []string {
 // healthStatus is the /healthz status code and status: 503 "unhealthy" once
 // more than 100 span batches finished and more than half of them failed, else
 // 200 "ok". Lost rows do not make it 503: that would take the pod out of
-// service during a ClickHouse outage and refuse more data, not less.
+// service during a ClickHouse outage and refuse more data, not less. Callers
+// pass Writer.HealthSnapshot, which excludes batches whose dead-letter writes
+// failed from this readiness ratio while the full Snapshot remains observable.
 func healthStatus(s chwriter.Stats) (int, string) {
 	denom := s.BatchesInserted + s.BatchesFailed
 	if denom > 100 && s.BatchesFailed*2 > denom {
@@ -739,7 +741,7 @@ type authReporter interface {
 
 func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) {
 	s := w.Snapshot()
-	code, status := healthStatus(s)
+	code, status := healthStatus(w.HealthSnapshot())
 	body := withIngest(healthBody(status, s, router), admission)
 	body["build"] = buildInfo(os.Getenv)
 	body["runtime"] = runtimeInfo()
@@ -771,8 +773,7 @@ func newAdminMux(w *chwriter.Writer, router routingReporter, admission admission
 			writeFullHealthz(rw, w, router, admission, usage)
 			return
 		}
-		s := w.Snapshot()
-		code, status := healthStatus(s)
+		code, status := healthStatus(w.HealthSnapshot())
 		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(map[string]string{"status": status})

@@ -160,6 +160,16 @@ type Stats struct {
 	TrajectoryBatchesFailed   uint64
 }
 
+// WriterMetrics is the low-cardinality state used by the collector metrics
+// endpoint. It combines the exported failed-batch counter with timing and queue
+// observations without changing the health payload or its equality semantics.
+type WriterMetrics struct {
+	BatchesFailed                 uint64
+	QueueDepth                    uint64
+	LastBatchFlushDurationSeconds float64
+	IngestLagSeconds              float64
+}
+
 // Writer is safe to use from multiple goroutines. The HTTP client is
 // reused, so the underlying transport pools keep-alive connections.
 type Writer struct {
@@ -197,6 +207,15 @@ type Writer struct {
 	// deletedCache remembers recently observed tombstoned traces so repeated
 	// retries of a deleted trace do not re-query ClickHouse.
 	deletedCache deletedTraceCache
+
+	queueMu             sync.Mutex
+	queueDepth          uint64
+	queueSince          time.Time
+	lastFlushNanos      atomic.Uint64
+	ingestLagNanos      atomic.Uint64
+	healthBatchesFailed atomic.Uint64
+	closed              atomic.Bool
+	queueMetricSeq      uint64
 }
 
 // The per-row log lines about unencodable rows are rate-limited: at most
@@ -755,6 +774,14 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 	if len(rows) == 0 {
 		return nil
 	}
+	started := w.clock()
+	defer func() {
+		d := w.clock().Sub(started)
+		if d < 0 {
+			d = 0
+		}
+		w.lastFlushNanos.Store(uint64(d))
+	}()
 	if w.inserts != nil {
 		return w.insertConcurrently(ctx, url, rows, confirmed, held, dl)
 	}
@@ -979,10 +1006,11 @@ func keepInsertError(kept, err error) error {
 
 // deadLetterUnsent dead-letters rows that were never sent.
 func (w *Writer) deadLetterUnsent(rows []map[string]any, dl func(map[string]any) map[string]any) error {
+	atomic.AddUint64(&w.stats.BatchesFailed, 1)
 	if err := w.appendDeadLetter(rows, dl); err != nil {
 		return fmt.Errorf("chwriter: dead-letter write failed for %d unsent rows: %w", len(rows), err)
 	}
-	atomic.AddUint64(&w.stats.BatchesFailed, 1)
+	w.healthBatchesFailed.Add(1)
 	atomic.AddUint64(&w.stats.RowsDeadLettered, uint64(len(rows)))
 	return fmt.Errorf("chwriter: %d rows dead-lettered unsent: an earlier insert of the batch could not reach ClickHouse", len(rows))
 }
@@ -1220,10 +1248,11 @@ func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows 
 
 	// Exhausted retries — persist verbatim and surface error so the caller
 	// (and any /healthz reader) sees the failure.
+	atomic.AddUint64(&w.stats.BatchesFailed, 1)
 	if dlErr := w.appendDeadLetter(rows, dl); dlErr != nil {
 		return unavailable, false, fmt.Errorf("chwriter: terminal failure and dead-letter write failed: %w (original: %w)", dlErr, lastErr)
 	}
-	atomic.AddUint64(&w.stats.BatchesFailed, 1)
+	w.healthBatchesFailed.Add(1)
 	atomic.AddUint64(&w.stats.RowsDeadLettered, uint64(len(rows)))
 	return unavailable, false, fmt.Errorf("chwriter: batch dead-lettered after %d attempts: %w", attempts, lastErr)
 }
@@ -1458,6 +1487,11 @@ func movedFrom(f *os.File, path string) bool {
 // Close flushes the dead-letter files. The HTTP client transport doesn't
 // need explicit shutdown; the std-lib pool is GC-friendly.
 func (w *Writer) Close() error {
+	w.closed.Store(true)
+	w.queueMu.Lock()
+	w.queueDepth = 0
+	w.queueSince = time.Time{}
+	w.queueMu.Unlock()
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 	var err error
@@ -1521,6 +1555,74 @@ func (w *Writer) CountAccepted(n int) {
 	}
 }
 
+// Clock returns the injected writer clock used for metric timing.
+func (w *Writer) Clock() time.Time { return w.clock() }
+
+// SetClock installs a clock for deterministic queue timing and diagnostics.
+// Passing nil restores the wall clock.
+func (w *Writer) SetClock(now func() time.Time) { w.now = now }
+
+// SetQueueMetrics publishes the server-owned pending queue state. The server
+// updates this while holding its pending lock, before a drain can filter or
+// resend rows, so each row is removed from depth exactly once.
+func (w *Writer) SetQueueMetrics(depth uint64, pendingSince time.Time, ingestLag time.Duration) {
+	w.setQueueMetrics(0, false, depth, pendingSince, ingestLag)
+}
+
+// SetQueueMetricsAt publishes a drain observation in swap order. Older
+// concurrent drains cannot overwrite a newer lag sample.
+func (w *Writer) SetQueueMetricsAt(seq uint64, depth uint64, pendingSince time.Time, ingestLag time.Duration) {
+	w.setQueueMetrics(seq, true, depth, pendingSince, ingestLag)
+}
+
+func (w *Writer) setQueueMetrics(seq uint64, ordered bool, depth uint64, pendingSince time.Time, ingestLag time.Duration) {
+	if ingestLag < 0 {
+		ingestLag = 0
+	}
+	w.queueMu.Lock()
+	if ordered && seq < w.queueMetricSeq {
+		w.queueMu.Unlock()
+		return
+	}
+	if ordered {
+		w.queueMetricSeq = seq
+	}
+	w.queueDepth = depth
+	w.queueSince = pendingSince
+	if depth == 0 || ingestLag > 0 {
+		w.ingestLagNanos.Store(uint64(ingestLag))
+	}
+	w.queueMu.Unlock()
+}
+
+// MetricsSnapshot returns queue and timing observations for /metrics. All
+// values are safe to read while inserts, enqueues, or shutdown are running.
+func (w *Writer) MetricsSnapshot() WriterMetrics {
+	if w == nil {
+		return WriterMetrics{}
+	}
+	lag := time.Duration(w.ingestLagNanos.Load())
+	w.queueMu.Lock()
+	if w.closed.Load() {
+		w.queueMu.Unlock()
+		return WriterMetrics{}
+	}
+	depth := w.queueDepth
+	if depth > 0 && !w.queueSince.IsZero() {
+		lag = w.clock().Sub(w.queueSince)
+		if lag < 0 {
+			lag = 0
+		}
+	}
+	w.queueMu.Unlock()
+	return WriterMetrics{
+		BatchesFailed:                 atomic.LoadUint64(&w.stats.BatchesFailed),
+		QueueDepth:                    depth,
+		LastBatchFlushDurationSeconds: float64(w.lastFlushNanos.Load()) / float64(time.Second),
+		IngestLagSeconds:              float64(lag) / float64(time.Second),
+	}
+}
+
 // Snapshot returns a copy of the lifetime stats. Cheap; safe to call often.
 func (w *Writer) Snapshot() Stats {
 	return Stats{
@@ -1543,6 +1645,15 @@ func (w *Writer) Snapshot() Stats {
 		TrajectoryItemsInserted:   atomic.LoadUint64(&w.stats.TrajectoryItemsInserted),
 		TrajectoryBatchesFailed:   atomic.LoadUint64(&w.stats.TrajectoryBatchesFailed),
 	}
+}
+
+// HealthSnapshot preserves the historical readiness contract. A terminal
+// batch whose dead-letter write failed is included in Snapshot for metrics,
+// while /healthz counts only failures that were durably dead-lettered.
+func (w *Writer) HealthSnapshot() Stats {
+	s := w.Snapshot()
+	s.BatchesFailed = w.healthBatchesFailed.Load()
+	return s
 }
 
 // encodeBatch builds a JSONEachRow request body: one JSON object per row,
