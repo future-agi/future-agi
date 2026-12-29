@@ -39,8 +39,13 @@ import {
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import DuplicateModelNotice from "../duplicateModels";
 import ConnectedAccountModelsStrip from "./ConnectedAccountModelsStrip";
+import { formatPerMillion, formatTokenCount } from "../catalog";
 import { modelPath } from "../modelLinks";
-import { orgModelPageId } from "../orgServed";
+import {
+  extractGatewayModelPricing,
+  findGatewayModel,
+  orgModelPageId,
+} from "../orgServed";
 
 const CENTRED = { display: "flex", alignItems: "center" };
 const DEFAULT_COL_DEF = { cellStyle: CENTRED };
@@ -115,6 +120,15 @@ function ProviderCell({ value }) {
   );
 }
 ProviderCell.propTypes = { value: PropTypes.string };
+
+const NOT_KNOWN = "Not known";
+const shownPrice = (value) =>
+  value == null ? NOT_KNOWN : formatPerMillion(value);
+
+function shownPrices({ input, output }) {
+  if (input == null && output == null) return NOT_KNOWN;
+  return `${shownPrice(input)} / ${shownPrice(output)}`;
+}
 
 function StatusCell({ data }) {
   return (
@@ -205,6 +219,20 @@ const COLUMNS = [
     cellRenderer: StatusCell,
   },
   {
+    field: "price",
+    headerName: "Input / output per 1M",
+    minWidth: 170,
+    flex: 1,
+    cellRenderer: ProviderCell,
+  },
+  {
+    field: "context",
+    headerName: "Context window",
+    minWidth: 140,
+    flex: 1,
+    cellRenderer: ProviderCell,
+  },
+  {
     colId: "actions",
     // No visible header: the name stays for screen readers and the column
     // chooser.
@@ -232,6 +260,7 @@ export default function OrgModelsPage({ catalogOffered = false }) {
   const [search, setSearch] = useState("");
   const [provider, setProvider] = useState("");
   const providerList = providers.data?.providers;
+  const gatewayModels = providers.data?.gateway_models;
   // The org's model map: an entry decides which provider a plain id that two
   // providers list reaches.
   const gatewayConfig = useGatewayConfig(gatewayId);
@@ -253,6 +282,9 @@ export default function OrgModelsPage({ catalogOffered = false }) {
           // Check only this provider: another provider's matching model is not its route.
           const pageId = orgModelPageId([item], id, model);
           if (!pageId) return [];
+          const facts = extractGatewayModelPricing(
+            findGatewayModel(gatewayModels, pageId, [item]),
+          );
           return [
             {
               id: pageId,
@@ -273,11 +305,15 @@ export default function OrgModelsPage({ catalogOffered = false }) {
                   : item.pushed === false
                     ? String(item.status_reason || "")
                     : "",
+              price: shownPrices(facts),
+              context: facts.context
+                ? `${formatTokenCount(facts.context)} tokens`
+                : NOT_KNOWN,
             },
           ];
         });
       }),
-    [providerList, providerAccessState],
+    [providerList, gatewayModels, providerAccessState],
   );
   const visible = useMemo(() => {
     const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -506,8 +542,8 @@ export default function OrgModelsPage({ catalogOffered = false }) {
             </Box>
           )}
         <Typography typography="s2" color="text.secondary" component="p">
-          This provider list doesn&apos;t report model type, pricing or context
-          limits.
+          Prices and context windows come from the gateway&apos;s model list. This
+          list doesn&apos;t report the model type.
           <InfoHint
             label="About this list"
             title="Configured does not verify that a request will succeed. Not ready means the provider has not been synced to the gateway."
