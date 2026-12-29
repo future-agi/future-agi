@@ -312,9 +312,6 @@ func shouldApplyOrgProviderOverride(rc *models.RequestContext) bool {
 	if rc.Metadata["key_type"] == "internal" {
 		return false
 	}
-	if strings.TrimSpace(rc.Metadata["account_pool_id"]) != "" {
-		return false
-	}
 	if rc.Metadata["org_provider"] == "true" {
 		return false
 	}
@@ -795,6 +792,16 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, provider providers.Provider) providers.Provider {
 	own := h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 	if own != provider {
+		// An org BYOK key for the selected provider supersedes a pooled
+		// credential. Drop the pool attempt before the call so its response
+		// cannot cool or mark the pooled account.
+		if strings.TrimSpace(rc.Metadata["account_pool_id"]) != "" {
+			h.releaseAccountPoolReservation(rc)
+			for _, key := range []string{"account_pool_id", "account_pool_scope", "account_pool_workspace_id", "account_pool_attempt", "account_pool_model"} {
+				delete(rc.Metadata, key)
+			}
+		}
+		rc.Metadata["org_provider"] = "true"
 		rc.Metadata["billing_mode"] = billingBYOK
 	}
 	return own

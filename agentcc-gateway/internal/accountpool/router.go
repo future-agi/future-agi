@@ -893,6 +893,11 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		ExpiresAt:    req.TokenExpiresAt,
 		TokenURL:     tokenURL,
 	}
+	if req.Credentials != nil {
+		mat.ChatGPTAccountID = strings.TrimSpace(req.Credentials.ChatGPTAccountID)
+		mat.PlanType = strings.TrimSpace(req.Credentials.PlanType)
+		mat.Email = strings.TrimSpace(req.Credentials.Email)
+	}
 	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
 		claims := ExtractOpenAICodexClaims("", accessToken)
 		mat.ChatGPTAccountID = claims.ChatGPTAccountID
@@ -1593,6 +1598,31 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 		Configured:      true,
 		UpdatedAt:       cfg.UpdatedAt,
 	}, nil
+}
+
+// DeleteOAuthClientConfig removes a workspace OAuth app registration.
+func (m *Manager) DeleteOAuthClientConfig(caller Caller, provider string) error {
+	if !caller.Valid() {
+		return ErrUnauthenticated
+	}
+	if !caller.IsAdmin {
+		return ErrForbidden
+	}
+	provKey := NormalizeOAuthProviderID(provider)
+	if provKey == "" {
+		return fmt.Errorf("%w: provider is required", ErrInvalidInput)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		if err := ocs.DeleteOAuthClientConfig(caller.WorkspaceID, provKey); err != nil {
+			return err
+		}
+	}
+	if byProv := m.oauthClientConfigs[caller.WorkspaceID]; byProv != nil {
+		delete(byProv, provKey)
+	}
+	return nil
 }
 
 // ListOAuthClientConfigs returns all configured OAuth app configs for caller's workspace (zero secrets).

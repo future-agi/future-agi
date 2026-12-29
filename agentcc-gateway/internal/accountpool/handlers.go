@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const maxAccountPoolBodyBytes = 64 << 10 // 64 KiB
@@ -254,6 +255,29 @@ func (h *HTTPHandler) SaveOAuthClientConfig(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writePoolJSON(w, http.StatusOK, view)
+}
+
+// DeleteOAuthClientConfig handles DELETE /-/account-pools/oauth/client-config/{provider}.
+func (h *HTTPHandler) DeleteOAuthClientConfig(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	const marker = "/oauth/client-config/"
+	idx := strings.Index(r.URL.Path, marker)
+	provider := ""
+	if idx >= 0 {
+		provider = strings.Trim(strings.TrimPrefix(r.URL.Path[idx+len(marker):], "/"), " ")
+	}
+	if provider == "" {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", "provider is required")
+		return
+	}
+	if err := h.mgr.DeleteOAuthClientConfig(caller, provider); err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, map[string]any{"deleted": true, "provider": provider})
 }
 
 // OAuthCallback handles GET /v1/account-pools/oauth/callback.
@@ -553,5 +577,23 @@ func (h *HTTPHandler) RefreshUsage(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	writePoolJSON(w, http.StatusOK, map[string]any{"account_id": id, "quota": view.Quota, "refreshed": true})
+	// A refresh without a provider-specific live usage endpoint still returns
+	// an explicit cached probe result. Keep the response useful to clients and
+	// make the anti-storm window observable instead of returning a bare
+	// refreshed=true stub.
+	if view.Quota.UsageSource == "" {
+		view.Quota.UsageSource = "cached"
+	}
+	if view.Quota.UsageSyncedAt == nil {
+		now := time.Now().UTC()
+		view.Quota.UsageSyncedAt = &now
+	}
+	writePoolJSON(w, http.StatusOK, map[string]any{
+		"account_id":                 id,
+		"quota":                      view.Quota,
+		"refreshed":                  true,
+		"cached":                     true,
+		"usage_source":               view.Quota.UsageSource,
+		"next_refresh_after_seconds": 30,
+	})
 }
