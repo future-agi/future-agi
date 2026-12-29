@@ -69,6 +69,11 @@ export function shellArg(v) {
 
 const clean = (v) => String(v ?? "").trim();
 const names = (xs) => [...new Set((xs ?? []).map(clean).filter(Boolean))];
+const cleanCollector = (url) => {
+  const text = clean(url);
+  if (!/^https?:\/\/[A-Za-z0-9.\-[\]:]+\/?$/.test(text)) return "";
+  return text.replace(/\/+$/, "");
+};
 
 /** The ids every builder reads, trimmed, with the defaults filled in (pure). */
 export function shortIds(p = {}) {
@@ -87,6 +92,7 @@ export function shortIds(p = {}) {
     runIdEnv: clean(p.runIdEnv),
     // "" when the SDK and the CLI already call this address
     baseUrl: base === SDK_DEFAULT_API ? "" : base,
+    collectorUrl: cleanCollector(p.collectorUrl),
   };
 }
 
@@ -307,17 +313,23 @@ const heading = (ids) =>
 /** `run_experiment.py`: at most 35 lines, only the SDK. */
 export function shortPythonScript(p = {}) {
   const ids = shortIds(p);
-  const base = pyBaseUrl(p);
+  const env = [
+    ...pyBaseUrl(p),
+    ...(ids.collectorUrl
+      ? [
+          `os.environ.setdefault("FI_TRACES_URL", ${codeLit(ids.collectorUrl)})  # for a traced agent`,
+        ]
+      : []),
+  ];
   return [
     `# Runs your agent on ${heading(ids)} and uploads the results.`,
     `# ${PY_SDK_INSTALL} (${PY_SDK_NEEDS.replace(/^Needs futureagi |\.$/g, "")}), then set FI_API_KEY and FI_SECRET_KEY.`,
-    ...(base.length || ids.runIdEnv ? ["import os", ""] : []),
+    ...(env.length || ids.runIdEnv ? ["import os", ""] : []),
     "from fi.platform import Client",
     "",
-    ...base,
+    ...env,
     ...pyConstants(p),
-    "",
-    "",
+    ...(ids.collectorUrl ? [""] : ["", ""]),
     ...PY_RUN_AGENT,
     "",
     "",
@@ -359,6 +371,11 @@ export function shortTypescriptScript(p = {}) {
     "",
     ...(ids.baseUrl
       ? [`process.env.FI_BASE_URL ??= ${codeLit(ids.baseUrl)};`]
+      : []),
+    ...(ids.collectorUrl
+      ? [
+          `process.env.FI_TRACES_URL ??= ${codeLit(ids.collectorUrl)}; // for a traced agent`,
+        ]
       : []),
     `const DATASET_ID = ${codeLit(ids.datasetId || "YOUR_DATASET_ID")};`,
     ...(existing

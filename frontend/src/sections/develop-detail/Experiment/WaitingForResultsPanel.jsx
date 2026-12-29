@@ -474,8 +474,8 @@ const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
           ) : null}
           <Hint testId="run-credentials">
             {wait.way === "cli"
-              ? `Sign in with ${cliSignIn()}, or set FI_API_KEY and FI_SECRET_KEY in that shell. ${CLI_NEEDS}`
-              : `${SDK_CREDENTIALS_LINE}${install.label ? "" : ` ${shortScript({ lang }).needs}`}`}
+              ? `Sign in with ${cliSignIn()}, or set FI_API_KEY and FI_SECRET_KEY in that shell. ${CLI_NEEDS} On an older release, use the standalone script below.`
+              : `${SDK_CREDENTIALS_LINE}${install.label ? "" : ` ${shortScript({ lang }).needs} On an older release, use the standalone script below.`}`}
           </Hint>
           <ShortRunDownloads ids={ids} lang={lang} testId="run" />
           <Hint>

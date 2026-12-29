@@ -140,7 +140,7 @@ function runScript(script, column = IDS.inputColumn, env = {}) {
 }
 
 describe("run_experiment.py and run_experiment.ts stay short", () => {
-  const worst = { ...IDS, tries: 3 };
+  const worst = { ...IDS, tries: 3, collectorUrl: "http://localhost:4318" };
   const everyShape = [
     {},
     IDS,
@@ -208,6 +208,31 @@ describe("run_experiment.py and run_experiment.ts stay short", () => {
     );
     expect(at("https://api.futureagi.com")).not.toContain("FI_BASE_URL");
     expect(at("")).not.toContain("FI_BASE_URL");
+  });
+  it("sets FI_TRACES_URL default for traced agents when collectorUrl is a valid http(s) origin", () => {
+    const ts = shortScript({
+      lang: "typescript",
+      ...IDS,
+      collectorUrl: "http://localhost:4318/",
+    }).code;
+    expect(ts).toContain(
+      'process.env.FI_TRACES_URL ??= "http://localhost:4318"; // for a traced agent',
+    );
+    const py = shortScript({
+      ...IDS,
+      collectorUrl: "http://localhost:4318/",
+    }).code;
+    expect(py).toContain(
+      'os.environ.setdefault("FI_TRACES_URL", "http://localhost:4318")  # for a traced agent',
+    );
+    ["YOUR_FI_TRACES_URL", "ftp://collector:4318", ""].forEach((bad) => {
+      expect(
+        shortScript({ lang: "typescript", ...IDS, collectorUrl: bad }).code,
+      ).not.toContain("FI_TRACES_URL");
+      expect(shortScript({ ...IDS, collectorUrl: bad }).code).not.toContain(
+        "FI_TRACES_URL",
+      );
+    });
   });
 });
 

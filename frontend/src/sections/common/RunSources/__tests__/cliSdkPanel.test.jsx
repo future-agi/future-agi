@@ -80,6 +80,9 @@ describe.each([
     expect(text(`${id}-install`)).toBe("npm i -g @future-agi/cli");
     expect(text(`${id}-sign-in`)).toMatch(/^fagi auth login/);
     expect(text(`${id}-credentials`)).toMatch(/newer than 0\.3\.1/);
+    expect(text(`${id}-credentials`)).toContain(
+      "On an older release, use the standalone script below.",
+    );
     expect(text(`${id}-command`)).toBe(
       "fagi eval run --dataset-id ds-1 --experiment-id exp-1 agent.py:target",
     );
@@ -147,14 +150,25 @@ describe.each([
 });
 
 describe("SdkDoorPanel", () => {
-  it("gives the full runner its own install line and TypeScript file", () => {
-    render(<SdkDoorPanel door="code" context={CTX} />);
+  it("gives the full runner its own install line, collector hint and TypeScript file", () => {
+    render(
+      <SdkDoorPanel
+        door="code"
+        context={{ ...CTX, collectorUrl: "http://localhost:4318" }}
+      />,
+    );
     click("sdk-door-standalone-toggle");
     expect(text("sdk-door-standalone-install")).toBe(SDK_INSTALL_LINE);
+    expect(text("sdk-door-standalone-traces")).toContain(
+      "Traces go to http://localhost:4318",
+    );
     click("sdk-door-way-sdk");
     click("sdk-door-lang-typescript");
     expect(text("sdk-door-standalone-command")).toBe(
       "npx tsx run_and_upload.ts --agent src/app.ts:target",
+    );
+    expect(text("sdk-door-standalone-traces")).toContain(
+      "Traces go to http://localhost:4318",
     );
   });
   it("puts the upload command first for Upload results", () => {

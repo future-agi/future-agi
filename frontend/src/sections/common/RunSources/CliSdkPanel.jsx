@@ -108,8 +108,17 @@ WayToggle.propTypes = {
   testId: PropTypes.string.isRequired,
 };
 
+const OLDER_RELEASE_FALLBACK =
+  " On an older release, use the standalone script below.";
+
 /** Install, sign in, then one command per thing you can run. */
-export function CliSteps({ ids, testId, uploadFirst = false, onCopied }) {
+export function CliSteps({
+  ids,
+  testId,
+  uploadFirst = false,
+  hasStandalone = false,
+  onCopied,
+}) {
   const commands = cliCommands(ids);
   const upload = (
     <Part title="Upload results you already have">
@@ -136,7 +145,7 @@ export function CliSteps({ ids, testId, uploadFirst = false, onCopied }) {
           copy="Copy sign-in command"
         />
         <Hint testId={`${testId}-credentials`}>
-          {`${CLI_SIGN_IN_LINE} ${CLI_NEEDS}`}
+          {`${CLI_SIGN_IN_LINE} ${CLI_NEEDS}${hasStandalone ? OLDER_RELEASE_FALLBACK : ""}`}
         </Hint>
       </Part>
       {uploadFirst ? upload : null}
@@ -184,6 +193,7 @@ CliSteps.propTypes = {
   ids: PropTypes.object,
   testId: PropTypes.string.isRequired,
   uploadFirst: PropTypes.bool,
+  hasStandalone: PropTypes.bool,
   onCopied: PropTypes.func,
 };
 
@@ -304,6 +314,7 @@ export function SdkSteps({
   install,
   credentials,
   testId,
+  hasStandalone = false,
   onCopied,
 }) {
   const script = shortScript({ lang, ...ids });
@@ -356,7 +367,9 @@ export function SdkSteps({
         <Hint testId={`${testId}-https`}>{sdk.httpsLine}</Hint>
       ) : null}
       <Hint testId={`${testId}-credentials`}>
-        {sdk?.label ? credentials : `${credentials} ${script.needs}`}
+        {sdk?.label
+          ? credentials
+          : `${credentials} ${script.needs}${hasStandalone ? OLDER_RELEASE_FALLBACK : ""}`}
       </Hint>
       <ScriptBlock
         text={script.code}
@@ -387,6 +400,7 @@ SdkSteps.propTypes = {
   install: PropTypes.object,
   credentials: PropTypes.string,
   testId: PropTypes.string.isRequired,
+  hasStandalone: PropTypes.bool,
   onCopied: PropTypes.func,
 };
 
@@ -407,6 +421,7 @@ export default function CliSdkPanel({
   onStandalone,
   children,
 }) {
+  const hasStandalone = Boolean(children);
   return (
     <Stack spacing={1.25}>
       {way === "cli" ? (
@@ -414,6 +429,7 @@ export default function CliSdkPanel({
           ids={ids}
           testId={testId}
           uploadFirst={uploadFirst}
+          hasStandalone={hasStandalone}
           onCopied={onCopied}
         />
       ) : (
@@ -425,6 +441,7 @@ export default function CliSdkPanel({
           install={install}
           credentials={credentials}
           testId={testId}
+          hasStandalone={hasStandalone}
           onCopied={onCopied}
         />
       )}

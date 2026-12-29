@@ -59,6 +59,11 @@ function StandaloneRunner({ ids, sample, lang, isUpload, runId }) {
         testId="sdk-door-standalone-install"
         copy="Copy install command"
       />
+      <Hint testId="sdk-door-standalone-traces">
+        {runner.collectorUrl
+          ? `Traces go to ${runner.collectorUrl}, this install's trace collector. To send them elsewhere, set FI_TRACES_URL.`
+          : "To capture traces, set FI_TRACES_URL to your trace collector's URL (http://localhost:4318 on a local install), not the API address. Without it, the script still uploads results and scores."}
+      </Hint>
       <Box sx={{ maxHeight: 320, overflow: "auto", minWidth: 0 }}>
         <ScriptBlock
           text={runner.file}
