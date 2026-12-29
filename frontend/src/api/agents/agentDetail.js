@@ -643,12 +643,19 @@ export function useUpdateAgentConstraints(agentId) {
   });
 }
 
-/** @param {AgentId} agentId */
-export function useEditAgentConnection(agentId) {
+/**
+ * @param {AgentId} agentId
+ * @param {{ onError?: (error: unknown) => void }} [options]
+ */
+export function useEditAgentConnection(agentId, { onError } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body) =>
-      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    gcTime: 0,
+    meta: { errorHandled: true },
+    onError,
+    mutationFn: (
+      /** @type {import("src/generated/api-contracts/api.schemas").AgentDefinitionEditRequestApi} */ body,
+    ) => axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () =>
       Promise.all([
         invalidateVersions(queryClient, agentId),
