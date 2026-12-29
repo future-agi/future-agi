@@ -8,7 +8,7 @@
 // sends the same `acknowledgedFlags` list that ticking each flag sent.
 import { disclosureGaps, disclosureShapeErrors } from "./disclosure";
 import { allFindings } from "./report";
-import { REASON_MAX, REASON_MIN } from "../constants";
+import { CHANGE_NOTES_MAX, REASON_MAX, REASON_MIN } from "../constants";
 
 // One fixed, plain hint per checker rule (services/omega-hub-checker: scan,
 // licence, observed and similarity). The hint says what the rule saw and what
@@ -227,6 +227,21 @@ export function reasonProblem(reason) {
 }
 
 const trimmed = (value) => String(value || "").trim();
+
+// The note that is typed in the form, as the server takes it, or null while
+// it has no file or no words.
+export function noteToSend({ file, line, note }) {
+  if (!file || !trimmed(note)) return null;
+  const parsed = Number.parseInt(line, 10);
+  return { file, line: parsed > 0 ? parsed : null, note: trimmed(note) };
+}
+
+// The notes of a change request: the added ones, and the one still typed. The
+// reviewer sees it in the form, so it goes along without "Add note".
+export function notesToSend(notes, open) {
+  const last = notes.length < CHANGE_NOTES_MAX ? noteToSend(open) : null;
+  return last ? [...notes, last] : notes;
+}
 
 export function decisionPayload({
   decision,

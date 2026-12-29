@@ -29,17 +29,26 @@ Key.propTypes = {
   children: PropTypes.node,
 };
 
-/** "250 rows": a bar split into what went wrong and what went right. */
+/**
+ * "250 rows": a bar split into what went wrong and what went right, and,
+ * where some can't be told, those apart in a plain tone.
+ */
 export function SplitBar({
   label,
   fail,
   pass,
+  unclear = 0,
   failLabel = "Fail",
   passLabel = "Pass",
   action = null,
 }) {
-  const total = fail + pass;
-  const failShare = total ? fail / total : 0;
+  const total = fail + pass + unclear;
+  const share = (n) => at(total ? n / total : 0);
+  const said = [
+    `${failLabel} ${formatCount(fail)}`,
+    `${passLabel} ${formatCount(pass)}`,
+    ...(unclear ? [`Unclear ${formatCount(unclear)}`] : []),
+  ].join(", ");
   return (
     <Box data-testid="split-bar">
       <Typography variant="s1" fontWeight={500} sx={{ mb: 0.75 }}>
@@ -47,26 +56,21 @@ export function SplitBar({
       </Typography>
       <Box
         role="img"
-        aria-label={`${failLabel} ${formatCount(fail)}, ${passLabel} ${formatCount(pass)}`}
+        aria-label={said}
         sx={{ display: "flex", gap: 0.25, height: 10 }}
       >
-        {fail > 0 && (
-          <Box
-            sx={{
-              width: at(failShare),
-              bgcolor: "status.danger.solid",
-              borderRadius: "2px",
-            }}
-          />
-        )}
-        {pass > 0 && (
-          <Box
-            sx={{
-              flex: 1,
-              bgcolor: "status.success.solid",
-              borderRadius: "2px",
-            }}
-          />
+        {[
+          [fail, "status.danger.solid"],
+          [pass, "status.success.solid"],
+          [unclear, "divider"],
+        ].map(
+          ([n, color]) =>
+            n > 0 && (
+              <Box
+                key={color}
+                sx={{ width: share(n), bgcolor: color, borderRadius: "2px" }}
+              />
+            ),
         )}
       </Box>
       <Stack direction="row" alignItems="center" gap={1.5} sx={{ mt: 0.75 }}>
@@ -76,6 +80,9 @@ export function SplitBar({
         <Key color="status.success.solid">
           {passLabel} {formatCount(pass)}
         </Key>
+        {unclear > 0 && (
+          <Key color="divider">Unclear {formatCount(unclear)}</Key>
+        )}
         {action && <Box sx={{ ml: "auto" }}>{action}</Box>}
       </Stack>
     </Box>
@@ -85,6 +92,7 @@ SplitBar.propTypes = {
   label: PropTypes.node.isRequired,
   fail: PropTypes.number.isRequired,
   pass: PropTypes.number.isRequired,
+  unclear: PropTypes.number,
   failLabel: PropTypes.string,
   passLabel: PropTypes.string,
   action: PropTypes.node,
@@ -153,16 +161,26 @@ const AXIS = [0, 0.25, 0.5, 0.75, 1];
 
 /**
  * The bullet: the rate now on a 0-100% track, red under the goal and green
- * at or over it, with the goal as a dashed line labelled above it.
+ * at or over it, with the goal as a dashed line labelled above it. A goal
+ * is always better than today, so a topic doing well (`behind` false) is
+ * under one too: its bar takes the data colour. An alert's own line, which a
+ * person may have set elsewhere than the goal, is named "Alert at".
  */
-export function GoalBullet({ now, goal, label = "Resolution" }) {
+export function GoalBullet({
+  now,
+  goal,
+  behind,
+  label = "Resolution",
+  goalLabel = "Goal",
+}) {
   const hasGoal = Number.isFinite(goal);
   const below = hasGoal && now < goal;
+  const tone = behind === false ? "primary.main" : "status.danger.solid";
   return (
     <Box data-testid="goal-bullet">
       <Box
         role="img"
-        aria-label={`${label} now ${metric(now, "pct")}${hasGoal ? `, goal ${metric(goal, "pct")}` : ""}`}
+        aria-label={`${label} now ${metric(now, "pct")}${hasGoal ? `, ${goalLabel.toLowerCase()} ${metric(goal, "pct")}` : ""}`}
         sx={{ position: "relative", height: 36, mt: 1 }}
       >
         <Box
@@ -184,7 +202,7 @@ export function GoalBullet({ now, goal, label = "Resolution" }) {
             height: 12,
             width: at(now),
             borderRadius: "2px 0 0 2px",
-            bgcolor: below ? "status.danger.solid" : "status.success.solid",
+            bgcolor: below ? tone : "status.success.solid",
           }}
         />
         {hasGoal && (
@@ -206,11 +224,17 @@ export function GoalBullet({ now, goal, label = "Resolution" }) {
                 position: "absolute",
                 top: -8,
                 left: at(goal),
-                transform: "translateX(-50%)",
+                // Beside its line near an end, so a phone's edge cuts none.
+                transform:
+                  goal > 0.9
+                    ? "translateX(-100%)"
+                    : goal < 0.1
+                      ? "none"
+                      : "translateX(-50%)",
                 whiteSpace: "nowrap",
               }}
             >
-              Goal {metric(goal, "pct")}
+              {goalLabel} {metric(goal, "pct")}
             </Typography>
           </>
         )}
@@ -242,5 +266,7 @@ export function GoalBullet({ now, goal, label = "Resolution" }) {
 GoalBullet.propTypes = {
   now: PropTypes.number.isRequired,
   goal: PropTypes.number,
+  behind: PropTypes.bool,
   label: PropTypes.string,
+  goalLabel: PropTypes.string,
 };

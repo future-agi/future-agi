@@ -56,6 +56,7 @@ const issue = (
   users_affected: 1,
   fix_layer: "tools",
   trends: [],
+  events_7d: 0,
   project,
   project_id: projectId,
   last_seen: lastSeen,
@@ -100,6 +101,7 @@ describe("ErrorFeedView flat issue list", () => {
     fetchAllObserveProjects.mockResolvedValue([
       { id: "p-a", name: "Alpha app" },
       { id: "p-b", name: "Beta app" },
+      { id: "p-c", name: "Gamma app" },
     ]);
   });
 

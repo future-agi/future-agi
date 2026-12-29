@@ -36,6 +36,7 @@ function StatusBar({ statusBreakdown, total }) {
     { key: "in_review", color: "warning.main", label: "In Review" },
     { key: "needs_changes", color: "error.main", label: "Needs Changes" },
     { key: "resubmitted", color: "secondary.main", label: "Resubmitted" },
+    { key: "in_progress", color: "primary.main", label: "In Progress" },
     { key: "pending", color: "info.main", label: "Pending Annotation" },
     { key: "skipped", color: "text.disabled", label: "Skipped" },
   ];
@@ -120,22 +121,23 @@ StatusBar.propTypes = {
 function formatLabelValue(val) {
   try {
     const parsed =
-      typeof val === "string" && val.startsWith("{")
-        ? JSON.parse(val.replace(/'/g, '"'))
-        : val;
+      typeof val === "string" && val.startsWith("{") ? JSON.parse(val) : val;
     if (typeof parsed === "object" && parsed !== null) {
-      if (parsed.selected)
-        return Array.isArray(parsed.selected)
-          ? parsed.selected.join(", ")
-          : String(parsed.selected);
-      if (parsed.text) return parsed.text;
+      if (parsed.selected != null) {
+        if (Array.isArray(parsed.selected)) {
+          return parsed.selected.length > 0 ? parsed.selected.join(", ") : "—";
+        }
+        return String(parsed.selected);
+      }
+      if ("text" in parsed) {
+        return parsed.text ? String(parsed.text) : "—";
+      }
       if (parsed.rating != null) return `${parsed.rating} stars`;
-      if (parsed.value != null)
-        return parsed.value === "up"
-          ? "👍 Up"
-          : parsed.value === "down"
-            ? "👎 Down"
-            : String(parsed.value);
+      if ("value" in parsed) {
+        if (parsed.value === "up") return "👍 Up";
+        if (parsed.value === "down") return "👎 Down";
+        return parsed.value == null ? "—" : String(parsed.value);
+      }
     }
   } catch {
     /* fall through */

@@ -1,5 +1,7 @@
 import { paths } from "src/routes/paths";
 import { AllowedEvalSpanTypes } from "src/utils/constant";
+import { isUUID } from "src/utils/utils";
+import { TRACE_METRIC_SOURCES } from "./widgetUtils";
 
 const KNOWN_SPAN_TYPES = new Set(
   AllowedEvalSpanTypes.map((t) => String(t.value).toLowerCase()),
@@ -84,7 +86,7 @@ export function mapWidgetMetricToAlertPrefill(metric) {
   const source = String(metric.source || "")
     .trim()
     .toLowerCase();
-  if (source && source !== "traces") {
+  if (source && !TRACE_METRIC_SOURCES.has(source)) {
     notices.push(
       `Widget source (${source}) is not supported by trace alerts; choose a metric manually.`,
     );
@@ -102,21 +104,26 @@ export function mapWidgetMetricToAlertPrefill(metric) {
   ).trim();
 
   if (rawType === "eval_metric" || rawType === "evalmetric") {
+    const evalId = typeof metric.id === "string" ? metric.id.trim() : "";
+    if (!isUUID(evalId)) {
+      notices.push(
+        "The widget's evaluation could not be carried over; choose a metric below.",
+      );
+      return { metricType: "evaluation_metrics", metric: "", notices };
+    }
     return {
       metricType: "evaluation_metrics",
-      metric: displayLabel,
+      metric: evalId,
       notices,
     };
   }
 
   if (rawType === "annotation_metric" || rawType === "annotationmetric") {
-    if (displayLabel) {
-      notices.push(
-        `Feedback label (${displayLabel}) is not carried over; feedback score alerts evaluate across all labels.`,
-      );
-    }
+    notices.push(
+      "Feedback score alerts are not supported yet; choose a metric below.",
+    );
     return {
-      metricType: "annotation_score",
+      metricType: "",
       metric: "",
       notices,
     };

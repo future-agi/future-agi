@@ -2,6 +2,8 @@ package quota
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -25,5 +27,21 @@ func TestQuotaPlugin_StateUnavailableSetsRetryAfter(t *testing.T) {
 	}
 	if res.Error.RetryAfter != "1" {
 		t.Fatalf("Retry-After = %q, want 1", res.Error.RetryAfter)
+	}
+}
+
+func TestARequestWithoutATurnForItsCheckIsRefused(t *testing.T) {
+	asked := false
+	plugin := New(redis.NewClient(&redis.Options{Dialer: func(context.Context, string, string) (net.Conn, error) {
+		asked = true
+		return nil, errors.New("not reachable")
+	}}), true)
+	plugin.WaitForTurn(func(context.Context) (func(), error) { return nil, errors.New("none is free") })
+	got := plugin.ProcessRequest(t.Context(), &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}}).Error
+	if got == nil || got.Status != http.StatusServiceUnavailable || got.Code != "budget_state_unavailable" {
+		t.Errorf("without a turn: %v, want 503 budget_state_unavailable", got)
+	}
+	if asked {
+		t.Error("Redis was asked without a turn")
 	}
 }

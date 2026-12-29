@@ -105,6 +105,14 @@ class MCPOAuthConfigurationSerializer(serializers.Serializer):
     configured = serializers.BooleanField()
     mode = serializers.ChoiceField(choices=["shared", "per_user"])
     registration = serializers.ChoiceField(choices=["dcr", "manual"])
+    app_registration_off = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether vendors that would register Future AGI by themselves may "
+            "not do so on this deployment, so that the app needs the "
+            "organization's own OAuth app."
+        ),
+    )
     has_secret = serializers.BooleanField()
     discovery_url = serializers.CharField()
     redirect_uri = serializers.CharField()

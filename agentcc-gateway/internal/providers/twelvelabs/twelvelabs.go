@@ -22,12 +22,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
@@ -83,14 +83,14 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	}
 
 	// Use the configured transport dialer and proxy settings.
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
 		Proxy:               cfg.Proxy,
-	}
+	})
 
 	return &Provider{
 		id:      id,
@@ -174,9 +174,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, "twelvelabs: reading analyze response: "+truncateMessage(err.Error()))
+		return nil, readError(err, resp.StatusCode, "analyze")
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -184,7 +184,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var ar2 analyzeResponse
-	if err := json.Unmarshal(respBody, &ar2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &ar2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("twelvelabs: parsing analyze response: %v", err))
 	}
 
@@ -370,9 +370,9 @@ func (p *Provider) embedText(ctx context.Context, model, text string) ([]float64
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
-		return nil, 0, false, models.ErrUpstreamProvider(resp.StatusCode, "twelvelabs: reading embed response: "+truncateMessage(err.Error()))
+		return nil, 0, false, readError(err, resp.StatusCode, "embed")
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -380,7 +380,7 @@ func (p *Provider) embedText(ctx context.Context, model, text string) ([]float64
 	}
 
 	var er embedResponse
-	if err := json.Unmarshal(respBody, &er); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &er); err != nil {
 		return nil, 0, false, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("twelvelabs: parsing embed response: %v", err))
 	}
 
@@ -402,4 +402,11 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 func (p *Provider) Close() error {
 	p.httpClient.CloseIdleConnections()
 	return nil
+}
+
+// readError is the error of an answer that could not be read whole.
+func readError(err error, status int, what string) *models.APIError {
+	apiErr := models.ErrUpstreamProvider(status, "twelvelabs: reading "+what+" response: "+truncateMessage(err.Error()))
+	apiErr.WaitedForMemory = answer.HasWaited(err)
+	return apiErr
 }

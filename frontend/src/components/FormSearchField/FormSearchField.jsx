@@ -10,6 +10,7 @@ import PropTypes from "prop-types";
  *   onChange?: import("react").ChangeEventHandler<HTMLInputElement>,
  *   sx?: object,
  *   InputProps?: object,
+ *   iconProps?: { width?: number, sx?: object },
  *   [key: string]: any,
  * }} props
  */
@@ -18,6 +19,7 @@ const FormSearchField = ({
   onChange,
   sx,
   InputProps = {},
+  iconProps,
   ...rest
 }) => {
   const defaultInputProps = {
@@ -27,6 +29,7 @@ const FormSearchField = ({
           icon="solar:magnifer-linear"
           width={14}
           sx={{ color: "text.secondary" }}
+          {...iconProps}
         />
       </InputAdornment>
     ),
@@ -56,6 +59,7 @@ FormSearchField.propTypes = {
   onChange: PropTypes.func,
   sx: PropTypes.object,
   InputProps: PropTypes.object,
+  iconProps: PropTypes.object,
 };
 
 export default FormSearchField;

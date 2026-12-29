@@ -76,8 +76,8 @@ def scene(observe_project):
 
 
 def _routes(scene) -> list[tuple[str, str, str, dict]]:
-    """(id, method, path, body or query) for E01-E57. E58 is the existing
-    session and trace lists, whose roles the list views own."""
+    """(id, method, path, body or query) for E01-E57 and E59. E58 is the
+    existing session and trace lists, whose roles the list views own."""
     pid = str(scene["project"].id)
     tid = str(scene["topic"].id)
     any_id = str(uuid.uuid4())
@@ -430,6 +430,24 @@ def _routes(scene) -> list[tuple[str, str, str, dict]]:
         ),
         ("E56", "delete", f"/tracer/why/markers/{any_id}/", {}),
         ("E57", "post", "/tracer/why/behaviour/", {"project_id": pid, **window}),
+        (
+            "E59-GET",
+            "get",
+            "/tracer/topics/verdicts/",
+            {"project_id": pid, "unit_id": any_id, "lens": "want"},
+        ),
+        (
+            "E59-POST",
+            "post",
+            "/tracer/topics/verdicts/",
+            {
+                "project_id": pid,
+                "unit_id": any_id,
+                "lens": "want",
+                "read_at": "2026-12-05T10:00:00Z",
+                "verdict": "right",
+            },
+        ),
     ]
 
 
@@ -459,6 +477,7 @@ KINDS = {
             "E51",
             "E55-POST",
             "E56",
+            "E59-POST",
         ],
         WRITE,
     ),
@@ -505,6 +524,8 @@ ROUTE_IDS = [
     "E55-POST",
     "E56",
     "E57",
+    "E59-GET",
+    "E59-POST",
 ]
 
 
@@ -551,7 +572,6 @@ BOUNDS = [
     ("E32", "setup_preview", 10),
     ("E31", "lens_preview", 30),
     ("E27", "split_suggest", 30),
-    ("E28", "add_preview", 60),
     ("E13", "root_cause", 30),
     ("E29", "track", 60),
     ("E34", "explain_map", 120),
@@ -595,6 +615,32 @@ def test_each_hourly_bound_answers_429(
 
     assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, (
         route_id,
+        response.status_code,
+        response.content[:300],
+    )
+    assert response.json()["code"] == "rate_limited"
+
+
+def test_the_add_preview_bound_answers_429(organization, workspace, scene, monkeypatch):
+    from tracer.services.topics import add_preview
+    from tracer.views.topics import edit_tools
+
+    def unavailable(*args, **kwargs):
+        raise add_preview.PreviewUnavailable()
+
+    # The first call passes the bound; nothing past it is under test here.
+    monkeypatch.setattr(add_preview, "preview", unavailable)
+    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_HOUR", 1)
+    routes = {r[0]: r for r in _routes(scene)}
+    _, method, path, payload = routes["E28"]
+    client = _lenient(_member_client(organization, workspace))
+
+    first = _call(client, method, path, payload)
+    response = _call(client, method, path, payload)
+
+    assert first.status_code != status.HTTP_429_TOO_MANY_REQUESTS, first.content
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, (
         response.status_code,
         response.content[:300],
     )

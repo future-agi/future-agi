@@ -22,6 +22,7 @@ from agentcc.models import (
     AgentccDelegatedGrant,
     AgentccOrgConfig,
     AgentccRequestLog,
+    AgentccSavedLogRetention,
 )
 from agentcc.services import (
     auth_bridge,
@@ -74,14 +75,19 @@ class TestRetentionOps:
         )
 
     def test_purge_org_and_expired_request_records_with_error_isolation(
-        self, organization
+        self, organization, settings
     ):
+        # Where the private part of Cloud lies beside this one, only the switch deletes.
+        settings.RETENTION_DELETES_DATA = True
         now = timezone.now()
         AgentccOrgConfig.no_workspace_objects.create(
             organization=organization,
             version=1,
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
+        )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=7
         )
         old_log = AgentccRequestLog.objects.create(
             organization=organization,
@@ -99,7 +105,7 @@ class TestRetentionOps:
         )
 
         with patch(
-            "agentcc.services.retention._saved_gateway_retention_days",
+            "agentcc.services.retention.resolve_org_gateway_log_policy_days",
             return_value=None,
         ):
             result = retention.purge_expired_request_records(now=now)
@@ -115,6 +121,9 @@ class TestRetentionOps:
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
         )
+        AgentccSavedLogRetention.objects.create(
+            organization=other_org, request_log_days=7
+        )
         seen = []
 
         def flaky_purge(org, policy, *, now=None, batch_size=5000):
@@ -125,7 +134,7 @@ class TestRetentionOps:
 
         with (
             patch(
-                "agentcc.services.retention._saved_gateway_retention_days",
+                "agentcc.services.retention.resolve_org_gateway_log_policy_days",
                 return_value=None,
             ),
             patch(

@@ -267,6 +267,29 @@ def test_ten_recipients_are_accepted(auth_client, experiment):
     assert _put(auth_client, experiment, notification_emails=emails).status_code == 200
 
 
+def test_the_regression_mail_opens_the_experiment(settings, mailoutbox):
+    settings.FRONTEND_BASE_URL = "https://app.example.com"
+    svc.send_alert_email(
+        ["owner@example.com"],
+        {
+            "experiment_id": "E1",
+            "experiment_name": "Refunds",
+            "run_id": "R1",
+            "threshold": 1,
+            "regressed": 3,
+            "improved": 0,
+            "unchanged": 4,
+            "not_comparable": 0,
+        },
+    )
+    [message] = mailoutbox
+    html, _mime = message.alternatives[0]
+    # The web route is develop/experiment/:experimentId/data under /dashboard.
+    assert 'href="https://app.example.com/dashboard/develop/experiment/E1/data"' in html
+    assert "Open experiment" in html
+    assert "/dashboard/alerts" not in html
+
+
 def test_schedule_slot_and_dst_math():
     now, wed = _utc(2026, 6, 10, 10, 0), _utc(2026, 6, 10, 10, 0)
     assert svc.latest_slot("daily", "09:00", 0, "UTC", now) == _utc(2026, 6, 10, 9, 0)

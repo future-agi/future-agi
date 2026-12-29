@@ -17,7 +17,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.services.prompt_service import set_default_prompt_version
 from tracer.models.why import COMPLETED, RUNNING, WhyExplanation
-from tracer.services.why import lanes, prompt_restore
+from tracer.services.why import lanes, lookup, prompt_restore
 from tracer.services.why.collectors.prompt import FROM_PROMPTS
 from tracer.tests.test_why_markers import _session
 
@@ -141,6 +141,21 @@ def test_the_plan_offers_the_newest_earlier_released_version(observe_project, st
         "cause": {"id": str(cause.id), "version": "v2.4", "is_default": True},
         "restore": {"id": str(earlier.id), "version": "v2.3", "is_default": False},
     }
+
+
+def test_a_better_version_that_ran_less_is_not_undone(observe_project, story):
+    """The drop came from v2.4 giving way to the version before it: making
+    that one the default would add to it."""
+    event = _prompt_event(story["cause"].id)
+    explanation = _explained(observe_project, event)
+    explanation.result["comparisons"] = {
+        event["id"]: {"shares": {"before": 0.8, "after": 0.2}}
+    }
+    assert prompt_restore.plan(explanation) is None
+    assert lookup.cause_word(explanation.result) == "Support v2.4 ran less"
+    explanation.result["comparisons"][event["id"]]["shares"]["after"] = 1.0
+    assert prompt_restore.plan(explanation) is not None
+    assert lookup.cause_word(explanation.result) == "Support v2.4"
 
 
 def test_the_plan_reads_whether_each_version_is_the_default_now(observe_project, story):

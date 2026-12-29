@@ -6,11 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
-import {
-  RUN_STOP_CONFIRMED_BY,
-  RUN_STOP_KIND,
-  RUN_STOP_STATUS,
-} from "../liveStop.constants";
+import { RUN_STOP_CONFIRMED_BY, RUN_STOP_KIND } from "../liveStop.constants";
+import { RUN_STOP_STATUS } from "src/api/simulate-environments/runLifecycle";
 import LiveRunHeader from "../LiveRunHeader";
 
 vi.mock("src/sections/common/simulation/hooks/useCancelExecution", () => ({
@@ -64,6 +61,15 @@ function buildLiveRun(overrides = {}) {
     ...overrides,
   };
 }
+
+describe("LiveRunHeader summary", () => {
+  it("leaves no empty gap when the run has no time to show", () => {
+    renderLiveRunHeader({ run: buildLiveRun() });
+    expect(screen.getByTestId("live-header-summary")).toHaveTextContent(
+      "1 failed · 0 not scored · Support Line · environment v1",
+    );
+  });
+});
 
 describe("LiveRunHeader status chip tooltip", () => {
   it("puts retried count and original stop history in the status chip tooltip with no extra header text", async () => {

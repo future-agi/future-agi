@@ -1,5 +1,5 @@
 import { Icon } from "@iconify/react";
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import { Box, Button, ButtonBase, Typography, useTheme } from "@mui/material";
 import React, { useState } from "react";
 import SvgColor from "src/components/svg-color";
 import AgentVideoPlayerModal from "../AgentVideoPlayerModal";
@@ -30,14 +30,17 @@ const AgentBasicInfoStepRightSection = () => {
             borderRadius: "4px",
           }}
         >
-          <Box
+          <ButtonBase
+            disableRipple
+            aria-label="Play the agent definition video"
+            onClick={() => setOpen(true)}
             sx={{
               width: "160px",
               height: "90px",
+              alignItems: "flex-start",
+              justifyContent: "flex-start",
               borderRadius: "4px",
-              position: "relative",
             }}
-            onClick={() => setOpen(true)}
           >
             <Box
               sx={{
@@ -54,7 +57,6 @@ const AgentBasicInfoStepRightSection = () => {
                 background: "rgba(0, 0, 0, 0.6)",
                 backdropFilter: "blur(1px)",
                 WebkitBackdropFilter: "blur(4px)",
-                cursor: "pointer",
               }}
             >
               <Icon
@@ -67,6 +69,7 @@ const AgentBasicInfoStepRightSection = () => {
             </Box>
 
             <img
+              alt=""
               src={
                 isDark
                   ? "/assets/synthetic-data-thumbnail_dark.png"
@@ -78,7 +81,7 @@ const AgentBasicInfoStepRightSection = () => {
                 borderRadius: "4px",
               }}
             />
-          </Box>
+          </ButtonBase>
           <Box sx={{ display: "flex", flexDirection: "column", gap: "2px" }}>
             <Typography
               typography="s1"

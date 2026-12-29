@@ -12,7 +12,6 @@ import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
@@ -32,6 +31,10 @@ import {
   GatewayPageFrame,
   GatewayStatusChip,
 } from "../components/frame";
+import {
+  migrateColumnState,
+  withoutWidthsAndPins,
+} from "../components/frame/column-state";
 import { GatewayIcon } from "../shell/gateway-icons";
 import ConfirmDialog from "../components/ConfirmDialog";
 import StackedRowCards, { cardMenuAnchor } from "../components/StackedRowCards";
@@ -83,6 +86,9 @@ const SEVERITY_TONES = {
   warning: "warning",
   info: "neutral",
 };
+
+const RULES_LAYOUT_KEY = "gateway-alert-rules-v2";
+const OLD_RULES_LAYOUT_KEY = "gateway-alert-rules";
 
 const TABS = [
   { slug: "rules", label: "Rules" },
@@ -232,6 +238,13 @@ ChannelTestResult.propTypes = {
   alertingEnabled: PropTypes.bool,
 };
 
+// What deleting a channel does to the rules that notify it: the save takes
+// its name out of each of them.
+function channelDeleteMessage(used) {
+  if (!used) return "No rule notifies this channel. This cannot be undone.";
+  const rules = used === 1 ? "1 rule" : `${used} rules`;
+  return `It is removed from the ${rules} that notify it, which keep sending to their other channels. This cannot be undone.`;
+}
 export default function AlertsSection({ tab = "rules" }) {
   const navigate = useNavigate();
   const stacked = useCardLayout();
@@ -245,6 +258,13 @@ export default function AlertsSection({ tab = "rules" }) {
   } = useGatewayConfig(gatewayId, { meta: { errorHandled: true } });
   const updateConfig = useUpdateConfig();
   const testChannel = useTestAlertChannel();
+  useState(() =>
+    migrateColumnState(
+      OLD_RULES_LAYOUT_KEY,
+      RULES_LAYOUT_KEY,
+      withoutWidthsAndPins,
+    ),
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   // The channel whose Edit is open, and the last channel test's outcome:
@@ -415,14 +435,12 @@ export default function AlertsSection({ tab = "rules" }) {
     [alertingEnabled, sectionsEnforced, savingRule, unconfirmedRules],
   );
 
+  // useUpdateConfig toasts a failed save with the server's reason.
   const save = useCallback(
-    (alerting, successMessage, failureMessage) =>
+    (alerting, successMessage) =>
       updateConfig.mutate(
         { gatewayId, config: { alerting } },
-        {
-          onSuccess: (result) => reportAlertingSaved(result, successMessage),
-          onError: () => enqueueSnackbar(failureMessage, { variant: "error" }),
-        },
+        { onSuccess: (result) => reportAlertingSaved(result, successMessage) },
       ),
     [gatewayId, updateConfig],
   );
@@ -435,22 +453,27 @@ export default function AlertsSection({ tab = "rules" }) {
       save(
         { rules: rules.filter((_, i) => i !== index) },
         `Alert rule "${rule?.name || index + 1}" deleted`,
-        "The alert rule could not be deleted",
       );
     },
     [rules, save],
   );
 
+  // The server takes the deleted channel out of every rule that notifies it
+  // in the same write (agentcc without_removed_channels), as a rename does.
+  // Rules are not sent from here: a cached copy could undo a newer rule edit.
   const deleteChannel = useCallback(
     (index) => {
       const channel = channels[index];
+      const name = channel?.name || index + 1;
+      const used = usedByCount(channel?.name);
       save(
         { channels: channels.filter((_, i) => i !== index) },
-        `Channel "${channel?.name || index + 1}" deleted`,
-        "The channel could not be deleted",
+        used
+          ? `Channel "${name}" deleted and removed from ${used} ${used === 1 ? "rule" : "rules"}`
+          : `Channel "${name}" deleted`,
       );
     },
-    [channels, save],
+    [channels, save, usedByCount],
   );
 
   // Each minimum holds its header: the label, 32 px of padding, the 24 px
@@ -521,7 +544,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "name",
         headerName: "Rule",
-        minWidth: 140,
+        minWidth: 110,
         flex: 1.2,
         valueGetter: ({ data }) => data.name,
         cellRenderer: ({ value }) => <Clipped value={value} />,
@@ -529,7 +552,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "when",
         headerName: "Fires when",
-        minWidth: 180,
+        minWidth: 160,
         flex: 1.8,
         sortable: false,
         valueGetter: ({ data }) => describeRule(data, keyLabel),
@@ -538,7 +561,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "cooldown",
         headerName: "Cooldown",
-        minWidth: 130,
+        minWidth: 106,
         flex: 0.6,
         valueGetter: ({ data }) =>
           data.cooldown || `${DEFAULT_ALERT_COOLDOWN} (default)`,
@@ -549,7 +572,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "severity",
         headerName: "Severity",
-        minWidth: 120,
+        minWidth: 97,
         flex: 0.5,
         valueGetter: ({ data }) => effectiveAlertSeverity(data.severity),
         cellRenderer: ({ value }) => (
@@ -563,7 +586,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "channels",
         headerName: "Notifies",
-        minWidth: 135,
+        minWidth: 100,
         flex: 1.2,
         sortable: false,
         valueGetter: ({ data }) =>
@@ -576,7 +599,7 @@ export default function AlertsSection({ tab = "rules" }) {
         colId: "status",
         headerName: "Status",
         // Holds its longest label, "Not enforced on this gateway".
-        minWidth: 240,
+        minWidth: 188,
         flex: 1,
         valueGetter: ({ data }) => ruleStatus(data).label,
         cellRenderer: ({ data }) => {
@@ -601,6 +624,7 @@ export default function AlertsSection({ tab = "rules" }) {
         minWidth: 56,
         maxWidth: 56,
         flex: 0,
+        pinned: "right",
         sortable: false,
         resizable: false,
         valueGetter: ({ data }) => data.name,
@@ -752,7 +776,7 @@ export default function AlertsSection({ tab = "rules" }) {
             : "Where a rule sends its notification."}
         </Typography>
         <Tooltip
-          title={`A rule runs only on a gateway that enforces org alerting. After a rule fires it waits its cooldown (${DEFAULT_ALERT_COOLDOWN} when none is set) before it can fire again; a 0s cooldown fires on every request past its threshold. Pause keeps the rule saved as Disabled; Resume does not switch org alerting on.`}
+          title={`A rule runs only on a gateway that enforces org alerting. After a rule fires it waits its cooldown (${DEFAULT_ALERT_COOLDOWN} when none is set) before it can fire again; a 0s cooldown fires on every request past its threshold. A rule for too little traffic also fires while there is none, at most once per window; on a gateway with Redis, only when traffic is back. Pause keeps the rule saved as Disabled; Resume does not switch org alerting on.`}
         >
           <IconButton size="small" aria-label="About alert rules">
             <Iconify icon="solar:info-circle-linear" width={16} />
@@ -871,7 +895,7 @@ export default function AlertsSection({ tab = "rules" }) {
           key={active}
           rowData={isRules ? rules : channels}
           columnDefs={isRules ? ruleColumns : channelColumns}
-          stateKey={isRules ? "gateway-alert-rules" : "gateway-alert-channels"}
+          stateKey={isRules ? RULES_LAYOUT_KEY : "gateway-alert-channels"}
           getRowId={(params) => String(params.data.name)}
           height={Math.min(
             520,
@@ -947,7 +971,7 @@ export default function AlertsSection({ tab = "rules" }) {
         }
         message={
           deleteTarget?.kind === "channel"
-            ? "Rules that notify this channel no longer send to it. This cannot be undone."
+            ? channelDeleteMessage(usedByCount(deleteTarget.name))
             : "The gateway no longer checks this rule or sends its notifications. This cannot be undone."
         }
         confirmLabel={

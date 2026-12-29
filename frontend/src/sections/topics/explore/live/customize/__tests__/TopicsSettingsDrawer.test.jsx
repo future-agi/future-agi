@@ -139,7 +139,7 @@ describe("Topics settings", () => {
     h.pricing = { data: { billed: false } };
     setup();
     expect(screen.getByTestId("week-credits")).toHaveTextContent(
-      "No credits on this deployment",
+      "Not billed on this deployment",
     );
     expect(screen.queryByText("credits a week")).toBeNull();
     expect(
@@ -190,6 +190,26 @@ describe("Topics settings", () => {
     expect(h.snack.mock.calls[0][0]).toBe(
       "Settings saved. New sessions use them within about 15 minutes: 20% of sessions, about 4 credits a week.",
     );
+  });
+
+  it("shows what the agent does, and sends it only when it was changed", async () => {
+    const config = { ...CONFIG, agent_description: "Helps people write code." };
+    setup(config);
+    const said = screen.getByLabelText(/What your agent does/);
+    expect(said).toHaveValue("Helps people write code.");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0]).not.toHaveProperty("agent_description");
+    fireEvent.change(said, { target: { value: "" } });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(2));
+    expect(h.save.mock.calls[1][0].agent_description).toBe("");
+    // Basic reads with no model: nothing to tell, so no field.
+    fireEvent.click(screen.getByRole("radio", { name: "Basic" }));
+    expect(screen.queryByLabelText(/What your agent does/)).toBeNull();
   });
 
   it("keeps at least one grouping on", () => {
@@ -273,6 +293,15 @@ describe("Topics settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.save).toHaveBeenCalled());
     expect(h.save.mock.calls[0][0].environment).toBe("production");
+  });
+
+  it("names the growth alert by the project's unit, not a topic", () => {
+    setup({ ...CONFIG, unit_label: { one: "call", many: "calls" } });
+    expect(screen.getByText("Calls grow")).toBeInTheDocument();
+    expect(screen.queryByText("Topic grows")).toBeNull();
+    expect(
+      screen.getByRole("checkbox", { name: "Alert on growth" }),
+    ).toBeInTheDocument();
   });
 
   it("asks for a webhook before any request when an alert has nowhere to go", () => {
@@ -385,6 +414,20 @@ describe("settingsModel", () => {
       "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points. They are listed under Observe › Alerts.",
     );
     expect(alertsText([], "sessions")).toMatch(/^No Topics alerts are on/);
+    // The project-wide growth alert counts all units, not one topic.
+    const second = [
+      alerts[0],
+      alerts[1],
+      { kind: "volume_jump", topic_id: "t1", status: "off", threshold: 20 },
+      { kind: "volume_jump", topic_id: null, status: "on", threshold: 50 },
+    ];
+    expect(alertsText(second, "sessions")).toBe(
+      "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points, or sessions grow more than 50% in a day. They are listed under Observe › Alerts.",
+    );
+    expect(alertsText(second, "sessions")).not.toContain("a topic grows");
+    expect(alertsText([second[3]], "calls")).toContain(
+      "calls grow more than 50% in a day",
+    );
   });
 
   it("lists the project's environments, the saved one kept, unset left out", () => {

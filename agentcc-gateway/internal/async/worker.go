@@ -86,6 +86,27 @@ func CallerMetadataKeysFromContext(ctx context.Context) []string {
 	return slices.Clone(keys)
 }
 
+type routingOptionsContextKey struct{}
+
+// WithRoutingOptions attaches the validated routing options from a queued job
+// to ctx so a remote replica's ProviderFunc can restore RequestContext.Routing.
+func WithRoutingOptions(ctx context.Context, routing *models.RoutingOptions) context.Context {
+	if routing == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, routingOptionsContextKey{}, cloneRoutingOptions(routing))
+}
+
+// RoutingOptionsFromContext returns a fresh copy of the routing options carried
+// on ctx, or nil if none were attached.
+func RoutingOptionsFromContext(ctx context.Context) *models.RoutingOptions {
+	if ctx == nil {
+		return nil
+	}
+	routing, _ := ctx.Value(routingOptionsContextKey{}).(*models.RoutingOptions)
+	return cloneRoutingOptions(routing)
+}
+
 // Worker processes async jobs from a queue. It runs each job with the
 // executor the job carries; it has no provider of its own.
 type Worker struct {
@@ -530,6 +551,7 @@ func (w *Worker) processJob(jobID string) {
 		err = models.ErrInternal("async job has no executor")
 	} else {
 		providerCtx := WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys)
+		providerCtx = WithRoutingOptions(providerCtx, snap.Routing)
 		result, err = exec(providerCtx)
 	}
 	if err == nil && (result == nil || result.Response == nil) {

@@ -22,15 +22,21 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
-from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
-)
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
+from evaluations.engine.billing import (
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
+)
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
 )
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
@@ -2615,13 +2621,15 @@ def _emit_eval_billing(
     api_call_log_row,
     feedback_id=None,
     model=None,
+    target_id=None,
 ):
     """Emit a UsageEvent for the new billing pipeline after a successful eval.
 
     Centralizes the dual-write block used by span/trace/session eval paths.
     Silently no-ops when ee billing modules are unavailable or on any error.
     ``model`` is the model the run resolved (a pinned version's, when it has
-    one); without it the config's model is used.
+    one); without it the config's model is used. ``target_id`` is the span, trace or
+    session that was evaluated.
     """
     if model is None:
         model = getattr(custom_eval_config, "model", None)
@@ -2655,12 +2663,13 @@ def _emit_eval_billing(
             return
         billing_config = BillingConfig.get()
         _cost_dict = result.cost or {}
-        _llm_cost = known_total_cost(
+        _own_key = paid_with_own_key(getattr(result, "evaluator", None))
+        _llm_cost, _cost_unknown = eval_llm_cost(
             _cost_dict,
+            getattr(result, "evaluator", None),
             source="tracer" if not feedback_id else "feedback",
             model=model or "",
         )
-        _cost_unknown = cost_is_unknown(_cost_dict)
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
@@ -2704,6 +2713,8 @@ def _emit_eval_billing(
         _props["raw_cost_usd"] = str(_actual_cost)
         if _cost_unknown:
             _props["pricing_source"] = "unknown"
+        if _own_key:
+            _props.update(OWN_KEY_EVENT_PROPERTIES)
 
         emit(
             UsageEvent(
@@ -2716,6 +2727,16 @@ def _emit_eval_billing(
                 ),
                 amount=credits,
                 properties=_props,
+                **usage_event_id_kwargs(
+                    activity_event_id(
+                        scheduled_activity(),
+                        "tracer_eval",
+                        target_type,
+                        target_id,
+                        getattr(custom_eval_config, "id", None),
+                        feedback_id or "",
+                    )
+                ),
             )
         )
     except Exception:
@@ -3565,6 +3586,7 @@ def _execute_evaluation(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=observation_span_id,
         )
 
         # Parse metadata
@@ -6109,6 +6131,7 @@ def _execute_evaluation_for_trace(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace.id,
         )
 
         metadata = result.metadata
@@ -6407,6 +6430,7 @@ def _execute_evaluation_for_session(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace_session.id,
         )
 
         metadata = result.metadata

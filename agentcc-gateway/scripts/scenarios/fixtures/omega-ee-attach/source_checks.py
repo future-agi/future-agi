@@ -92,16 +92,34 @@ CODE_PATTERNS = [
         r"handler = middleware\.KeyAuthScoped\(authKeyStore, authEnabled, keyGateIPACL\(cfg, tenantStore\), s\.keyScopes\.gate\(\), keyGatedRoots\.\.\.\)\(handler\)",
     ),
     (
-        "the key gate hands missing/unknown keys to MCP sign-in or returns 401, after pending-key 503",
+        "the key gate hands missing/unknown keys to MCP sign-in or returns 401, "
+        "after its 503 answers",
         GW + "middleware/auth.go",
-        r'apiKey := auth\.DelegatedPrincipal\(r\.Context\(\)\)\s*'
-        r'if apiKey == nil && \(IsLicenseAuthorized\(r\.Context\(\)\) \|\| !authEnabled \|\| keyStore == nil\) \{\s*'
-        r'next\.ServeHTTP\(w, r\)\s*return\s*\}\s*rawKey := ""\s*if apiKey == nil \{\s*'
+        r"apiKey := auth\.DelegatedPrincipal\(r\.Context\(\)\)\s*"
+        r"batchPrincipal := false.*?"
+        r"if apiKey == nil && !batchPrincipal && "
+        r"\(IsLicenseAuthorized\(r\.Context\(\)\) \|\| !authEnabled \|\| "
+        r"keyStore == nil\) \{\s*"
+        r'next\.ServeHTTP\(w, r\)\s*return\s*\}\s*rawKey := ""\s*'
+        r"if apiKey == nil && !batchPrincipal \{\s*"
         r'rawKey = gatedAPIKey\(r\)\s*if rawKey != "" \{\s*(?://[^\n]*\n\s*)*'
         r'if keyStore\.ConfigKeyPending\(rawKey\) \{\s*'
         r'writeGateError\(w, r, &models\.APIError\{Status: http\.StatusServiceUnavailable,\s*'
         r'Type: models\.ErrTypeServer, Code: "key_list_not_loaded", Message: "[^"\n]*"\}\)\s*'
-        r'return\s*\}\s*apiKey = keyStore\.Authenticate\(rawKey\)\s*\}\s*\}\s*'
+        r"return\s*\}\s*(?://[^\n]*\n\s*)*"
+        r"if !scopes\.signsInOwnCallers\(r\.URL\.Path\) && "
+        r"keyStore\.KeySyncPending\(rawKey\) \{\s*"
+        r"writeGateError\(w, r, ErrGatewayStarting\(\)\)\s*return\s*\}\s*"
+        r"var authErr error\s*apiKey, authErr = "
+        r"keyStore\.AuthenticateContext\(r\.Context\(\), rawKey\)\s*"
+        r"if authErr != nil \{\s*"
+        r"if errors\.Is\(authErr, auth\.ErrAuthStoreUnavailable\) \{\s*"
+        r"writeGateError\(w, r, ErrAuthStoreUnavailable\(\)\)\s*return\s*\}\s*"
+        r"writeGateError\(w, r, &models\.APIError\{\s*"
+        r"Status:\s+http\.StatusServiceUnavailable,\s*"
+        r'Type:\s+models\.ErrTypeServer,\s*Code:\s+"auth_unavailable",\s*'
+        r'Message:\s+"[^"\n]*",\s*'
+        r'RetryAfter:\s+"1",\s*\}\)\s*return\s*\}\s*\}\s*\}\s*'
         r'if apiKey == nil \{\s*(?://[^\n]*\n\s*)*if scopes\.signsInOwnCallers\(r\.URL\.Path\) \{\s*'
         r'check := func\(orgID string\) \*models\.APIError \{\s*'
         r'return ipACL\.CheckClient\(clientIP, orgID, nil, requestID\)\s*\}\s*'
@@ -128,7 +146,43 @@ CODE_PATTERNS = [
         "a non-Messages path, including MCP, keeps the model-path error writer",
         GW + "middleware/auth_errors.go",
         r"func writeGateError\(w http\.ResponseWriter, r \*http\.Request, apiErr \*models\.APIError\) \{\s*"
-        r"if !isMessagesPath\(r\.URL\.Path\) \{\s*models\.WriteError\(w, apiErr\)\s*return\s*\}",
+        r"defer notifyGateRefusal\(w, r, apiErr\)\s*"
+        r"if !isMessagesPath\(r\.URL\.Path\) \{\s*"
+        r"writeKeyError\(w, r, apiErr\)\s*return\s*\}.*?"
+        r"func writeKeyError\(w http\.ResponseWriter, r \*http\.Request, "
+        r"apiErr \*models\.APIError\) \{\s*"
+        r"if !isGenAIPath\(r\.URL\.Path\) \{\s*"
+        r"models\.WriteError\(w, apiErr\)\s*return\s*\}",
+    ),
+    (
+        "a replica still waiting for its first key list answers 503 gateway_starting "
+        "with Retry-After",
+        GW + "middleware/auth_errors.go",
+        r'const CodeGatewayStarting = "gateway_starting".*?'
+        r"const GatewayStartingRetryAfterSec = 5\s.*?"
+        r"func ErrGatewayStarting\(\) \*models\.APIError \{\s*"
+        r"return &models\.APIError\{\s*"
+        r"Status:\s+http\.StatusServiceUnavailable,\s*"
+        r"Type:\s+models\.ErrTypeServer,\s*Code:\s+CodeGatewayStarting,"
+        r".*?RetryAfterSec: GatewayStartingRetryAfterSec,",
+    ),
+    (
+        "a key store that cannot answer is the key gate's 503 auth_store_unavailable "
+        "with Retry-After",
+        GW + "middleware/auth_errors.go",
+        r"func ErrAuthStoreUnavailable\(\) \*models\.APIError \{\s*"
+        r"return &models\.APIError\{\s*"
+        r"Status:\s+http\.StatusServiceUnavailable,\s*"
+        r'Type:\s+models\.ErrTypeServer,\s*Code:\s+"auth_store_unavailable",'
+        r'\s*Message:\s+"[^"\n]*",\s*RetryAfter:\s+"1",',
+    ),
+    (
+        "the start-up 503 window is 5 minutes and ends when a key list is applied",
+        GW + "auth/key_sync_state.go",
+        r"const StartupKeySyncWindow = 5 \* time\.Minute\s.*?"
+        r"func \(ks \*KeyStore\) KeySyncPending\(raw string\) bool \{\s*"
+        r"if ks == nil \|\| !ks\.controlPlane \|\| ks\.listApplied\.Load\(\).*?"
+        r"if elapsed >= StartupKeySyncWindow \{",
     ),
     (
         "only the canonical Messages subtree uses the alternate error shape",
@@ -166,12 +220,16 @@ CODE_PATTERNS = [
         r'apiErr\.Message = msgMissingGenAIKey\s*\}\s*return apiErr\s*\}',
     ),
     (
-        "the model-path writer preserves message, type, code, param and metadata",
+        "the model-path writer keeps message, type, code, param and metadata, "
+        "with credentials redacted",
         GW + "models/errors.go",
-        r'func WriteError\(w http\.ResponseWriter, err \*APIError\) \{\s*'
+        r"func WriteError\(w http\.ResponseWriter, err \*APIError\) \{.*?"
         r'resp := ErrorResponse\{\s*Error: ErrorDetail\{\s*'
-        r'Message:\s*RedactCredentials\(err\.Message\),\s*Type:\s*err\.Type,\s*'
-        r'Code:\s*err\.Code,\s*Param:\s*err\.Param,\s*Metadata:\s*err\.Metadata,\s*\},\s*\}',
+        r"Message:\s*RedactForCaller\(err\.Message\),\s*"
+        r"Type:\s*RedactForCaller\(err\.Type\),\s*"
+        r"Code:\s*RedactForCaller\(err\.Code\),\s*"
+        r"Param:\s*RedactParam\(err\.Param\),\s*"
+        r"Metadata:\s*RedactErrorMetadata\(err\.Metadata\),\s*\},\s*\}",
     ),
     (
         "the model-path writer sends JSON with the error's HTTP status",
@@ -179,6 +237,9 @@ CODE_PATTERNS = [
         r'w\.Header\(\)\.Set\("Content-Type", "application/json"\)\s*'
         r'if err\.Status == http\.StatusUnauthorized && w\.Header\(\)\.Get\("WWW-Authenticate"\) == "" \{\s*'
         r'w\.Header\(\)\.Set\("WWW-Authenticate", BearerChallenge\)\s*\}\s*'
+        r"if err\.UpstreamStatusVisible && err\.UpstreamStatus > 0 \{\s*"
+        r'w\.Header\(\)\.Set\("x-agentcc-upstream-status", '
+        r"strconv\.Itoa\(err\.UpstreamStatus\)\)\s*\}\s*"
         r'w\.WriteHeader\(err\.Status\)\s*json\.NewEncoder\(w\)\.Encode\(resp\)',
     ),
     (
@@ -187,10 +248,12 @@ CODE_PATTERNS = [
         r'return newAPIError\(http\.StatusUnauthorized, ErrTypeAuthentication, "invalid_api_key", message\)',
     ),
     (
-        "newAPIError keeps the status, type and code it is given (the release line redacts the message)",
+        "newAPIError keeps the status, type and code it is given "
+        "(the message is redacted)",
         GW + "models/errors.go",
         r"func newAPIError\(status int, errType, code, message string\) \*APIError \{\s*\n\s*"
-        r"return &APIError\{Status: status, Type: errType, Code: code, Message: RedactCredentials\(message\)\}",
+        r"return &APIError\{Status: status, Type: errType, Code: code, "
+        r"Message: RedactForCaller\(message\)\}",
     ),
     (
         "the model path's 401 carries the Bearer challenge",
@@ -200,7 +263,23 @@ CODE_PATTERNS = [
     (
         "a refused caller gets id null",
         GW + "mcp/http_auth.go",
-        r'writeRPCDenial\(w, json\.RawMessage\("null"\), s\.unauthorized\(r, fail\.code, fail\.message\)\)',
+        r'writeRPCDenial\(w, json\.RawMessage\("null"\), s\.denial\(r, fail\)\)',
+    ),
+    (
+        "a key store that cannot answer is the MCP layer's 503 auth_store_unavailable "
+        "with Retry-After, not a 401",
+        GW + "mcp/principal.go",
+        r"func \(s \*Server\) denial\(r \*http\.Request, f \*authFailure\) "
+        r"\*Denial \{\s*"
+        r'if f\.code == AuthStoreUnavailable \{.*?h\.Set\("Retry-After", "1"\).*?'
+        r"RPCCode: ErrCodeInternal, HTTPStatus: http\.StatusServiceUnavailable, "
+        r"Header: h, Data: data,\s*"
+        r"\}\s*\}\s*return s\.unauthorized\(r, f\.code, f\.message\)",
+    ),
+    (
+        "JSON-RPC internal error is -32603",
+        GW + "mcp/types.go",
+        r"ErrCodeInternal\s*=\s*-32603",
     ),
     (
         "the caller key is the Authorization bearer, else x-api-key",
@@ -227,15 +306,22 @@ CODE_PATTERNS = [
         GW + "mcp/principal.go",
         r'func \(ia \*identityAuth\) keyPrincipal\(key \*auth\.APIKey\) Principal \{\s*'
         r'id := ia\.keys\.Identity\(key\)\s*'
-        r'return Principal\{Kind: PrincipalKey, KeyID: id\.KeyID, OrgID: id\.OrgID, UserID: id\.UserID\}\s*\}',
+        r"return Principal\{Kind: PrincipalKey, KeyID: id\.KeyID, "
+        r"OrgID: id\.OrgID, UserID: id\.UserID, "
+        r"EndUsers: ia\.keys\.AllowsEndUsers\(key\)\}\s*\}",
     ),
     (
-        "only sync or delegated keys with canonical user_id supply a person identity",
+        "only sync, ephemeral or delegated keys with canonical user_id "
+        "supply a person identity",
         GW + "auth/keystore.go",
         r'func \(ks \*KeyStore\) Identity\(key \*APIKey\) Identity \{\s*'
         r'ks\.mu\.RLock\(\)\s*defer ks\.mu\.RUnlock\(\)\s*'
-        r'id := Identity\{KeyID: key\.ID, OrgID: key\.Metadata\["org_id"\]\}\s*(?://[^\n]*\n\s*)*'
-        r'if key\.Source == "sync" \|\| key\.Source == "delegated" \{\s*'
+        r'id := Identity\{\s*KeyID: key\.ID, OrgID: key\.Metadata\["org_id"\], '
+        r"KeyPrint: key\.print\(\),\s*"
+        r'Internal: key\.KeyType == "internal", FromConfig: key\.Source == "config",'
+        r"\s*\}\s*(?://[^\n]*\n\s*)*"
+        r'if key\.Source == "sync" \|\| key\.Source == "delegated" \|\| '
+        r'key\.Source == "ephemeral" \{\s*'
         r'if user := key\.Metadata\["user_id"\]; uuidRE\.MatchString\(user\) \{\s*'
         r'id\.UserID = user\s*\}\s*\}\s*return id\s*\}',
     ),
@@ -305,9 +391,18 @@ CODE_PATTERNS = [
         r'return newAPIError\(http\.StatusForbidden, ErrTypePermission, "permission_denied", message\)',
     ),
     (
-        "allowed_ips reach a key only from static config; Django sets none",
-        GW + "middleware/clientip.go",
-        r"Django sets no\s*\n//\s*allowed_ips\.",
+        "Django sends a key's allowed_ips in the key list and on a push",
+        "futureagi/agentcc/services/auth_bridge.py",
+        r"def gateway_key_payload\(key, \*, server_metadata=None\):(?:(?!\ndef ).)*?"
+        r'"allowed_ips": key_allowed_ips\(key\.metadata\),',
+    ),
+    (
+        "the gateway takes allowed_ips from the key list into a synced key",
+        GW + "auth/keystore.go",
+        r"func SyncedKeyFromContract\(k \*gatewayadmin\.SyncedKey\) "
+        r"\(SyncedKey, error\) \{.*?"
+        r"allowedIPs, err := ValidateAllowedIPs\(k\.AllowedIps\).*?"
+        r"AllowedIPs:\s+allowedIPs,",
     ),
     (
         "the key gate applies an org's ip_acl while the gateway's is on, or with it off where org configs arrive",
@@ -316,9 +411,9 @@ CODE_PATTERNS = [
         r"case tenantStore != nil && middleware\.OrgIPACLWithoutNodeSwitch\(cfg\):\s*\n\s*return ipacl\.New\(config\.IPACLConfig\{\}, tenantStore\)",
     ),
     (
-        "a static config key gets a legacy id key_<n>",
+        "a static config key gets the id cfg_<n>, which is not of the key_ form",
         GW + "auth/keystore.go",
-        r'id := fmt\.Sprintf\("key_%d", ks\.counter\)',
+        r'id := fmt\.Sprintf\("cfg_%d", ks\.counter\)',
     ),
     (
         "gateways before random key ids reissued ids after a restart",
@@ -326,10 +421,13 @@ CODE_PATTERNS = [
         r"Gateways before random key IDs reissued IDs after a restart",
     ),
     (
-        "access lists match keys, agents and users, with no workspace dimension",
+        "access lists match keys, agents, users and user groups, "
+        "with no workspace dimension for keys",
         GW + "mcp/vserver/access.go",
-        r"type Principal struct \{\s*KeyID\s+string\s+AgentID\s+string\s+UserID\s+string\s*\}.*"
-        r"return listed\(a\.Keys, p\.KeyID\) \|\| listed\(a\.Agents, p\.AgentID\) \|\| listed\(a\.Users, p\.UserID\)",
+        r"type Principal struct \{\s*KeyID\s+string\s+AgentID\s+string\s+"
+        r"UserID\s+string\s+Groups\s+\[\]string\s*\}.*"
+        r"return listed\(a\.Keys, p\.KeyID\) \|\| listed\(a\.Agents, p\.AgentID\) "
+        r"\|\| listedUserOrGroup\(a\.Users, p\)",
     ),
     (
         "access rules are judged on the addressed virtual server only",
@@ -391,10 +489,9 @@ CODE_PATTERNS = [
     (
         "the organization-admin permission checks the request organization's membership level",
         "futureagi/agentcc/permissions.py",
-        r'def is_gateway_admin\(request\) -> bool:\s*"""[^\"]*"""\s*'
-        r'user = getattr\(request, "user", None\)\s*organization = getattr\(request, "organization", None\)\s*'
-        r'if user is None or not user\.is_authenticated or organization is None:\s*return False\s*'
+        r"def may_change_gateway\(user, organization\) -> bool:.*?"
         r'level = user\.get_membership_level\(organization\)\s*return level is not None and level >= Level\.ADMIN'
+        r".*?def is_gateway_admin\(request\) -> bool:.*?return may_change_gateway\("
         r'.*?class IsOrgGatewayAdmin\(BasePermission\):\s*"""[^\"]*"""\s*message = GATEWAY_ADMIN_MESSAGE\s*'
         r'def has_permission\(self, request, view\):\s*return is_gateway_admin\(request\)',
     ),
@@ -425,14 +522,39 @@ CODE_PATTERNS = [
         r"def get_gateway_client\(\):.*?base_url=AGENTCC_GATEWAY_INTERNAL_URL,",
     ),
     (
-        "POST /-/keys creates the key in this replica's store",
+        "POST /-/keys creates the key, with its expiry, in this replica's store",
         GW + "server/admin_keys.go",
-        r"key, rawKey := h\.keyStore\.Create\(req\.Name, owner, req\.Models, req\.Providers, req\.Metadata\)",
+        r"key, rawKey = h\.keyStore\.CreateExpiring\(req\.Name, owner, "
+        r"req\.Models, req\.Providers, req\.Metadata, mode, expiresAt\)",
     ),
     (
-        "a replica authenticates a key from its own store only",
+        "with Redis, the gateway wires a shared store for newly created keys",
+        GW + "server/server.go",
+        r"if stateRedis != nil \{\s*"
+        r"sharedKeys := redisstate\.NewSharedKeyStore\(stateRedis, [^\n]*\)\s*"
+        r"keyStore\.SetSharedKeyLookup\(sharedKeys\.Lookup\)\s*"
+        r"s\.keyHandlers\.SetSharedCreatedKeyStore\(sharedKeys\)",
+    ),
+    (
+        "a replica reads a key it does not hold from the shared store, "
+        "where one is wired",
         GW + "auth/keystore.go",
-        r"func \(ks \*KeyStore\) Authenticate\(rawKey string\) \*APIKey \{\s*\n\s*hash := HashKey\(rawKey\).*?key, ok := ks\.byHash\[hash\]",
+        r"func \(ks \*KeyStore\) lookupOrFetch\(ctx context\.Context, hash string\) "
+        r"\*APIKey \{.*?"
+        r"lookup := ks\.sharedLookup\s*ks\.mu\.RUnlock\(\)\s*"
+        r"if lookup == nil \{\s*return nil\s*\}.*?"
+        r"fetched, err := lookup\(fetchCtx, hash\)",
+    ),
+    (
+        "key authentication looks an unknown key up in the shared store",
+        GW + "auth/revocation_check.go",
+        r"func \(ks \*KeyStore\) activeWithRevocationCtx\(.*?"
+        r"if ks\.lookupOrFetch\(ctx, hash\) == nil \{",
+    ),
+    (
+        "the shared copy of a created key lasts 15 minutes at most",
+        GW + "auth/keystore.go",
+        r"const SharedKeyCopyLife = 15 \* time\.Minute",
     ),
     (
         "other replicas load a key on their next key sync, from /agentcc/api-keys/bulk/",
@@ -448,17 +570,32 @@ CODE_PATTERNS = [
     (
         "the gateway passes control_plane.sync_interval to the sync",
         "agentcc-gateway/cmd/agentcc/main.go",
-        r"go tenant\.RunControlPlaneSync\(syncCtxBg, cfg\.ControlPlane\.SyncOnStartup, cfg\.ControlPlane\.SyncInterval,",
+        r"go tenant\.RunControlPlaneSyncWithReady\(syncCtxBg, "
+        r"cfg\.ControlPlane\.SyncOnStartup, "
+        r"cfg\.ControlPlane\.SyncInterval,",
+    ),
+    (
+        "with a control plane set, sync_interval is 60 s at most and never 0",
+        GW + "config/config.go",
+        r"func \(c \*ControlPlaneConfig\) BoundKeySyncInterval\(\) \{\s*"
+        r'if c\.URL != "" && '
+        r"\(c\.SyncInterval <= 0 \|\| c\.SyncInterval > time\.Minute\) \{.*?"
+        r"c\.SyncInterval = time\.Minute",
     ),
     (
         "a revocation is broadcast to every replica over Redis",
         GW + "server/admin_keys.go",
-        r"revoked := h\.keyStore\.Revoke\(keyID\).*?h\.revocationPublisher\.Publish\(r\.Context\(\), keyID\)",
+        r"revoked, keyHash, prevHash := "
+        r"h\.keyStore\.RevokeVersionedWithIdentities\(keyID, version\).*?"
+        r"publishErr = pub\.PublishCredentialWithError\("
+        r"r\.Context\(\), keyID, keyHash\).*?"
+        r"h\.revocationPublisher\.Publish\(r\.Context\(\), keyID\)",
     ),
     (
-        "every replica revokes a key another replica broadcast",
+        "every replica applies a revocation another replica broadcast",
         "agentcc-gateway/cmd/agentcc/main.go",
-        r"go broadcaster\.Subscribe\(syncCtxBg, func\(keyID string\) \{\s*\n\s*keyStore\.Revoke\(keyID\)",
+        r"go broadcaster\.Subscribe\(syncCtxBg, func\(message string\) \{\s*\n\s*"
+        r"keyStore\.ApplyRevocation\(message\)",
     ),
     (
         "with MCP off, no MCP route is registered",
@@ -542,15 +679,16 @@ CODE_PATTERNS = [
     (
         "revoking marks a key revoked even when the gateway cannot be reached",
         "futureagi/agentcc/services/auth_bridge.py",
-        r'def revoke_key\(api_key\):(?:(?!\ndef ).)*?api_key\.status = AgentccAPIKey\.REVOKED\s*\n\s*'
-        r'api_key\.save\(update_fields=\["status", "updated_at"\]\)\s*\n\s*gateway_failed = False\s*\n\s*'
-        r'try:\s*\n\s*client = get_gateway_client\(\)\s*\n\s*client\.revoke_key\(api_key\.gateway_key_id\)\s*\n\s*'
-        r'except GatewayClientError:(?:(?!\ndef ).)*?gateway_failed = True\s*\n\s*return api_key, gateway_failed',
+        r"def revoke_key\(api_key\):(?:(?!\ndef ).)*?gateway_failed = False\s*try:\s*"
+        r"client = get_gateway_client\(\)\s*"
+        r"client\.revoke_key\(api_key\.gateway_key_id\)\s*"
+        r"except GatewayClientError as exc:(?:(?!\ndef ).)*?gateway_failed = True"
+        r"(?:(?!\ndef ).)*?_mark_revoked\(api_key\)\s*return api_key, gateway_failed",
     ),
     (
         "the key list the gateway pulls holds live keys only",
         "futureagi/agentcc/views/api_key_bulk.py",
-        r"loadable = gateway_loadable_keys\(\)\s*\n\s*result = gateway_key_payloads\(loadable\)",
+        r'qs = _live_keys\(\)\.order_by\("id"\).*?gateway_key_payload\(row',
     ),
     # The EE agent key is scoped (spec sections 3.3, 3.5, 3.7 and 5.3).
     (
@@ -560,9 +698,12 @@ CODE_PATTERNS = [
         r"Type:\s+models\.ErrTypePermission,\s*\n\s*Code:\s+CodeScopeDenied,",
     ),
     (
-        "the mcp scope is the MCP endpoint's subtree; models is POST chat/completions, embeddings, responses",
+        "the mcp scope is the MCP endpoint's subtree; "
+        "models is POST chat/completions, embeddings, responses, messages",
         GW + "keyscope/scope.go",
-        r'"/v1/chat/completions": "POST",\s*\n\s*"/v1/embeddings":\s+"POST",\s*\n\s*"/v1/responses":\s+"POST",.*?'
+        r'"/v1/chat/completions":\s+"POST",\s*"/v1/embeddings":\s+"POST",\s*'
+        r'"/v1/responses":\s+"POST",\s*'
+        r'"/v1/messages":\s+"POST",\s*"/v1/messages/count_tokens":\s+"POST",\s*\}.*?'
         r'c == root \|\| strings\.HasPrefix\(c, root\+"/"\)',
     ),
     (
@@ -608,8 +749,9 @@ CODE_PATTERNS = [
     (
         "under the org lock the mint checks its Idempotency-Key's record before the cap and before the gateway",
         "futureagi/agentcc/services/mcp_service_provisioning.py",
-        r"lock_org\(org\.pk\).*?prior = mint_idempotency\.claim\(.*?if prior is None:\s*\n\s*api_key, raw_key = _provision_locked\("
-        r".*?mint_idempotency\.remember\(",
+        r"lock_org\(org\.pk\).*?prior = mint_idempotency\.claim\(.*?"
+        r"if prior is None:.*?"
+        r"api_key, raw_key = _provision_locked\(.*?mint_idempotency\.remember\(",
     ),
     (
         "a replay is 409 agent_key_mint_replayed with the key's fields; another request is 422 idempotency_key_reused",
@@ -632,7 +774,8 @@ CODE_PATTERNS = [
         "EE's service credential may read the workspace's agent keys (the find), as an Owner or Admin may",
         "futureagi/agentcc/views/ee_agent_key_policy.py",
         r"authentication_classes = \[\s*\n\s*EEServiceCredentialIfPresent,.*?"
-        r"permission_classes = \[IsEEServiceCredential \| \(IsAuthenticated & IsOrgGatewayAdmin\)\]",
+        r"permission_classes = \[\s*IsEEServiceCredential \| "
+        r"\(IsAuthenticated & IsOrgGatewayAdminRole\)\s*\]",
     ),
 ]
 
@@ -663,9 +806,10 @@ def ready_waits_for_key_list(root):
     ready = go_body(server, "func (s *Server) readyHandler(")
     main = read(root, "agentcc-gateway/cmd/agentcc/main.go")
     sync = re.search(
-        r"\n\s*go tenant\.RunControlPlaneSync\(syncCtxBg, cfg\.ControlPlane\.SyncOnStartup, "
+        r"\n\s*go tenant\.RunControlPlaneSyncWithReady\(syncCtxBg, "
+        r"cfg\.ControlPlane\.SyncOnStartup, "
         r"cfg\.ControlPlane\.SyncInterval,\s*cfg\.ControlPlane\.URL, cfg\.ControlPlane\.AdminToken, "
-        r"tenantStore, keyStore\)\n",
+        r"tenantStore, keyStore, srv\.MarkInitialSyncDone\)\n",
         main,
     )
     serve = main.find("if err := srv.Start(); err != nil {")
@@ -764,6 +908,8 @@ def code_checks(root, schema):
     codes = set(
         re.findall(r'Auth\w+\s*=\s*"([a-z_]+)"', read(root, GW + "mcp/principal.go"))
     )
+    # A 503, not a 401 (spec section 5.3): CODE_PATTERNS pins how it is answered.
+    codes.discard("auth_store_unavailable")
     data = set(
         defs["mcp_protocol_error"]["properties"]["body"]["properties"]["error"][
             "properties"
@@ -803,15 +949,18 @@ def code_checks(root, schema):
     create = go_body(keys, "func (h *KeyHandlers) CreateKey(")
     good = (
         create is not None
-        and "h.keyStore.Create(" in create
+        and "h.keyStore.CreateExpiring(" in create
+        and "h.sharedCreatedKeys.Save(" in create
         and "Publish" not in create
         and "revocationPublisher" not in create
     )
     out.append(
         (
-            "creating a key broadcasts nothing to the other replicas (revoking does)",
+            "creating a key saves it to the shared store and broadcasts nothing "
+            "(revoking does)",
             good
-            or "CreateKey now broadcasts: update spec section 3.1 (the key window) and integrator note R4",
+            or "how CreateKey shares a new key with the other replicas differs from "
+            "spec section 3.1 (the key window): update that section and this check",
         )
     )
     out.append(
@@ -822,12 +971,19 @@ def code_checks(root, schema):
             "that starts (section 4.2's 401 window stays), and change this check",
         )
     )
-    synced = go_body(read(root, GW + "auth/keystore.go"), "type SyncedKey struct {")
+    store = read(root, GW + "auth/keystore.go")
+    synced = go_body(store, "type SyncedKey struct {")
+    good = (
+        synced is not None
+        and "AllowedIPs" in synced
+        and re.search(r"AllowedIPs:\s+sk\.AllowedIPs,", store) is not None
+    )
     out.append(
         (
-            "a synced (Django) key carries no allowed_ips at the gateway",
-            (synced is not None and "AllowedIPs" not in synced)
-            or "SyncedKey now has AllowedIPs: update spec section 3.3 rule 3 and section 5.3",
+            "a synced (Django) key carries its allowed_ips at the gateway",
+            good
+            or "a synced key's allowed_ips differ from spec section 3.3 rule 3 and "
+            "section 5.3: update both and this check",
         )
     )
     written = set(

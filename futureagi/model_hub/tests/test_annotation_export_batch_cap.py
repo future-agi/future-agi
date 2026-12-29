@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from unittest import mock
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.test.utils import CaptureQueriesContext, override_settings
 from rest_framework import status
 
@@ -54,6 +54,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 
 EXPORT_URL = "/model-hub/annotation-queues/{queue_id}/export/"
+EXPORT_TO_DATASET_URL = "/model-hub/annotation-queues/{queue_id}/export-to-dataset/"
 
 
 def _unwrap(data):
@@ -670,3 +671,95 @@ def test_export_trace_items_no_project_n_plus_one(
     # dropped from the export queryset).
     point_reads = _project_point_reads(cap)
     assert len(point_reads) <= 1, [q["sql"] for q in point_reads]
+
+
+@pytest.mark.django_db
+def test_export_to_dataset_failure_after_create_leaves_no_dataset(
+    auth_client, organization, workspace, user
+):
+    """A write failure mid-export rolls back the newly created dataset, columns,
+    and rows so an immediate retry with the same name succeeds."""
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=3
+    )
+    queue = seed["queue"]
+    QueueItem.objects.filter(queue=queue).update(status=QueueItemStatus.COMPLETED.value)
+    export_name = f"atomic-export-{uuid.uuid4().hex[:8]}"
+    columns_before = Column.objects.count()
+    rows_before = Row.objects.count()
+    url = EXPORT_TO_DATASET_URL.format(queue_id=queue.id)
+    payload = {"dataset_name": export_name, "status_filter": "all"}
+
+    prev_raise = auth_client.raise_request_exception
+    auth_client.raise_request_exception = False
+    try:
+        with mock.patch.object(
+            Cell.objects, "bulk_create", side_effect=DatabaseError("boom")
+        ):
+            failed = auth_client.post(url, payload, format="json")
+    finally:
+        auth_client.raise_request_exception = prev_raise
+
+    assert failed.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert not Dataset.objects.filter(name=export_name).exists()
+    assert Column.objects.count() == columns_before
+    assert Row.objects.count() == rows_before
+
+    retry = auth_client.post(url, payload, format="json")
+    assert retry.status_code == status.HTTP_200_OK, retry.data
+    result = _unwrap(retry.data)
+    assert result["rows_created"] == 3
+    assert Dataset.objects.filter(name=export_name).exists()
+
+
+@pytest.mark.django_db
+def test_export_to_dataset_existing_dataset_failure_adds_no_rows(
+    auth_client, organization, workspace, user
+):
+    """A write failure while appending to an existing dataset leaves its rows,
+    columns, and column_order untouched."""
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=3
+    )
+    queue = seed["queue"]
+    QueueItem.objects.filter(queue=queue).update(status=QueueItemStatus.COMPLETED.value)
+
+    target = Dataset.objects.create(
+        name=f"existing-target-{uuid.uuid4().hex[:8]}",
+        source=DatasetSourceChoices.BUILD.value,
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    seed_col = Column.objects.create(
+        name="seed_col",
+        data_type=DataTypeChoices.TEXT.value,
+        dataset=target,
+        source=SourceChoices.OTHERS.value,
+        status=StatusType.COMPLETED.value,
+    )
+    target.column_order = [str(seed_col.id)]
+    target.column_config = {str(seed_col.id): {"is_frozen": False, "is_visible": True}}
+    target.save(update_fields=["column_order", "column_config"])
+    seed_row = Row.objects.create(dataset=target, order=1)
+    Cell.objects.create(dataset=target, row=seed_row, column=seed_col, value="keep")
+
+    url = EXPORT_TO_DATASET_URL.format(queue_id=queue.id)
+    payload = {"dataset_id": str(target.id), "status_filter": "all"}
+
+    prev_raise = auth_client.raise_request_exception
+    auth_client.raise_request_exception = False
+    try:
+        with mock.patch.object(
+            Cell.objects, "bulk_create", side_effect=DatabaseError("boom")
+        ):
+            failed = auth_client.post(url, payload, format="json")
+    finally:
+        auth_client.raise_request_exception = prev_raise
+
+    assert failed.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR
+    target.refresh_from_db()
+    assert Row.objects.filter(dataset=target, deleted=False).count() == 1
+    assert Column.objects.filter(dataset=target, deleted=False).count() == 1
+    assert Cell.objects.filter(dataset=target, deleted=False).count() == 1
+    assert list(target.column_order or []) == [str(seed_col.id)]

@@ -3,7 +3,7 @@
 // the messages around one far back (`around`), apart from the rest until the
 // two touch.
 import { useCallback, useMemo, useRef } from "react";
-import { isEqual } from "lodash";
+import isEqual from "lodash/isEqual";
 import {
   replaceEqualDeep,
   useMutation,
@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-query";
 
 import { listHarnessChatHistory } from "src/api/harness/harness";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 
 /**
  * The chat items held and the ones just received, as one list in order. The
@@ -187,7 +188,7 @@ export function useChatRead(read, jobId, conversation) {
     meta: { errorHandled: true },
     mutationFn: ({ id, asked }) => listHarnessChatHistory(id, asked),
     onSuccess: (page, { id, asked, messageId, wanted, conversationId }) => {
-      queryClient.setQueryData(["harness-job", id], (job) => {
+      queryClient.setQueryData(harnessJobKeys.detail(id), (job) => {
         const held = job?.conversation;
         // Only onto the list it was read for: that starts over when some are missed.
         if (
@@ -239,7 +240,7 @@ export function useOpenChatAt(jobId, conversation) {
             return false;
           throw error;
         }
-        const job = queryClient.getQueryData(["harness-job", jobId]);
+        const job = queryClient.getQueryData(harnessJobKeys.detail(jobId));
         if (holdsMessage(job?.conversation, messageId)) return true;
         throw new Error("The chat moved on while the message was read.");
       },

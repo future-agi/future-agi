@@ -46,6 +46,8 @@ import {
   readReturnToIssue,
   saveReturnToIssue,
 } from "./workspace/returnToIssue";
+import ReturnToTopicBanner from "./workspace/ReturnToTopicBanner";
+import { NEW_ENVIRONMENT } from "./workspace/returnToTopic";
 
 // The build drawer's code ways keep the connect flow's draft; the open one is
 // in the drawer, not the strip.
@@ -260,6 +262,8 @@ export default function EnvironmentsHome() {
         overflow: "hidden",
       }}
     >
+      {/* A topic whose sessions need an environment first leads here. */}
+      <ReturnToTopicBanner environmentId={NEW_ENVIRONMENT} />
       <PageHeader
         sx={{ px: 3, pt: 2, mb: 1.5, flexShrink: 0 }}
         title={ENVIRONMENTS_HEADER.title}

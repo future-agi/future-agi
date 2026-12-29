@@ -2410,6 +2410,22 @@ _KNOWN_AGENT_SERVICE_API_KEYS = frozenset(
 )
 
 
+# Model keys v1.68.0 did not know: it only warned when an agent's code read one.
+_MODEL_KEYS_NEW_SINCE_1_68 = frozenset(
+    {
+        "CEREBRAS_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "FIREWORKS_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENROUTER_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "TOGETHER_API_KEY",
+        "XAI_API_KEY",
+    }
+)
+
+
 def _merge_required_env_detectors(
     *,
     source_required: AbstractSet[str],
@@ -2596,6 +2612,15 @@ def _connector_credential_readiness(
             - file_aliases
             - family_aliases
         )
+        if provided & MODEL_PROVIDER_API_KEYS and not provided.intersection(candidates):
+            # Beside a given model key, newer ones only the code reads form no choice.
+            candidates = [
+                name
+                for name in candidates
+                if name not in _MODEL_KEYS_NEW_SINCE_1_68
+                or name in scan_choice_names
+                or name in safe_scan_required
+            ]
         if len(candidates) > 1:
             llm_options = candidates
             required_api_keys -= set(llm_options)
@@ -2610,6 +2635,15 @@ def _connector_credential_readiness(
         required_api_keys -= nullable_model - (
             scan_named if len(scan_named) == 1 else set()
         )
+    if not remote and provided & MODEL_PROVIDER_API_KEYS:
+        # With a model key given, one of these that only the code reads stays optional.
+        newer_model_keys = (
+            (required_api_keys & _MODEL_KEYS_NEW_SINCE_1_68)
+            - provided
+            - safe_scan_required
+        )
+        required_api_keys -= newer_model_keys
+        merged_gate_optional |= newer_model_keys
     other_choice_names = {name for grp in other_choice_groups for name in grp}
     optional_extra = (
         set()
@@ -7181,6 +7215,7 @@ class HostedHarnessProvider:
                 status=status.HTTP_400_BAD_REQUEST,
             )
         from simulate.services.harness_usage import require_harness_call_usage
+        from simulate.services.run_limit_unit import refuse_limit_from_outdated_page
 
         try:
             require_harness_call_usage(environment)
@@ -7211,6 +7246,9 @@ class HostedHarnessProvider:
         created = False
         requeued = None
         try:
+            refuse_limit_from_outdated_page(
+                request, request.validated_data.get("max_credits")
+            )
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)
@@ -9010,8 +9048,8 @@ class HostedHarnessProvider:
     def _extend_in_chat(
         self, request, job, count, guidance, client_request_id
     ) -> Response:
-        """Extend where drafts apply: a builder request whose scenarios land in the
-        unsaved changes."""
+        """Extend through the builder: where drafts apply its scenarios land in the
+        unsaved changes; a composition's builder saves them as its chat does."""
         from uuid import uuid4
 
         from simulate.services.harness_environment import scenario_count
@@ -9145,6 +9183,22 @@ class HostedHarnessProvider:
                     )
                 metadata = (job.payload or {}).get("metadata") or {}
                 if not metadata.get("authoring_object_key"):
+                    from simulate.services.public_benchmarks import (
+                        is_public_benchmark_environment,
+                    )
+
+                    # A composition has no snapshot to replay: its workspace is assembled
+                    # from its releases, so its builder adds them, as its chat does. A
+                    # benchmark is locked, so its builder could never save them.
+                    if (
+                        job.environment_id is None
+                        and metadata.get("release_composition")
+                        and not is_public_benchmark_environment(job)
+                    ):
+                        require_harness_authoring(str(organization.id))
+                        return self._extend_in_chat(
+                            request, job, count, guidance, client_request_id
+                        )
                     raise HostedHarnessError(
                         "extend_authoring_snapshot_missing",
                         "This run predates deterministic scenario reuse. Start one new "

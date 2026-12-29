@@ -65,7 +65,9 @@ from tracer.serializers.topics_edit_tools import (
     TopicEditV2ResponseSerializer,
 )
 from tracer.services.topics import alerts as topic_alerts
+from tracer.services.topics import night
 from tracer.services.topics.gate import topics_gated
+from tracer.services.topics.store import TOOK, lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -120,10 +122,12 @@ def _sorting_progress(progress) -> bool:
 
 
 def _edit_item(edit: TopicEdit) -> dict:
+    # Where a move's sessions were is kept for its undo alone, and can be long.
+    payload = {k: v for k, v in (edit.payload or {}).items() if k != TOOK}
     return {
         "id": edit.id,
         "op": edit.op,
-        "payload": edit.payload or {},
+        "payload": payload,
         "actor": actor(edit.actor),
         "at": edit.at,
         "taxonomy_version": edit.taxonomy_version,
@@ -139,7 +143,7 @@ def _list_versions(project, lens: str, current: int) -> dict:
     topic list (the setup version the current list grew from): when Topics
     made it and how many topics it found, for the history's first entry.
     A topic first seen within a day of the setup was found by it; one the
-    nightly run found later was not."""
+    nightly run found later was not, also where its sessions are older."""
     versions = TopicTaxonomyVersion.objects.filter(project=project, lens=lens)
     newest = versions.filter(version=current).first() if current else None
     setups = versions.filter(source=TopicTaxonomySource.SETUP)
@@ -147,12 +151,15 @@ def _list_versions(project, lens: str, current: int) -> dict:
     first = None
     if setup is not None:
         at = _version_at(setup)
-        found = Topic.objects.filter(
-            project=project,
-            lens=lens,
-            parent__isnull=True,
-            origin=TopicOrigin.DISCOVERED,
+        found = night.in_sight(
+            Topic.objects.filter(
+                project=project,
+                lens=lens,
+                parent__isnull=True,
+                origin=TopicOrigin.DISCOVERED,
+            )
         ).exclude(name__iexact=OTHER_TOPIC)
+        found = found.exclude(created_version__gt=setup.version)
         if at is not None:
             found = found.filter(
                 Q(first_seen_at__isnull=True)
@@ -313,6 +320,28 @@ class _Change:
         self.lens = data["lens"]
         self.now = timezone.now()
         self._next = None
+        self._moved_ids: list[str] = []
+
+    def read_first(self) -> None:
+        """What a change reads before its transaction locks the project: the
+        units a move names. Dots picked on the map (``map_end``, the end of
+        the map's window) each move every unit they stand for, not only their
+        own, and finding those can build the whole map."""
+        if self.data["op"] != "move_session":
+            return
+        raw = (
+            [self.data["session_id"]]
+            if (self.data.get("session_id") or "").strip()
+            else self.data.get("unit_ids") or []
+        )
+        self._moved_ids = _unique(_canonical(u) for u in raw)
+        map_end = self.data.get("map_end")
+        if map_end is not None and self._moved_ids:
+            from tracer.services.topics import map_read
+
+            self._moved_ids = map_read.represented_units(
+                self.project, self.lens, self._moved_ids, end=map_end
+            )
 
     # ── shared ────────────────────────────────────────────────────────────
     def next_version(self) -> int:
@@ -388,10 +417,14 @@ class _Change:
         }
 
     def facts(self, unit_ids) -> list:
+        """The units' readings, with only what placing them needs: they are
+        read while the project is locked, and a move from the map can carry
+        thousands, each reading with its text and a vector per lens."""
         from tracer.services.topics import store
 
         unit = getattr(self.config, "unit", None) or "sessions"
-        return list(store.facts(self.project, unit=unit, unit_ids=set(unit_ids)))
+        rows = store.facts(self.project, unit=unit, unit_ids=set(unit_ids))
+        return list(rows.only("project_id", "unit_id", "started_at", "deleted"))
 
     def place(self, facts, topic_id, version: int) -> None:
         """A person's placement of ``facts`` in a topic (None for Other), in
@@ -408,6 +441,15 @@ class _Change:
             taxonomy_version=version,
         )
 
+    def places_of(self, unit_ids, rows) -> dict[str, tuple]:
+        """Where each of ``unit_ids`` is by its assignment in ``rows``, as
+        ``store.note_took`` notes it (UNPLACED: it has none)."""
+        from tracer.services.topics import store
+
+        placed = store.placed_now(rows)
+        unplaced = (None, None, store.UNPLACED, None)
+        return {unit_id: placed.get(unit_id, unplaced) for unit_id in unit_ids}
+
     def seed(self, topic, unit_ids, version: int) -> int:
         """Places the sessions ``unit_ids`` in an added ``topic`` as a
         person's, and notes where each was, so undoing the add or removing
@@ -418,12 +460,10 @@ class _Change:
         if not facts:
             return 0
         found = [str(fact.unit_id) for fact in facts]
-        before = store.placed_now(
-            store.assignments(self.project, self.lens, unit_ids=set(found))
+        moves = self.places_of(
+            found, store.assignments(self.project, self.lens, unit_ids=set(found))
         )
         self.place(facts, topic.id, version)
-        unplaced = (None, None, store.UNPLACED, None)
-        moves = {unit_id: before.get(unit_id, unplaced) for unit_id in found}
         topic.origin_ref = store.note_took(topic.origin_ref, moves, self.now)
         self._save(topic, "origin_ref")
         return len(facts)
@@ -492,6 +532,7 @@ class _Change:
         topic.human_locked = True
         topic.named_by = "human"
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return _Done(payload, [str(topic.id)], self.next_version())
 
     def hide(self) -> _Done:
@@ -739,43 +780,36 @@ class _Change:
         return _Done(payload, made_ids, version, [*made_ids, str(source.id)])
 
     def move_session(self) -> _Done:
-        raw = (
-            [self.data["session_id"]]
-            if (self.data.get("session_id") or "").strip()
-            else self.data.get("unit_ids") or []
-        )
-        unit_ids = _unique(_canonical(u) for u in raw)
+        unit_ids = self._moved_ids
         into = self.data.get("into")
         target = None
         if into:
             target = self.open_target(into, "Choose a topic of this grouping.")
-        # Dots picked on the map (the end of the map's window): each moves
-        # every unit it stands for, not only its own.
-        map_end = self.data.get("map_end")
-        if map_end is not None and unit_ids:
-            from tracer.services.topics import map_read
-
-            unit_ids = map_read.represented_units(
-                self.project, self.lens, unit_ids, end=map_end
-            )
+        # Read again under the lock: a unit removed since is left out.
         facts = self.facts(unit_ids)
         if not facts:
             raise _Refused(self.gm.not_found("These sessions aren't sorted yet."))
         from tracer.services.topics import store
 
         found = [str(fact.unit_id) for fact in facts]
+        rows = list(store.assignments(self.project, self.lens, unit_ids=set(found)))
         held = {
             str(row.unit_id): (str(row.topic_id) if row.topic_id else None)
-            for row in store.assignments(self.project, self.lens, unit_ids=set(found))
+            for row in rows
         }
+        # The whole place of each, with its subtopic, placer and distance, so
+        # Undo gives it back as it was, not as a person's.
+        was = self.places_of(found, rows)
         version = self.current_version()
         self.place(facts, target.id if target else None, version)
+        placed = set(found)
         payload: dict[str, Any] = {
             "unit_ids": found,
             "into": str(target.id) if target else None,
             "into_name": target.name if target else None,
             "from": {unit_id: held.get(unit_id) for unit_id in found},
-            "skipped": [u for u in unit_ids if u not in set(found)],
+            "skipped": [u for u in unit_ids if u not in placed],
+            **store.note_took({}, was, self.now, at_most=len(was)),
         }
         affected = _unique([payload["into"], *payload["from"].values()])
         return _Done(payload, affected, version)
@@ -926,6 +960,7 @@ class _Change:
             topic.description = payload.get("description_from") or ""
             fields.append("description")
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return {"topic_ids": [str(topic.id)], "name": topic.name}, []
 
     def _undo_hide(self, payload):
@@ -1055,14 +1090,29 @@ class _Change:
         )
 
     def _undo_move_session(self, payload):
+        from tracer.services.topics import store
+
         before = payload.get("from") or {}
         facts = self.facts(list(before))
         version = self.current_version()
-        by_topic: dict = {}
-        for fact in facts:
-            by_topic.setdefault(before.get(str(fact.unit_id)), []).append(fact)
-        for topic_id, group in by_topic.items():
-            self.place(group, topic_id, version)
+        note = store.took_note(payload)
+        if note is not None:
+            into = payload.get("into")
+            if into:
+                # A session moved into a topic whose night has not ended waits
+                # for it (``night.spot``): put in it, it is given back as well.
+                rows = store.assignments(self.project, self.lens, unit_ids=set(before))
+                waiting = rows.filter(topic=None, sub_topic_id=into)
+                waiting.update(topic_id=into, sub_topic_id=None)
+            store.give_back(self.project, self.lens, into, note, version, self.now)
+        else:
+            # A move from before the whole place was noted knows the topic
+            # alone, so it is given back as a person's.
+            by_topic: dict = {}
+            for fact in facts:
+                by_topic.setdefault(before.get(str(fact.unit_id)), []).append(fact)
+            for topic_id, group in by_topic.items():
+                self.place(group, topic_id, version)
         return {"unit_ids": [str(fact.unit_id) for fact in facts]}, []
 
     def _undo_reorder(self, payload):
@@ -1165,8 +1215,10 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         if op in ("add", "split") and start_resort is None:
             return self._needs_sorting()
         change = _Change(self._gm, request, project, config, data)
+        change.read_first()
         try:
             with transaction.atomic():
+                lock_project(project)
                 done = getattr(change, op)()
                 if done.resort_ids and start_resort is None:
                     raise _Refused(self._needs_sorting())

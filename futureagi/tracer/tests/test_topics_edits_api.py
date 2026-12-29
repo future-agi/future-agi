@@ -162,6 +162,25 @@ def test_the_history_names_the_first_topic_list(auth_client, observe_project):
     assert body["current_at"][:10] == edited_at.date().isoformat()
 
 
+def test_a_topic_added_at_night_is_not_of_the_first_list(auth_client, observe_project):
+    """It is first seen when the earliest of its sessions began, which is
+    before Topics was turned on for sessions of those 30 days."""
+    setup_at = timezone.now() - timedelta(days=1)
+    sources = (TopicTaxonomySource.SETUP, TopicTaxonomySource.REFIT)
+    for version, source in enumerate(sources, start=1):
+        TopicTaxonomyVersion.objects.create(
+            project=observe_project, lens="want", version=version, source=source
+        )
+    topic(observe_project, "Refunds", created_version=1, first_seen_at=setup_at)
+    earlier = setup_at - timedelta(days=19)
+    topic(observe_project, "Invoices", created_version=2, first_seen_at=earlier)
+
+    body = read(auth_client, observe_project).json()["result"]
+
+    assert body["version"] == 2
+    assert (body["first"]["version"], body["first"]["topics"]) == (1, 1)
+
+
 def test_the_history_keeps_to_the_current_list(auth_client, observe_project):
     """A list made again (a reseed) starts over: changes to the list before
     it are left out, so they never fill the newest EDITS_SHOWN."""
@@ -529,3 +548,53 @@ def test_a_move_of_named_sessions_moves_only_those(auth_client, observe_project)
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["result"]["moved"] == 2
     assert TopicAssignment.objects.filter(topic=refunds).count() == 2
+
+
+@pytest.mark.parametrize("into", ["Refunds", None])
+def test_undoing_a_move_gives_each_session_its_whole_place_back(
+    auth_client, observe_project, into
+):
+    """Its topic, subtopic, distance and who placed it there; one that had no
+    place has none again. Placed as a person's, sorting never moved it again."""
+    from tracer.models.topics import TopicAssignment
+    from tracer.tests.test_topics_map_1_read import NOW, assign, fact
+
+    orders = topic(observe_project, "Orders")
+    late = topic(observe_project, "Late", parent=orders)
+    target = topic(observe_project, into) if into else None
+    sorted_ = assign(
+        observe_project, "want", fact(observe_project, "s1", NOW), orders, late
+    )
+    sorted_.distance = 0.25
+    sorted_.save(update_fields=["distance"])
+    by_hand = assign(observe_project, "want", fact(observe_project, "s2", NOW), orders)
+    by_hand.assigned_by = "human"
+    by_hand.save(update_fields=["assigned_by"])
+    fact(observe_project, "s3", NOW)
+    fields = ("unit_id", "topic_id", "sub_topic_id", "distance", "assigned_by")
+
+    def places():
+        rows = TopicAssignment.objects.filter(project=observe_project, lens="want")
+        return sorted(rows.values_list(*fields))
+
+    before = places()
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=["s1", "s2", "s3"],
+        **({"into": str(target.id)} if target else {}),
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    goal = target.id if target else None
+    assert places() == [(u, goal, None, None, "human") for u in ("s1", "s2", "s3")]
+    # The places are kept for Undo; what the edits list says stays as it was.
+    (listed,) = read(auth_client, observe_project).json()["result"]["edits"]
+    assert "took" not in listed["payload"]
+    assert set(listed["payload"]["from"]) == {"s1", "s2", "s3"}
+
+    undo = edit(auth_client, observe_project, "undo", edit_id=result["undo"]["edit_id"])
+
+    assert undo.status_code == status.HTTP_200_OK, undo.content
+    assert places() == before

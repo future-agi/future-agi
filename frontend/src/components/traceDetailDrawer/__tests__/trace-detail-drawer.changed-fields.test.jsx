@@ -122,9 +122,9 @@ const LABELS = [
 
 // The person's stored answers; Summary has none.
 const STORED = [
-  { annotationLabelId: "label-tone", annotationValue: "Short tone" },
-  { annotationLabelId: "label-clarity", annotationValue: "Clear" },
-  { annotationLabelId: "label-rating", annotationValue: 4 },
+  { annotation_label_id: "label-tone", annotation_value: "Short tone" },
+  { annotation_label_id: "label-clarity", annotation_value: "Clear" },
+  { annotation_label_id: "label-rating", annotation_value: 4 },
 ];
 
 const STORED_VALUES = {
