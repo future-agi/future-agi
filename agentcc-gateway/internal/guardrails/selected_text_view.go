@@ -71,8 +71,8 @@ func checkInput(rc *models.RequestContext, withResponse bool) *CheckInput {
 func selectedCheckInput(rc *models.RequestContext, withResponse bool) *CheckInput {
 	input := checkInput(rc, withResponse)
 	input.InspectionOnly = rc.GuardrailInspectionOnly || rc.GuardrailRequest != nil || rc.Request == nil || (withResponse && rc.GuardrailResponse != nil)
-	if rc.SelectedGuardrailRequest != nil {
-		input.Request = rc.SelectedGuardrailRequest
+	if rc.SelectedGuardrailRequest() != nil {
+		input.Request = rc.SelectedGuardrailRequest()
 		input.InspectionOnly = true
 	} else if rc.GuardrailRequest != nil {
 		// Match inspectionPayload's projection precedence, not the legacy
@@ -116,7 +116,7 @@ func preserveSelectedProjection(rc *models.RequestContext, stage Stage) {
 	if stage == StagePost {
 		rc.SelectedGuardrailResponse = owned.Response
 	} else {
-		rc.SelectedGuardrailRequest = owned.Request
+		rc.SetSelectedGuardrailRequest(owned.Request)
 	}
 	if complete {
 		rc.Inspection.Complete(inspectionStage(stage), inspectionPayload(rc, stage))

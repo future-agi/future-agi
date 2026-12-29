@@ -32,10 +32,9 @@ import { GatewayIcon } from "../shell/gateway-icons";
 import {
   EMPTY,
   ESTIMATED_COST_HINT,
-  NO_PRICE,
   costTooltip,
   isEstimatedCost,
-  isUnpriced,
+  unknownCostText,
 } from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
 import useRequestLogs from "./hooks/useRequestLogs";
@@ -369,12 +368,12 @@ const BUILTIN_RENDERERS = {
       {formatMs(data.latency_ms)}
     </Text>
   ),
-  // A request the gateway found no price for is unknown, not free; one no
+  // A cost with no price found, or not known yet, is unknown, not free; one no
   // charge was computed for (refused before it was priced) is not $0.00
   // either (logCost.js).
   cost: ({ data }) =>
-    isUnpriced(data) ? (
-      <Text title={NO_PRICE}>{EMPTY}</Text>
+    unknownCostText(data) ? (
+      <Text title={unknownCostText(data)}>{EMPTY}</Text>
     ) : noChargeComputed(data) ? (
       <Text title={NO_CHARGE}>{EMPTY}</Text>
     ) : isEstimatedCost(data) ? (

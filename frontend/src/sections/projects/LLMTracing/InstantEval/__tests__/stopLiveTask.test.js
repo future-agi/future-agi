@@ -30,19 +30,27 @@ describe("Stop answering", () => {
     expect(http.post.mock.calls.map(([url]) => url)).toEqual([PAUSE]);
   });
 
-  it("removes a task stopped before it started, which cannot be paused", async () => {
-    http.post.mockImplementation(async (url) => {
-      if (url === PAUSE)
-        throw refused(
-          "Cannot pause eval task with status 'pending'. Only running tasks can be paused.",
-        );
-      return { data: { status: true } };
-    });
-    await stopLiveTask(TASK);
-    expect(http.post).toHaveBeenLastCalledWith(DELETE, {
-      eval_task_ids: [TASK],
-    });
-  });
+  // A resumed task is pending again while it still holds its answers.
+  const PENDING =
+    "Cannot pause eval task with status 'pending'. Only running tasks can be paused.";
+  it.each([
+    ["the raw request error", refused(PENDING)],
+    [
+      "the app's error envelope",
+      { status: false, message: PENDING, statusCode: 400 },
+    ],
+  ])(
+    "never deletes a pending task, keeping its answers (%s)",
+    async (_shape, failure) => {
+      http.post.mockImplementation(async (url) => {
+        if (url === PAUSE) throw failure;
+        return { data: { status: true } };
+      });
+      await expect(stopLiveTask(TASK)).rejects.toBe(failure);
+      expect(http.post.mock.calls.map(([url]) => url)).toEqual([PAUSE]);
+      expect(http.post).not.toHaveBeenCalledWith(DELETE, expect.anything());
+    },
+  );
 
   it("deletes nothing when the pause fails for another reason", async () => {
     http.post.mockRejectedValue(refused("Eval task not found"));

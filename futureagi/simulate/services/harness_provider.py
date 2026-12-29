@@ -905,7 +905,7 @@ def _build_runtime(
 
 
 def _refuse_unpaired_browser_build(runtime: Any, payload: dict[str, Any]) -> None:
-    """Refuse building an agent that needs a browser into an environment with no sites.
+    """Refuse building an agent that needs a browser/desktop into an environment missing it.
 
     The version's stored reading says what it needs; a version not read yet is left to the build.
     """
@@ -913,14 +913,18 @@ def _refuse_unpaired_browser_build(runtime: Any, payload: dict[str, Any]) -> Non
         browser_sites_at_pin,
         refuse_unpaired_browser_agent,
     )
-    from simulate.services.browser_surface import detect_surface_kind
+    from simulate.services.browser_surface import (
+        has_browser_runtime_environment,
+        has_desktop_runtime_environment,
+    )
 
     if runtime is None:
         return
     refuse_unpaired_browser_agent(
         runtime.agent_version_id,
         browser_sites_at_pin(payload),
-        desktop_enabled=detect_surface_kind(payload, is_payload=True) == "desktop",
+        desktop_enabled=has_desktop_runtime_environment(payload),
+        browser_enabled=has_browser_runtime_environment(payload),
     )
 
 
@@ -5412,7 +5416,7 @@ def admit_hosted_job(
             # never built, with versioning on or off.
             _require_ready(connected_runtime)
         # Before anything is spent; a replay answers with its job.
-        browser_gate(connected_runtime)
+        browser_gate(connected_runtime, payload=payload)
         values_gate(connected_runtime)
         if (
             _credential_reuse_guard_enabled()
@@ -9048,8 +9052,8 @@ class HostedHarnessProvider:
     def _extend_in_chat(
         self, request, job, count, guidance, client_request_id
     ) -> Response:
-        """Extend where drafts apply: a builder request whose scenarios land in the
-        unsaved changes."""
+        """Extend through the builder: where drafts apply its scenarios land in the
+        unsaved changes; a composition's builder saves them as its chat does."""
         from uuid import uuid4
 
         from simulate.services.harness_environment import scenario_count
@@ -9183,6 +9187,22 @@ class HostedHarnessProvider:
                     )
                 metadata = (job.payload or {}).get("metadata") or {}
                 if not metadata.get("authoring_object_key"):
+                    from simulate.services.public_benchmarks import (
+                        is_public_benchmark_environment,
+                    )
+
+                    # A composition has no snapshot to replay: its workspace is assembled
+                    # from its releases, so its builder adds them, as its chat does. A
+                    # benchmark is locked, so its builder could never save them.
+                    if (
+                        job.environment_id is None
+                        and metadata.get("release_composition")
+                        and not is_public_benchmark_environment(job)
+                    ):
+                        require_harness_authoring(str(organization.id))
+                        return self._extend_in_chat(
+                            request, job, count, guidance, client_request_id
+                        )
                     raise HostedHarnessError(
                         "extend_authoring_snapshot_missing",
                         "This run predates deterministic scenario reuse. Start one new "
@@ -10308,7 +10328,9 @@ def _scenario_value_problem(field: str, value: Any) -> str | None:
             beds = ", ".join(sorted(SCENARIO_BACKGROUND_NOISE_BEDS))
             return f"background_noise must be a boolean or one of: {beds}"
     elif field == "tests":
-        if not isinstance(value, str) or not value.strip():
+        from simulate.services.harness_source_citations import visible_tests
+
+        if not isinstance(value, str) or not visible_tests(value).strip():
             return "tests must say what the scenario checks"
     return None
 

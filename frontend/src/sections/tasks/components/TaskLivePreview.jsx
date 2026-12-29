@@ -87,8 +87,9 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   serializeTaskFilterRowsForApi,
   taskFilterColumnId,
@@ -366,6 +367,8 @@ export function buildTaskPreviewListParams({ rowType, projectId, apiFilters }) {
     page_size: cursorCapable ? 1 : 50,
     filters: JSON.stringify(apiFilters),
     ...(cursorCapable ? { cursor_mode: true } : {}),
+    // Span rows are read for identity; attributes come from the span detail.
+    ...(rowType === "spans" ? { attribute_keys: "[]" } : {}),
   };
 }
 
@@ -770,7 +773,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         try {
           const response = await requestListWithLegacyCursorFallback({
             request: (nextParams) =>
-              readQuery(url, { params: nextParams, signal: requestSignal }),
+              requestListWithLegacyAttributeKeysFallback({
+                request: (legacyParams) =>
+                  readQuery(url, {
+                    params: legacyParams,
+                    signal: requestSignal,
+                  }),
+                params: nextParams,
+              }),
             params,
             pageParam: voice ? "page" : "page_number",
             firstPage: voice ? 1 : 0,

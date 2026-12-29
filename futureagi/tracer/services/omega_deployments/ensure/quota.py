@@ -36,7 +36,6 @@ from django.db import connection
 
 from tfc.ee_gating import EEResource, FeatureUnavailable, check_ee_can_create
 from tfc.utils.error_codes import get_error_message
-from tracer.models.monitor import UserAlertMonitor
 
 _LOCK_NAMESPACE = "omega-deployment-default-monitors:"
 # ``Entitlements.can_create``'s code for "the plan's number is used up".
@@ -108,10 +107,10 @@ def defaults_deferred(
     message_prefix: str = "OMEGA_DEPLOYMENT_OBSERVE",
 ) -> AlertsDeferred | None:
     """``None`` when ``needed`` more monitors fit the org's plan, else why they do not."""
+    from tracer.utils.monitor import live_monitor_count
+
     _lock_org(organization_id)
-    current = UserAlertMonitor.no_workspace_objects.filter(
-        organization_id=organization_id
-    ).count()
+    current = live_monitor_count(organization_id)
     try:
         check_ee_can_create(
             EEResource.MONITORS,

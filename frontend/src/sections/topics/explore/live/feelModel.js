@@ -179,6 +179,17 @@ export function feelingTotals(feelings, feelTopics = []) {
 }
 
 /**
+ * The feel grouping's topics that no part of the top bar opens: those named
+ * otherwise than a feeling ("Agent ignores user feedback").
+ */
+export const namedFeelTopics = (feelTopics) =>
+  (feelTopics ?? []).filter(
+    (topic) =>
+      topic.sessions > 0 &&
+      !FEELINGS.some(({ id }) => id === String(topic.name ?? "").toLowerCase()),
+  );
+
+/**
  * What the bars and shares are of: the sessions a feeling was read in, where
  * some gave no sign of one. `matched` is every session in scope.
  */

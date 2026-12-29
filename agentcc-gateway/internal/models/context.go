@@ -175,11 +175,6 @@ type RequestContext struct {
 	// to recompute omitted settings for the request being answered.
 	ChatRoute ChatRoute
 
-	// ServedPriceTable is the price-table name of the provider instance that
-	// served the request, set by the server where retries and failover can
-	// switch instances; nil when not set.
-	ServedPriceTable *string
-
 	// FallbackModel and fallback admission tracking fields used by pre-plugin
 	// fallback resolution and provider admission.
 	FallbackModel           string
@@ -238,10 +233,8 @@ type RequestContext struct {
 	GuardrailRequest  *ChatCompletionRequest
 	GuardrailResponse *ChatCompletionResponse
 
-	// SelectedGuardrailRequest is a complete, inspection-only view for selected
-	// key policies. It must not replace legacy org/static inspection views or the
-	// typed request forwarded to the provider (completions, embeddings, speech).
-	SelectedGuardrailRequest *ChatCompletionRequest `json:"-"`
+	// selectedGuardrailRequest is what SelectedGuardrailRequest returns.
+	selectedGuardrailRequest *ChatCompletionRequest
 	// SelectedGuardrailResponse holds complete native output without expanding
 	// the legacy response used by org/static checks, accounting and observers.
 	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
@@ -508,6 +501,12 @@ type RequestFlags struct {
 	// Its request-log row records the refusal and carries no request or
 	// response body.
 	RouteRefused bool
+	// KeyAuthenticated is set by the auth plugin once the request's key is
+	// known to be a live key (found, not revoked, not expired, active) and
+	// its identity is written to Metadata, before the key's own policy
+	// checks (allowed_models, allowed_ips, allowed_providers). A refusal
+	// with it set is a policy refusal of a known key, not a failed login.
+	KeyAuthenticated bool
 	// AnswerReaders is which output checks will read the request's answer,
 	// set by the guardrail plugin before the provider call. When it is not
 	// zero, a handler that would otherwise give the post-plugins only the
@@ -647,6 +646,19 @@ func (rc *RequestContext) KeyHasNoPolicy() bool {
 	return ok && held.HasNoKeyPolicy(orgID, keyID)
 }
 
+// SelectedGuardrailRequest is a complete, inspection-only view for selected key
+// policies, or nil. It must not replace the inspection views of an organization's checks
+// and the config file's rules, or the typed request forwarded to the provider
+// (completions, embeddings, speech).
+func (rc *RequestContext) SelectedGuardrailRequest() *ChatCompletionRequest {
+	return rc.selectedGuardrailRequest
+}
+
+// SetSelectedGuardrailRequest sets what SelectedGuardrailRequest returns.
+func (rc *RequestContext) SetSelectedGuardrailRequest(req *ChatCompletionRequest) {
+	rc.selectedGuardrailRequest = req
+}
+
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
 // the answer (a guardrail's post-stage block drops rc.Response and records
 // its 403 content_blocked on rc), or nil when no answer was withheld. Call it
@@ -714,7 +726,6 @@ func (rc *RequestContext) Release() {
 	rc.RulesRead = ""
 	rc.SecondModelRefusal = nil
 	rc.ChatRoute = ""
-	rc.ServedPriceTable = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
@@ -733,7 +744,7 @@ func (rc *RequestContext) Release() {
 	rc.MessagesThinkingIntent = MessagesThinkingIntent{}
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
-	rc.SelectedGuardrailRequest = nil
+	rc.selectedGuardrailRequest = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
 	rc.asked = askedFields{}
@@ -1030,6 +1041,9 @@ func (rc *RequestContext) AddError(err error) {
 // RecordTiming records a named duration. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
+	if rc.Timings == nil {
+		rc.Timings = make(map[string]time.Duration)
+	}
 	rc.Timings[name] = d
 	rc.mu.Unlock()
 }
@@ -1091,6 +1105,9 @@ func (rc *RequestContext) AsAsked(check func()) {
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Lock()
+	if rc.Metadata == nil {
+		rc.Metadata = make(map[string]string)
+	}
 	rc.Metadata[key] = value
 	rc.mu.Unlock()
 }

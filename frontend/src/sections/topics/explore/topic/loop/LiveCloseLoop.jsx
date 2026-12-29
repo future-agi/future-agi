@@ -302,6 +302,8 @@ export default function LiveCloseLoop({
       id={CLOSE_LOOP_ID}
       ref={card}
       tabIndex={-1}
+      // A message of a step goes above the card, not over its tiles.
+      data-toast-clear
       spacing={1.5}
       sx={{
         p: 2,
@@ -523,9 +525,9 @@ export default function LiveCloseLoop({
             sx={{ color: "text.secondary", mt: 0.25 }}
           />
           <Typography variant="s1" color="text.secondary">
-            No errors: these {units.many} go wrong and no error is logged, so
-            Error Feed shows nothing. Only behaviour shows the problem, and the
-            eval is the way to catch it.
+            Few errors: these {units.many} go wrong with few or no errors
+            logged, so Error Feed shows little. Mostly behaviour shows the
+            problem, and the eval is the way to catch it.
           </Typography>
         </Stack>
       )}

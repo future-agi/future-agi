@@ -341,6 +341,27 @@ describe("PrimaryGraph", () => {
     expect(plottedLatencyPoints()).toHaveLength(2);
   });
 
+  it("leaves a gap where nothing ran and marks a point that stands alone", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 12, 3),
+      latencyBucket("2026-09-02T00:00:00Z", null, 0),
+      latencyBucket("2026-09-03T00:00:00Z", 10, 1),
+      latencyBucket("2026-09-04T00:00:00Z", 11, 1),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints().map(({ y }) => y)).toEqual([
+      12,
+      null,
+      10,
+      11,
+    ]);
+    const { discrete } = apexChart.props.options.markers;
+    expect(discrete.map((one) => one.dataPointIndex)).toEqual([0]);
+  });
+
   it("still plots a zero reading from buckets that report no traffic", async () => {
     serveLatencyBuckets([{ timestamp: "2026-09-01T00:00:00Z", value: 0 }]);
 
@@ -2231,6 +2252,43 @@ describe("PrimaryGraph", () => {
           ),
         );
         expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+      },
+    );
+
+    it.each([
+      ["duration", "Duration", "s", "mean", "Duration (avg, s)", true],
+      ["total_traces_count", "Total Traces", "", "sum", "Total Traces", false],
+    ])(
+      "names the sessions %s series from the server's statistic",
+      async (metricId, label, unit, statistic, seriesName, captioned) => {
+        axios.post.mockResolvedValue(
+          graphResponse({ metric_name: metricId, metric_statistic: statistic }),
+        );
+        renderWithQueryClient(
+          <PrimaryGraph
+            observeIdOverride="project-override"
+            graphEndpoint="/tracer/trace-session/get_session_graph_data/"
+            trafficLabel="sessions"
+            defaultMetric={metricId}
+            staticMetrics={{
+              system: [{ id: metricId, label, unit, apiType: "SYSTEM_METRIC" }],
+            }}
+          />,
+        );
+
+        await waitFor(() =>
+          expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+            "data-primary-series-name",
+            seriesName,
+          ),
+        );
+        if (captioned) {
+          expect(
+            screen.getByTestId("graph-metric-statistic"),
+          ).toHaveTextContent("(avg)");
+        } else {
+          expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+        }
       },
     );
   });

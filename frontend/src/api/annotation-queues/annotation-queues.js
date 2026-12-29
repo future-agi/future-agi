@@ -811,6 +811,25 @@ export const useRemoveQueueItem = () => {
   });
 };
 
+/** How many answers go, and how many stay, when these items are removed: read
+ * anew each time somebody is asked. */
+export const useQueueRemovalCounts = (queueId, itemIds, { enabled }) =>
+  useQuery({
+    queryKey: ["queue-removal-counts", queueId, itemIds],
+    queryFn: () =>
+      axios
+        .post(annotationQueueEndpoints.bulkRemoveItems(queueId), {
+          item_ids: itemIds,
+          dry_run: true,
+        })
+        .then((response) => response.data?.result),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
 export const useBulkRemoveQueueItems = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1823,10 +1842,19 @@ export const useEvaluateRule = () => {
         if (result?.error) {
           enqueueSnackbar(result.error, { variant: "error" });
         } else {
-          enqueueSnackbar(
-            `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`,
-            { variant: "success" },
-          );
+          const parts = [
+            `${result?.added || 0} items added`,
+            `${result?.duplicates || 0} duplicates skipped`,
+          ];
+          if (result?.failed > 0) {
+            parts.push(`${result.failed} failed`);
+          }
+          if (result?.deferred > 0) {
+            parts.push(`${result.deferred} deferred to the next run`);
+          }
+          enqueueSnackbar(`Rule evaluated: ${parts.join(", ")}`, {
+            variant: result?.outcome === "partial" ? "warning" : "success",
+          });
           invalidateAutomationRuleDestination(queryClient, variables.rule);
         }
       }
@@ -1868,9 +1896,14 @@ export const useExportToDataset = () => {
       axios.post(annotationQueueEndpoints.exportToDataset(queueId), data),
     onSuccess: (data) => {
       const result = data?.data?.result || data?.data;
+      const created = result?.rows_created || 0;
+      const refused = result?.rows_refused || 0;
+      const base = `${created} rows exported to dataset "${result?.dataset_name}"`;
       enqueueSnackbar(
-        `${result?.rows_created || 0} rows exported to dataset "${result?.dataset_name}"`,
-        { variant: "success" },
+        refused > 0
+          ? `${base}. ${refused} item${refused === 1 ? " was" : "s were"} not exported because their full content is unavailable.`
+          : base,
+        { variant: refused > 0 ? "warning" : "success" },
       );
     },
     onError: (error) => {

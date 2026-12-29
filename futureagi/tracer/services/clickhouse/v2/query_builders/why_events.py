@@ -9,7 +9,7 @@ clears client-side read caps, so each statement carries its own byte and
 result caps.
 """
 
-from datetime import UTC
+from datetime import UTC, timedelta
 
 from tracer.services.clickhouse.eval_logger_table import (
     EVAL_COMPLETED_PREDICATE,
@@ -110,6 +110,57 @@ def model_ramp_query(project_id, start, end) -> tuple[str, dict]:
     GROUP BY hour, model, provider
     ORDER BY hour{STATEMENT_BOUNDS}"""
     return sql, bounded_params(project_id, start, end)
+
+
+# The providers of a model are read from this long before the window, as the
+# model lane reads its ramp (``lanes.LOOKBACK``), so both find the same ones.
+SERVED_LOOKBACK = timedelta(days=7)
+# The models that more than one provider serves. A span that names only such a
+# model may be of either provider, so it is not counted as either's. Its inner
+# read is answered by the ``proj_metrics_hourly`` projection on ``spans``, not
+# by the span rows.
+SHARED_MODELS = """(
+        SELECT groupArray(shared_model) FROM (
+            SELECT toString(model) AS shared_model FROM (
+                SELECT model, provider FROM spans
+                WHERE project_id = %(project_id)s AND observation_type = 'llm'
+                  AND toStartOfHour(start_time) >= %(served_from)s
+                  AND toStartOfHour(start_time) < %(served_until)s
+                  AND model != '' AND provider != ''
+                GROUP BY model, provider
+            )
+            GROUP BY model HAVING count() > 1
+        )
+    )"""
+
+
+def shared_models_params(start, end) -> dict:
+    return {
+        "served_from": naive_utc(start - SERVED_LOOKBACK),
+        "served_until": naive_utc(end),
+    }
+
+
+def bare_models(names) -> list[str]:
+    """The model alone of each of ``names`` ("provider/model"), as a span that
+    names no provider spells it."""
+    models = [str(name).split("/", 1)[-1] for name in names]
+    return [model for model in dict.fromkeys(models) if model not in names]
+
+
+def ran_models(key, names, start, end) -> tuple[str, dict]:
+    """The predicate of a trace whose ``models`` have one of ``names``, as the
+    model lane gives them, and its params, named by ``key``. A span may name
+    the model without its provider: that is the same model where one provider
+    serves it (``SHARED_MODELS``)."""
+    names = [str(name) for name in names]
+    sql = (
+        f"hasAny(models, arrayConcat(CAST(%({key})s, 'Array(String)'), "
+        f"arrayFilter(bare -> NOT has({SHARED_MODELS}, bare), "
+        f"CAST(%({key}_bare)s, 'Array(String)'))))"
+    )
+    params = {key: names, f"{key}_bare": bare_models(names)}
+    return sql, {**params, **shared_models_params(start, end)}
 
 
 # The voice call attributes that name its speech models.
@@ -259,14 +310,18 @@ RESCORE_ROW_COLUMNS = {
 
 
 def _scored_rows(config_id, start, end, output, table=None, column=None):
+    # Imported here: why_series imports this module.
+    from tracer.services.clickhouse.v2.query_builders.why_series import (
+        EVAL_COUNTED,
+    )
+
     table, live = eval_logger_source(include_cdc_tombstone_guard=True, table=table)
-    scored = {
-        "PASS_FAIL": f"output_bool IS NOT NULL AND ({eval_completed_predicate(table)})",
-        "SCORE": "output_float IS NOT NULL AND isFinite(output_float)",
-    }[output]
+    scored = EVAL_COUNTED[output]
     key = f", {column} AS row_key" if column else ""
     source = f"""(
-        SELECT id, target_type{key}, ({live}) AS row_live, ({scored}) AS row_scored
+        SELECT id, target_type{key}, ({live}) AS row_live,
+            ({eval_completed_predicate(table)}) AS row_completed,
+            ({scored}) AS row_scored
         FROM {table}
         PREWHERE custom_eval_config_id = toUUID(%(config_id)s)
           AND created_at >= %(start)s AND created_at < %(end)s

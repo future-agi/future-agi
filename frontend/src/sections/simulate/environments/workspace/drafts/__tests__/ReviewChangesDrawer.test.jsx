@@ -351,7 +351,7 @@ describe("ReviewChangesDrawer", () => {
     );
     const { rerender } = renderDrawer();
     const field = () => screen.getByLabelText(/Name this version/);
-    expect(field()).toHaveValue("Refunds in 14 days");
+    expect(field()).toHaveValue("Refunds in 14 days and 1 more");
 
     setFlow(
       [change({ ...refund, decision: "rejected" }), change(hours)],

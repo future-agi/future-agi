@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, create_autospec, patch
 
 import pytest
 
@@ -296,6 +296,7 @@ def test_preview_sends_remaining_execution_cap_through_real_service(total_ms):
 
 
 def test_percentage_preview_uses_each_buckets_own_historical_band():
+    from tracer.utils.monitor import get_baseline_bucket_seconds, get_interval_kind
     from tracer.utils.monitor_preview import get_threshold_preview
 
     now = datetime(2026, 11, 16, 12, tzinfo=UTC)
@@ -334,6 +335,57 @@ def test_percentage_preview_uses_each_buckets_own_historical_band():
     assert [c.args[2] for c in builder.build_historical_stats_query.call_args_list] == [
         row["timestamp"] for row in rows
     ]
+    # Same history query keywords as the worker.
+    assert all(
+        c.kwargs
+        == {
+            "interval_kind": get_interval_kind(monitor),
+            "bucket_seconds": get_baseline_bucket_seconds(monitor),
+        }
+        for c in builder.build_historical_stats_query.call_args_list
+    )
+
+
+def test_count_preview_baseline_is_per_alert_window():
+    """The preview calls the real builder signature with the worker's
+    per-window baseline bucket."""
+    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        MonitorMetricsQueryBuilder,
+    )
+    from tracer.utils.monitor_preview import get_threshold_preview
+
+    now = datetime(2026, 11, 16, 12, tzinfo=UTC)
+    monitor = UserAlertMonitor(
+        metric_type="count_of_errors",
+        threshold_type="percentage_change",
+        threshold_operator="greater_than",
+        critical_threshold_value=50,
+        warning_threshold_value=None,
+        alert_frequency=60,
+        auto_threshold_time_window=60,
+    )
+    builder = create_autospec(MonitorMetricsQueryBuilder, instance=True)
+    builder.build_time_series_query.return_value = ("SELECT series", {})
+    builder.build_historical_stats_query.return_value = ("SELECT stats", {})
+
+    def query_result(query, params, **kwargs):
+        if query == "SELECT series":
+            return SimpleNamespace(data=[])
+        return SimpleNamespace(data=[{"mean": 0, "stddev": 0}])
+
+    with (
+        patch(
+            "tracer.utils.monitor_preview._build_monitor_graph_ch_builder",
+            return_value=builder,
+        ),
+        patch("tracer.utils.monitor_preview.AnalyticsQueryService") as service,
+    ):
+        service.return_value.execute_ch_query.side_effect = query_result
+        get_threshold_preview(monitor, now=now)
+    calls = builder.build_historical_stats_query.call_args_list
+    assert calls
+    assert {c.kwargs["bucket_seconds"] for c in calls} == {3600}
+    assert {c.kwargs["interval_kind"] for c in calls} == {"hour"}
 
 
 def test_daily_preview_history_precedes_trailing_day():

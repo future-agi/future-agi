@@ -19,7 +19,7 @@ vi.mock("react-apexcharts", () => ({
 }));
 
 vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
-  default: vi.fn(() => ({ canEdit: true, canRun: true })),
+  default: vi.fn(() => ({ canCreate: true, canEdit: true, canRun: true })),
 }));
 
 // Add any additional global test setup here

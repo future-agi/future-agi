@@ -48,6 +48,10 @@ QUERIES: list[dict[str, Any]] = [
     {"search": "silence"},
     {"search": "goal a"},
     {"search": "scenario"},
+    *(
+        {"search": term}
+        for term in ("shared", "pinned", "authored", "registered", "k-empty")
+    ),
     # Letters Python upper-cases to more than one letter, and Postgres does not.
     *({"search": term} for term in ("ss", "straße", "STRAẞE", "fi", "ﬁ", "prü", "ᾼ")),
     {"filters": {"goal": ["Goal A"]}},
@@ -142,6 +146,13 @@ def runs(organization, workspace) -> list[TestExecution]:
         name="Match scenario",
         source="test",
         scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    shared = Scenarios.objects.create(
+        name="Shared suite",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
         organization=organization,
         workspace=workspace,
     )
@@ -247,7 +258,7 @@ def runs(organization, workspace) -> list[TestExecution]:
                 metadata = {"use_case": "Goal A" if index % 2 else "Goal B", **metadata}
             call = CallExecution.objects.create(
                 test_execution=run,
-                scenario=scenario,
+                scenario=shared if index >= 9 else scenario,
                 status=shape.get("status", "completed"),
                 started_at=started - timedelta(seconds=index),
                 call_metadata=metadata,

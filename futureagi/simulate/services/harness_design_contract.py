@@ -14,18 +14,84 @@ MAX_RULE_CHARS = 2000
 SETTINGS_SOURCE_KINDS = frozenset({"provider", "phone", "livekit"})
 
 
-def _columns(schema: Any) -> list[str]:
-    if not isinstance(schema, dict):
-        return []
-    properties = schema.get("properties")
-    if isinstance(properties, dict):
-        return sorted(str(name) for name in properties)
-    items = schema.get("items")
-    if isinstance(items, dict) and isinstance(items.get("properties"), dict):
-        return sorted(str(name) for name in items["properties"])
-    if schema and all(isinstance(kind, str) for kind in schema.values()):
-        return [str(name) for name in schema]
-    return []
+_COLUMN_WRAPPERS = frozenset({"fields", "columns", "properties"})
+_KEY_METADATA = frozenset({"primary_key", "foreign_keys", "indexes"})
+_TABLE_METADATA = _KEY_METADATA | {"key", "type", "description"}
+_SCHEMA_TEXTS = frozenset({"type", "title"})
+_SCHEMA_KEYWORDS = _TABLE_METADATA - {"type"} | {"additionalProperties"}
+
+
+def _listed_columns(entries: list[object]) -> dict[str, object]:
+    named = [one if isinstance(one, dict) else {"name": one} for one in entries]
+    return {
+        name: one.get("type")
+        for one in named
+        if isinstance(name := one.get("name"), str)
+    }
+
+
+def _schema_columns(table: dict[str, object]) -> dict[str, object] | None:
+    wrapper, properties = "properties", table.get("properties")
+    if not isinstance(properties, dict):
+        wrapper, items = "items", table.get("items")
+        properties = items.get("properties") if isinstance(items, dict) else None
+    if not isinstance(properties, dict):
+        return None
+    typed = (
+        wrapper == "items"
+        or isinstance(table.get("required"), list)
+        or all(isinstance(one, dict) for one in properties.values())
+    )
+    columns = {
+        name
+        for name, value in table.items()
+        if not isinstance(value, (list, bool))
+        and not (typed and name in _SCHEMA_TEXTS and not isinstance(value, dict))
+    }
+    return properties if columns <= _SCHEMA_KEYWORDS | {wrapper} else None
+
+
+def declared_columns(table: object) -> dict[str, object]:
+    if not isinstance(table, dict):
+        return {}
+    kind = table.get("type")
+    items = table.get("items")
+    properties = table.get("properties")
+    if kind == "array" and isinstance(items, dict):
+        columns = declared_columns({**items, "type": "object"})
+        if "type" not in items and columns.get("type") == "object":
+            columns = {name: one for name, one in columns.items() if name != "type"}
+        return columns
+    kinds = column_type(table).lower().split(" | ")
+    if "object" in kinds and isinstance(properties, dict):
+        return properties
+    schema_columns = _schema_columns(table)
+    if schema_columns is not None:
+        return schema_columns
+    others = set(table) - _TABLE_METADATA
+    if kind in ("object", "array") and not others:
+        return {}
+    if kind in (None, "object") and len(others) == 1 and others <= _COLUMN_WRAPPERS:
+        (wrapper,) = others
+        inner = table[wrapper]
+        if isinstance(inner, dict):
+            return inner
+        if isinstance(inner, list):
+            return _listed_columns(inner)
+    return {
+        str(name): declaration
+        for name, declaration in table.items()
+        if name not in _KEY_METADATA or isinstance(declaration, str)
+    }
+
+
+def column_type(declaration: object) -> str:
+    if isinstance(declaration, dict):
+        kind = declaration.get("type")
+        if isinstance(kind, list):
+            return " | ".join(one for one in kind if isinstance(one, str))
+        declaration = kind
+    return declaration.strip() if isinstance(declaration, str) else ""
 
 
 def _tool(spec: dict[str, Any], status: str, source: str) -> dict[str, Any]:
@@ -283,7 +349,7 @@ def build_proposal(
             {
                 "id": str(name),
                 "name": str(name),
-                "columns": _columns(body),
+                "columns": sorted(declared_columns(body)),
                 "source": "agent_reading",
             }
             for name, body in (schema.items() if isinstance(schema, dict) else [])

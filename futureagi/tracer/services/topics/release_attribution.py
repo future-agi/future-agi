@@ -714,9 +714,11 @@ def _evaluate(
     return items
 
 
-def _rate_measure(measure_id: str) -> str:
+def _rate_measure(project, lens: str, measure_id: str) -> str:
     try:
-        is_rate = measures.unit_of(measure_id) == RATE_UNIT
+        # The catalog's unit: a numeric attribute is a score, not a rate.
+        unit = measures.describe(project, measure_id=measure_id, lens=lens)["unit"]
+        is_rate = unit == RATE_UNIT
     except (KeyError, ValueError, TypeError):
         is_rate = False
     return measure_id if is_rate else DEFAULT_RATE_MEASURE
@@ -759,7 +761,7 @@ def _rate_gap(
 ) -> str | None:
     from tracer.services.topics import analytics
 
-    measure = _rate_measure(measure_id)
+    measure = _rate_measure(population.project, population.lens, measure_id)
     # The thumbs-down rate reads the attribute found for the topic's
     # attribution (``_votes``), or by itself the one the topic's own facts
     # hold: both sides the same.

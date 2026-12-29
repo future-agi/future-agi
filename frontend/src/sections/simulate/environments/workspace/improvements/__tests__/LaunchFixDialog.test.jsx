@@ -35,8 +35,24 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => {
   };
 });
 
+vi.mock(
+  "src/api/simulate-environments/verifyChange",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useVerifyOptions: () => ({
+      data: {
+        baseline_runs: [
+          { id: "te-run-6", number: 6 },
+          { id: "te-run-5", number: 5 },
+        ],
+      },
+    }),
+  }),
+);
+
 const axios = (await import("src/utils/axios")).default;
 const { default: LaunchFixDialog } = await import("../LaunchFixDialog");
+const { default: ImprovementsPanel } = await import("../ImprovementsPanel");
 
 const onClose = vi.fn();
 let lastClient;
@@ -1004,6 +1020,67 @@ describe("LaunchFixDialog", () => {
       /^\/dashboard\/simulate\/environments\/env-1\/improvements\/fix-new-\d+$/,
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts the epoch but doesn't move someone who closed the form meanwhile", async () => {
+    const user = userEvent.setup();
+    const { update } = renderDialog();
+    let answer;
+    axios.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+
+    update({ open: false });
+    // By text: a closing drawer is hidden from role queries before it is gone.
+    await waitFor(() => expect(screen.queryByText("Choose cases")).toBeNull());
+    answer({ data: { id: "fix-late" } });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("opens the epoch when another source run is picked while it starts", async () => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SnackbarProvider>
+          <MemoryRouter>
+            <ImprovementsPanel env={{ id: "env-1", name: "new env" }} />
+          </MemoryRouter>
+        </SnackbarProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByTestId("epochs-tab-run-epoch"));
+    await screen.findByText("Choose cases");
+    let answer;
+    axios.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const drawer = within(document.querySelector(".MuiDrawer-paper"));
+    await user.click(drawer.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+
+    await user.click(drawer.getByRole("combobox", { name: "Source run" }));
+    await user.click(await screen.findByRole("option", { name: "Run 5" }));
+    answer({ data: { id: "fix-late" } });
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        paths.dashboard.simulate.environments.improvement("env-1", "fix-late"),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText("Choose cases")).toBeNull());
   });
 
   it("says plainly when the agent is not traced", async () => {

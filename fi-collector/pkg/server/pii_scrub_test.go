@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -2304,4 +2305,90 @@ func checkPIIGoldenThroughReceivers(t *testing.T, phone piiscrub.PhoneMatcher) {
 		}
 		piiCheckGolden(t, cases, capt, piiRows(s)[piiOnProject])
 	})
+}
+
+func TestEndUserIDUsesScrubSnapshot(t *testing.T) {
+	r := &piiTestResolver{}
+	s := piiHTTPServer(t, r, piiEnforce)
+	raceLimit, grace := s.auth.PIIReadLimits()
+	var calls int
+	s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
+		calls++
+		return map[string]auth.PIIReading{
+			piiOnProject:      {State: auth.PIIFresh},
+			piiOffProject:     {State: auth.PIIFresh, Enabled: true},
+			piiUnknownProject: {State: auth.PIIStale, Age: raceLimit + time.Nanosecond},
+			piiDeletedProject: {State: auth.PIIRefreshFailed, Age: grace + time.Nanosecond},
+			piiSecondProject:  {State: auth.PIIRefreshFailed, Age: grace - time.Nanosecond},
+		}
+	}
+	td := piiTraces("pii-on", "pii-off", "pii-unknown", "pii-deleted", "pii-second")
+	users := []string{"fresh-off", "fresh-on", "stale@example.com", "failed@example.com", "grace@example.com"}
+	for i, user := range users {
+		rs := td.ResourceSpans().At(i)
+		rs.Resource().Attributes().PutStr("project_type", "observe")
+		attrs := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+		attrs.PutStr("user.id", user)
+		attrs.PutStr("session.id", "sess-pii")
+	}
+	const ct = "application/x-protobuf"
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	if calls != 1 || r.reads.Load() != 0 {
+		t.Errorf("settings hook calls = %d, resolver reads = %d; want 1 and 0", calls, r.reads.Load())
+	}
+	if n := resp.PartialSuccess().RejectedSpans(); n != 0 {
+		t.Fatalf("rejected spans = %d, want 0", n)
+	}
+	rows := piiRows(s)
+	wantOff := detid.EndUserID(piiOnProject, calOrg, "fresh-off", "").String()
+	wantOn := detid.EndUserID(piiOffProject, calOrg, "fresh-on", "").String()
+	wantStale := detid.EndUserID(piiUnknownProject, calOrg, "<EMAIL_ADDRESS>", "").String()
+	wantFailed := detid.EndUserID(piiDeletedProject, calOrg, "<EMAIL_ADDRESS>", "").String()
+	wantGrace := detid.EndUserID(piiSecondProject, calOrg, "grace@example.com", "").String()
+	wants := map[string]string{
+		piiOnProject:      wantOff,
+		piiOffProject:     wantOn,
+		piiUnknownProject: wantStale,
+		piiDeletedProject: wantFailed,
+		piiSecondProject:  wantGrace,
+	}
+	for _, id := range []string{piiOnProject, piiOffProject, piiUnknownProject, piiDeletedProject, piiSecondProject} {
+		if len(rows[id]) != 1 {
+			t.Fatalf("project %s: got %d rows, want one", id, len(rows[id]))
+		}
+		row := rows[id][0]
+		if id == piiOnProject || id == piiSecondProject {
+			piiAssertRawRow(t, row)
+		} else {
+			piiAssertScrubbedRow(t, row)
+		}
+		if row["end_user_id"] != wants[id] {
+			t.Errorf("project %s: end_user_id = %v, want %s", id, row["end_user_id"], wants[id])
+		}
+		if row["trace_session_id"] != detid.TraceSessionID(id, "sess-pii").String() {
+			t.Errorf("project %s: wrong session identity", id)
+		}
+	}
+	totals, projects := s.PIIScrubMetrics()
+	if totals.StaleRedacts != 2 || projects[piiUnknownProject].StaleRedacts != 1 || projects[piiDeletedProject].StaleRedacts != 1 {
+		t.Fatalf("stale redacts = %d, projects = %+v; want one for each past threshold", totals.StaleRedacts, projects)
+	}
+	s.pendMu.Lock()
+	defer s.pendMu.Unlock()
+	if s.pendCurated == nil {
+		t.Fatal("missing curated identities")
+	}
+	endUsers := s.pendCurated.EndUsers()
+	if len(endUsers) != 5 {
+		t.Fatalf("end_users rows = %d, want five identities", len(endUsers))
+	}
+	seen := map[string]string{}
+	for _, user := range endUsers {
+		seen[user.ProjectID] = user.EndUserID + "|" + user.UserID
+	}
+	if seen[piiOnProject] != wantOff+"|fresh-off" || seen[piiOffProject] != wantOn+"|fresh-on" ||
+		seen[piiUnknownProject] != wantStale+"|<EMAIL_ADDRESS>" ||
+		seen[piiDeletedProject] != wantFailed+"|<EMAIL_ADDRESS>" || seen[piiSecondProject] != wantGrace+"|grace@example.com" {
+		t.Fatalf("end_users rows = %v, want fresh, redacted, and within-grace identities", seen)
+	}
 }

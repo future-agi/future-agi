@@ -5,6 +5,9 @@ import Button from "@mui/material/Button";
 
 import {
   OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
   isCustomerSafe,
   isSignInUnconfirmed,
   refusalEntry,
@@ -199,6 +202,15 @@ export function errorCopy(
   error,
   { notFoundTitle = "Sandbox not found", canEdit = false } = {},
 ) {
+  if (error?.signInExpired) {
+    return {
+      icon: "lock",
+      title: SIGN_IN_EXPIRED_TITLE,
+      description: SIGN_IN_EXPIRED_DESCRIPTION,
+      reload: true,
+      reloadLabel: SIGN_IN_EXPIRED_ACTION,
+    };
+  }
   const state = error?.state;
   const message = error?.message || null;
   if (state === OMEGA_STATE.SIGNED_OUT) {
@@ -329,7 +341,7 @@ export default function SandboxErrorState({
             color="inherit"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {copy.reloadLabel || "Reload"}
           </Button>
         ) : copy.retry && onRetry ? (
           <Button

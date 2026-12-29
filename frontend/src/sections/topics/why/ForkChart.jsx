@@ -7,6 +7,7 @@ import ChangeMarkers from "./ChangeMarkers";
 import {
   onDailyChart,
   releaseAnnotations,
+  releaseLabel,
   releasesText,
 } from "./releaseMarkers";
 import {
@@ -223,8 +224,8 @@ export const END_LABEL_ROOM = 160;
 export const PLOT_END_ROOM = 10;
 const END_LABEL_GUTTER = 12;
 const LABEL_GAP = 18;
-// A release line this close to the onset (px) puts its label right of the
-// line, clear of the onset's dashed line, and "After" gives way to it.
+// A release line this close to the onset (px) puts its label on the side of
+// the line that is clear of the onset's dashed line (releaseSide).
 const RELEASE_ROOM = 80;
 // The plot's width assumed until the chart reports it, in px.
 const PLOT_WIDTH_GUESS = 720;
@@ -1561,24 +1562,35 @@ EndLabels.propTypes = {
 // onset line included, in px.
 const SIDE_ROOM = { before: 48, between: 88, after: 40 };
 
-/**
- * Whether a release line at `t` sits within RELEASE_ROOM px of the onset on
- * a plot `width` px wide (a guess until the chart reports it).
- */
-function nearOnset(model, t, width = null) {
-  const span = model?.to - model?.from;
-  if (!isNumber(model?.onset) || !isNumber(t) || !(span > 0)) return false;
-  const px = isNumber(width) && width > 0 ? width : PLOT_WIDTH_GUESS;
-  return (Math.abs(t - model.onset) / span) * px < RELEASE_ROOM;
-}
-
-// About how wide a character of a release's label is, in px.
+// About how wide a character of a release's label is, and the space between
+// it and the line it is beside, in px.
 const RELEASE_CHAR = 5.5;
+const RELEASE_GAP = 6;
+
+/**
+ * Which side of its line a release within RELEASE_ROOM px of the onset is
+ * labelled on, on a plot `width` px wide (a guess until the chart reports
+ * it): "left" for one before the onset, whose line would else run through
+ * the label, "right" for one on or after it, or with no room on its left.
+ * Null for a release away from the onset, labelled over its line.
+ */
+function releaseSide(model, release, width = null) {
+  const span = model?.to - model?.from;
+  if (!isNumber(model?.onset) || !isNumber(release?.t) || !(span > 0)) {
+    return null;
+  }
+  const px = isNumber(width) && width > 0 ? width : PLOT_WIDTH_GUESS;
+  const before = ((model.onset - release.t) / span) * px;
+  if (Math.abs(before) >= RELEASE_ROOM) return null;
+  const room = ((release.t - model.from) / span) * px - SIDE_ROOM.before;
+  const label = RELEASE_GAP + releaseLabel(release).length * RELEASE_CHAR;
+  return before > RELEASE_GAP && label <= room ? "left" : "right";
+}
 
 /**
  * Whether a release's label fits in the chart's box: right of its line when
- * it sits `beside` the onset, else half of it on either side. True until the
- * chart reports its box.
+ * it is labelled `beside` it there, else half of it on either side. True
+ * until the chart reports its box.
  */
 function releaseLabelFits(model, drawn, plot, beside) {
   const span = model.to - model.from;
@@ -1586,7 +1598,7 @@ function releaseLabelFits(model, drawn, plot, beside) {
   const x = plot.left + ((drawn.x - model.from) / span) * plot.width;
   const width = drawn.label.text.length * RELEASE_CHAR;
   return beside
-    ? x + 6 + width <= plot.outer
+    ? x + RELEASE_GAP + width <= plot.outer
     : width / 2 <= Math.min(x, plot.outer - x);
 }
 
@@ -1629,10 +1641,10 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
     color: "text.tertiary",
     pointerEvents: "none",
   };
-  // A release labelled beside the onset takes the space right of it, so
-  // "After" moves to the after side's far end instead of going.
-  const crowded = releases.some((release) =>
-    nearOnset(model, release.t, plot.width),
+  // A release labelled right of its line beside the onset takes the space
+  // there, so "After" moves to the after side's far end instead of going.
+  const crowded = releases.some(
+    (release) => releaseSide(model, release, plot.width) === "right",
   );
   const fits = {
     before: beforeX - plot.left >= SIDE_ROOM.before,
@@ -2204,17 +2216,28 @@ export default function ForkChart({
             ]
           : []),
         ...releaseAnnotations(shownReleases, theme).map((drawn, index) => {
-          // A release beside the onset is labelled right of its line, where
-          // "After" would sit, clear of the onset's dashed line.
-          const beside = nearOnset(model, drawn.x, plot?.width);
+          // A release beside the onset is labelled on the side of its line
+          // that is clear of the onset's dashed line: left before it, else
+          // right, where "After" would sit.
+          const release = shownReleases[index];
+          const side = releaseSide(model, release, plot?.width);
           const label = {
             ...drawn.label,
             // On a narrow chart a long name goes without its day, which its
             // dot and All changes give, rather than being cut off.
-            text: releaseLabelFits(model, drawn, plot, beside)
-              ? drawn.label.text
-              : shownReleases[index].name,
-            ...(beside && { textAnchor: "start", offsetX: 6 }),
+            text:
+              side === "left" ||
+              releaseLabelFits(model, drawn, plot, side === "right")
+                ? drawn.label.text
+                : release.name,
+            ...(side === "right" && {
+              textAnchor: "start",
+              offsetX: RELEASE_GAP,
+            }),
+            ...(side === "left" && {
+              textAnchor: "end",
+              offsetX: -RELEASE_GAP,
+            }),
           };
           const line = { ...drawn, label };
           if (!canInspect) return line;

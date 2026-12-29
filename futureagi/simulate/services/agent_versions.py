@@ -4,6 +4,7 @@ version is production; and whether an environment follows it or is pinned."""
 
 from __future__ import annotations
 
+import re
 import tarfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from simulate.models import (
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, source_entry
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import (
+    chat_transport_of,
     is_chat_endpoint,
     runtime_connection,
 )
@@ -76,7 +78,7 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 # The provider a connector reads its agent from, when the two names differ.
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
-_CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_CONNECTOR_ALIASES = {"livekit_bridge": "livekit", "http": "chat_endpoint"}
 _FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, "http": SourceKind.PROVIDER}
 _TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
@@ -111,7 +113,10 @@ def connected_payload(
     prompt: str = "",
     livekit_url: str = "",
     model: str = "",
+    chat_transport: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """The runtime payload of a connected agent. A chat endpoint's ``chat_transport`` (the
+    checked output of ``chat_transport_config``) is stored in its config beside the url."""
     chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
     if connector in _TARGET_KEYS:
@@ -123,6 +128,7 @@ def connected_payload(
     elif connector in ("http", "chat_endpoint"):
         config["url"] = target
         config["model"] = model
+        config.update(chat_transport or {})
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
@@ -203,6 +209,10 @@ def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
     )
 
 
+_CHAT_ENDPOINT_URL_REGEX = r"^\s*(?:https?|wss?)://\S"
+_CHAT_ENDPOINT_URL_RE = re.compile(_CHAT_ENDPOINT_URL_REGEX, re.IGNORECASE)
+
+
 def _configured_connector(definition: AgentDefinition) -> str:
     connector = str(definition.provider or "")
     connector = _CONNECTOR_ALIASES.get(connector, connector)
@@ -214,11 +224,17 @@ def _configured_connector(definition: AgentDefinition) -> str:
         and not str(definition.websocket_url or "").strip()
     ):
         return "phone"
+    if (
+        connector == "others"
+        and definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        and bool(_CHAT_ENDPOINT_URL_RE.match(str(definition.websocket_url or "")))
+    ):
+        return "chat_endpoint"
     return connector
 
 
 def _first_version_connector(definition: AgentDefinition) -> str:
-    if is_chat_endpoint(
+    if definition.provider == "http" or is_chat_endpoint(
         definition.provider, definition.agent_type, definition.websocket_url
     ):
         return "http"
@@ -242,6 +258,12 @@ def configured_connector_expression() -> Case:
             & ~Q(assistant_id__regex=r"\S")
             & ~Q(websocket_url__regex=r"\S"),
             then=Value("phone"),
+        ),
+        When(
+            provider="others",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            websocket_url__iregex=_CHAT_ENDPOINT_URL_REGEX,
+            then=Value("chat_endpoint"),
         ),
         default=F("provider"),
         output_field=CharField(),
@@ -1040,14 +1062,25 @@ def credentials_version(
 def endpoint_version(
     definition: AgentDefinition, *, user: Any = None
 ) -> AgentVersion | None:
-    if not is_chat_endpoint(
-        definition.provider, definition.agent_type, definition.websocket_url
+    if not any(
+        is_chat_endpoint(
+            definition.provider, definition.agent_type, definition.websocket_url, kind
+        )
+        for kind in ("http", "websocket")
     ):
         return None
     parent = _parent(definition)
     runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
+        return None
+    # The URL is checked against the transport the agent was connected with.
+    if not is_chat_endpoint(
+        definition.provider,
+        definition.agent_type,
+        definition.websocket_url,
+        chat_transport_of(payload.get("config") or {}),
+    ):
         return None
     config = {
         **(payload.get("config") or {}),
@@ -1130,6 +1163,12 @@ def manual_version(
     """A version from an edited prompt or settings, or the parent when they are the
     ones it already has (except when a legacy configured agent has no active runtime
     version yet, in which case an unchanged save backfills one draft)."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its version from there",
+            status_code=409,
+        )
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
@@ -1702,7 +1741,7 @@ def discard_version(version: AgentVersion) -> None:
                 " first",
                 status_code=409,
             )
-        discard_agent_version(version)
+        discard_agent_version(version, by_environment=None)
         transaction.on_commit(lambda: cancel_agent_version_workflow(str(version.id)))
 
 
@@ -1718,6 +1757,7 @@ def set_environment_policy(
     from simulate.services.harness_versioning.read import (
         environment_agent_definition_id,
     )
+    from simulate.services.harness_versioning.validation import drop_waiting_moves
     from simulate.services.harness_versioning.versions import move_default
     from simulate.services.hosted_harness import agent_version_pickable
 
@@ -1770,9 +1810,14 @@ def set_environment_policy(
                 target.id,
                 expected_default_id=locked.agent_version_id,
                 user=user,
+                may_pin=policy != POLICY_FOLLOW,
             )
         elif policy == POLICY_PINNED:
             record_hand_move(locked, user, locked.agent_version_id)
+            if locked.agent_version_id is not None:
+                drop_waiting_moves(locked, locked.agent_version_id)
+        elif policy == POLICY_FOLLOW and locked.agent_version_id is not None:
+            drop_waiting_moves(locked, locked.agent_version_id)
         logger.info(
             "harness_environment_policy_set",
             environment_id=str(locked.id),

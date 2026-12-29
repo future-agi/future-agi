@@ -60,6 +60,39 @@ func TestSelectedCheckAccessAndProcessShareDecisionWithoutOrgReplay(t *testing.T
 	}
 }
 
+func TestSelectedDecisionBindsUnreportedRewrite(t *testing.T) {
+	g := &keyTestCheck{name: "pii", mutate: true}
+	pol := keyTestPolicy("selected", "enforce", "block", true)
+	pol.Checks["pii"].ConfidenceThreshold = 1 // The match scores exactly 1, so only the rewrite applies.
+	p := keyTestPlugin(&tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}, map[string]Guardrail{"pii": g})
+	rc := keyTestContext("key-a")
+	defer rc.Release()
+
+	if err := p.AdmitSelectedRequest(t.Context(), rc); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(rc.Request.Messages[0].Content); got != `"rewritten"` || len(rc.GuardrailResults) != 0 {
+		t.Fatalf("content %s, results %+v, want a rewrite without a trigger", got, rc.GuardrailResults)
+	}
+	if err := rc.Inspection.ReleaseError(); err != nil || !rc.Inspection.IsDecided(models.InspectionInput, rc.Request) {
+		t.Fatalf("missing decision for rewritten input: %v", err)
+	}
+	if err := p.AdmitSelectedRequest(t.Context(), rc); err != nil || g.calls != 1 {
+		t.Fatalf("unchanged input: err=%v calls=%d, want one check", err, g.calls)
+	}
+
+	rc.Request.Messages[0].Content = json.RawMessage(`"changed after rewrite"`)
+	if rc.Inspection.IsDecided(models.InspectionInput, rc.Request) {
+		t.Fatal("changed input retained the decision")
+	}
+	if err := rc.Inspection.ReleaseError(); err == nil || err.Code != "input_guardrail_unsupported" {
+		t.Fatalf("release after input change: %v", err)
+	}
+	if err := p.AdmitSelectedRequest(t.Context(), rc); err == nil || err.Code != "input_guardrail_unsupported" || g.calls != 1 {
+		t.Fatalf("admission after input change: err=%v calls=%d", err, g.calls)
+	}
+}
+
 func TestSelectedSupportedOutputStillRequiresActualProjection(t *testing.T) {
 	for _, complete := range []bool{false, true} {
 		t.Run(fmt.Sprint(complete), func(t *testing.T) {

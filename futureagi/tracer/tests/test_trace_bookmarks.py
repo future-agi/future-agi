@@ -205,7 +205,7 @@ class TestTraceListBookmarks:
         view = self.helper._make_view()
         request = self.helper._make_request(page_size=page.get("page_size", 5))
         analytics = self.helper._routing_analytics(trace_rows=trace_rows)
-        captured = {}
+        captured = {"analytics": analytics}
 
         def read_page(**kwargs):
             captured["filters"] = list(kwargs.get("filters") or [])
@@ -380,6 +380,40 @@ class TestTraceListBookmarks:
 
         (trace_filter,) = self._trace_id_filters(captured["builder_filters"])
         assert len(trace_filter["filter_config"]["filter_value"]) == 3
+
+    @pytest.mark.parametrize("column", ["cost", "total_tokens"])
+    def test_bookmarked_filter_with_usage_sort_applies_bookmark_ids(
+        self, observe_project, column
+    ):
+        starred = sorted(str(uuid.uuid4()) for _ in range(2))
+        for trace_id in starred:
+            _overlay(observe_project.id, trace_id)
+
+        status_name, payload, captured = self._list(
+            observe_project.id,
+            [],
+            total=0,
+            validated_extra={
+                "bookmarked": True,
+                "sort_params": [{"column_id": column, "direction": "desc"}],
+            },
+        )
+
+        assert status_name == "ok"
+        assert payload["table"] == []
+        assert payload["metadata"]["total_rows"] == 0
+        usage_calls = [
+            call
+            for call in captured["analytics"].execute_ch_query.call_args_list
+            if "usage_start_us" in (call.args[1] if len(call.args) > 1 else {})
+        ]
+        assert usage_calls
+        id_values = [
+            tuple(sorted(value))
+            for name, value in usage_calls[0].args[1].items()
+            if name.startswith("ids_")
+        ]
+        assert id_values == [tuple(starred)]
 
 
 def test_list_query_serializer_accepts_bookmarked():

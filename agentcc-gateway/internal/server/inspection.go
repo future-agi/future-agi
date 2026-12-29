@@ -59,8 +59,8 @@ func prepareInspectionContract(ctx context.Context, rc *models.RequestContext, c
 	if rc.GuardrailRequest != nil {
 		request = rc.GuardrailRequest
 	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
+	if rc.SelectedGuardrailRequest() != nil {
+		request = rc.SelectedGuardrailRequest()
 	}
 	if completeTextRequest(request) {
 		rc.Inspection.Complete(models.InspectionInput, request)
@@ -87,8 +87,13 @@ func completeOutputInspection(rc *models.RequestContext) {
 }
 
 func chatOperationFor(rc *models.RequestContext) string {
-	if rc != nil && rc.EndpointType == "anthropic_messages" {
-		return "anthropic.messages"
+	if rc != nil {
+		switch rc.EndpointType {
+		case "anthropic_messages":
+			return "anthropic.messages"
+		case "responses":
+			return "responses.create"
+		}
 	}
 	return "chat.completions"
 }

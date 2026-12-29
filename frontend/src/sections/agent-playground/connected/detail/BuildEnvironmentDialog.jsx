@@ -27,8 +27,8 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
-  agentDetailQueryKey,
   pollWhileChecking,
+  refreshAfterAgentEnvironmentBuild,
   toVersion,
   useAgentDetail,
   useAgentVersion,
@@ -58,7 +58,7 @@ import useBuildSources from "src/sections/simulate/environments/buildDrawer/form
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
 import { takeReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
-import { AGENT_PROMPT_MAX_CHARS } from "src/sections/agents/constants";
+import { AGENT_PROMPT_MAX_CHARS } from "src/api/agents/agentConstants";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
@@ -79,7 +79,7 @@ import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import {
   missingChoiceText,
   normaliseChoices,
-} from "src/sections/agent-playground/connect/envChoices";
+} from "src/sections/common/agents/envChoices";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
@@ -823,9 +823,7 @@ export default function BuildEnvironmentDialog({
         }),
         buildKey.current,
       );
-      queryClient.invalidateQueries({
-        queryKey: agentDetailQueryKey(agent.id),
-      });
+      refreshAfterAgentEnvironmentBuild(queryClient, agent.id);
       onBuilding?.(dto.job.job_id);
       takeReturnToTopic(dto.job.job_id);
       onClose();

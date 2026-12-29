@@ -42,7 +42,7 @@ class TopicExploreQuerySerializer(serializers.Serializer):
     topic_id = serializers.UUIDField(required=False)
     source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")  # type: ignore[assignment]  # the API field is named source, as Field's own
     run_id = serializers.UUIDField(required=False)
-    # What users did, for "Struggles with no error".
+    # What users did, for "Struggles with few errors".
     signal = serializers.ChoiceField(choices=SIGNALS, required=False)
     eval_id = serializers.UUIDField(required=False)
     # The attributes "Who is hit hardest" compares, as a JSON list of keys.

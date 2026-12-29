@@ -1,9 +1,13 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { TextField } from "@mui/material";
+import {
+  modelHubCustomModelsCreateCreateBodyMatchPatternMax as MATCH_PATTERN_MAX,
+  modelHubCustomModelsCreateCreateBodyMatchPatternRegExp as MATCH_PATTERN_RE,
+} from "src/generated/api-contracts/api.zod";
 
 export const validMatchPattern = (value) =>
-  value.length <= 200 && !/[\s?[\]]/.test(value);
+  value.length <= MATCH_PATTERN_MAX && MATCH_PATTERN_RE.test(value);
 export const validMatchPriority = (value) =>
   String(value).trim() !== "" &&
   Number.isInteger(Number(value)) &&
@@ -26,12 +30,12 @@ export default function CustomModelPatternFields({
         value={pattern}
         disabled={disabled}
         onChange={(event) => onPatternChange(event.target.value)}
-        inputProps={{ maxLength: 200 }}
+        inputProps={{ maxLength: MATCH_PATTERN_MAX }}
         error={!validMatchPattern(pattern)}
         helperText={
           validMatchPattern(pattern)
             ? "Optional. Use * for any characters, e.g. acme-* or org/*/v*. Exact model names always win."
-            : "Use up to 200 characters, with * as the only wildcard; no spaces, ? or brackets."
+            : "Start with a literal prefix and use up to 200 characters, with * as the only wildcard; no spaces, ? or brackets."
         }
       />
       <TextField

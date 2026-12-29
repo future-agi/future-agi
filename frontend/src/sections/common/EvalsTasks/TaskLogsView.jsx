@@ -19,7 +19,11 @@ import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { format, formatDistanceToNow, differenceInSeconds } from "date-fns";
 import { enrichErrorGroups } from "./classifyTaskError";
-import { readEvalTaskLogs } from "./task_log_read";
+import {
+  countsWindowLabel,
+  readEvalTaskLogs,
+  windowedCount,
+} from "./task_log_read";
 import { warningMessage, warningTypeLabel } from "./warningTypes";
 import ContentSkeleton from "src/components/content-skeleton";
 
@@ -535,6 +539,9 @@ const withCredentialRemedy = (group) => {
   };
 };
 
+// A running continuous task's logs change slowly and are costly to read.
+const CONTINUOUS_LOGS_POLL_MS = 30_000;
+
 // ── Main Component ──
 
 const TaskLogsView = ({ evalTaskId, taskStatus }) => {
@@ -559,7 +566,10 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     refetchInterval: (query) => {
       if (query?.state?.status === "error") return false;
       const status = query?.state?.data?.status ?? taskStatus;
-      return status === "pending" || status === "running" ? 3000 : false;
+      if (status !== "pending" && status !== "running") return false;
+      return query?.state?.data?.run_type === "continuous"
+        ? CONTINUOUS_LOGS_POLL_MS
+        : 3000;
     },
   });
 
@@ -570,8 +580,8 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
   // regex match to attach UI metadata — not a full walk of every error.
   //
   // Placed above the early returns so hook order stays stable. Memoized
-  // on the groups array reference so the poll interval (every 5s while
-  // the task is running) doesn't re-enrich unnecessarily.
+  // on the groups array reference so the poll interval (every 3s, or 30s
+  // for a continuous task, while it runs) doesn't re-enrich unnecessarily.
   const errorGroups = useMemo(
     () => enrichErrorGroups(data?.error_groups || []).map(withCredentialRemedy),
     [data?.error_groups],
@@ -649,6 +659,9 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     status: responseStatus,
     failure_reason: failureReason,
   } = data;
+  // Continuous tasks count their newest entries only; name the window.
+  const windowLabel = countsWindowLabel(data);
+  const countsWindow = windowLabel ? `${windowLabel}: ` : "";
   const effectiveStatus = String(responseStatus ?? taskStatus).toLowerCase();
   const isFailed = effectiveStatus === "failed";
   const isRunning = effectiveStatus === "running";
@@ -711,7 +724,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
   const skippedSuffix = skippedCount > 0 ? ` · ${skippedCount} skipped` : "";
   const progressCaption =
     totalCount > 0
-      ? `${successCount} / ${totalCount} evaluation runs completed without errors${skippedSuffix}`
+      ? `${countsWindow}${successCount} / ${totalCount} evaluation runs completed without errors${skippedSuffix}`
       : "—";
 
   return (
@@ -788,14 +801,14 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
         <StatCard
           icon="solar:check-circle-linear"
           label="Completed runs"
-          value={successCount ?? 0}
+          value={windowedCount(data, successCount ?? 0)}
           color="success.main"
           bgColor={alpha(theme.palette.success.main, 0.1)}
         />
         <StatCard
           icon="solar:close-circle-linear"
           label="Errors"
-          value={errorsCount ?? 0}
+          value={windowedCount(data, errorsCount ?? 0)}
           color="error.main"
           bgColor={alpha(theme.palette.error.main, 0.1)}
         />
@@ -820,7 +833,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
         <StatCard
           icon="solar:layers-linear"
           label={totalLabel}
-          value={targetCount ?? 0}
+          value={windowedCount(data, targetCount ?? 0)}
           color="info.main"
           bgColor={alpha(theme.palette.info.main, 0.1)}
         />
@@ -828,7 +841,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
           <StatCard
             icon="solar:clipboard-list-linear"
             label="Eval Runs"
-            value={totalCount ?? 0}
+            value={windowedCount(data, totalCount ?? 0)}
             color="info.main"
             bgColor={alpha(theme.palette.info.main, 0.1)}
           />
