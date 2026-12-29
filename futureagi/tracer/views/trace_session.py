@@ -191,6 +191,9 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
 )
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.filter_attestation import (
     applied_filter_attestation,
@@ -1225,6 +1228,33 @@ def _resolve_end_user_ids_for_user_id(
     return ids, display_row
 
 
+def _retire_session_scores(project_id, organization_id, session_ids, *, trace_ids=()):
+    """Soft-delete the scores on deleted sessions, and those on their Postgres
+    traces ``trace_ids`` and the spans of these, as a trace delete does.
+
+    ``session_ids`` are every id the sessions are stored under (``merged_ids``).
+    The caller has entered ``cooperative_pg_response_writer()`` before its
+    first row lock.
+    """
+    from tracer.services.trace_delete import retire_trace_scores, session_scores
+
+    now = timezone.now()
+    # updated_at moves too, as in retire_trace_scores.
+    session_scores(project_id, organization_id, session_ids).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
+    if trace_ids:
+        retire_trace_scores(
+            project_id,
+            organization_id,
+            trace_ids,
+            span_ids=ObservationSpan._base_manager.filter(
+                project_id=project_id, trace_id__in=trace_ids
+            ).values("id"),
+            match_unstamped=True,
+        )
+
+
 def _soft_delete_trace_session_tree(trace_sessions):
     """Delete sessions and their same-project descendants in one transaction."""
     from django.db.models import Q
@@ -1248,13 +1278,14 @@ def _soft_delete_trace_session_tree(trace_sessions):
     # A ClickHouse read, so before the projects are locked.
     session_aliases = read_session_aliases(authorized)
 
-    with transaction.atomic():
+    # The scores go in this transaction: their writer gate before any row.
+    with cooperative_pg_response_writer(), transaction.atomic():
         # Match project deletion and analysis writers' project-first lock order.
-        list(
+        organization_of = dict(
             Project._base_manager.select_for_update(no_key=True)
             .filter(pk__in=set(authorized.values()))
             .order_by("pk")
-            .values_list("pk", flat=True)
+            .values_list("pk", "organization_id")
         )
         sessions = list(
             TraceSession.no_workspace_objects.select_for_update()
@@ -1317,8 +1348,15 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 project_id=project_id,
                 trace_ids=project_trace_ids,
                 session_ids=merged_session_ids,
+                unchecked=unchecked,
             )
             retire_merged_copies_later(project_id, unchecked, whole=True)
+            _retire_session_scores(
+                project_id,
+                organization_of[project_id],
+                merged_session_ids,
+                trace_ids=trace_ids,
+            )
 
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
@@ -1504,7 +1542,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             {pid for pid in (original_project_id, target_project_id) if pid},
             key=str,
         )
-        with transaction.atomic():
+        # Saving the overlay takes the writer gate, which a session delete takes
+        # before the project: in any other order the two could deadlock.
+        with cooperative_pg_response_writer(), transaction.atomic():
             if lock_project_ids:
                 list(
                     Project._base_manager.select_for_update(no_key=True)
@@ -1602,7 +1642,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
         new_name = validated.get("name", current_name)
 
-        with transaction.atomic():
+        # The writer gate before the project, as in perform_update().
+        with cooperative_pg_response_writer(), transaction.atomic():
             list(
                 Project._base_manager.select_for_update(no_key=True)
                 .filter(pk=project_id)
@@ -1704,11 +1745,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Commit the local marker and analysis cleanup together before publishing
         # the ClickHouse marker. Keep any existing overlay in its original project.
-        with transaction.atomic():
-            list(
+        # The scores go too: their writer gate before any row.
+        with cooperative_pg_response_writer(), transaction.atomic():
+            organization_id = (
                 Project._base_manager.select_for_update(no_key=True)
                 .filter(pk=project_id)
-                .values_list("pk", flat=True)
+                .values_list("organization_id", flat=True)
+                .first()
             )
             pg_session = (
                 TraceSession._base_manager.using("default")
@@ -1736,14 +1779,18 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 updated_at=now,
             )
             retire_analysis_sources(
-                project_id=project_id, session_ids=merged_session_ids
+                project_id=project_id,
+                session_ids=merged_session_ids,
+                unchecked=unchecked,
             )
             retire_merged_copies_later(project_id, unchecked, whole=True)
+            _retire_session_scores(project_id, organization_id, merged_session_ids)
             # The session list, count and export aggregate live spans, so the
             # session only leaves them once its spans are tombstoned, as the
             # public thread delete does. Queued on commit; the task widens the
-            # survivor id to its remap group, and has the eval results of the
-            # session and of its traces removed after them. PG Trace rows
+            # survivor id to its remap group, and has the eval results and the
+            # scores of the session and of its traces and spans removed after
+            # them (trace_delete.retire_results_of_sessions). PG Trace rows
             # stamped with this session id (if any) are not soft-deleted.
             from tracer.services.clickhouse.v2 import span_writer
 

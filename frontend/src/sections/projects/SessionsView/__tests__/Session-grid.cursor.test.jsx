@@ -1029,10 +1029,11 @@ describe("SessionGrid walked through from an open session", () => {
     render(grid());
     answer(1, 25);
     const first = await showPage(1);
-    await press(first, 22);
+    // Five rows below it, then four.
+    await press(first, 20);
     await readOn();
     expect(getMock).toHaveBeenCalledTimes(1);
-    await go("session-23");
+    await go("session-21");
     answer(26, 50);
     await readOn();
     expect(getMock).toHaveBeenCalledTimes(2);

@@ -505,6 +505,40 @@ def test_previews_of_other_organizations_and_workspaces_are_not_found(
     assert start(auth_client, hidden).status_code == status.HTTP_404_NOT_FOUND
 
 
+def test_topics_preview_credit_check_includes_the_project_cap(
+    organization, observe_project, monkeypatch
+):
+    import tracer.views.topics._common as _common
+    from tracer.views import insights as insight_views
+
+    TopicConfig.objects.create(
+        project=observe_project,
+        credit_cap=123.0,
+        status=TopicConfigStatus.OFF,
+    )
+    monkeypatch.setattr(insight_views, "_billing", lambda: object())
+    monkeypatch.setattr("ee.agenthub.topics.billing.month_to_date", lambda project: 4.5)
+    checked = {}
+    monkeypatch.setattr(
+        insight_views,
+        "_credits_refused",
+        lambda gm, org, step, **kwargs: (
+            checked.update({"org": org, "step": step, **kwargs}) or None
+        ),
+    )
+
+    assert (
+        _common.credits_refused(None, organization, observe_project, sample_size=37)
+        is None
+    )
+    assert checked["step"] == "preview"
+    assert checked["sample_size"] == 37
+    assert checked["unit"] == "sessions"
+    assert checked["project"] == observe_project
+    assert checked["project_cap"] == 123.0
+    assert checked["project_used"] == 4.5
+
+
 def test_without_a_workspace_only_an_admin_reads_a_preview(
     monkeypatch, organization, observe_project, user
 ):
