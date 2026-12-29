@@ -437,7 +437,10 @@ function getUsedParts(dim) {
   if (billed <= 0) return undefined;
   const free = sumTierUsage(rows.filter((tier) => !isPaid(tier)));
   // Invoices keep four places, so a smaller difference is only their rounding.
-  const beyondRows = (dim.current_usage || 0) - sumTierUsage(rows);
+  // Without a free amount today nothing says that use beyond the rows was free.
+  const beyondRows = dim.free_allowance
+    ? (dim.current_usage || 0) - sumTierUsage(rows)
+    : 0;
   return {
     billed,
     free: beyondRows < 0.001 ? free : Number((free + beyondRows).toFixed(6)),

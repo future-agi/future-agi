@@ -227,6 +227,28 @@ it.each([0.00007, -0.00007])(
   },
 );
 
+// Storage has no price on the plan of today; the rows are the months on the plan before.
+it("saves only what the rows name where the plan of today has no free amount", async () => {
+  answerWith("developer", {
+    key: "storage",
+    display_name: "Storage",
+    display_unit: "GB",
+    current_usage: 156,
+    current_usage_raw: 156,
+    projected_usage: 156,
+    free_allowance: 0,
+    estimated_cost: 80,
+    tier_breakdown: [
+      { range: "First 50 GB", rate: "$0.00", usage: 86, cost: 0 },
+      { range: "Above 50 GB", rate: "$2.00", usage: 40, cost: 80 },
+    ],
+  });
+  show();
+
+  await screen.findAllByText("Storage");
+  expect(savings()).toMatch(/\$172(?![.\d])/);
+});
+
 it("counts the free calls of closed months also while nothing is billed", async () => {
   ranged = { ...closedMonths(20000), current_usage: 10000, estimated_cost: 0 };
   ranged.current_usage_raw = 10000;
