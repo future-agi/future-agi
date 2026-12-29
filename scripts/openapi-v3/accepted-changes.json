@@ -122,5 +122,21 @@
   {
     "change": "GET /tracer/trace/list_traces_of_session/ | response-optional-property-removed | removed the optional property `result/table/items/trace_session_id` from the response with the `200` status",
     "reason": "PR #17651 (TH-15721, https://github.com/future-agi/future-agi/pull/17651): result/table/items/trace_session_id is renamed to session_id. trace_session_id reached dev only on 2026-12-28 in #16562 and was never released, so no released client reads it. Migration decision: no client migration."
+  },
+  {
+    "change": "PATCH /tracer/dashboard/{dashboard_pk}/widgets/{id}/ | request-property-max-decreased | the `height` request property's max was decreased to `10000.00`",
+    "reason": "PR #16056 (TH-15682): adds height bounds of 1..10000 on dashboard widgets. The server already rejects values above 10000, so the contract now states what the server already enforces."
+  },
+  {
+    "change": "PATCH /tracer/dashboard/{dashboard_pk}/widgets/{id}/ | request-property-min-increased | the `height` request property's min was increased to `1.00`",
+    "reason": "PR #16056 (TH-15682): adds height bounds of 1..10000 on dashboard widgets. The server already rejects values above 10000, so the contract now states what the server already enforces."
+  },
+  {
+    "change": "POST /tracer/dashboard/{dashboard_pk}/widgets/ | request-property-max-decreased | the `height` request property's max was decreased to `10000.00`",
+    "reason": "PR #16056 (TH-15682): adds height bounds of 1..10000 on dashboard widgets. The server already rejects values above 10000, so the contract now states what the server already enforces."
+  },
+  {
+    "change": "POST /tracer/dashboard/{dashboard_pk}/widgets/ | request-property-min-increased | the `height` request property's min was increased to `1.00`",
+    "reason": "PR #16056 (TH-15682): adds height bounds of 1..10000 on dashboard widgets. The server already rejects values above 10000, so the contract now states what the server already enforces."
   }
 ]
