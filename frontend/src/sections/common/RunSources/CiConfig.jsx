@@ -1,8 +1,9 @@
 // Level 3 · CI (S3, options-truth L1 G2, L3 G6). One GitHub Actions file
 // per run, `.github/workflows/fi-experiment-<run label>.yml`: checkout, set
-// up the language, install, then the runner with this run's id and limits,
-// gated by --fail-under. Trigger and pass-rate gate are real settings:
-// they change the file and reach the run config as `slot.ci`. The panel
+// up the language, install, then the run with this run's id. What the job runs
+// is a choice (CI_RUNNERS), shortest first: `fagi` on your agent file, the
+// short SDK script, or the full runner with every limit. Trigger, runner and
+// gate are real settings: they change the file and stay in `slot.ci`. The panel
 // lists what to commit (the workflow and the files it runs, each with a
 // download), the repository secrets and the FI_RUN_ID value. After the run
 // is added it waits for the CI job.
@@ -19,11 +20,19 @@ import {
 import Iconify from "src/components/iconify";
 import ScriptBlock, { downloadText } from "./ScriptBlock";
 import RecipeRow from "./recipe/RecipeRow";
+import { CodeLine, Hint } from "./CliSdkPanel";
+import {
+  cliCommands,
+  shortWayFor,
+  shortWayGapsLine,
+} from "./snippets/sdkShort";
 import {
   CI_THRESHOLD,
   CI_TRIGGERS,
   ciCommitFiles,
   ciOffer,
+  ciRunnerOf,
+  ciRunnersOf,
   ciSecretCommands,
   ciWorkflow,
   ciWorkflowPath,
@@ -37,6 +46,8 @@ export function ciValueOf(v = {}) {
     provider: "github",
     trigger: v?.trigger ?? "pull_request",
     threshold: Number.isFinite(t) && t >= 0 && t <= 1 ? t : CI_THRESHOLD,
+    // what the job runs, once picked (ciRunnerOf has the default)
+    ...(v?.runner ? { runner: v.runner } : {}),
   };
 }
 
@@ -64,7 +75,24 @@ export default function CiConfig({
   }, [value?.ci, onChange, ci]);
   const modelList = (models ?? []).map((m) => m?.name ?? m?.id ?? m);
   const offer = ciOffer(entry);
-  const runIds = { ...scriptIds, runId: ids?.runId ?? scriptIds?.runId };
+  const cmdFlags = flags ?? ids?.run;
+  const tries = limits?.tries ?? cmdFlags?.trials ?? scriptIds?.tries;
+  const runIds = { ...scriptIds, runId: ids?.runId ?? scriptIds?.runId, tries };
+  // fagi makes one try per row, so several tries start on the short script
+  const runner = ciRunnerOf(
+    entry,
+    ci.runner ?? (shortWayFor({ tries }) === "cli" ? "cli" : "sdk"),
+  );
+  const runners = ciRunnersOf(entry);
+  const gaps =
+    runner === "standalone"
+      ? null
+      : shortWayGapsLine({
+          way: runner,
+          tries,
+          limits,
+          params: cmdFlags?.params,
+        });
   const path = ciWorkflowPath(runIds.runLabel ?? ids?.runLabel);
   const yaml = ciWorkflow({
     entry,
@@ -74,19 +102,21 @@ export default function CiConfig({
     models: modelList,
     depth,
     recipe,
-    flags: flags ?? ids?.run,
+    flags: cmdFlags,
+    runner,
   });
   // the files the job runs (the workflow calls them), to commit with it
   const commit = ciCommitFiles({
     entry,
-    ids: { ...runIds, run: flags ?? ids?.run },
+    ids: { ...runIds, run: cmdFlags },
     recipe,
+    runner,
   });
   const secretLines = ciSecretCommands({
     entry,
     models: modelList,
     recipe,
-    params: (flags ?? ids?.run)?.params,
+    params: cmdFlags?.params,
     runId: runIds.runId,
   });
   if (!offer.ok)
@@ -133,10 +163,36 @@ export default function CiConfig({
           ))}
         </Select>
       </RecipeRow>
-      {entry?.kind === "voice" ? null : (
+      {runners.length > 1 ? (
+        <RecipeRow
+          label="Runs with"
+          hint={runners.find((r) => r.id === runner)?.about}
+        >
+          <Select
+            size="small"
+            value={runner}
+            onChange={(e) => emit({ runner: e.target.value })}
+            sx={{ height: 30, typography: "s2", minWidth: 180 }}
+            inputProps={{ "aria-label": "What the CI job runs" }}
+            data-testid="ci-runner"
+          >
+            {runners.map((r) => (
+              <MenuItem key={r.id} value={r.id} sx={{ typography: "s2" }}>
+                {r.label}
+              </MenuItem>
+            ))}
+          </Select>
+        </RecipeRow>
+      ) : null}
+      {gaps ? <Hint testId="ci-runner-gaps">{gaps}</Hint> : null}
+      {entry?.kind === "voice" || runner === "sdk" ? null : (
         <RecipeRow
           label="Fail below"
-          hint="The check fails when the pass rate is lower (--fail-under)"
+          hint={
+            runner === "cli"
+              ? "The check fails when the mean score is lower (--fail-under)"
+              : "The check fails when the pass rate is lower (--fail-under)"
+          }
         >
           <TextField
             size="small"
@@ -178,7 +234,10 @@ export default function CiConfig({
                 size="small"
                 variant="outlined"
                 startIcon={
-                  <Iconify icon="solar:download-minimalistic-linear" width={13} />
+                  <Iconify
+                    icon="solar:download-minimalistic-linear"
+                    width={13}
+                  />
                 }
                 onClick={() => downloadText(f.fileName, f.text)}
                 data-testid="ci-commit-download"
@@ -188,6 +247,18 @@ export default function CiConfig({
               </Button>
             ))}
           </Stack>
+        </RecipeRow>
+      ) : null}
+      {runner === "cli" ? (
+        <RecipeRow
+          label="No agent in this repo?"
+          hint="Run a prompt saved in Future AGI from the job instead: it starts a new experiment"
+        >
+          <CodeLine
+            text={`${cliCommands(runIds).platform} --fail-under ${ci.threshold}`}
+            testId="ci-platform-command"
+            copy="Copy command"
+          />
         </RecipeRow>
       ) : null}
       {/* L3 G6 (fix 6): the one key row in CI mode. The job reads GitHub

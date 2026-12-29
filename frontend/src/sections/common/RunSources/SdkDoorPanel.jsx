@@ -1,21 +1,14 @@
 // OME-403: what the Your code card and the Upload results tile open once the
-// script doors are open (sdkCommandsAvailable): the install line, how the
-// script signs in, the generated run_and_upload.py / run_and_upload.ts script
-// filled with the dataset and experiment the wizard holds, and the command
-// that runs the script.
+// script doors are open (sdkCommandsAvailable): `CLI | SDK`, filled with the
+// dataset, experiment and evaluators the wizard holds. The CLI side is one-line
+// `fagi` commands, the SDK side a snippet of about 30 lines; a short script and
+// a Jupyter notebook are offered as files, never required. The full generated
+// run_and_upload.py / run_and_upload.ts, which needs no SDK, stays closed under
+// `Need a standalone script without SDK?`.
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Button,
-  Link,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Link, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CopyButton from "src/sections/common/ux/CopyButton";
 import {
   SDK_CREDENTIALS_LINE,
   UPLOAD_LINE_FIELDS,
@@ -24,94 +17,117 @@ import {
   YOUR_CODE_DOCS_URL,
   sdkInstallInfo,
   sdkRunCodeCommand,
+  sdkShortInstall,
   sdkUploadCommand,
 } from "src/sections/develop-detail/Experiment/sdkRunner";
+import CliSdkPanel, { CodeLine, Hint, WayToggle } from "./CliSdkPanel";
 import ScriptBlock, { downloadText } from "./ScriptBlock";
 import { PY_FILE, traceUploadSteps } from "./snippets/python";
-import { TS_FILE, npmPackages, traceUploadStepsTs } from "./snippets/typescript";
+import {
+  TS_FILE,
+  npmPackages,
+  traceUploadStepsTs,
+} from "./snippets/typescript";
 import { sampleRowsJsonl } from "./snippets/runLocal";
 import { useInstallCollectorUrl } from "./snippets/installCollector";
+import useDoorIds from "./useDoorIds";
 
-function Line({ text, testId, copy }) {
+/** The full runner: its install line, the file, a dry run and its command. */
+function StandaloneRunner({ ids, sample, lang, isUpload, runId }) {
+  const isTs = lang === "typescript";
+  const fileName = isTs ? TS_FILE : PY_FILE;
+  const runner = useMemo(
+    () =>
+      isTs
+        ? traceUploadStepsTs({ entry: undefined, ids })
+        : traceUploadSteps({ entry: undefined, ids }),
+    [isTs, ids],
+  );
+  const pick = { lang, runId };
+  const command = isUpload ? sdkUploadCommand(pick) : sdkRunCodeCommand(pick);
+  const { rows, columns } = sample;
+  const nSample = Math.min(3, rows.length);
   return (
-    <Stack direction="row" alignItems="center" gap={0.75} sx={{ minWidth: 0 }}>
-      <Box
-        component="code"
-        data-testid={testId}
-        sx={{
-          minWidth: 0,
-          flex: 1,
-          px: 1,
-          py: 0.5,
-          borderRadius: 0.5,
-          bgcolor: "background.neutral",
-          typography: "s2",
-          fontFamily: "monospace",
-          overflowWrap: "anywhere",
-        }}
-      >
-        {text}
+    <>
+      <Hint testId="sdk-door-standalone-about">
+        {`${fileName} calls the API itself, without the Future AGI SDK client or fagi. It can also try several rows at once, cap the cost, retry failed rows and trace every call.`}
+      </Hint>
+      <CodeLine
+        text={
+          isTs ? `npm i ${npmPackages(undefined)}` : sdkInstallInfo().install
+        }
+        testId="sdk-door-standalone-install"
+        copy="Copy install command"
+      />
+      <Box sx={{ maxHeight: 320, overflow: "auto", minWidth: 0 }}>
+        <ScriptBlock
+          text={runner.file}
+          language={lang}
+          copyTooltip={`Copy ${fileName}`}
+          fileName={fileName}
+          testId="sdk-door-standalone-script"
+          full
+        />
       </Box>
-      <CopyButton value={text} tooltip={copy} />
-    </Stack>
+      {nSample > 0 ? (
+        <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() =>
+              downloadText(
+                "sample_rows.jsonl",
+                sampleRowsJsonl(rows, columns, 3),
+                "application/jsonl",
+              )
+            }
+            startIcon={
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
+            }
+            data-testid="download-sample-rows"
+          >
+            {`Download sample_rows.jsonl (${nSample} ${nSample === 1 ? "row" : "rows"})`}
+          </Button>
+          <Typography typography="s3" color="text.secondary">
+            {`Save alongside ${fileName} for --dry-run (no API keys needed).`}
+          </Typography>
+        </Stack>
+      ) : null}
+      <CodeLine
+        text={command}
+        testId="sdk-door-standalone-command"
+        copy="Copy command"
+      />
+      {isUpload ? (
+        <Hint testId="sdk-door-line-format">
+          {`Save ${fileName} above, point --agent at a function that reads your results and returns each row's output, then run the script to upload them. ${UPLOAD_LINE_FORMAT} Fields: ${UPLOAD_LINE_FIELDS.join(", ")}.`}
+        </Hint>
+      ) : (
+        <Hint testId="sdk-door-help">
+          {isTs
+            ? `Save ${fileName} above and pass --agent file.ts:target (for example src/app.ts:target) when running the script. Try one row first: ${runner.tryCommand}`
+            : `Save ${fileName} above and pass --agent file.py:target (for example agent.py:graph) when running the script. Try one row first: ${runner.tryCommand}`}
+        </Hint>
+      )}
+    </>
   );
 }
-Line.propTypes = {
-  text: PropTypes.string.isRequired,
-  testId: PropTypes.string.isRequired,
-  copy: PropTypes.string.isRequired,
+StandaloneRunner.propTypes = {
+  ids: PropTypes.object.isRequired,
+  sample: PropTypes.object.isRequired,
+  lang: PropTypes.string.isRequired,
+  isUpload: PropTypes.bool,
+  runId: PropTypes.string,
 };
 
 export default function SdkDoorPanel({ door, context, onRunInApp }) {
+  const install = sdkInstallInfo();
+  // A staging build with a release-candidate wheel opens on the SDK it pins.
+  const [way, setWay] = useState(install.label ? "sdk" : "cli");
   const [lang, setLang] = useState("python");
-  const c = context ?? {};
-  const datasetId = c.dataset?.id ?? "";
-  const datasetName = c.dataset?.name ?? "";
-  const experimentId = c.experimentId ?? "";
-  const runLabel = c.runLabel ?? "";
-  const tries = c.tries;
-  const sampleRows = c.dataset?.sample?.rows ?? [];
-  const sampleColumns = c.dataset?.sample?.columns ?? [];
-  const nSample = Math.min(3, sampleRows.length);
-  const inputColumn =
-    c.dataset?.inputColumn ??
-    c.inputColumn ??
-    sampleColumns.find((col) => String(col?.role ?? "").toLowerCase() === "input")
-      ?.name ??
-    undefined;
   const publishedCollector = useInstallCollectorUrl();
-  const collectorUrl = c.collectorUrl || publishedCollector;
-  const isTs = lang === "typescript";
+  const { ids, sample } = useDoorIds(context, publishedCollector);
   const isUpload = door === "upload";
-  const fileName = isTs ? TS_FILE : PY_FILE;
-  const runner = useMemo(() => {
-    const ids = {
-      datasetId,
-      datasetName,
-      experimentId,
-      runLabel,
-      inputColumn,
-      tries,
-      collectorUrl,
-    };
-    return isTs
-      ? traceUploadStepsTs({ entry: undefined, ids })
-      : traceUploadSteps({ entry: undefined, ids });
-  }, [
-    isTs,
-    datasetId,
-    datasetName,
-    experimentId,
-    runLabel,
-    inputColumn,
-    tries,
-    collectorUrl,
-  ]);
-  const install = isTs
-    ? { install: `npm i ${npmPackages(undefined)}` }
-    : sdkInstallInfo();
-  const pick = { lang, runId: c.runId };
-  const command = isUpload ? sdkUploadCommand(pick) : sdkRunCodeCommand(pick);
   return (
     <Stack spacing={1} sx={{ pt: 1 }} data-testid={`sdk-door-${door}`}>
       <Stack
@@ -124,26 +140,7 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
         <Typography typography="s1" fontWeight="fontWeightMedium">
           {isUpload ? "Upload results" : "Your code (SDK / CLI)"}
         </Typography>
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={lang}
-          onChange={(_, next) => {
-            if (next) setLang(next);
-          }}
-          aria-label="Script language"
-          data-testid="sdk-door-lang"
-        >
-          <ToggleButton value="python" data-testid="sdk-door-lang-python">
-            Python
-          </ToggleButton>
-          <ToggleButton
-            value="typescript"
-            data-testid="sdk-door-lang-typescript"
-          >
-            TypeScript
-          </ToggleButton>
-        </ToggleButtonGroup>
+        <WayToggle way={way} onWay={setWay} testId="sdk-door" />
       </Stack>
       <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
         {typeof onRunInApp === "function" ? (
@@ -167,100 +164,24 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
           {YOUR_CODE_DOCS_TEXT}
         </Link>
       </Stack>
-      {install.label ? (
-        <Typography
-          typography="s2"
-          fontWeight="fontWeightMedium"
-          data-testid="sdk-door-rc-label"
-        >
-          {install.label}
-        </Typography>
-      ) : null}
-      <Line
-        text={install.install}
-        testId="sdk-door-install"
-        copy="Copy install command"
-      />
-      {install.sha256Line ? (
-        <Typography
-          typography="s2"
-          color="text.secondary"
-          sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
-          data-testid="sdk-door-sha256"
-        >
-          {install.sha256Line}
-        </Typography>
-      ) : null}
-      {install.httpsLine ? (
-        <Typography
-          typography="s2"
-          color="text.secondary"
-          data-testid="sdk-door-https"
-        >
-          {install.httpsLine}
-        </Typography>
-      ) : null}
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        data-testid="sdk-door-credentials"
+      <CliSdkPanel
+        way={way}
+        ids={ids}
+        lang={lang}
+        onLang={setLang}
+        install={sdkShortInstall(install)}
+        credentials={SDK_CREDENTIALS_LINE}
+        testId="sdk-door"
+        uploadFirst={isUpload}
       >
-        {SDK_CREDENTIALS_LINE}
-      </Typography>
-      <Box sx={{ maxHeight: 320, overflow: "auto", minWidth: 0 }}>
-        <ScriptBlock
-          text={runner.file}
-          language={lang}
-          copyTooltip={`Copy ${fileName}`}
-          fileName={fileName}
-          testId="sdk-door-script"
-          full
+        <StandaloneRunner
+          ids={ids}
+          sample={sample}
+          lang={way === "cli" ? "python" : lang}
+          isUpload={isUpload}
+          runId={ids.runId}
         />
-      </Box>
-      {nSample > 0 ? (
-        <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() =>
-              downloadText(
-                "sample_rows.jsonl",
-                sampleRowsJsonl(sampleRows, sampleColumns, 3),
-                "application/jsonl",
-              )
-            }
-            startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={14} />
-            }
-            data-testid="download-sample-rows"
-          >
-            {`Download sample_rows.jsonl (${nSample} ${nSample === 1 ? "row" : "rows"})`}
-          </Button>
-          <Typography typography="s3" color="text.secondary">
-            {`Save alongside ${fileName} for --dry-run (no API keys needed).`}
-          </Typography>
-        </Stack>
-      ) : null}
-      <Line text={command} testId="sdk-door-command" copy="Copy command" />
-      {isUpload ? (
-        <Typography
-          typography="s2"
-          color="text.secondary"
-          data-testid="sdk-door-line-format"
-        >
-          {`Save ${fileName} above, point --agent at a function that reads your results and returns each row's output, then run the script to upload them. ${UPLOAD_LINE_FORMAT} Fields: ${UPLOAD_LINE_FIELDS.join(", ")}.`}
-        </Typography>
-      ) : (
-        <Typography
-          typography="s2"
-          color="text.secondary"
-          data-testid="sdk-door-help"
-        >
-          {isTs
-            ? `Save ${fileName} above and pass --agent file.ts:target (for example src/app.ts:target) when running the script. Try one row first: ${runner.tryCommand}`
-            : `Save ${fileName} above and pass --agent file.py:target (for example agent.py:graph) when running the script. Try one row first: ${runner.tryCommand}`}
-        </Typography>
-      )}
+      </CliSdkPanel>
     </Stack>
   );
 }
