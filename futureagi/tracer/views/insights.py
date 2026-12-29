@@ -1328,13 +1328,15 @@ def _split_window(split, scope):
 
 
 def _split_population(
-    gm, project, unit, scope, ids, found, window, wanted, entries=None
+    gm, project, unit, scope, ids, found, window, wanted, entries=None, carried=False
 ):
     """The sample of a split report from ``ids`` (in the order to keep them),
     each unit with its group ("a" ran the candidate, "b" another version or
     model), half from each group, read over ``window``; each keeps its
     handed-over entry (``entries``). Or the response refusing it: the units'
-    spans can't be read (503), or a group has no unit (400)."""
+    spans can't be read (503), or a group has no unit (400). A split carried
+    from the saved report (``carried``) with an empty group gives None, to
+    run without it."""
     entries = entries or {}
     try:
         groups = insights_split.classify(project.id, unit, ids, found, *window)
@@ -1347,6 +1349,8 @@ def _split_population(
     held = {group for _, group in chosen}
     compare = scope.get("compare") or {}
     for group in insights_split.GROUPS:
+        if group not in held and carried:
+            return None
         if group not in held:
             label = (compare.get(group) or {}).get("label") or found.get("label")
             return gm.bad_request(
@@ -1453,7 +1457,7 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
                 if refused:
                     return self._gm.bad_request(refused)
             scope = insights_compare.keep_compare(
-                scope, config.scope, _scope_days(scope, config.unit)
+                scope, config.scope, _scope_days(scope, config.unit), config.project
             )
             config.scope = scope
             fields.add("scope")
@@ -1790,7 +1794,7 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
             unit = config.unit
             size = data.get("sample_size") or config.sample_size
             scope = insights_compare.keep_compare(
-                scope, config.scope, _scope_days(scope, unit)
+                scope, config.scope, _scope_days(scope, unit), project
             )
         else:
             spec = data["config"]
@@ -1815,17 +1819,16 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                     "A report split by version or model reads traces or sessions."
                 )
             found = insights_split.candidate(project, split)
-            if found is None and sent_compare:
+            if found is None:
                 return self._gm.bad_request(
                     "This prompt version isn't one this project can see."
                 )
-            if found is None:
-                # A carried split whose version is gone: run without it.
-                scope.pop("compare")
-                split = None
+        # A carried split these units can't fill both groups of: this run
+        # goes without it, and the report keeps it.
+        unsplit = None
         # How many rows were handed over, for a split that keeps a sample.
         handed = None
-        if population and split is not None and found is not None:
+        if population and found is not None:
             # Rows handed over (a topic's sessions) are put in their groups
             # over the split's days, in a uniform order, half from each. They
             # carry no days of their own, so a split sent or carried needs its
@@ -1848,11 +1851,15 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 (start, end),
                 min(int(data.get("sample_size") or size), len(entries)),
                 entries=entries,
+                carried=not sent_compare,
             )
-            if not isinstance(grouped, list):
+            if grouped is None:
+                unsplit = scope.pop("compare")
+            elif not isinstance(grouped, list):
                 return grouped
-            handed = len(entries)
-            population = grouped
+            else:
+                handed = len(entries)
+                population = grouped
         if not population:
             # The scope's own rows: every unit of it counted, and a sample of
             # them read in hash order (a uniform sample, the same every time).
@@ -1895,10 +1902,15 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                     found,
                     (resolved.date_from, resolved.date_to),
                     wanted,
+                    carried=not sent_compare,
                 )
-                if not isinstance(grouped, list):
+                if grouped is None:
+                    unsplit = scope.pop("compare")
+                    population = [{"id": rid} for rid, _ in picked[:wanted]]
+                elif not isinstance(grouped, list):
                     return grouped
-                population = grouped
+                else:
+                    population = grouped
             else:
                 population = [{"id": rid} for rid, _ in picked]
             scope["window"] = [
@@ -1954,7 +1966,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
 
         def create(locked: InsightConfig) -> InsightRun:
             if scope:
-                locked.scope = scope
+                locked.scope = (
+                    scope if unsplit is None else {**scope, "compare": unsplit}
+                )
                 locked.save(update_fields=["scope", "updated_at"])
             return pipeline.create_run(
                 config=locked,

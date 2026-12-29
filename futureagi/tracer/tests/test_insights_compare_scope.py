@@ -7,8 +7,8 @@ runs keep them with their scope, so the report page can show each
 category's share in either group.
 
 Run again and Edit send the scope without its groups: the saved ones are kept
-when they still apply (a split always, date groups only on days that cover
-both), and dropped otherwise.
+when they still apply (a split while the project sees its version, date
+groups only on days that cover both), and dropped otherwise.
 """
 
 import copy
@@ -18,6 +18,7 @@ import pytest
 from rest_framework import status
 
 from tracer.models.insights import InsightConfig, InsightRun
+from tracer.services import insights_split
 from tracer.services.insights_compare import keep_compare
 from tracer.tests.test_insights_api import RUNS, new_run_body, population
 from tracer.tests.test_insights_api import insight_enabled as insight_enabled
@@ -253,15 +254,26 @@ def test_run_again_of_a_report_without_groups_keeps_none(auth_client, observe_pr
     assert "compare" not in config.scope
 
 
-# The rule itself, without a request.
+# The rule itself, without a request. Date groups never ask for the project.
+PROJECT = None
+
+
+@pytest.fixture
+def version(monkeypatch):
+    """The split's prompt version, as the project sees it."""
+    monkeypatch.setattr(
+        insights_split, "candidate", lambda project, split: {"value": split["value"]}
+    )
+
+
 def test_a_compare_that_is_sent_wins():
     sent = {"a": {"label": "A", "window": AFTER}, "b": {"label": "B"}}
     scope = {"label": "Custom range", "compare": sent}
-    assert keep_compare(scope, {"compare": KEPT}, BOTH_DAYS) == scope
+    assert keep_compare(scope, {"compare": KEPT}, BOTH_DAYS, PROJECT) == scope
 
 
 def test_an_empty_scope_comes_back_unchanged():
-    assert keep_compare({}, {"compare": KEPT}, BOTH_DAYS) == {}
+    assert keep_compare({}, {"compare": KEPT}, BOTH_DAYS, PROJECT) == {}
 
 
 @pytest.mark.parametrize(
@@ -273,7 +285,7 @@ def test_an_empty_scope_comes_back_unchanged():
     ],
 )
 def test_days_that_cover_both_groups_keep_them(days):
-    kept = keep_compare({"label": "Custom range"}, {"compare": KEPT}, days)
+    kept = keep_compare({"label": "Custom range"}, {"compare": KEPT}, days, PROJECT)
     assert kept == {"label": "Custom range", "compare": KEPT}
 
 
@@ -288,33 +300,47 @@ def test_days_that_cover_both_groups_keep_them(days):
     ],
 )
 def test_days_that_do_not_cover_both_groups_drop_them(days):
-    assert keep_compare({"label": "x"}, {"compare": KEPT}, days) == {"label": "x"}
+    kept = keep_compare({"label": "x"}, {"compare": KEPT}, days, PROJECT)
+    assert kept == {"label": "x"}
 
 
 def test_unknown_days_drop_date_groups():
-    assert keep_compare({"label": "x"}, {"compare": KEPT}, None) == {"label": "x"}
+    kept = keep_compare({"label": "x"}, {"compare": KEPT}, None, PROJECT)
+    assert kept == {"label": "x"}
 
 
-def test_a_saved_split_is_kept_without_known_days():
-    kept = keep_compare({"label": "x"}, {"compare": SPLIT}, None)
+def test_a_saved_split_is_kept_without_known_days(version):
+    kept = keep_compare({"label": "x"}, {"compare": SPLIT}, None, PROJECT)
     assert kept["compare"] == SPLIT
 
 
-def test_a_carried_split_keeps_its_own_days():
-    kept = keep_compare({"label": "x"}, {"compare": SPLIT}, BOTH_DAYS)
+def test_a_carried_split_keeps_its_own_days(version):
+    kept = keep_compare({"label": "x"}, {"compare": SPLIT}, BOTH_DAYS, PROJECT)
     assert kept["compare"]["split"]["window"] == SPLIT["split"]["window"]
+
+
+def test_a_saved_split_whose_version_is_gone_is_dropped(monkeypatch):
+    asked = []
+
+    def candidate(project, split):
+        asked.append((project, split["value"]))
+
+    monkeypatch.setattr(insights_split, "candidate", candidate)
+    kept = keep_compare({"label": "x"}, {"compare": SPLIT}, BOTH_DAYS, "project")
+    assert kept == {"label": "x"}
+    assert asked == [("project", SPLIT["split"]["value"])]
 
 
 def test_a_stored_window_that_cannot_be_read_drops_the_groups():
     unreadable = {**KEPT, "b": {"label": "earlier versions", "window": ["soon", "x"]}}
-    kept = keep_compare({"label": "x"}, {"compare": unreadable}, BOTH_DAYS)
+    kept = keep_compare({"label": "x"}, {"compare": unreadable}, BOTH_DAYS, PROJECT)
     assert kept == {"label": "x"}
 
 
-def test_the_saved_scope_is_not_changed():
+def test_the_saved_scope_is_not_changed(version):
     saved = {"label": "saved", "compare": copy.deepcopy(SPLIT)}
     before = copy.deepcopy(saved)
-    kept = keep_compare({"label": "x"}, saved, None)
+    kept = keep_compare({"label": "x"}, saved, None, PROJECT)
     kept["compare"]["split"]["window"][0] = "changed"
     kept["compare"]["a"]["label"] = "changed"
     assert saved == before
