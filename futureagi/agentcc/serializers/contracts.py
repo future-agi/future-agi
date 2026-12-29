@@ -707,11 +707,19 @@ class GatewayNameRequestSerializer(serializers.Serializer):
 
 class GatewayAlertChannelFieldsSerializer(serializers.Serializer):
     name = serializers.CharField()
-    type = serializers.ChoiceField(choices=("webhook", "slack", "teams", "log"))
+    type = serializers.ChoiceField(
+        choices=("webhook", "slack", "teams", "google_chat", "pagerduty", "log")
+    )
     url = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
     headers = serializers.DictField(
         child=serializers.CharField(allow_blank=True, trim_whitespace=False),
         required=False,
+    )
+    signing_secret = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False, write_only=True
+    )
+    routing_key = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False, write_only=True
     )
 
 

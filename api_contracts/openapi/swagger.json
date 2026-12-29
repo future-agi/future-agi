@@ -193122,6 +193122,8 @@
                         "webhook",
                         "slack",
                         "teams",
+                        "google_chat",
+                        "pagerduty",
                         "log"
                     ]
                 },
@@ -193135,6 +193137,14 @@
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "signing_secret": {
+                    "title": "Signing secret",
+                    "type": "string"
+                },
+                "routing_key": {
+                    "title": "Routing key",
+                    "type": "string"
                 }
             }
         },

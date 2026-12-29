@@ -731,6 +731,16 @@ func main() {
 			"Times an alert was not sent because too many were being sent; its rule tries again on the next request",
 			alertingPlugin.Dropped,
 		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alert_deliveries_total",
+			"Total alert channel deliveries that completed successfully",
+			alertingPlugin.Sent,
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alert_delivery_failures_total",
+			"Total alert channel deliveries that failed",
+			alertingPlugin.Failed,
+		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	// Channel tests send through the alerting plugin's own egress dialer, so

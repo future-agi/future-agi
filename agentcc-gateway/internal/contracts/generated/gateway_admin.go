@@ -612,10 +612,12 @@ type AlertRuleFilter struct {
 }
 
 type AlertChannelConfig struct {
-	Name    *string           `json:"name,omitempty"`
-	Type    *string           `json:"type,omitempty"`
-	URL     *string           `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name          *string           `json:"name,omitempty"`
+	Type          *string           `json:"type,omitempty"`
+	URL           *string           `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SigningSecret *string           `json:"signing_secret,omitempty"`
+	RoutingKey    *string           `json:"routing_key,omitempty"`
 }
 
 type AlertingConfig struct {

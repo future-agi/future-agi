@@ -646,6 +646,12 @@ class AlertChannelConfig(GatewayAdminContractModel):
     type: str | None = None
     url: str | None = None
     headers: dict[str, str] | None = None
+    signing_secret: str | None = Field(
+        None, validation_alias=AliasChoices("signing_secret", "signingSecret")
+    )
+    routing_key: str | None = Field(
+        None, validation_alias=AliasChoices("routing_key", "routingKey")
+    )
 
 
 class AlertingConfig(GatewayAdminContractModel):
