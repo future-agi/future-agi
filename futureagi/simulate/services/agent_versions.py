@@ -4,6 +4,7 @@ version is production; and whether an environment follows it or is pinned."""
 
 from __future__ import annotations
 
+import re
 import tarfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -77,7 +78,7 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 # The provider a connector reads its agent from, when the two names differ.
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
-_CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_CONNECTOR_ALIASES = {"livekit_bridge": "livekit", "http": "chat_endpoint"}
 _FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, "http": SourceKind.PROVIDER}
 _TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
@@ -208,6 +209,10 @@ def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
     )
 
 
+_CHAT_ENDPOINT_URL_REGEX = r"^\s*(?:https?|wss?)://\S"
+_CHAT_ENDPOINT_URL_RE = re.compile(_CHAT_ENDPOINT_URL_REGEX, re.IGNORECASE)
+
+
 def _configured_connector(definition: AgentDefinition) -> str:
     connector = str(definition.provider or "")
     connector = _CONNECTOR_ALIASES.get(connector, connector)
@@ -219,11 +224,17 @@ def _configured_connector(definition: AgentDefinition) -> str:
         and not str(definition.websocket_url or "").strip()
     ):
         return "phone"
+    if (
+        connector == "others"
+        and definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        and bool(_CHAT_ENDPOINT_URL_RE.match(str(definition.websocket_url or "")))
+    ):
+        return "chat_endpoint"
     return connector
 
 
 def _first_version_connector(definition: AgentDefinition) -> str:
-    if is_chat_endpoint(
+    if definition.provider == "http" or is_chat_endpoint(
         definition.provider, definition.agent_type, definition.websocket_url
     ):
         return "http"
@@ -247,6 +258,12 @@ def configured_connector_expression() -> Case:
             & ~Q(assistant_id__regex=r"\S")
             & ~Q(websocket_url__regex=r"\S"),
             then=Value("phone"),
+        ),
+        When(
+            provider="others",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            websocket_url__iregex=_CHAT_ENDPOINT_URL_REGEX,
+            then=Value("chat_endpoint"),
         ),
         default=F("provider"),
         output_field=CharField(),

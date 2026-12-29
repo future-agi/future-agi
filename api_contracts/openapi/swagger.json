@@ -102211,7 +102211,8 @@
                                 "retell",
                                 "bland",
                                 "eleven_labs",
-                                "phone"
+                                "phone",
+                                "chat_endpoint"
                             ]
                         },
                         "collectionFormat": "multi"

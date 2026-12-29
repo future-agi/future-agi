@@ -8890,7 +8890,8 @@
                   "retell",
                   "bland",
                   "eleven_labs",
-                  "phone"
+                  "phone",
+                  "chat_endpoint"
                 ]
               },
               {
@@ -8905,7 +8906,8 @@
                     "retell",
                     "bland",
                     "eleven_labs",
-                    "phone"
+                    "phone",
+                    "chat_endpoint"
                   ]
                 }
               },
