@@ -58,3 +58,22 @@ def test_tests_is_refused_when_only_the_reviewed_source_block_is_left() -> None:
     assert _scenario_value_problem("tests", hidden) is not None
     assert _scenario_value_problem("tests", "   " + hidden) is not None
     assert _scenario_value_problem("tests", "Agent confirms refund." + hidden) is None
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "refund is issued",
+        '{"citations": []}',
+        '{"citations": [], "starting_facts": {}}',
+        "[]",
+        "null",
+        '{"citations": [], "starting_facts": []',
+        pytest.param("[" * 100_000, id="deeply_nested"),
+    ],
+)
+def test_tests_keeps_ordinary_text_that_repeats_the_reviewed_source_words(
+    tail: str,
+) -> None:
+    value = "\n\nReviewed source expectations: " + tail
+    assert _scenario_value_problem("tests", value) is None

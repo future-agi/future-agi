@@ -49,6 +49,23 @@ def _legacy_locations(row):
     return []
 
 
+def visible_tests(tests: str) -> str:
+    text, marker, body = tests.rpartition(REVIEWED_SOURCE_MARKER)
+    if not marker:
+        return tests
+    try:
+        evidence = json.loads(body)
+    except (ValueError, RecursionError):
+        return tests
+    if (
+        isinstance(evidence, dict)
+        and isinstance(evidence.get("citations"), list)
+        and isinstance(evidence.get("starting_facts"), list)
+    ):
+        return text
+    return tests
+
+
 def visible_citations(request, job, page):
     locations = {
         row.scenario_key: row.reviewed_source_locations or _legacy_locations(row)
