@@ -16,8 +16,6 @@ import (
 	"github.com/google/uuid"
 )
 
-func ptrInt(v int) *int { return &v }
-
 // orgMember adds an active user of org with one org membership row and
 // returns the user and membership ids.
 func (f routingFixture) orgMember(org string, level *int, role string) (userID, membershipID string) {
@@ -47,7 +45,7 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	ws := f.workspace(org, false, true, false)
 	otherWS := f.workspace(org, false, true, false)
 	// A system key's founder: the earliest active user of org.
-	f.orgMember(org, ptrInt(15), "Owner")
+	f.orgMember(org, intPtr(15), "Owner")
 
 	type keyCase struct {
 		name    string
@@ -61,51 +59,51 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 		cases = append(cases, keyCase{name, api, sec, allowWS})
 	}
 
-	member, memberMembership := f.orgMember(org, ptrInt(3), "Member")
+	member, memberMembership := f.orgMember(org, intPtr(3), "Member")
 	f.exec(`INSERT INTO accounts_workspacemembership VALUES ($1, $2, $3, $4, 'workspace_member', 3, true, false)`,
 		uuid.NewString(), member, ws, memberMembership)
 	add("org_member_with_member_grant", ws, "user", &ws, &member)
 
-	viewerGrant, _ := f.orgMember(org, ptrInt(3), "Member")
-	f.grant(viewerGrant, ws, ptrInt(1), "workspace_viewer")
+	viewerGrant, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(viewerGrant, ws, intPtr(1), "workspace_viewer")
 	add("org_member_with_viewer_grant", "", "user", &ws, &viewerGrant)
 
-	noGrant, _ := f.orgMember(org, ptrInt(3), "Member")
+	noGrant, _ := f.orgMember(org, intPtr(3), "Member")
 	add("org_member_without_grant", "", "user", &ws, &noGrant)
 
-	inactive, _ := f.orgMember(org, ptrInt(3), "Member")
-	g := f.grant(inactive, ws, ptrInt(3), "workspace_member")
+	inactive, _ := f.orgMember(org, intPtr(3), "Member")
+	g := f.grant(inactive, ws, intPtr(3), "workspace_member")
 	f.exec(`UPDATE accounts_workspacemembership SET is_active = false WHERE id = $1`, g)
 	add("org_member_with_inactive_grant", "", "user", &ws, &inactive)
 
-	deleted, _ := f.orgMember(org, ptrInt(3), "Member")
-	g = f.grant(deleted, ws, ptrInt(3), "workspace_member")
+	deleted, _ := f.orgMember(org, intPtr(3), "Member")
+	g = f.grant(deleted, ws, intPtr(3), "workspace_member")
 	f.exec(`UPDATE accounts_workspacemembership SET deleted = true WHERE id = $1`, g)
 	add("org_member_with_deleted_grant", "", "user", &ws, &deleted)
 
-	otherWSGrant, _ := f.orgMember(org, ptrInt(3), "Member")
-	f.grant(otherWSGrant, otherWS, ptrInt(3), "workspace_member")
+	otherWSGrant, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(otherWSGrant, otherWS, intPtr(3), "workspace_member")
 	add("org_member_with_grant_on_another_workspace", "", "user", &ws, &otherWSGrant)
 
-	admin, _ := f.orgMember(org, ptrInt(8), "Admin")
+	admin, _ := f.orgMember(org, intPtr(8), "Admin")
 	add("org_admin_without_grant", ws, "user", &ws, &admin)
 
-	owner, _ := f.orgMember(org, ptrInt(15), "Owner")
+	owner, _ := f.orgMember(org, intPtr(15), "Owner")
 	add("org_owner_without_grant", ws, "user", &ws, &owner)
 
 	// level_or_legacy reads this stored pair as Member.
-	wsAdminPair, _ := f.orgMember(org, ptrInt(8), "workspace_admin")
+	wsAdminPair, _ := f.orgMember(org, intPtr(8), "workspace_admin")
 	add("org_level8_workspace_admin_pair_without_grant", "", "user", &ws, &wsAdminPair)
 
-	orgViewer, _ := f.orgMember(org, ptrInt(1), "Viewer")
-	f.grant(orgViewer, ws, ptrInt(3), "workspace_member")
+	orgViewer, _ := f.orgMember(org, intPtr(1), "Viewer")
+	f.grant(orgViewer, ws, intPtr(3), "workspace_member")
 	add("org_viewer_with_member_grant", ws, "user", &ws, &orgViewer)
 
-	orgViewerNoGrant, _ := f.orgMember(org, ptrInt(1), "Viewer")
+	orgViewerNoGrant, _ := f.orgMember(org, intPtr(1), "Viewer")
 	add("org_viewer_without_grant", "", "user", &ws, &orgViewerNoGrant)
 
-	wsAdmin, _ := f.orgMember(org, ptrInt(3), "Member")
-	f.grant(wsAdmin, ws, ptrInt(8), "workspace_admin")
+	wsAdmin, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(wsAdmin, ws, intPtr(8), "workspace_admin")
 	add("org_member_with_workspace_admin_grant", ws, "user", &ws, &wsAdmin)
 
 	legacyAdmin, _ := f.orgMember(org, nil, "Admin")
@@ -114,16 +112,16 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	legacyMember, _ := f.orgMember(org, nil, "Member")
 	add("legacy_org_member_without_grant", "", "user", &ws, &legacyMember)
 
-	legacyViewerGrant, _ := f.orgMember(org, ptrInt(3), "Member")
+	legacyViewerGrant, _ := f.orgMember(org, intPtr(3), "Member")
 	f.grant(legacyViewerGrant, ws, nil, "workspace_viewer")
 	add("legacy_viewer_grant", "", "user", &ws, &legacyViewerGrant)
 
-	legacyMemberGrant, _ := f.orgMember(org, ptrInt(3), "Member")
+	legacyMemberGrant, _ := f.orgMember(org, intPtr(3), "Member")
 	f.grant(legacyMemberGrant, ws, nil, "workspace_member")
 	add("legacy_member_grant", ws, "user", &ws, &legacyMemberGrant)
 
 	// A grant linked to another org membership row does not count.
-	linkedElsewhere, _ := f.orgMember(org, ptrInt(3), "Member")
+	linkedElsewhere, _ := f.orgMember(org, intPtr(3), "Member")
 	f.exec(`INSERT INTO accounts_workspacemembership VALUES ($1, $2, $3, $4, 'workspace_member', 3, true, false)`,
 		uuid.NewString(), linkedElsewhere, ws, uuid.NewString())
 	add("grant_linked_to_another_membership", "", "user", &ws, &linkedElsewhere)
@@ -273,8 +271,8 @@ func TestValidateKeyRefusesBoundKeyAfterDemotionToViewer(t *testing.T) {
 
 	org := uuid.NewString()
 	ws := f.workspace(org, true, true, false)
-	user, _ := f.orgMember(org, ptrInt(3), "Member")
-	g := f.grant(user, ws, ptrInt(3), "workspace_member")
+	user, _ := f.orgMember(org, intPtr(3), "Member")
+	g := f.grant(user, ws, intPtr(3), "workspace_member")
 	api, sec := f.userKey("user", org, &ws, &user)
 
 	for _, state := range []columnState{columnsPresent, columnsMissing} {
@@ -304,8 +302,8 @@ func TestValidateKeyGrantQueryErrorKeepsKeyColumnChecks(t *testing.T) {
 
 	org := uuid.NewString()
 	ws := f.workspace(org, true, true, false)
-	user, _ := f.orgMember(org, ptrInt(3), "Member")
-	f.grant(user, ws, ptrInt(3), "workspace_member")
+	user, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(user, ws, intPtr(3), "workspace_member")
 	api, sec := f.userKey("user", org, &ws, &user)
 	scopedAPI, scopedSec := f.userKey("user", org, &ws, &user)
 	f.exec(`UPDATE accounts_orgapikey SET scope = 'observe:read' WHERE api_key = $1`, scopedAPI)
@@ -345,8 +343,8 @@ func TestValidateKeyDemotedViewerRefusedOverHTTP(t *testing.T) {
 
 	org := uuid.NewString()
 	ws := f.workspace(org, true, true, false)
-	user, _ := f.orgMember(org, ptrInt(3), "Member")
-	g := f.grant(user, ws, ptrInt(3), "workspace_member")
+	user, _ := f.orgMember(org, intPtr(3), "Member")
+	g := f.grant(user, ws, intPtr(3), "workspace_member")
 	api, sec := f.userKey("user", org, &ws, &user)
 
 	dsn := pool.Config().ConnString()
