@@ -339,6 +339,11 @@ jobs:
               TestClickHouseDirectObservedCatalogFromOTLPHTTP \
               TestValidateKeyReadsTheAgentOfAnIngestKey \
               TestValidateKeyFallsBackWhenTheColumnDisappears \
+              TestValidateKeyWorkspaceGrantOfBoundPersonalKey \
+              TestValidateKeyRefusesBoundKeyAfterDemotionToViewer \
+              TestValidateKeyGrantQueryErrorKeepsKeyColumnChecks \
+              TestValidateKeyGrantLegacySchema \
+              TestValidateKeyDemotedViewerRefusedOverHTTP \
               TestRoutingColumnCheckSeesBothColumns \
               TestRoutingColumnStateIsSharedThroughNew \
               TestEnsureSimulationProject \

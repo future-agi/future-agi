@@ -132,6 +132,7 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	f.exec(`INSERT INTO accounts_workspacemembership VALUES ($1, $2, $3, $4, 'workspace_member', 3, true, false)`,
 		uuid.NewString(), linkedElsewhere, ws, uuid.NewString())
 	add("grant_linked_to_another_membership", "", "user", &ws, &linkedElsewhere)
+	add("grant_linked_to_another_membership_unbound_key", "", "user", nil, &linkedElsewhere)
 
 	// Cross organization: a Member of org with a grant on ws, holding a key
 	// of otherOrg bound to otherOrg's workspace with no grant there.
@@ -158,12 +159,17 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	add("operator_grant_unbound_key", "", "user", nil, &operatorGrant)
 
 	// A legacy account (users.organization_id is org, no membership row)
-	// passes owner_member_active. Its bound key is refused, as Django refuses
-	// it with no membership row; its unbound key is refused too, as it holds
-	// no writable workspace grant.
+	// passes owner_member_active. Django counts no grant without a membership
+	// row, so its bound and unbound keys are refused, with or without a
+	// writable grant.
 	legacyAccount := f.user(&org, true)
 	add("legacy_account_bound_key", "", "user", &ws, &legacyAccount)
 	add("legacy_account_unbound_key", "", "user", nil, &legacyAccount)
+	legacyWithGrant := f.user(&org, true)
+	f.grant(legacyWithGrant, ws, intPtr(3), "workspace_member")
+	f.grant(legacyWithGrant, defaultWS, intPtr(3), "workspace_member")
+	add("legacy_account_with_writable_grant_bound_key", "", "user", &ws, &legacyWithGrant)
+	add("legacy_account_with_writable_grant_unbound_key", "", "user", nil, &legacyWithGrant)
 
 	for _, state := range []columnState{columnsPresent, columnsMissing} {
 		r := routingResolver(pool, state)

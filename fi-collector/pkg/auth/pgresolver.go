@@ -608,33 +608,32 @@ const systemKeyFounderQuery = `
 		ORDER BY u.created_at, u.id
 		LIMIT 1`
 
-// ownerWorkspaceGrantQuery reads, for $1 user, $2 org, $3 workspace, the
-// active grant on the workspace that Django's _key_workspace_permissions
-// (accounts/authentication.py) reads: linked to the user's active org
-// membership, or unlinked. It returns the grant's role and level;
-// workspaceGrantWritable decides.
-const ownerWorkspaceGrantQuery = `
-		SELECT COALESCE(g.role, ''), g.level
-		FROM accounts_organization_membership m
-		JOIN accounts_workspacemembership g
-		  ON g.user_id = m.user_id AND g.workspace_id = $3
-		 AND g.is_active = true AND g.deleted = false
+// ownerGrantSource is the collector's one rule for which workspace grants g of
+// $1 user count in $2 org, for bound and unbound keys: active grants linked to
+// the user's active org membership m, or unlinked, as Django's
+// _key_workspace_permissions (accounts/authentication.py) reads them. With no
+// active membership row no grant counts. workspaceGrantWritable then decides
+// whether a counted grant is writable.
+const ownerGrantSource = `
+		FROM accounts_workspacemembership g
+		JOIN accounts_organization_membership m
+		  ON m.user_id = g.user_id AND m.user_id = $1 AND m.organization_id = $2
+		 AND m.is_active = true AND m.deleted = false
 		 AND (g.organization_membership_id = m.id OR g.organization_membership_id IS NULL)
-		WHERE m.user_id = $1 AND m.organization_id = $2
-		  AND m.is_active = true AND m.deleted = false
+		 AND g.is_active = true AND g.deleted = false`
+
+// ownerWorkspaceGrantQuery reads, for $1 user, $2 org, $3 workspace, the
+// counted grant's role and level (see ownerGrantSource).
+const ownerWorkspaceGrantQuery = `
+		SELECT COALESCE(g.role, ''), g.level` + ownerGrantSource + `
+		WHERE g.workspace_id = $3
 		LIMIT 1`
 
 // ownerWorkspaceGrantLegacyQuery is ownerWorkspaceGrantQuery for a schema
 // without accounts_workspacemembership.level.
 const ownerWorkspaceGrantLegacyQuery = `
-		SELECT COALESCE(g.role, '')
-		FROM accounts_organization_membership m
-		JOIN accounts_workspacemembership g
-		  ON g.user_id = m.user_id AND g.workspace_id = $3
-		 AND g.is_active = true AND g.deleted = false
-		 AND (g.organization_membership_id = m.id OR g.organization_membership_id IS NULL)
-		WHERE m.user_id = $1 AND m.organization_id = $2
-		  AND m.is_active = true AND m.deleted = false
+		SELECT COALESCE(g.role, '')` + ownerGrantSource + `
+		WHERE g.workspace_id = $3
 		LIMIT 1`
 
 func (r *PGResolver) shouldQueryScope(nowUnixNano int64) bool {
@@ -809,8 +808,9 @@ var grantWriteRoles = map[string]bool{
 	"workspace_admin": true, "workspace_member": true,
 }
 
-// workspaceGrantWritable is the collector's one rule for whether a workspace
-// grant lets a personal key below org Admin write, for bound and unbound keys.
+// workspaceGrantWritable is the collector's one rule for whether a counted
+// workspace grant (ownerGrantSource) lets a personal key below org Admin
+// write, for bound and unbound keys.
 // It is Django's grant rule in _key_workspace_permissions
 // (accounts/authentication.py): level Viewer is read-only, Member and Admin
 // are writable, any other level (or none) is writable when the role is in
@@ -849,28 +849,25 @@ const personalKeyOrgRoleLegacyQuery = `
 		  AND m.deleted = false
 		LIMIT 1`
 
+// personalKeyWorkspacesWithLevelQuery lists, for $1 user and $2 org, the
+// active workspaces of org with a counted grant (see ownerGrantSource),
+// default workspace first.
 const personalKeyWorkspacesWithLevelQuery = `
-		SELECT w.id, COALESCE(wm.role, ''), wm.level
-		FROM accounts_workspacemembership wm
-		JOIN accounts_workspace w ON w.id = wm.workspace_id
-		WHERE wm.user_id = $1
-		  AND w.organization_id = $2
+		SELECT w.id, COALESCE(g.role, ''), g.level` + ownerGrantSource + `
+		JOIN accounts_workspace w ON w.id = g.workspace_id
+		WHERE w.organization_id = $2
 		  AND w.is_active = true
 		  AND w.deleted = false
-		  AND wm.is_active = true
-		  AND wm.deleted = false
 		ORDER BY w.is_default DESC, w.created_at ASC, w.id ASC`
 
+// personalKeyWorkspacesLegacyQuery is personalKeyWorkspacesWithLevelQuery for
+// a schema without accounts_workspacemembership.level.
 const personalKeyWorkspacesLegacyQuery = `
-		SELECT w.id, COALESCE(wm.role, '')
-		FROM accounts_workspacemembership wm
-		JOIN accounts_workspace w ON w.id = wm.workspace_id
-		WHERE wm.user_id = $1
-		  AND w.organization_id = $2
+		SELECT w.id, COALESCE(g.role, '')` + ownerGrantSource + `
+		JOIN accounts_workspace w ON w.id = g.workspace_id
+		WHERE w.organization_id = $2
 		  AND w.is_active = true
 		  AND w.deleted = false
-		  AND wm.is_active = true
-		  AND wm.deleted = false
 		ORDER BY w.is_default DESC, w.created_at ASC, w.id ASC`
 
 func (r *PGResolver) resolvePersonalKeyOrgLevel(ctx context.Context, pool *pgxpool.Pool, userID, orgID string) (int, bool, error) {
@@ -1075,7 +1072,8 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	} else if personalKey && orgLevel < orgLevelAdmin {
 		wsID, ok, err := r.resolvePersonalKeyDefaultWorkspace(ctx, pool, *userID, orgID)
 		if err != nil {
-			return nil, fmt.Errorf("validate key workspace membership: %w", err)
+			// %v, as for the bound grant check above.
+			return nil, fmt.Errorf("validate key workspace membership: %v", err)
 		}
 		if !ok {
 			return nil, nil

@@ -135,8 +135,9 @@ func TestValidateKeyStrictFailClosedParity(t *testing.T) {
 	// 4. User key whose active user has no membership row in the key org and
 	// whose own organization is another org -> refused. (A user whose own
 	// organization is the key org and who has no membership row there at all
-	// is a legacy account: owner_member_active accepts it, and only its
-	// unbound key is accepted; see pgresolver_workspace_grant_test.go.)
+	// is a legacy account: owner_member_active accepts it, but no workspace
+	// grant counts, so its keys are refused; see
+	// pgresolver_workspace_grant_test.go.)
 	org := uuid.NewString()
 	ws := f.workspace(org, true, true, false)
 	otherOrg := uuid.NewString()
