@@ -1645,7 +1645,9 @@ class ClickHouseFilterBuilder:
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
     # views do not each rewrite user filters differently.
-    _ENDUSER_STRING_COLUMNS: dict[str, Literal["user_id", "user_id_type"]] = {
+    _ENDUSER_STRING_COLUMNS: dict[
+        str, Literal["user_id", "user_id_type", "user_id_hash"]
+    ] = {
         "user_id": "user_id",
         "user": "user_id",
         "user_id_type": "user_id_type",

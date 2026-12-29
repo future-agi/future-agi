@@ -608,6 +608,7 @@ def _compile_end_user_filter(
         score_date_scope=False,
         span_date_scope=False,
     )
+    dimension_condition: str | None
     if null_op:
         dimension_condition = ClickHouseFilterBuilderV2._enduser_column_present(
             dimension_column
