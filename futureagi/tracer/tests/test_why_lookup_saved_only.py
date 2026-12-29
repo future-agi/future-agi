@@ -2,7 +2,7 @@
 normal ups and downs open from the map's Why different?, and no series or
 change events are read for it."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -345,6 +345,28 @@ def test_a_topics_days_say_how_many_readings_they_hold(monkeypatch, now):
     plan = {"start": now - timedelta(days=14), "end": now}
     [point] = lookup._daily(None, "want", ["t1"], plan, "eval:x")["t1"]
     assert (point["value"], point["n"]) == (0.5, 2)
+
+
+@pytest.mark.parametrize("hour, days", [(15, 31), (0, 30)])
+def test_a_topics_days_cover_the_plans_whole_span(monkeypatch, hour, days):
+    """On Past 30 days a topic's series holds every day the plan reads, from
+    the day the project's own series starts on, not the last two weeks."""
+    asked = {}
+
+    def fake_daily(*_, **kwargs):
+        asked.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(analytics, "daily", fake_daily)
+    end = datetime(2026, 12, 20, hour, tzinfo=UTC)
+    metric = {"type": "topic_measure", "id": "resolution_rate"}
+    plan = lookup._plan(
+        {"metric": metric, "start": end - timedelta(days=30), "end": end}
+    )
+    lookup._daily(None, "want", ["t1"], plan, "resolution_rate")
+    assert asked["days"] == days
+    first = analytics._days(plan["end"], asked["days"])[0]
+    assert first == lookup._first_day(plan).date()
 
 
 def test_why_refs_looks_up_moved_rows_in_full_then_held_rows_saved_only(

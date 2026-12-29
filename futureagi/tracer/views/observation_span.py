@@ -72,6 +72,7 @@ from model_hub.services.annotation_label_archive import (
     LabelInUseError,
     archive_label,
 )
+from model_hub.utils.eval_list import derive_output_type
 from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
     build_span_context,
@@ -183,6 +184,9 @@ from tracer.services.clickhouse.list_cursor import (
 from tracer.services.clickhouse.list_page_contract import list_page_exactness
 from tracer.services.clickhouse.list_request_deadline import bounded_list_request
 from tracer.services.clickhouse.page_dedup import paginate_deduped
+from tracer.services.clickhouse.query_builders.eval_status import (
+    NON_TERMINAL_STATUS_RANK,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
@@ -244,7 +248,7 @@ from tracer.services.eval_tasks.recalculate import (
     refuse_unfinished,
     refuse_while_untasked_runs,
 )
-from tracer.services.eval_tiles import count_column_metadata
+from tracer.services.eval_tiles import count_column_metadata, latest_row_per_eval
 from tracer.services.filter_attestation import (
     applied_filter_attestation,
     graph_execution_filters,
@@ -608,8 +612,8 @@ def _span_page_annotation_map(rows, label_types, app_identities_by_external):
     """Key page annotations by each copy's ``(project_id, trace_id, span_id)``.
 
     A score carrying ``tracer_project_id`` belongs to that project's copy only.
-    A score without one (legacy rows, or a read that did not select it) stays
-    on every copy of its trace/span id, under the copy's own values.
+    Only legacy unstamped rows (empty ``tracer_project_id``) spread to every
+    copy of their trace/span id, under the copy's own values.
     """
     from tracer.services.clickhouse.query_builders import SpanListQueryBuilder
 
@@ -623,6 +627,8 @@ def _span_page_annotation_map(rows, label_types, app_identities_by_external):
         )
         for project_id, project_rows in rows_by_project.items()
     }
+    # TODO: drop the unattributed spread once no unstamped span score shares
+    # its trace/span id with another project's copy.
     unattributed = external_by_project.get("", {})
     annotation_map = {}
     for external_key, copies in app_identities_by_external.items():
@@ -1988,10 +1994,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Keys with a completed score or an error — a terminal result always
             # wins over a non-terminal/skipped marker regardless of CH row order.
             terminal_keys: set[str] = set()
-            # Precedence among non-terminal/skipped rows for the same key.
-            _status_rank = {"pending": 1, "running": 2, "skipped": 3}
 
-            for eval_row in eval_rows:
+            for eval_row in latest_row_per_eval(eval_rows):
                 config_id = str(
                     eval_row.get("eval_config_id") or eval_row.get("config_id") or ""
                 )
@@ -2031,13 +2035,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 # rendered as a real score. Surface the status marker instead
                 # (a completed row for the same key still overrides it below).
                 status = (eval_row.get("status") or "").lower()
-                if status in _status_rank:
+                if status in NON_TERMINAL_STATUS_RANK:
                     if key not in terminal_keys:
                         existing = evals_metrics.get(key)
                         if not (
                             existing
-                            and _status_rank.get(existing.get("status"), 0)
-                            >= _status_rank[status]
+                            and NON_TERMINAL_STATUS_RANK.get(existing.get("status"), 0)
+                            >= NON_TERMINAL_STATUS_RANK[status]
                         ):
                             entry = {
                                 "score": None,
@@ -4118,7 +4122,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 span_ids,
                 created_after=page_min_created_at,
                 span_entities=span_entities,
-                by_project=org_scope,
             )
             if not ann_query:
                 return _stats({}, [], False)
@@ -4907,7 +4910,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     timeout_ms=read_deadline.remaining_ms(5_000),
                 )
                 external_map = SpanListQueryBuilder.pivot_eval_results(
-                    eval_result.data, key_by_trace=True
+                    eval_result.data,
+                    key_by_trace=True,
+                    # Same type source as the trace list and session detail.
+                    output_types={
+                        str(config.id): (
+                            derive_output_type(config.eval_template)
+                            if config.eval_template
+                            else None
+                        )
+                        for config in eval_configs
+                    },
                 )
                 eval_map = {
                     app_identity: values
@@ -4927,14 +4940,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     ann_params,
                     timeout_ms=read_deadline.remaining_ms(5_000),
                 )
-                external_map = SpanListQueryBuilder.pivot_annotation_results(
-                    ann_result.data, label_types, key_by_trace=True
+                annotation_map = _span_page_annotation_map(
+                    ann_result.data, label_types, app_identities_by_external
                 )
-                annotation_map = {
-                    app_identity: values
-                    for external_key, values in external_map.items()
-                    for app_identity in app_identities_by_external.get(external_key, ())
-                }
 
         self._span_list_phase = "response"
         # Build column config

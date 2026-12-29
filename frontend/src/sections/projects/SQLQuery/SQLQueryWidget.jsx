@@ -189,6 +189,8 @@ export default function SQLQueryWidget({
             )}
           </Stack>
           <QueryResults
+            // The saved query owns the chart; remount so a changed chart applies.
+            key={JSON.stringify(widget.chart_config || {})}
             result={job?.result}
             chart={widget.chart_config}
             presentation={presentation}

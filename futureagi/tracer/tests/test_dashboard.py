@@ -7994,6 +7994,86 @@ class TestDashboardQueryBuilderFilters:
         assert "cost" in sql
         assert any("val" in k for k in params)
 
+    @staticmethod
+    def _ttft_config(aggregation="avg", metric_filters=None):
+        return {
+            "project_ids": ["p1"],
+            "granularity": "day",
+            "time_range": {"preset": "7D"},
+            "metrics": [
+                {
+                    "id": "time_to_first_token",
+                    "name": "time_to_first_token",
+                    "type": "system_metric",
+                    "aggregation": aggregation,
+                    "filters": metric_filters or [],
+                }
+            ],
+        }
+
+    @pytest.mark.parametrize(
+        "builder_cls, num_map, str_map",
+        [
+            (DashboardQueryBuilder, "span_attr_num", "span_attr_str"),
+            (DashboardQueryBuilderV2, "attrs_number", "attrs_string"),
+        ],
+    )
+    def test_ttft_metric_skips_spans_without_ttft_and_reads_seconds_as_ms(
+        self, builder_cls, num_map, str_map
+    ):
+        sql, _, _ = builder_cls(self._ttft_config()).build_all_queries()[0]
+
+        assert f"mapContains({num_map}, 'gen_ai.server.time_to_first_token')" in sql
+        assert f"{str_map}['traceai.timing.server_ttft.unit'] = 's'" in sql
+        assert f"{num_map}['gen_ai.server.time_to_first_token'] * 1000" in sql
+
+    @pytest.mark.parametrize(
+        "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+    )
+    def test_ttft_count_counts_only_spans_with_ttft(self, builder_cls):
+        sql, _, _ = builder_cls(self._ttft_config("count")).build_all_queries()[0]
+
+        assert "isNotNull(if(mapContains(" in sql
+        assert "parent_span_id IS NULL OR parent_span_id = ''" not in sql
+
+    @pytest.mark.parametrize(
+        "operator, null_test", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    def test_ttft_presence_filter_tests_null_not_empty_string(
+        self, operator, null_test
+    ):
+        config = self._ttft_config(
+            metric_filters=[
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "time_to_first_token",
+                    "operator": operator,
+                }
+            ]
+        )
+        sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+
+        assert f", null) {null_test}" in sql
+        assert ", null) != ''" not in sql
+        assert ", null) = ''" not in sql
+
+    def test_ttft_negated_range_filter_leaves_spans_without_ttft_out(self):
+        config = self._ttft_config(
+            metric_filters=[
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "time_to_first_token",
+                    "operator": "not_between",
+                    "value": [0, 500],
+                }
+            ]
+        )
+        sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+
+        # NULL NOT BETWEEN a AND b is NULL, so a span without TTFT stays out.
+        assert ", null) NOT BETWEEN %(" in sql
+        assert "ifNull(if(mapContains(" not in sql
+
     def test_custom_attr_key_is_bound_as_data(self):
         config = {
             "project_ids": ["p1"],
@@ -8387,6 +8467,63 @@ class TestDashboardQueryExecution:
             format="json",
         )
         assert response.status_code == 200
+
+    @pytest.mark.django_db
+    def test_query_action_custom_range_has_no_bucket_at_exclusive_end(
+        self, auth_client, observe_project
+    ):
+        """A range ending on a day boundary charts only the days before it."""
+        analytics = MagicMock()
+        analytics.execute_ch_query.return_value = SimpleNamespace(
+            data=[{"time_bucket": datetime(2026, 12, 15, tzinfo=UTC), "value": 12.0}],
+            columns=["time_bucket", "value"],
+        )
+
+        with (
+            patch(
+                "tracer.views.dashboard.V2AnalyticsQueryService",
+                return_value=analytics,
+            ),
+            patch(
+                "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+                return_value=None,
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/dashboard/query/",
+                {
+                    "project_ids": [str(observe_project.id)],
+                    "granularity": "day",
+                    "time_range": {
+                        "custom_start": "2026-12-15T00:00:00Z",
+                        "custom_end": "2026-12-22T00:00:00Z",
+                    },
+                    "metrics": [
+                        {
+                            "id": "latency",
+                            "name": "latency",
+                            "type": "system_metric",
+                            "aggregation": "avg",
+                            "source": "traces",
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["query_complete"] is True
+        [metric] = result["metrics"]
+        assert metric["series"]
+        for series in metric["series"]:
+            points = series["data"]
+            assert len(points) == 7
+            assert points[0]["timestamp"] == "2026-12-15T00:00:00+00:00"
+            assert points[0]["value"] == 12.0
+            assert all(
+                point["timestamp"] != "2026-12-22T00:00:00+00:00" for point in points
+            )
 
     def test_query_action_simulation_query_defect_fails_closed(
         self,
@@ -10443,16 +10580,59 @@ class TestQueryBuilderEdgeCases:
         start = datetime(2025, 1, 1, 0, 0, 0)
         end = datetime(2025, 1, 1, 1, 0, 0)
         buckets = _generate_time_buckets(start, end, "minute")
-        # 0:00 through 1:00 inclusive = 61 buckets
-        assert len(buckets) == 61
+        # 0:00 through 0:59, end exclusive = 60 buckets
+        assert len(buckets) == 60
+        assert buckets[-1] == "2025-01-01T00:59:00"
 
     def test_very_large_time_range_buckets(self):
         """Verify 12M with minute granularity produces output (potentially large but bounded)."""
         start = datetime(2024, 1, 1, 0, 0, 0)
         end = datetime(2024, 1, 2, 0, 0, 0)  # 1 day at minute granularity
         buckets = _generate_time_buckets(start, end, "minute")
-        # 1440 minutes in a day + 1 for inclusive end
-        assert len(buckets) == 1441
+        # 1440 minutes in a day, end exclusive
+        assert len(buckets) == 1440
+
+    def test_day_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 12, 15, tzinfo=UTC)
+        end = datetime(2026, 12, 22, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "day")
+        assert len(buckets) == 7
+        assert buckets[0] == "2026-12-15T00:00:00+00:00"
+        assert buckets[-1] == "2026-12-21T00:00:00+00:00"
+        assert end.isoformat() not in buckets
+
+    def test_hour_buckets_keep_partial_last_bucket(self):
+        start = datetime(2026, 12, 15, 8, 0, tzinfo=UTC)
+        end = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "hour")
+        assert buckets[-1] == "2026-12-15T10:00:00+00:00"
+
+    def test_week_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 12, 14, tzinfo=UTC)
+        end = datetime(2026, 12, 28, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "week")
+        assert len(buckets) == 2
+        assert end.isoformat() not in buckets
+
+    def test_month_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 4, 1, tzinfo=UTC)
+        assert len(_generate_time_buckets(start, end, "month")) == 3
+
+    def test_year_buckets_exclude_boundary_end(self):
+        start = datetime(2025, 1, 1, tzinfo=UTC)
+        end = datetime(2027, 1, 1, tzinfo=UTC)
+        assert len(_generate_time_buckets(start, end, "year")) == 2
+
+    def test_empty_boundary_window_has_no_buckets(self):
+        moment = datetime(2026, 12, 15, tzinfo=UTC)
+        assert _generate_time_buckets(moment, moment, "day") == []
+
+    def test_empty_unaligned_window_has_floored_bucket(self):
+        moment = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
+        assert _generate_time_buckets(moment, moment, "hour") == [
+            "2026-12-15T10:00:00+00:00"
+        ]
 
     def test_preset_ranges_all_valid(self):
         """Verify all PRESET_RANGES produce valid (start, end) tuples."""
@@ -12078,6 +12258,47 @@ class TestDashboardV2RewriteRouting:
         assert "s.status = %(_ann_span_filter_0_value)s" in sql
         assert params["_ann_span_filter_0_value"] == "123"
         assert isinstance(params["_ann_span_filter_0_value"], str)
+
+    @pytest.mark.parametrize(
+        "operator, null_test", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    @pytest.mark.parametrize(
+        "metric_name, expression_marker",
+        [
+            (
+                "time_to_first_token",
+                "mapContains(s.attrs_number, 'gen_ai.server.time_to_first_token')",
+            ),
+            ("agent_talk_percentage", "isFinite("),
+        ],
+    )
+    def test_annotation_null_absent_presence_filter_tests_null(
+        self, metric_name, expression_marker, operator, null_test
+    ):
+        label_id = "44444444-4444-4444-4444-444444444444"
+        metric = {
+            "id": label_id,
+            "name": "quality",
+            "type": "annotation_metric",
+            "label_id": label_id,
+            "output_type": "text",
+            "aggregation": "count",
+            "filters": [
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": metric_name,
+                    "operator": operator,
+                }
+            ],
+        }
+
+        sql, _, _ = DashboardQueryBuilderV2(
+            _single_metric_config(metric)
+        ).build_all_queries()[0]
+
+        assert expression_marker in sql
+        assert f", null) {null_test}" in sql
+        assert ", null) != ''" not in sql
 
     @pytest.mark.parametrize(
         "builder_cls,trace_project",

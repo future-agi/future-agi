@@ -166,20 +166,25 @@ def span_days(window) -> int | None:
 
 
 def topics_digest(project, row_lens: str) -> str:
-    """A digest of the lens's topics (id, name, status, expected hand-off),
-    ordered by id. It is read from the rows, so it catches renames and
-    merges however they were written, queryset.update() included."""
+    """A digest of the lens's topics (id, name, status, parent, expected
+    hand-off), ordered by id, and the lens's newest edit (a session moved by
+    hand changes no topic row). It is read from the rows, so it catches
+    renames and merges however they were written, queryset.update()
+    included. Sorting fields stay out, so automatic sorting keeps the copy."""
     from tracer.models.topics import Topic
+    from tracer.services.topics import analytics
 
     rows = (
         night.in_sight(Topic.objects.filter(project=project, lens=row_lens))
         .order_by("id")
-        .values_list("id", "name", "status", "expected_handoff")
+        .values_list("id", "name", "status", "parent_id", "expected_handoff")
     )
     digest = hashlib.sha1(usedforsecurity=False)
-    for topic_id, name, status, handoff in rows:
-        line = f"{topic_id}\x1f{name}\x1f{status}\x1f{bool(handoff)}\x1e"
-        digest.update(line.encode())
+    for topic_id, name, status, parent_id, handoff in rows:
+        line = f"{topic_id}\x1f{name}\x1f{status}\x1f{parent_id}"
+        digest.update(f"{line}\x1f{bool(handoff)}\x1e".encode())
+    edit = analytics.newest_edit(project, row_lens)
+    digest.update(f"edit\x1f{edit}".encode())
     return digest.hexdigest()
 
 
