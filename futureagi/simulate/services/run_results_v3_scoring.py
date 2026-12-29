@@ -24,8 +24,8 @@ from simulate.utils import numeric_scores
 logger = logging.getLogger(__name__)
 
 # Words the read models and call rows judge by, in the order the SQL lists them.
-UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed")
-ERRORED_EVAL_STATUSES = ("error", "failed")
+UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed", "timed_out")
+ERRORED_EVAL_STATUSES = ("error", "failed", "timed_out")
 SKIPPED_EVAL_STATUSES = ("skipped",)
 NATIVE_PASSED = ("pass", "passed", "true", "success", "successful")
 NATIVE_FAILED = ("fail", "failed", "false", "failure", "unsuccessful")
@@ -263,11 +263,7 @@ def judge_stored_eval(eval_data: Any, spec: EvalScoringSpec) -> EvalJudgement:
     if not isinstance(eval_data, dict):
         return EvalJudgement(None, None)
     status = str(eval_data.get("status") or "").strip().lower()
-    if (
-        status in ERRORED_EVAL_STATUSES
-        or status == "timed_out"
-        or eval_data.get("error") in (True, "error")
-    ):
+    if status in ERRORED_EVAL_STATUSES:
         return EvalJudgement("error", None)
     if status in {"pending", "skipped"}:
         return EvalJudgement(None, None)

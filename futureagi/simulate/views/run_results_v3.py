@@ -661,7 +661,8 @@ class RunCallSerializer(serializers.Serializer):
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Names of the required evaluations this call failed; any one fails the call.",
+        help_text="Names of the required evaluations that failed or could not score. One that failed fails the "
+        "call; one that could not score leaves a passing call inconclusive.",
     )
     outcome_reason = serializers.CharField(required=False, allow_null=True)
     execution_status = serializers.CharField()
@@ -1111,7 +1112,8 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Names of the required evaluations this call failed; any one fails the call.",
+        help_text="Names of the required evaluations that failed or could not score. One that failed fails the "
+        "call; one that could not score leaves a passing call inconclusive.",
     )
     outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()

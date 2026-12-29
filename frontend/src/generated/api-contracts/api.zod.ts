@@ -112188,7 +112188,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                       required_evals_failed: zod
                         .array(zod.string().min(1))
                         .describe(
-                          "Names of the required evaluations this call failed; any one fails the call.",
+                          "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                         ),
                       outcome_reason: zod
                         .union([zod.string().min(1), zod.null()])
@@ -151736,7 +151736,7 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
   required_evals_failed: zod
     .array(zod.string().min(1))
     .describe(
-      "Names of the required evaluations this call failed; any one fails the call.",
+      "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
     ),
   outcome_reason: zod.string().min(1).optional(),
   cost_breakdown_cents: zod.object({
@@ -156742,7 +156742,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           required_evals_failed: zod
             .array(zod.string().min(1))
             .describe(
-              "Names of the required evaluations this call failed; any one fails the call.",
+              "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
             ),
           outcome_reason: zod.string().min(1).optional(),
           execution_status: zod.string().min(1),

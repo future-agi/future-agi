@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Table, TableBody, TableRow } from "@mui/material";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render as renderWithTheme } from "src/utils/test-utils";
 
 import { CellSkeleton, Field, Score, UnscoredEval } from "../traceCells";
 import { SUB_GOAL_VERDICT } from "src/api/simulate-environments/subGoals";
+import { mapCallRow } from "src/api/simulate-environments/runCalls";
+import { TraceCell } from "../traceRowCells";
 import { callRowOutcome } from "../traceTable.constants";
 
 describe("Field (persona cell attribute)", () => {
@@ -403,5 +406,48 @@ describe("UnscoredEval sub-goal cell with no entry, by the call's outcome", () =
   it("keeps a usage-refused call's wording", async () => {
     const tip = await hoverTip({ callOutcome: outcomeOf("not_started") });
     expect(tip).toHaveTextContent("Not evaluated: the call failed");
+  });
+});
+
+describe("call details with a required eval that couldn't score", () => {
+  it("says the eval didn't pass and the call is inconclusive, not failed", async () => {
+    const column = { id: "eval-1", kind: "evaluation", name: "gating" };
+    const task = mapCallRow(
+      {
+        id: "call-1",
+        scenario: "Refund within 30 days",
+        outcome: "inconclusive",
+        required_evals_failed: ["gating"],
+        scoring_status: "timed_out",
+        sub_goal_results: [],
+        evaluations: [
+          {
+            id: "eval-1",
+            name: "gating",
+            passed: null,
+            score: null,
+            status: "timed_out",
+            required: true,
+          },
+        ],
+      },
+      [column],
+    );
+
+    renderWithTheme(
+      <Table>
+        <TableBody>
+          <TableRow>
+            <TraceCell columnKey="callDetails" task={task} />
+          </TableRow>
+        </TableBody>
+      </Table>,
+    );
+
+    expect(screen.getByText("Inconclusive")).toBeVisible();
+    fireEvent.mouseOver(screen.getByText("Required eval didn't pass: gating"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "One that couldn't score leaves a passing call inconclusive.",
+    );
   });
 });

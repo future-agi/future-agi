@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -373,6 +374,7 @@ def test_errored_and_timed_out_required_evals_appear_in_required_evals_failed(
     assert response.status_code == 200, response.content
     rows = {r["id"]: r for r in response.json()["results"]}
     row = rows[str(completed_call.id)]
+    assert row["outcome"] == "inconclusive"
     assert sorted(row["required_evals_failed"]) == sorted(
         [req_errored.name, req_timed_out.name]
     )
@@ -384,3 +386,32 @@ def test_errored_and_timed_out_required_evals_appear_in_required_evals_failed(
 
     pending_row = rows[str(pending_call.id)]
     assert pending_row["required_evals_failed"] == []
+
+
+@pytest.mark.django_db
+def test_an_overdue_required_eval_is_not_listed_while_the_call_still_reads_passed(
+    auth_client, run_test, eval_template
+):
+    required = _config(run_test, eval_template, "gating", required=True)
+    run = _run(run_test, TestExecution.ExecutionStatus.COMPLETED)
+    queued_at = timezone.now() - timedelta(hours=2)
+    _call(
+        run,
+        metadata={
+            "harness_outcome_status": "passed",
+            "eval_started": True,
+            "eval_completed": False,
+            EVAL_QUEUED_KEY: {str(required.id): queued_at.isoformat()},
+            "csat_status": "completed",
+        },
+        eval_outputs={str(required.id): {"name": required.name, "status": "pending"}},
+        conversation_metrics_data={"csat_score": 8},
+    )
+
+    response = auth_client.get(f"/simulate/v3/test-executions/{run.id}/calls/")
+
+    assert response.status_code == 200, response.content
+    [row] = response.json()["results"]
+    assert row["evaluations"][0]["status"] == "timed_out"
+    assert row["outcome"] == "passed"
+    assert row["required_evals_failed"] == []

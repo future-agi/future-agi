@@ -53,100 +53,30 @@ from ee.falcon_ai.llm_client import FalconLLMClient
 _CONTINUATION_USER_MESSAGE = "Continue."
 
 
-def _extract_system_text(content: object) -> str:
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):
-        parts = [
-            part.get("text", "").strip()
-            for part in content
-            if isinstance(part, dict)
-            and part.get("type") == "text"
-            and isinstance(part.get("text"), str)
-            and part.get("text", "").strip()
-        ]
-        return "\n".join(parts)
-    return ""
-
-
-def _attach_leading_system_hint(messages: list, hint: str) -> list:
-    """Attach a runtime hint into the leading system prefix without mutating ``messages``."""
-    hint = hint.strip()
-    if not hint:
-        return list(messages)
-
-    leading_system_end = 0
-    while (
-        leading_system_end < len(messages)
-        and isinstance(messages[leading_system_end], dict)
-        and messages[leading_system_end].get("role") == "system"
-    ):
-        leading_system_end += 1
-
-    leading = [
-        dict(m) if isinstance(m, dict) else m for m in messages[:leading_system_end]
-    ]
-    tail = list(messages[leading_system_end:])
-    if leading and isinstance(leading[-1], dict):
-        base_content = leading[-1].get("content")
-        if isinstance(base_content, str):
-            leading[-1]["content"] = (
-                f"{base_content}\n\n{hint}" if base_content else hint
-            )
-        elif isinstance(base_content, list):
-            leading[-1]["content"] = [*base_content, {"type": "text", "text": hint}]
-        else:
-            leading.append({"role": "system", "content": hint})
-    else:
-        leading.append({"role": "system", "content": hint})
-    return leading + tail
-
-
 def _ensure_provider_safe_turn_order(messages: list) -> list:
     """Keep judge messages safe for strict turn-order providers such as Vertex/Gemini.
 
-    Hoists any non-leading ``role="system"`` messages (e.g. mid-conversation hints
-    appended after ``role="tool"`` results) into the leading system prefix so they
-    cannot be merged into a ``functionResponse`` turn or left behind a hoisted turn,
-    and ensures requests do not end on a non-tool-call ``role="assistant"`` turn.
+    Sends any non-leading ``role="system"`` message (e.g. a hint appended after
+    ``role="tool"`` results) as a ``role="user"`` turn in the same place, so the
+    prompt prefix the provider caches does not change, and ensures requests do not
+    end on a non-tool-call ``role="assistant"`` turn.
     """
-    if not messages:
-        return messages
-
-    leading_system_end = 0
-    while (
-        leading_system_end < len(messages)
-        and isinstance(messages[leading_system_end], dict)
-        and messages[leading_system_end].get("role") == "system"
-    ):
-        leading_system_end += 1
-
-    extra_system_parts: list[str] = []
-    body: list = []
-    for msg in messages[leading_system_end:]:
-        if isinstance(msg, dict) and msg.get("role") == "system":
-            text = _extract_system_text(msg.get("content"))
-            if text:
-                extra_system_parts.append(text)
-            continue
-        body.append(msg)
-
-    normalized = list(messages[:leading_system_end]) + body
-    if extra_system_parts:
-        normalized = _attach_leading_system_hint(
-            normalized, "\n\n".join(extra_system_parts)
+    normalized: list = []
+    in_prefix = True
+    for msg in messages:
+        is_system = isinstance(msg, dict) and msg.get("role") == "system"
+        in_prefix = in_prefix and is_system
+        normalized.append(
+            {**msg, "role": "user"} if is_system and not in_prefix else msg
         )
 
-    if normalized:
-        last = normalized[-1]
-        if (
-            isinstance(last, dict)
-            and last.get("role") == "assistant"
-            and not last.get("tool_calls")
-        ):
-            normalized = list(normalized) + [
-                {"role": "user", "content": _CONTINUATION_USER_MESSAGE}
-            ]
+    last = normalized[-1] if normalized else None
+    if (
+        isinstance(last, dict)
+        and last.get("role") == "assistant"
+        and not last.get("tool_calls")
+    ):
+        normalized.append({"role": "user", "content": _CONTINUATION_USER_MESSAGE})
     return normalized
 
 
@@ -272,16 +202,18 @@ class EvalLLMClient(FalconLLMClient):
                 max_iterations=max_iter,
                 remaining=remaining,
             )
-            messages = _attach_leading_system_hint(
-                messages,
-                (
-                    f"You have {remaining} tool-call step(s) remaining "
-                    f"out of {max_iter}. Start consolidating what you "
-                    "have learned and prepare a final response. Make "
-                    "any last tool calls you truly need, then commit "
-                    "to your final answer in text."
-                ),
-            )
+            messages = list(messages) + [
+                {
+                    "role": "system",
+                    "content": (
+                        f"You have {remaining} tool-call step(s) remaining "
+                        f"out of {max_iter}. Start consolidating what you "
+                        "have learned and prepare a final response. Make "
+                        "any last tool calls you truly need, then commit "
+                        "to your final answer in text."
+                    ),
+                }
+            ]
 
         if ratio >= 0.90 and not self._iter_hardstop_warned:
             self._iter_hardstop_warned = True
@@ -295,15 +227,17 @@ class EvalLLMClient(FalconLLMClient):
                 self.output_choices,
                 multi_choice=getattr(self, "output_multi_choice", False),
             )
-            messages = _attach_leading_system_hint(
-                messages,
-                (
-                    "This is your final step. Do NOT call any more "
-                    "tools. Based on everything you have already "
-                    "learned, write your final answer now in plain "
-                    "text. " + output_format
-                ),
-            )
+            messages = list(messages) + [
+                {
+                    "role": "system",
+                    "content": (
+                        "This is your final step. Do NOT call any more "
+                        "tools. Based on everything you have already "
+                        "learned, write your final answer now in plain "
+                        "text. " + output_format
+                    ),
+                }
+            ]
 
         return messages
 
