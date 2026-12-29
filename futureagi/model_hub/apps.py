@@ -89,6 +89,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "ch_trace_retention",
         # Starts/steers the resumable Vapi recording backfill workflow.
         "backfill_vapi_minimal",
+        # Seats every active member below Admin who is in no workspace, such as
+        # those who made no request before an upgrade; only counts without --apply.
+        "backfill_default_workspace_access",
         # Re-stamps the project of trace_session queue items left NULL when
         # ClickHouse was unreachable during 0117; safe to re-run.
         "rebackfill_queueitem_session_project",
