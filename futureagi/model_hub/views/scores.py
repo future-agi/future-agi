@@ -1781,6 +1781,6 @@ class ScoreViewSet(viewsets.ModelViewSet):
             if score.queue_item_id is not None:
                 hold_queue_item(score.queue_item_id)
             score.save(update_fields=["deleted", "deleted_at", "updated_at"])
-            if score.queue_item_id is not None:
+            if score.queue_item is not None:
                 _settle_queue_item_after_take_back(score.queue_item)
         return self._gm.success_response({"deleted": True})

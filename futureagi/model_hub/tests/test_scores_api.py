@@ -3228,9 +3228,7 @@ class TestScoreValueRules:
             SCORE_URL, {**payload, "value": {"rating": 4}}, format="json"
         )
         assert changed.status_code == status.HTTP_400_BAD_REQUEST, changed.data
-        assert Score.objects.get(label=star_label, deleted=False).value == {
-            "rating": 5
-        }
+        assert Score.objects.get(label=star_label, deleted=False).value == {"rating": 5}
 
     def test_create_restores_own_earlier_value_after_label_change(
         self, auth_client, observation_span, star_label
@@ -3255,9 +3253,7 @@ class TestScoreValueRules:
         restored = auth_client.post(SCORE_URL, payload, format="json")
         assert restored.status_code == status.HTTP_200_OK, restored.data
         assert restored.data["result"]["id"] == created.data["result"]["id"]
-        assert Score.objects.get(label=star_label, deleted=False).value == {
-            "rating": 5
-        }
+        assert Score.objects.get(label=star_label, deleted=False).value == {"rating": 5}
 
     @pytest.mark.parametrize("method", ["put", "patch"])
     def test_put_patch_resave_own_stored_value_after_label_change(
