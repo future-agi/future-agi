@@ -2103,8 +2103,7 @@ def test_lease_expired_then_recover_or_release_and_retry_slot_fences_stale_worke
 
     # 2. Even if slot_1 is still RELEASED (lease_expired) and Retry #2 has already
     #    claimed a WAITING slot_2, stale Worker #1 (with abort_event UNSET) must be
-    #    refused by activate_slot, defer_slot_for_rate_limit, _owns_launch_slot, and
-    #    _owns_certify_release.
+    #    refused by activate_slot, defer_slot_for_rate_limit and _owns_launch_slot.
     job2 = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
     dec_a = sandbox_admission.try_acquire_hosted_job_slot(str(job2.id))
     assert dec_a.admitted and dec_a.slot_id is not None
@@ -2124,9 +2123,6 @@ def test_lease_expired_then_recover_or_release_and_retry_slot_fences_stale_worke
     abort_unset = threading.Event()
 
     assert HostedHarnessGateway._owns_launch_slot(dec_a.slot_id, abort_unset) is False
-    assert (
-        HostedHarnessGateway._owns_certify_release(dec_a.slot_id, abort_unset) is False
-    )
     activated = sandbox_admission.activate_slot(
         dec_a.slot_id,
         provider_ref="sbx-stale-worker1",

@@ -3,14 +3,21 @@
 // values, status colours for outcomes, feelings and failing parts, and the
 // discovery colour for suggested groups only.
 import { seriesColor } from "src/theme/data-colors";
-import { formatDay } from "./mapLayers";
+import { windowDates } from "./mapLayers";
 
+// A group is painted with what a good part of it did, not all of it. The map's
+// answer counts the sessions that failed quietly, so the legend says that its
+// colour is of groups.
 export const REGION_LABELS = {
-  failed_quietly: "Failed quietly",
+  failed_quietly: "Groups where many failed quietly",
   loops: "Loops",
   dead_ends: "Dead ends",
   hand_over: "Hand-over",
   worked: "Worked",
+};
+const REGION_TIPS = {
+  failed_quietly: (unit) =>
+    `In these groups many ${unit} failed and no error was logged, not all of them`,
 };
 export const FEELING_LABELS = {
   satisfied: "Satisfied",
@@ -24,6 +31,7 @@ const OUTCOME_WORDS = {
   partial: "Partly",
   escalated: "Escalated",
   unresolved: "Unresolved",
+  unclear: "Unclear",
 };
 // The categorical order of the design: a strong change of hue between
 // neighbours (blue, orange, teal, pink, lime, amber). Violet is kept for
@@ -319,9 +327,15 @@ function subtopicScale(groups, focus, colors, theme) {
   const own = groups.find((g) => g.topic.id === focus);
   const tally = new Map();
   const failing = new Map();
+  const parts = new Map();
+  let none = false;
   for (const p of own?.points ?? []) {
     const id = p.subtopic?.id;
-    if (!id) continue;
+    if (!id) {
+      none = true;
+      continue;
+    }
+    parts.set(id, p.subtopic);
     tally.set(id, (tally.get(id) ?? 0) + weight(p));
     if (p.lobeId) failing.set(id, (failing.get(id) ?? 0) + 1);
   }
@@ -333,11 +347,24 @@ function subtopicScale(groups, focus, colors, theme) {
   const hue = (i) => seriesColor(theme, CATEGORY_ORDER[i]);
   const top = order.slice(0, TOP_VALUES);
   const colorFor = new Map(top.map((id, i) => [id, hue(i)]));
+  // The names on the map are black: which colour is which is said here.
+  const items = top.map((id) => ({
+    value: id,
+    label: parts.get(id).name,
+    color: colorFor.get(id),
+    // The week's own count, where the server sends it.
+    sessions: parts.get(id).sessions,
+  }));
+  if (top.length && (none || order.length > top.length))
+    items.push({ value: "__other", label: "Other", color: colors.other });
   return {
     id: "subtopic",
     kind: "subtopic",
-    items: [],
-    valueOf: (p) => p.subtopic?.id ?? null,
+    items,
+    valueOf: (p) => {
+      if (p.source?.id !== focus) return null;
+      return colorFor.has(p.subtopic?.id) ? p.subtopic.id : "__other";
+    },
     colorOf: (p, g) => {
       if ((g?.topic.id ?? p.source?.id) !== focus) return colors.context;
       return colorFor.get(p.subtopic?.id) ?? colors.other;
@@ -389,16 +416,28 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
   };
   if (colorBy === "subtopic" && focus)
     return { ...group, ...subtopicScale(groups, focus, colors, theme) };
+  // Coloured by anything else, the groups are only places: their own colours
+  // would be colours the legend doesn't name. Violet stays for a suggestion.
+  const places = {
+    ...group,
+    groupColor: (g) =>
+      g.topic.kind === "emerging" ? colors.suggested : colors.other,
+  };
   if (colorBy === "outcome") {
     const labels = meta.outcome_labels ?? {};
+    // A session whose end the reading could not tell is drawn grey.
+    const unclear = allPoints(groups).some((p) => p.outcome === "unclear");
+    const keys = unclear ? [...OUTCOME_KEYS, "unclear"] : OUTCOME_KEYS;
     return {
-      ...group,
+      ...places,
       id: "outcome",
       kind: "category",
-      items: OUTCOME_KEYS.map((key) => ({
+      items: keys.map((key) => ({
         value: key,
         label: labels[key] ?? OUTCOME_WORDS[key],
         color: colors.outcome[key],
+        tip:
+          key === "unclear" ? "The reading could not tell how it ended" : null,
       })),
       valueOf: (p) => p.outcome,
       colorOf: (p) => colors.outcome[p.outcome] ?? colors.outcome.unclear,
@@ -406,7 +445,7 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
   }
   if (colorBy === "sentiment" && lens === "feel") {
     return {
-      ...group,
+      ...places,
       id: "sentiment",
       kind: "category",
       items: Object.entries(FEELING_LABELS).map(([key, label]) => ({
@@ -422,8 +461,11 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
     const days = meta.days ?? [];
     const indexOf = new Map(days.map((d, i) => [d, i]));
     const step = (p) => indexOf.get(p.day) ?? 0;
+    const [first, last] = days.length
+      ? windowDates(days, 0, days.length, meta.starts_at)
+      : [null, null];
     return {
-      ...group,
+      ...places,
       id: "day",
       kind: "ramp",
       items: [],
@@ -431,8 +473,8 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
       ramp: {
         from: colors.context,
         to: colors.ramp,
-        first: days.length ? formatDay(days[0]) : null,
-        last: days.length ? formatDay(days[days.length - 1]) : null,
+        first,
+        last,
       },
       valueOf: step,
       colorOf: (p) =>
@@ -445,7 +487,7 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
       ? meta.story_values?.[key] ?? storyValue(allPoints(groups), key)
       : null;
     return {
-      ...group,
+      ...places,
       id: colorBy,
       key,
       ...attrScale(groups, key, story, colors, theme),
@@ -480,6 +522,7 @@ export function legendMarks({
   theme,
   unit = "sessions",
   compare = false,
+  allChange = null,
 }) {
   const colors = mapColors(theme);
   const marks = [];
@@ -487,7 +530,12 @@ export function legendMarks({
     const regions = new Set(groups.map((g) => g.topic.region).filter(Boolean));
     Object.entries(REGION_LABELS).forEach(([key, label]) => {
       if (regions.has(key))
-        marks.push({ id: `region:${key}`, label, color: colors.region[key] });
+        marks.push({
+          id: `region:${key}`,
+          label,
+          color: colors.region[key],
+          tip: REGION_TIPS[key]?.(unit),
+        });
     });
   }
   if (scale.kind === "group") {
@@ -524,7 +572,7 @@ export function legendMarks({
       label: "Recent",
       mark: "hollow",
       color: colors.context,
-      tip: "New since the nightly refresh: placed next to its group within about 10 minutes, exact spot after the nightly refresh",
+      tip: "New since the nightly refresh: placed next to its group within about 15 minutes, exact spot after the nightly refresh",
     });
   if (
     scale.kind !== "ramp" &&
@@ -538,11 +586,13 @@ export function legendMarks({
       color: colors.failing,
       tip: "A part of a group that fails far more than the rest. Solid red ring; a red outline on the whole group when it is almost all of it",
     });
-  // Compare with last week: last week's dots as faint rings.
+  // Compare with last week: last week's dots as faint rings, and what every
+  // session together did meanwhile ("all sessions +65%"), beside the groups'
+  // own changes.
   if (compare)
     marks.push({
       id: "before",
-      label: "Before",
+      label: allChange ? `Before · ${allChange}` : "Before",
       mark: "hollow",
       color: colors.context,
       tip: `Rings: where last week’s ${unit} sat`,

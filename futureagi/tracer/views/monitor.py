@@ -2,11 +2,25 @@ import math
 import traceback
 from copy import copy
 from datetime import datetime, timedelta
+from uuid import UUID
 
 import structlog
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Exists, Max, Min, OuterRef, Q
+from django.db.models import (
+    CharField,
+    Count,
+    Exists,
+    ExpressionWrapper,
+    FloatField,
+    IntegerField,
+    Max,
+    Min,
+    OuterRef,
+    Q,
+    Value,
+)
+from django.db.models.functions import Cast, Extract, Floor, Lower
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -30,6 +44,9 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    MONITOR_DELIVERY_CREDENTIAL_FIELDS,
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
@@ -76,6 +93,8 @@ from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
+_ALERT_LOG_SORT_FIELDS = frozenset({"created_at", "message"})
+
 
 def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     """Parse pagination params, clamped to sane bounds.
@@ -90,7 +109,13 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
 
 
 def _apply_monitor_list_filters(
-    queryset, *, search_text, project_ids, status_filters, metric_types
+    queryset,
+    *,
+    search_text,
+    project_ids,
+    status_filters,
+    metric_types,
+    eval_template_id: UUID | None = None,
 ):
     """Filters shared by the alerts list and its ``select_all`` bulk actions."""
     if search_text:
@@ -110,6 +135,23 @@ def _apply_monitor_list_filters(
 
     if metric_types:
         queryset = queryset.filter(metric_type__in=metric_types)
+
+    if eval_template_id:
+        # ``metric`` holds the config id as text; match it to a live config
+        # of this template in the monitor's own project.
+        template_configs = (
+            CustomEvalConfig.objects.filter(
+                eval_template_id=eval_template_id,
+                project_id=OuterRef("project_id"),
+                deleted=False,
+            )
+            .annotate(id_text=Cast("id", CharField()))
+            .filter(id_text=Lower(OuterRef("metric")))
+        )
+        queryset = queryset.filter(
+            Exists(template_configs),
+            metric_type=MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+        )
 
     return queryset
 
@@ -208,12 +250,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             self.request, "validated_query_data", self.request.query_params
         )
         page_number, page_size = _parse_page_params(page_params)
+        # Only list_monitors validates eval_template_id as a UUID; the root
+        # list has no query serializer and ignores it.
+        validated_query = getattr(self.request, "validated_query_data", {})
         query_Set = _apply_monitor_list_filters(
             query_Set,
             search_text=search_text,
             project_ids=self.request.query_params.getlist("project_id"),
             status_filters=self.request.query_params.getlist("status"),
             metric_types=self.request.query_params.getlist("metric_type"),
+            eval_template_id=validated_query.get("eval_template_id"),
         )
 
         total_count = query_Set.count()
@@ -305,6 +351,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             if log_types:
                 logs_queryset = logs_queryset.filter(type__in=log_types)
+
+            search_text = (request.query_params.get("search_text") or "").strip()
+            if search_text:
+                logs_queryset = logs_queryset.filter(message__icontains=search_text)
+
+            sort_by = request.query_params.get("sort_by")
+            if sort_by in _ALERT_LOG_SORT_FIELDS:
+                prefix = (
+                    "" if request.query_params.get("sort_direction") == "asc" else "-"
+                )
+            else:
+                sort_by = "created_at"
+                prefix = "-"
+            logs_queryset = logs_queryset.order_by(f"{prefix}{sort_by}", "id")
 
             # Get total count before slicing
             total_logs = logs_queryset.count()
@@ -488,48 +548,67 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_UPDATE_ALERT"))
 
-    def _get_trend_data(self, monitor_obj, step=timedelta(days=1)):
-        """
-        Calculates trend data for a monitor using a dynamic time step.
-
-        This function fetches all relevant log timestamps and performs bucketing
-        in Python. This approach is conceptually simple and flexible.
-
-        Args:
-            monitor_obj: The UserAlertMonitor instance.
-            step: A timedelta object for the interval (e.g., timedelta(days=2)).
-        """
+    def _get_batch_trend_data(
+        self, monitor_objs, step: timedelta = timedelta(days=1)
+    ) -> dict:
+        """Compute 7-day trend buckets for all monitors on a page in one query."""
         end_date = timezone.now()
         start_date = end_date - timedelta(days=7)
-
-        timestamps = monitor_obj.useralertmonitorlog_set.filter(
-            created_at__gte=start_date,
-            deleted=False,
-        ).values_list("created_at", flat=True)
-
         num_buckets = int(math.ceil((end_date - start_date) / step))
+        monitor_ids = [m.id for m in monitor_objs]
+        if not monitor_ids or num_buckets <= 0:
+            return {mid: [] for mid in monitor_ids}
 
-        if num_buckets <= 0:
-            return []
-
-        buckets = [0] * num_buckets
-
-        for ts in timestamps:
-            if start_date <= ts < end_date:
-                time_since_start = ts - start_date
-                bucket_index = int(
-                    time_since_start.total_seconds() // step.total_seconds()
+        buckets_by_monitor = {mid: [0] * num_buckets for mid in monitor_ids}
+        start_epoch = start_date.timestamp()
+        step_seconds = step.total_seconds()
+        rows = (
+            UserAlertMonitorLog.objects.filter(
+                alert_id__in=monitor_ids,
+                created_at__gte=start_date,
+                created_at__lt=end_date,
+                deleted=False,
+            )
+            .annotate(
+                bucket_index=ExpressionWrapper(
+                    Floor(
+                        (
+                            Extract("created_at", "epoch", output_field=FloatField())
+                            - Value(start_epoch)
+                        )
+                        / Value(step_seconds)
+                    ),
+                    output_field=IntegerField(),
                 )
-                if 0 <= bucket_index < num_buckets:
-                    buckets[bucket_index] += 1
+            )
+            .order_by()
+            .values("alert_id", "bucket_index")
+            .annotate(count=Count("id"))
+        )
+        for row in rows:
+            idx = row["bucket_index"]
+            if idx is not None:
+                bucket_idx = int(idx)
+                if 0 <= bucket_idx < num_buckets:
+                    buckets_by_monitor[row["alert_id"]][bucket_idx] = row["count"]
 
-        trend_data = []
-        for i in range(num_buckets):
-            bucket_start_time = start_date + (i * step)
-            midpoint = bucket_start_time + (step / 2)
-            trend_data.append({"timestamp": midpoint.isoformat(), "count": buckets[i]})
+        midpoints = [
+            (start_date + (i * step) + (step / 2)).isoformat()
+            for i in range(num_buckets)
+        ]
+        return {
+            mid: [
+                {"timestamp": midpoints[i], "count": counts[i]}
+                for i in range(num_buckets)
+            ]
+            for mid, counts in buckets_by_monitor.items()
+        }
 
-        return trend_data
+    def _get_trend_data(self, monitor_obj, step: timedelta = timedelta(days=1)):
+        """Calculate trend data for a monitor over the last 7 days."""
+        return self._get_batch_trend_data([monitor_obj], step=step).get(
+            monitor_obj.id, []
+        )
 
     @validated_request(request_serializer=UserAlertMonitorBulkMuteRequestSerializer)
     @action(detail=False, methods=["post"], url_path="bulk-mute")
@@ -625,9 +704,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         page_size = request.validated_query_data["page_size"]
         try:
             queryset, total_records = self.get_queryset()
-            queryset = queryset.prefetch_related("useralertmonitorlog_set")
-            serializer = self.get_serializer(queryset, many=True)
+            monitor_objs = list(queryset)
+            serializer = self.get_serializer(monitor_objs, many=True)
             monitors = serializer.data
+            trends_by_id = self._get_batch_trend_data(monitor_objs)
             response = {}
             column_config = [
                 {"id": "name", "name": "Alert Name", "is_visible": True},
@@ -647,8 +727,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             response["column_config"] = column_config
             table_data = []
 
-            for monitor_obj, monitor_dict in zip(queryset, monitors, strict=False):
-                trend_data = self._get_trend_data(monitor_obj)
+            for monitor_obj, monitor_dict in zip(monitor_objs, monitors, strict=False):
+                trend_data = trends_by_id.get(monitor_obj.id, [])
                 result = {
                     "id": monitor_dict["id"],
                     "name": monitor_dict["name"],
@@ -681,6 +761,19 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Failed to fetch monitors list"
             )
 
+    @staticmethod
+    def _check_monitor_limit(org) -> None:
+        from tfc.ee_gating import EEResource, check_ee_can_create
+
+        current_count = UserAlertMonitor.no_workspace_objects.filter(
+            organization=org, deleted=False
+        ).count()
+        check_ee_can_create(
+            EEResource.MONITORS,
+            org_id=str(org.id),
+            current_count=current_count,
+        )
+
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
         strict_request_validation=False,
@@ -690,20 +783,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        from tfc.ee_gating import EEResource, check_ee_can_create
-        from tracer.models.monitor import UserAlertMonitor
-
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        current_count = UserAlertMonitor.objects.filter(
-            organization=org, deleted=False
-        ).count()
-        check_ee_can_create(
-            EEResource.MONITORS,
-            org_id=str(org.id),
-            current_count=current_count,
-        )
+        self._check_monitor_limit(org)
 
         try:
             data = request.data.copy()
@@ -758,6 +841,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         responses={
             200: UserAlertMonitorDuplicateResponseSerializer,
             400: ApiErrorResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
             404: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
@@ -776,6 +860,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
 
+        if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
+            return self._gm.bad_request(
+                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
+            )
+
         new_name = data["name"]
         if (
             self._base_monitor_queryset()
@@ -787,6 +876,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         ):
             return self._gm.bad_request(
                 {"name": f"An alert with the name '{new_name}' already exists."}
+            )
+
+        duplicate_log = {
+            "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
+            "type": "INFO",
+        }
+        if "definition" in data:
+            return self._duplicate_with_definition(
+                request, org, monitor, data["definition"], new_name, duplicate_log
             )
 
         try:
@@ -837,14 +936,45 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
-            logs=[
-                {
-                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                    "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
-                    "type": "INFO",
-                }
-            ],
+            logs=[duplicate_log],
         )
+        return self._gm.success_response(
+            {
+                "id": str(duplicated_monitor.id),
+                "message": f"{duplicated_monitor.name} duplicated successfully",
+            }
+        )
+
+    def _duplicate_with_definition(
+        self,
+        request,
+        org,
+        source: UserAlertMonitor,
+        definition: dict,
+        new_name: str,
+        duplicate_log: dict,
+    ):
+        """Save an edited copy; masked or blank secrets resolve from ``source``."""
+        self._check_monitor_limit(org)
+        payload = {
+            **definition,
+            "name": new_name,
+            "project": source.project_id,
+            "organization": org.id,
+            "workspace": source.workspace_id,
+            "created_by": request.user.id,
+        }
+        try:
+            serializer = self.get_serializer(data=payload)
+            serializer.context["secret_source"] = source
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            duplicated_monitor = serializer.save(logs=[duplicate_log])
+        except Exception:
+            logger.exception("user_alert_monitor_duplicate_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to duplicate alert. Please try again."
+            )
         return self._gm.success_response(
             {
                 "id": str(duplicated_monitor.id),
@@ -885,6 +1015,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
+                    *UNSUPPORTED_ALERT_METRIC_TYPES,
                 }
             ]
 
@@ -937,6 +1068,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     if getattr(request, "workspace", None):
                         data["workspace"] = request.workspace.id
                     data["created_by"] = request.user.id
+                    # A preview never delivers; a duplicate's form holds masked
+                    # destinations that only its save can resolve.
+                    for field in (
+                        *MONITOR_DELIVERY_CREDENTIAL_FIELDS,
+                        "dynatrace_environment_url",
+                    ):
+                        data.pop(field, None)
                 serializer = self.get_serializer(instance, data=data)
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)

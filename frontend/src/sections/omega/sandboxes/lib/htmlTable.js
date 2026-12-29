@@ -1,7 +1,7 @@
 /**
- * Reads one table out of HTML that code in a sandbox wrote. The HTML is gone
- * through once, from its start to its end, and no document is made of it: only
- * the text of the cells is taken, so the work grows with the length alone.
+ * Reads one table, or the text, out of HTML that code in a sandbox wrote. The
+ * HTML is gone through once, from its start to its end, and no document is made
+ * of it: only its text is taken, so the work grows with the length alone.
  */
 export const TABLE_ROWS = 100;
 export const TABLE_COLUMNS = 50;
@@ -9,7 +9,29 @@ export const TABLE_COLUMNS = 50;
 // How large the table is, as pandas and polars write it next to the table.
 const TABLE_SIZE = /^(\d+ rows × \d+ columns|shape: \([\d_, ]+\))$/;
 /** Elements whose content is not shown as text. */
-const NOT_SHOWN = new Set(["script", "style", "template", "title"]);
+const NOT_SHOWN = new Set([
+  "script",
+  "style",
+  "template",
+  "title",
+  // Their text is only for a browser that can't play them.
+  "audio",
+  "video",
+]);
+/** Elements that show nothing of their own around a script or a style. */
+const AROUND_CODE = new Set([
+  "script",
+  "style",
+  "template",
+  "title",
+  "html",
+  "head",
+  "body",
+  "link",
+  "meta",
+  "br",
+]);
+const HIDDEN = /\shidden(?:[\s=/]|$)/i;
 /** Elements that start on a line of their own. */
 const NEW_LINE = new Set(["br", "div", "li", "p"]);
 const GROUPS = new Set(["table", "thead", "tbody", "tfoot"]);
@@ -90,6 +112,38 @@ function resolved(texts) {
   );
   const found = body.textContent.split(BETWEEN).slice(1);
   return found.length === texts.length ? found : null;
+}
+
+/** The text of HTML that isn't a table, in one line. */
+export function textIn(html) {
+  let text = "";
+  read(
+    html,
+    (piece) => {
+      text += piece;
+    },
+    (name) => {
+      if (NEW_LINE.has(name)) text += " ";
+    },
+  );
+  return oneLine(resolved([text])?.[0] ?? "");
+}
+
+/** Whether the HTML has scripts and styles only, and nothing to look at. */
+export function isOnlyCode(html) {
+  let isOnly = true;
+  const isWhole = read(
+    html,
+    (text) => {
+      if (text.trim()) isOnly = false;
+    },
+    (name, isEnd, tag) => {
+      if (AROUND_CODE.has(name) || HIDDEN.test(tag)) return;
+      // Of an element whose text is not shown only the end is told.
+      if (!isEnd || NOT_SHOWN.has(name)) isOnly = false;
+    },
+  );
+  return isWhole && isOnly;
 }
 
 const spanOf = (tag, given) => Math.max(1, Number(given.exec(tag)?.[1] ?? 1));

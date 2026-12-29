@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { render, screen, fireEvent } from "src/utils/test-utils";
 
 import { Turn } from "../ConsoleTurn";
@@ -75,6 +76,33 @@ describe("ConsoleTurn new step kinds", () => {
     fireEvent.click(header);
     expect(screen.getByText("scanning tests")).toBeInTheDocument();
     expect(screen.getByText("ALK moved to Build")).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "Run activity",
+      { id: "g1", kind: "group", count: 1, lines: ["scanning tests"] },
+      "Run activity · 1 update",
+      "scanning tests",
+    ],
+    [
+      "a JSON value",
+      { id: "j1", kind: "json", label: "contract.json", value: '{"a": 1}' },
+      "contract.json",
+      '{"a": 1}',
+    ],
+  ])("opens and closes %s from the keyboard", async (_, step, name, inside) => {
+    const user = userEvent.setup();
+    render(<Turn turn={builder([step])} />);
+    const toggle = screen.getByRole("button", { name });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.tab();
+    expect(toggle).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(inside)).toBeInTheDocument();
+    await user.keyboard(" ");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
   it("renders error and cancelled steps", () => {

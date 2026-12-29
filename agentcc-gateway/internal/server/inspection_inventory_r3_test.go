@@ -49,7 +49,7 @@ func TestInspectionR3AllRegisteredUnknownRoutesHTTP(t *testing.T) {
 					continue
 				}
 				switch part {
-				case "{model_action}":
+				case "{model_action}", "{model_action...}":
 					parts[i] = "gemini-3.8-flash:countTokens"
 				case "{provider}":
 					parts[i] = "gemini"

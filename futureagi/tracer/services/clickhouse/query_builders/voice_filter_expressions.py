@@ -199,7 +199,7 @@ VOICE_CALL_STATUS_FILTER_EXPRESSION = (
     f"NOT {_VOICE_HAS_NONEMPTY_RAW_LOG}, "
     f"coalesce({_VOICE_CANONICAL_STORED_STATUS}, 'completed'), "
     f"({_VOICE_RESOLVED_PROVIDER}) = 'retell', "
-    f"if({_VOICE_RETELL_RAW_STATUS} = 'ended', 'completed', 'in-progress'), "
+    f"coalesce({_canonical_voice_status(_VOICE_RETELL_RAW_STATUS)}, 'in-progress'), "
     f"({_VOICE_RESOLVED_PROVIDER}) = 'vapi', "
     f"if({_VOICE_VAPI_RAW_STATUS} = 'ended', 'completed', 'in-progress'), "
     f"{_VOICE_OTHER_RAW_STATUS})"
@@ -218,6 +218,17 @@ VOICE_ENDED_REASON_FILTER_EXPRESSION = (
     f"({_VOICE_RESOLVED_PROVIDER}) = 'vapi', "
     f"coalesce({_VOICE_VAPI_RAW_ENDED_REASON}, {_VOICE_STORED_ENDED_REASON}), "
     f"{_VOICE_STORED_ENDED_REASON})"
+)
+
+
+VOICE_DURATION_FILTER_EXPRESSION = (
+    "multiIf("
+    "mapContains(span_attr_num, 'call.duration'), "
+    "toInt64(span_attr_num['call.duration']), "
+    f"NOT {_VOICE_HAS_NONEMPTY_RAW_LOG} AND end_time IS NOT NULL, "
+    "greatest(toInt64(0), intDiv(toUnixTimestamp64Micro(end_time) "
+    "- toUnixTimestamp64Micro(start_time), 1000000)), "
+    "CAST(NULL AS Nullable(Int64)))"
 )
 
 
@@ -244,6 +255,7 @@ __all__ = [
     "VOICE_CALL_STATUS_FILTER_EXPRESSION",
     "VOICE_CALL_TYPE_FILTER_EXPRESSION",
     "VOICE_COST_CENTS_FILTER_EXPRESSION",
+    "VOICE_DURATION_FILTER_EXPRESSION",
     "VOICE_ENDED_REASON_FILTER_EXPRESSION",
     "VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS",
     "VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS",

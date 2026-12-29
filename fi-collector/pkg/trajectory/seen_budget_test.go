@@ -69,7 +69,7 @@ func TestBudgetExpiredBatch(t *testing.T) {
 	db, ctx := budgetDB(t)
 	r := db.r
 	s := NewSeenStoreWithOptions(r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
-	s.Commit(ctx, []Item{{ProjectID: "p", ScopeID: "s", ItemHash: "a"}, {ProjectID: "p", ScopeID: "s", ItemHash: "b"}}, SeenStamp{At: time.Unix(100, 0)})
+	s.Commit(ctx, []Item{{ProjectID: seenV2Pid, ScopeID: "s", ItemHash: "a"}, {ProjectID: seenV2Pid, ScopeID: "s", ItemHash: "b"}}, SeenStamp{At: time.Unix(100, 0)})
 	if ks := r.Keys(ctx, seenKeyPrefix+"*").Val(); len(ks) != 0 {
 		t.Fatalf("expired multi-field batch recreated %v (TTL %v)", ks, r.TTL(ctx, ks[0]).Val())
 	}
@@ -78,7 +78,7 @@ func TestBudgetExpiredBatch(t *testing.T) {
 	}
 	// Positive control: the same store admits a current commit, so the
 	// refusal above is the expiry check, not a store that writes nothing.
-	s.Commit(ctx, []Item{{ProjectID: "p", ScopeID: "s", ItemHash: "c"}}, SeenStamp{})
+	s.Commit(ctx, []Item{{ProjectID: seenV2Pid, ScopeID: "s", ItemHash: "c"}}, SeenStamp{})
 	ks := r.Keys(ctx, seenKeyPrefix+"*").Val()
 	if len(ks) != 1 || r.HGet(ctx, ks[0], "c").Val() != SeenAnyCommitter || r.TTL(ctx, ks[0]).Val() <= 0 {
 		t.Fatalf("current commit not admitted: keys %v", ks)
@@ -95,7 +95,7 @@ func TestBudgetAttribution(t *testing.T) {
 	opts := SeenOptions{RedisMaxBytes: capBytes, RedisMaxFraction: -1, MemoryProbe: db.probe}
 	a := NewSeenStoreWithOptions(r, opts)
 	b := NewSeenStoreWithOptions(r, opts)
-	item := func(i int) Item { return Item{ProjectID: "p", ScopeID: "s", ItemHash: fmt.Sprintf("%032x", i)} }
+	item := func(i int) Item { return Item{ProjectID: seenV2Pid, ScopeID: "s", ItemHash: fmt.Sprintf("%032x", i)} }
 	count := func() int64 {
 		var n int64
 		for _, k := range r.Keys(ctx, seenKeyPrefix+"*").Val() {
@@ -337,7 +337,7 @@ func TestSeenCommitConflictWithTheSameItemIsReused(t *testing.T) {
 		}
 	}})
 	s := NewSeenStoreWithOptions(db.r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
-	item := Item{ProjectID: "p", ScopeID: "s", ItemHash: "a"}
+	item := Item{ProjectID: seenV2Pid, ScopeID: "s", ItemHash: "a"}
 	s.Commit(ctx, []Item{item}, SeenStamp{})
 
 	if attempts != 1 {
@@ -368,7 +368,7 @@ func TestSeenCommitConflictIsRetriedABoundedNumberOfTimes(t *testing.T) {
 		}
 	}})
 	s := NewSeenStoreWithOptions(db.r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
-	item := Item{ProjectID: "p", ScopeID: "s", ItemHash: "a"}
+	item := Item{ProjectID: seenV2Pid, ScopeID: "s", ItemHash: "a"}
 	s.Commit(ctx, []Item{item}, SeenStamp{})
 
 	if attempts != seenCommitConflictAttempts {
@@ -403,7 +403,7 @@ func TestSeenLedgerContentionIsNotReplayedByTheCommitRetry(t *testing.T) {
 		}
 	}})
 	s := NewSeenStoreWithOptions(db.r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
-	item := Item{ProjectID: "p", ScopeID: "s", ItemHash: "a"}
+	item := Item{ProjectID: seenV2Pid, ScopeID: "s", ItemHash: "a"}
 	s.Commit(ctx, []Item{item}, SeenStamp{})
 
 	if charges != seenLedgerAttempts {

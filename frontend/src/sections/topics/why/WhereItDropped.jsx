@@ -38,9 +38,10 @@ import {
 // Where in the traffic the change sits: the saved split by service, its
 // answer in numbers ("checkout −37 · overall −31", or "Even across
 // services"), and up to four rows, each a dumbbell on one shared scale
-// (hollow dot before, filled dot after) and the row's change. Only the
-// worst row of an uneven split carries colour. The full name, the before
-// and after values and the counts sit in each row's tooltip; each row is
+// (hollow dot before, filled dot after, as the line above them says) and the
+// row's change. Only the worst row of an uneven split carries colour. The
+// full name, the before and after values and the counts sit in each row's
+// tooltip; each row is
 // named by its value and its change, for the keyboard and screen readers.
 // "Split by: Auto" on the right picks another key: the page reads that
 // split once, over the same windows, and draws it instead; Auto goes back
@@ -104,15 +105,44 @@ function rowTip(row, unit) {
   return [row.label, values, n, range].filter(Boolean).join(" · ");
 }
 
+// The two dots: hollow before, filled after.
+const DOT_SX = { width: DOT, height: DOT, borderRadius: "50%" };
+const hollow = (color) => ({
+  ...DOT_SX,
+  border: "1.5px solid",
+  borderColor: color,
+  bgcolor: "background.paper",
+});
+const filled = (color) => ({ ...DOT_SX, bgcolor: color });
+
+/** What the dots of the rows below it are. */
+function DotLegend() {
+  return (
+    <Stack
+      direction="row"
+      gap={1.5}
+      data-testid="why-where-legend"
+      sx={{ mb: 0.5, color: "text.secondary" }}
+    >
+      {[
+        ["Before", hollow],
+        ["After", filled],
+      ].map(([name, dot]) => (
+        <Stack key={name} direction="row" alignItems="center" gap={0.5}>
+          <Box aria-hidden sx={dot("text.secondary")} />
+          <Typography variant="s3">{name}</Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
 function Dumbbell({ row, x, color }) {
-  const dot = (value) => ({
+  const at = (value) => ({
     position: "absolute",
     top: 1,
     left: `${x(value)}%`,
     transform: "translateX(-50%)",
-    width: DOT,
-    height: DOT,
-    borderRadius: "50%",
   });
   const both = row.before !== null && row.after !== null;
   const from = both ? Math.min(x(row.before), x(row.after)) : 0;
@@ -135,16 +165,11 @@ function Dumbbell({ row, x, color }) {
         />
       )}
       {row.before !== null && (
-        <Box
-          sx={{
-            ...dot(row.before),
-            border: "1.5px solid",
-            borderColor: color,
-            bgcolor: "background.paper",
-          }}
-        />
+        <Box sx={{ ...at(row.before), ...hollow(color) }} />
       )}
-      {row.after !== null && <Box sx={{ ...dot(row.after), bgcolor: color }} />}
+      {row.after !== null && (
+        <Box sx={{ ...at(row.after), ...filled(color) }} />
+      )}
     </Box>
   );
 }
@@ -189,12 +214,15 @@ Shell.propTypes = {
 function Rows({ model, request = null }) {
   const x = scaleOf(model.rows, model.unit);
   if (!x || !model.rows.length) return null;
-  return (
+  const list = (
     <Stack role="list" aria-label={model.title}>
       {model.rows.map((row) => {
         // The worst row's colour is its own change, read for the metric: the
         // row that moved most can have risen while the whole number dropped.
-        const hot = hotColor(changeIsWorse(request, row.change));
+        // A gap that is no real change has none, and its figures are grey.
+        const hot = model.grey
+          ? "text.secondary"
+          : hotColor(changeIsWorse(request, row.change));
         const color = row.worst ? hot : "text.secondary";
         return (
           <Tooltip
@@ -240,7 +268,7 @@ function Rows({ model, request = null }) {
                   textAlign: "right",
                   fontVariantNumeric: "tabular-nums",
                   fontWeight: row.worst ? 500 : 400,
-                  color: row.worst ? hot : "text.primary",
+                  color: row.worst || model.grey ? hot : "text.primary",
                 }}
               >
                 {row.changeText}
@@ -251,6 +279,12 @@ function Rows({ model, request = null }) {
       })}
     </Stack>
   );
+  return (
+    <>
+      <DotLegend />
+      {list}
+    </>
+  );
 }
 
 Rows.propTypes = {
@@ -258,6 +292,7 @@ Rows.propTypes = {
     title: PropTypes.string.isRequired,
     rows: PropTypes.array.isRequired,
     unit: PropTypes.string,
+    grey: PropTypes.bool,
   }).isRequired,
   /** The explanation's request, whose metric says which way is worse. */
   request: PropTypes.object,
@@ -401,14 +436,15 @@ KeptSplitPicker.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-// "3 more splits: even": the other attributes the run scored that split
-// evenly, so the reader knows they were looked at. As the design's line
-// does, it opens to name each one ("channel: even").
-function MoreEven({ count, names = [] }) {
+// "3 more splits: even": the other attributes the run scored with no value
+// that stands out, so the reader knows they were looked at ("no clear gap"
+// where their values did not move alike either). As the design's line does,
+// it opens to name each one ("channel: even").
+function MoreEven({ count, names = [], word = "even" }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   if (!count) return null;
-  const line = `${count} more split${count === 1 ? "" : "s"}: even`;
+  const line = `${count} more split${count === 1 ? "" : "s"}: ${word}`;
   if (!names.length) {
     return (
       <Typography
@@ -453,7 +489,7 @@ function MoreEven({ count, names = [] }) {
         >
           {names.map((name) => (
             <Typography key={name} component="li" variant="s3">
-              {name}: even
+              {name}: {word}
             </Typography>
           ))}
         </Box>
@@ -465,6 +501,7 @@ function MoreEven({ count, names = [] }) {
 MoreEven.propTypes = {
   count: PropTypes.number,
   names: PropTypes.arrayOf(PropTypes.string),
+  word: PropTypes.string,
 };
 
 // The section once there is a saved split to show. The picker stays in
@@ -588,7 +625,11 @@ function WhereSection({ model, explanation, projectId }) {
             body: (
               <>
                 <Rows model={model} request={explanation?.request} />
-                <MoreEven count={model.moreEven} names={model.evenSplits} />
+                <MoreEven
+                  count={model.moreEven}
+                  names={model.evenSplits}
+                  word={model.evenWord}
+                />
               </>
             ),
           };

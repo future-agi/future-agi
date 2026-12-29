@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -63,6 +64,9 @@ type StoredResponse struct {
 	// without Redis: a function cannot be shared between replicas. It captures
 	// its originating provider, never a pooled request context.
 	Refresh func(context.Context) ([]byte, error)
+	// payer is who pays for a pending background response, until TakePayerErr
+	// takes it. Every copy of a record shares it.
+	payer *atomic.Pointer[[]byte]
 }
 
 // Store is a thread-safe response store for the Responses API backed by
@@ -78,6 +82,15 @@ type Store struct {
 	dir       *dirBackend
 	// refused holds what RefuseOrg says when only memory keeps the responses.
 	refused statedir.Refused
+	// now supplies the current time; nil uses time.Now.
+	now func() time.Time
+}
+
+func (s *Store) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // storeKey is a response's id within the org that stored it ("" is the
@@ -155,7 +168,14 @@ func (s *Store) PutWithRefresh(id, orgID, binding string, body []byte, refresh f
 // Redis the call itself is not kept: the response is marked pending, and any
 // replica makes the call again from providerID and binding.
 func (s *Store) PutWithRefreshErr(id, orgID, binding, providerID string, body []byte, refresh func(context.Context) ([]byte, error)) (bool, error) {
-	now := time.Now()
+	return s.PutBackgroundErr(id, orgID, binding, providerID, body, nil, refresh)
+}
+
+// PutBackgroundErr is PutWithRefreshErr with payer, which says who pays for the
+// answer once it is final. It is kept for TakePayerErr only while the response
+// is pending.
+func (s *Store) PutBackgroundErr(id, orgID, binding, providerID string, body, payer []byte, refresh func(context.Context) ([]byte, error)) (bool, error) {
+	now := s.currentTime()
 	rec := &StoredResponse{
 		ContinuationBinding: binding,
 		ProviderID:          providerID,
@@ -167,18 +187,25 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding, providerID string, body []
 		ExpiresAt:           now.Add(s.ttl),
 		Refresh:             refresh,
 	}
+	if refresh == nil {
+		payer = nil
+	}
 	if s.redis != nil {
-		return s.redis.put(rec)
+		return s.redis.put(rec, payer)
+	}
+	if payer != nil {
+		rec.payer = new(atomic.Pointer[[]byte])
+		rec.payer.Store(&payer)
 	}
 
 	key := storeKey{orgID: orgID, id: id}
 	s.mu.Lock()
 	current := s.responses[key]
-	if current != nil && current.deleted && !time.Now().After(current.ExpiresAt) || s.refused.Has(orgID) {
+	if current != nil && current.deleted && !s.currentTime().After(current.ExpiresAt) || s.refused.Has(orgID) {
 		s.mu.Unlock()
 		return false, nil
 	}
-	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding && !time.Now().After(current.ExpiresAt) {
+	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding && !s.currentTime().After(current.ExpiresAt) {
 		rec.recorded = len(body) == 0 && refresh == nil
 	}
 	s.responses[key] = rec
@@ -211,7 +238,7 @@ func (s *Store) GetErr(id, orgID string) (*StoredResponse, error) {
 	if r == nil || r.deleted || (len(r.Body) == 0 && !r.bodyOnDisk) {
 		return nil, nil
 	}
-	if time.Now().After(r.ExpiresAt) {
+	if s.currentTime().After(r.ExpiresAt) {
 		return nil, nil
 	}
 	if r.bodyOnDisk {
@@ -240,7 +267,45 @@ func (s *Store) CanContinueErr(id, orgID, binding string) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r := s.responses[storeKey{orgID: orgID, id: id}]
-	return r != nil && !r.deleted && r.ContinuationBinding == binding && !time.Now().After(r.ExpiresAt), nil
+	return r != nil && !r.deleted && r.ContinuationBinding == binding && !s.currentTime().After(r.ExpiresAt), nil
+}
+
+// ContinuationMetaErr returns the creating provider ID and continuation binding
+// for any live response owned by orgID, including unfinished streams whose
+// final body has not been written yet.
+func (s *Store) ContinuationMetaErr(id, orgID string) (providerID, binding string, found bool, err error) {
+	if s.redis != nil {
+		return s.redis.continuationMeta(id, orgID)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r := s.responses[storeKey{orgID: orgID, id: id}]
+	if r == nil || r.deleted || s.currentTime().After(r.ExpiresAt) {
+		return "", "", false, nil
+	}
+	return r.ProviderID, r.ContinuationBinding, true, nil
+}
+
+// TakePayerErr returns the payer that r was put with, to the first call only,
+// whichever replica makes it. Every later call, and one for a response that was
+// deleted or replaced, returns nil.
+func (s *Store) TakePayerErr(r *StoredResponse) ([]byte, error) {
+	if s.redis != nil {
+		return s.redis.takePayer(r)
+	}
+	if r.payer == nil {
+		return nil, nil
+	}
+	s.mu.RLock()
+	current := s.responses[storeKey{orgID: r.OrgID, id: r.ID}]
+	s.mu.RUnlock()
+	if current == nil || current.payer != r.payer {
+		return nil, nil
+	}
+	if payer := r.payer.Swap(nil); payer != nil {
+		return *payer, nil
+	}
+	return nil, nil
 }
 
 // Update replaces only the snapshot that was polled. A concurrent refresh or
@@ -291,7 +356,7 @@ func (s *Store) update(key storeKey, previous *StoredResponse, body []byte, pend
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.responses[key]
-	if current == nil || current.deleted || time.Now().After(current.ExpiresAt) {
+	if current == nil || current.deleted || s.currentTime().After(current.ExpiresAt) {
 		return nil
 	}
 	if current != previous {
@@ -327,7 +392,7 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 		s.mu.Unlock()
 		return false, nil
 	}
-	now := time.Now()
+	now := s.currentTime()
 	tombstone := &StoredResponse{
 		deleted:   true,
 		ID:        id,
@@ -422,7 +487,7 @@ func (s *Store) cleanExpired(ctx context.Context) int {
 	if s.redis != nil {
 		return 0
 	}
-	now := time.Now()
+	now := s.currentTime()
 	s.mu.RLock()
 	var expired []storeKey
 	for k, r := range s.responses {

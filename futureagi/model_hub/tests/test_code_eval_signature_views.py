@@ -7,7 +7,7 @@ named parameter stays a mapping row, and ``required_keys`` stays empty.
 
 import pytest
 
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 pytestmark = pytest.mark.django_db
 
@@ -132,3 +132,67 @@ def test_update_rederives_and_keeps_stored_schema_when_unparseable(auth_client):
     template.refresh_from_db()
     assert template.config["required_keys"] == []
     assert "function_params_schema" not in template.config
+
+
+@pytest.mark.parametrize("blank", ["", "  \n"])
+@pytest.mark.parametrize("extra", [{}, {"is_draft": True}, {"publish": True}])
+def test_update_never_erases_the_code_of_an_eval_in_use(auth_client, blank, extra):
+    code = "function evaluate({ output }) {\n  return { score: 1 };\n}\n"
+    template = _create_code_eval(
+        auth_client, "keep-code-eval", code, language="javascript"
+    )
+    versions = EvalTemplateVersion.objects.filter(eval_template_id=template.id)
+    before = list(versions.values_list("id", "is_default"))
+
+    # What the prompt workbench sent when only the name or threshold changed.
+    response = auth_client.put(
+        _update_url(template.id),
+        {
+            "code": blank,
+            "code_language": "python",
+            "pass_threshold": 0.9,
+            **extra,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "Code is required" in str(response.data)
+    template.refresh_from_db()
+    assert template.config["code"] == code
+    assert template.config["language"] == "javascript"
+    assert template.criteria == code
+    assert template.pass_threshold != 0.9
+    assert list(versions.values_list("id", "is_default")) == before
+
+
+def test_update_lets_an_unpublished_draft_hold_no_code_while_it_is_written(
+    auth_client,
+):
+    created = auth_client.post(
+        _CREATE_V2_URL,
+        {
+            "name": "",
+            "eval_type": "code",
+            "instructions": "",
+            "code": DEFAULT_TEMPLATE_CODE,
+            "code_language": "python",
+            "model": "turing_large",
+            "output_type": "pass_fail",
+            "is_draft": True,
+        },
+        format="json",
+    )
+    assert created.status_code == 200, created.data
+    template_id = created.data["result"]["id"]
+
+    response = auth_client.put(
+        _update_url(template_id),
+        {"eval_type": "code", "code": "", "is_draft": True},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    template = EvalTemplate.objects.get(id=template_id)
+    assert template.visible_ui is False
+    assert template.config["code"] == ""

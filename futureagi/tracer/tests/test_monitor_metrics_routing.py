@@ -51,3 +51,51 @@ def test_v2_only_routes_v2() -> None:
         assert (
             get_query_builder_class("MONITOR_METRICS") is MonitorMetricsQueryBuilderV2
         )
+
+
+def test_annotation_score_monitor_raises_config_error_and_logs_misconfigured() -> None:
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    import pytest
+
+    from tracer.models.monitor import (
+        UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+        MonitorMetricTypeChoices,
+    )
+    from tracer.utils.monitor import (
+        MonitorConfigError,
+        build_monitor_ch_builder,
+        process_monitor_task,
+    )
+
+    fake_monitor: Any = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Legacy feedback alert",
+        project_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        metric_type=MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+        alert_frequency=5,
+        is_mute=False,
+        deleted=False,
+    )
+
+    with pytest.raises(MonitorConfigError, match=UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE):
+        build_monitor_ch_builder(fake_monitor)
+
+    fake_logger = MagicMock()
+    with (
+        patch(
+            "tracer.utils.monitor.UserAlertMonitor.objects.get",
+            return_value=fake_monitor,
+        ),
+        patch("tracer.utils.monitor.logger", fake_logger),
+    ):
+        process_monitor_task(str(fake_monitor.id), "2026-12-27T00:00:00Z")
+
+    warning_events = [call.args[0] for call in fake_logger.warning.call_args_list]
+    info_events = [call.args[0] for call in fake_logger.info.call_args_list]
+    assert "monitor_misconfigured" in warning_events
+    assert "monitor_no_data" not in info_events
+    assert "monitor_no_data" not in warning_events

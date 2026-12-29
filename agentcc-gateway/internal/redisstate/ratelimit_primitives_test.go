@@ -235,7 +235,7 @@ func TestRedis_ThreeReplicasAggregateStrictTPM(t *testing.T) {
 	}
 
 	// Replica 1 settles actual usage 150 (delta -250): aggregate drops from 1000 -> 750.
-	r1.Settle([]string{tpmKey}, d1.Window, -250, false)
+	r1.Settle([]string{tpmKey}, d1, -250)
 
 	counts, err := r2.ReadCounters(context.Background(), []CounterQuery{
 		{Key: rpmKey, WindowSeconds: RPMWindowSeconds},

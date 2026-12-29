@@ -37,8 +37,8 @@ from django.db.models import CharField, F, Func
 from django.db.models.fields.json import HasKey, KeyTextTransform, KeyTransform
 
 from tracer.models.topics import Topic
-from tracer.services.topics import measures, split, stats, store
-from tracer.services.topics.explore import hurt_snapshot
+from tracer.services.topics import freshness, measures, split, stats, store
+from tracer.services.topics.explore import data_stamp, hurt_snapshot
 from tracer.services.topics.explore.moved import (
     BRIDGE,
     OFF_NOTE,
@@ -474,30 +474,28 @@ def _cells(res: dict):
 def want_candidates(
     res: dict, prop: dict, names: dict, *, hib: bool = True
 ) -> list[dict]:
-    """One candidate per group with 30+ sessions that does worse than the
-    rest of its topic: rest = the session-weighted mean of the topic's
-    other groups, as Split view computes it (CONTRACT.md:833)."""
+    """One candidate per group with 30+ sessions that have a reading of the
+    measure (``measured``) and does worse than the rest of its topic: rest =
+    the mean of the topic's other groups, each weighing as many sessions as
+    have one, as Split view computes it (CONTRACT.md:833)."""
     out = []
     for row, cell, meta in _cells(res):
         tid = str(row.get("topic_id"))
         if tid not in names or meta.get("is_other") or meta.get("is_unset"):
             continue
-        n = cell.get("sessions") or 0
+        n = cell.get("measured") or 0
         value = cell.get("value")
-        row_n = row.get("sessions") or 0
-        if value is None or n < MIN_CELL or n >= row_n:
+        if value is None or n < MIN_CELL:
             continue
         others = [
             c
             for c in row.get("cells") or []
-            if c is not cell
-            and c.get("value") is not None
-            and (c.get("sessions") or 0) > 0
+            if c is not cell and c.get("value") is not None and c.get("measured")
         ]
-        rest_n = sum(c["sessions"] for c in others)
+        rest_n = sum(c["measured"] for c in others)
         if rest_n <= 0:
             continue
-        rest = sum(c["value"] * c["sessions"] for c in others) / rest_n
+        rest = sum(c["value"] * c["measured"] for c in others) / rest_n
         mag = rest - value if hib else value - rest
         if mag <= 0:
             continue
@@ -517,8 +515,9 @@ def want_candidates(
                     meta.get("label") if meta.get("label") is not None else v
                 ),
                 "v_label": friendly(prop, shown, prop["label"]),
-                "sessions": n,
-                "topic_sessions": row_n,
+                "sessions": cell.get("sessions") or 0,
+                "measured": n,
+                "topic_sessions": row.get("sessions") or 0,
                 "value": value,
                 "rest": rest,
                 "gap": -mag,
@@ -728,7 +727,7 @@ def grid_keys(
     score: dict = {}
     for c in candidates:
         key = c["property"]["key"]
-        value = c.get("about_more") if short else c["mag"] * math.sqrt(c["sessions"])
+        value = c.get("about_more") if short else c["mag"] * math.sqrt(c["measured"])
         score[key] = max(score.get(key, 0), value or 0)
     for prop in sorted(props, key=lambda p: -score.get(p["key"], 0)):
         if len(keys) >= GRID_ATTRIBUTES:
@@ -879,15 +878,12 @@ def value_totals(
     bucketed = (res.get("property") or {}).get("kind") == "buckets"
     if bucketed:
         for val in values:
-            cut = val.get("cut") or {}
-            if val.get("is_other") or val.get("is_unset") or not cut:
-                continue
-            lo, hi = cut.get("lo"), cut.get("hi")
-            totals[vkey(val.get("v"))] = sum(
-                n
-                for number, n in entry["numbers"].items()
-                if (lo is None or number >= lo) and (hi is None or number < hi)
-            )
+            if val.get("cut") and not (val.get("is_other") or val.get("is_unset")):
+                totals[vkey(val.get("v"))] = 0
+        for number, n in entry["numbers"].items():
+            v = split.bucket_of(values, number)
+            if v is not None:
+                totals[vkey(v)] += n
     else:
         for val in values:
             if not (val.get("is_other") or val.get("is_unset")):
@@ -962,12 +958,15 @@ def pick_measure(project, row_lens: str, measure_id: str) -> tuple[dict, bool]:
     """A rate measure; anything else (and the behaviour signals) falls back
     to the grouping's default (explore.js:1058)."""
     fallback = default_measure(row_lens)
-    try:
-        unit = measures.unit_of(measure_id)
-    except (ValueError, LookupError):
-        unit = None
-    usable = unit == "pct" and not str(measure_id).startswith("signal_")
-    m = measure_id if usable else fallback
+    # The catalog's unit: a numeric attribute is a score, not a rate.
+    asked = measure_meta(project, row_lens, measure_id)
+    if (
+        asked is not None
+        and asked["unit"] == "pct"
+        and not str(measure_id).startswith("signal_")
+    ):
+        return asked, False
+    m = fallback
     meta = measure_meta(project, row_lens, m) or {
         "id": m,
         "label": humanise(m),
@@ -1004,7 +1003,7 @@ def compute(
 ) -> dict:
     params = params or {}
     key = cache_key(
-        "topics-explore-hurt",
+        "topics-explore-hurt:v2",
         project,
         lens=lens,
         window=[w.isoformat() for w in window],
@@ -1016,10 +1015,13 @@ def compute(
         grid=bool(params.get("grid")),
         filters=params.get("filters") or [],
         source=source,
+        stamp=data_stamp(project, lens),
     )
-    cached = cache.get(key)
-    if cached is not None:
-        return cast(dict, cached)
+    # Explore's own copy of the card is as old as this one, and as short.
+    kept = cache.get(key)
+    if isinstance(kept, dict) and "value" in kept:
+        freshness.note_kept(kept, CACHE_S)
+        return cast(dict, kept["value"])
     # The landing's window ends on a new stamp every 30 s, so the exact key
     # above misses on a cold open: the sweep's copy of the default read
     # serves it instead, and nothing is written to the cache for it.
@@ -1031,18 +1033,20 @@ def compute(
         )
         if served is not None:
             return served
-    result = _compute(
-        project,
-        lens=lens,
-        window=window,
-        measure_id=measure_id,
-        unit_ids=unit_ids,
-        topic_id=topic_id,
-        params=params,
-        source=source,
-    )
+    with freshness.building() as made_of:
+        result = _compute(
+            project,
+            lens=lens,
+            window=window,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            topic_id=topic_id,
+            params=params,
+            source=source,
+        )
     partial = bool((result.get("extra") or {}).get("partial"))
-    cache.set(key, result, PARTIAL_CACHE_S if partial else CACHE_S)
+    life = made_of.life(PARTIAL_CACHE_S if partial else CACHE_S)
+    cache.set(key, made_of.entry(value=result), life)
     return result
 
 

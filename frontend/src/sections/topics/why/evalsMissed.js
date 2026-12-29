@@ -27,11 +27,13 @@ const pct = (value) => Math.round(value * 100);
  * The Evals vs users read for a topic explanation's cause: the topic's
  * resolution over the explanation's days, `{ project_id, view, lens,
  * topic_id, start, end }`; null for any other explanation (another verdict,
- * measure or scope, a report sample, or no change found).
+ * measure or scope, a report sample, no change found, or a topic no longer
+ * in the project, which has no page to create an eval on).
  */
 export function evalsMissedParams(explanation) {
   const metric = explanation?.request?.metric;
   const window = explanation?.request?.window;
+  if (explanation?.topic_gone) return null;
   if (explanation?.result?.verdict?.kind !== "cause") return null;
   if (metric?.type !== "topic_measure" || metric.id !== RESOLUTION) return null;
   if (!isText(metric.topic_id) || !isText(metric.lens)) return null;

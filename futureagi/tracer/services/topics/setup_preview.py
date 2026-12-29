@@ -131,13 +131,15 @@ def start(
     recent_key: str | None = None,
     sessions_per_month: int | None = None,
     question: str = "",
+    environment: str = "",
 ) -> str:
     """Records a new running preview of the project; returns its id. A
     setup preview fills its units per day on its first read (``daily``); a
     grouping preview never does, and keeps its ``question`` so what it finds
     is noted for New grouping's picks (``found_groupings``). With
     ``recent_key`` the preview is found again by ``recent`` for
-    RECENT_TTL_S."""
+    RECENT_TTL_S. ``environment`` is the one its scope was read in ("" for
+    every environment; see ``same_environment``)."""
     preview_id = str(uuid.uuid4())
     entry = {
         "status": RUNNING,
@@ -154,6 +156,7 @@ def start(
         "daily_state": "pending" if kind == SETUP else "skip",
         "error_code": "",
         "question": str(question or "")[:QUESTION_CHARS],
+        "environment": str(environment or "").strip(),
     }
     cache.set(_key(preview_id), entry, TTL_S)
     if recent_key:
@@ -279,6 +282,14 @@ def recent(project_id, key: str) -> str | None:
     return str(preview_id)
 
 
+def same_environment(entry: dict, config) -> bool:
+    """Whether a preview was read in the config's saved environment; an
+    entry without one, and a missing config, mean every environment."""
+    kept = str(entry.get("environment") or "").strip()
+    saved = str(getattr(config, "environment", "") or "").strip()
+    return kept == saved
+
+
 def scope_key(scope, unit: str) -> str:
     """What makes two setup previews the same: their scope and unit."""
     text = json.dumps({"scope": scope or [], "unit": unit}, sort_keys=True, default=str)
@@ -392,9 +403,24 @@ def _topic(topic: dict, lens: str) -> dict:
     }
 
 
-def finish(preview_id, found: dict, *, sessions_per_month: int | None) -> None:
+def _outcomes_judged(topics: list[dict]) -> bool:
+    """Whether the sample's readings say how any session ended: one with
+    nothing but unclear sessions was read by no model."""
+    return any(
+        count and str(key) != "unclear"
+        for topic in topics
+        for key, count in (topic.get("outcomes") or {}).items()
+    )
+
+
+def finish(
+    preview_id, found: dict, *, sessions_per_month: int | None, judged: bool = True
+) -> None:
     """Records what discovery found (``ee.agenthub.topics.discover``). A
-    preview that expired, or already ended, is left as it is."""
+    preview that expired, or already ended, is left as it is. ``judged``
+    False, or a sample that says it was (``reading_mode``): it was read
+    without a model, which only sees a step that failed, so how its sessions
+    ended is not known."""
     entry = get(preview_id)
     if entry is None or entry["status"] != RUNNING:
         return
@@ -413,6 +439,9 @@ def finish(preview_id, found: dict, *, sessions_per_month: int | None) -> None:
         sampled=int(found.get("sampled") or 0),
         sessions_per_month=sessions_per_month,
         topics=topics,
+        judged=judged
+        and found.get("reading_mode") != "basic"
+        and _outcomes_judged(topics),
     )
     cache.set(_key(preview_id), entry, TTL_S)
     _note_found(entry)
@@ -582,11 +611,21 @@ def _ended_badly(topic: dict) -> int:
     return buckets.get("unresolved", 0) + buckets.get("escalated", 0)
 
 
+def is_judged(entry: dict) -> bool:
+    """Whether the preview says how its sessions ended. An entry kept before
+    it did is read from its outcomes."""
+    known = entry.get("judged")
+    if known is None:
+        return _outcomes_judged(entry.get("topics") or [])
+    return bool(known)
+
+
 def first_finding(entry: dict) -> dict | None:
     """The first thing Topics would flag: the "What users want" topic that
     ends badly most often, among those with FIRST_FINDING_MIN or more
-    sessions in the sample (any size when none has that many)."""
-    if entry.get("kind", SETUP) != SETUP:
+    sessions in the sample (any size when none has that many). None when how
+    they ended was not judged."""
+    if entry.get("kind", SETUP) != SETUP or not is_judged(entry):
         return None
     topics = [
         topic
@@ -679,6 +718,7 @@ def shown_v2(
     result.update(
         kind=entry.get("kind") or SETUP,
         daily=list(entry.get("daily") or []),
+        judged=is_judged(entry),
         first_finding=first_finding(entry),
         estimate=estimate(
             entry,

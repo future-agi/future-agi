@@ -150,6 +150,7 @@ def test_a_preview_starts_with_the_projects_scope_and_reads_as_running(
     assert running.json()["result"] == {
         "status": "running",
         "kind": "setup",
+        "judged": False,
         "daily": [],
         "first_finding": None,
         "population": None,
@@ -178,6 +179,70 @@ def test_a_preview_reads_the_scope_it_is_given(auth_client, observe_project, sta
     assert [item["column_id"] for item in asked.scope_filters] == ["status"]
     # A preview saves no settings.
     assert not TopicConfig.objects.exists()
+
+
+PRODUCTION = {
+    "column_id": "deployment.environment",
+    "filter_config": {
+        "filter_type": "text",
+        "filter_op": "equals",
+        "filter_value": "production",
+        "col_type": "SPAN_ATTRIBUTE",
+    },
+}
+
+
+def test_a_preview_reads_only_the_saved_environment(
+    auth_client, observe_project, started
+):
+    TopicConfig.objects.create(
+        project=observe_project, scope_filters=[ERRORED], environment="production"
+    )
+
+    response = start(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    preview_id = response.json()["result"]["preview_id"]
+    (asked,) = started
+    # The sample, and the counts read from the stored entry, both carry it.
+    assert asked.scope_filters == [ERRORED, PRODUCTION]
+    entry = setup_preview.get(preview_id)
+    assert entry["scope_filters"] == [ERRORED, PRODUCTION]
+    assert entry["environment"] == "production"
+
+
+def test_a_scope_given_with_the_request_keeps_the_saved_environment(
+    auth_client, observe_project, started
+):
+    TopicConfig.objects.create(project=observe_project, environment="production")
+
+    response = start(auth_client, observe_project, scope_filters=[ERRORED])
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (asked,) = started
+    assert [item["column_id"] for item in asked.scope_filters] == [
+        "status",
+        "deployment.environment",
+    ]
+    assert asked.scope_filters[-1] == PRODUCTION
+
+
+def test_a_new_environment_starts_a_new_preview(auth_client, observe_project, started):
+    config = TopicConfig.objects.create(project=observe_project)
+    every = start(auth_client, observe_project).json()["result"]["preview_id"]
+
+    config.environment = "production"
+    config.save(update_fields=["environment"])
+    production = start(auth_client, observe_project).json()["result"]["preview_id"]
+    again = start(auth_client, observe_project).json()["result"]["preview_id"]
+
+    assert production != every
+    # Unchanged, the same preview is found again.
+    assert again == production
+    assert len(started) == 2
+    assert setup_preview.get(every)["environment"] == ""
+    assert setup_preview.get(production)["environment"] == "production"
+    assert started[1].scope_filters == [PRODUCTION]
 
 
 @pytest.mark.parametrize(
@@ -236,8 +301,11 @@ def test_a_done_preview_shows_its_topics_and_keeps_no_session_text(
     assert response.json()["result"] == {
         "status": "done",
         "kind": "setup",
+        # A project with no settings yet is read without a model: nothing in
+        # the preview says how a session ended.
+        "judged": False,
         "daily": [],
-        "first_finding": setup_preview.first_finding(setup_preview.get(preview_id)),
+        "first_finding": None,
         "population": 52_000,
         "sampled": 500,
         "topics": [
@@ -435,6 +503,40 @@ def test_previews_of_other_organizations_and_workspaces_are_not_found(
     response = read(auth_client, other_workspace)
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert start(auth_client, hidden).status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_topics_preview_credit_check_includes_the_project_cap(
+    organization, observe_project, monkeypatch
+):
+    import tracer.views.topics._common as _common
+    from tracer.views import insights as insight_views
+
+    TopicConfig.objects.create(
+        project=observe_project,
+        credit_cap=123.0,
+        status=TopicConfigStatus.OFF,
+    )
+    monkeypatch.setattr(insight_views, "_billing", lambda: object())
+    monkeypatch.setattr("ee.agenthub.topics.billing.month_to_date", lambda project: 4.5)
+    checked = {}
+    monkeypatch.setattr(
+        insight_views,
+        "_credits_refused",
+        lambda gm, org, step, **kwargs: (
+            checked.update({"org": org, "step": step, **kwargs}) or None
+        ),
+    )
+
+    assert (
+        _common.credits_refused(None, organization, observe_project, sample_size=37)
+        is None
+    )
+    assert checked["step"] == "preview"
+    assert checked["sample_size"] == 37
+    assert checked["unit"] == "sessions"
+    assert checked["project"] == observe_project
+    assert checked["project_cap"] == 123.0
+    assert checked["project_used"] == 4.5
 
 
 def test_without_a_workspace_only_an_admin_reads_a_preview(

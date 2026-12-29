@@ -283,18 +283,22 @@ describe("PickProject", () => {
     }
   });
 
-  it("explains beside the heading that the tab reads one project at a time", async () => {
-    renderAt("/dashboard/insights/ask");
-    const info = screen.getByRole("img", { name: "About picking a project" });
-    fireEvent.mouseOver(info);
-    expect(
-      await screen.findByText("Ask reads one project at a time"),
-    ).toBeInTheDocument();
-    // The heading keeps its own name.
-    expect(
-      screen.getByRole("heading", { name: "Pick a project" }),
-    ).toBeInTheDocument();
-  });
+  it.each([
+    ["ask", "Ask reads one project at a time"],
+    ["reports", "The Insights tab reads one project at a time"],
+  ])(
+    "explains beside the heading that the %s tab reads one project at a time",
+    async (tab, tip) => {
+      renderAt(`/dashboard/insights/${tab}`);
+      const info = screen.getByRole("img", { name: "About picking a project" });
+      fireEvent.mouseOver(info);
+      expect(await screen.findByText(tip)).toBeInTheDocument();
+      // The heading keeps its own name.
+      expect(
+        screen.getByRole("heading", { name: "Pick a project" }),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("reads a trace in the current hour as this hour, not an hour ago", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -333,7 +337,7 @@ describe("PickProject", () => {
   it("switches to the other tab's pick page", () => {
     renderAt("/dashboard/insights/ask");
     const tabs = screen.getByRole("navigation", { name: "Insights tabs" });
-    fireEvent.click(within(tabs).getByRole("button", { name: "Reports" }));
+    fireEvent.click(within(tabs).getByRole("button", { name: "Insights" }));
     expect(location()).toBe("/dashboard/insights/reports");
   });
 
@@ -495,7 +499,7 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
       within(tabs)
         .getAllByRole("button")
         .map((tab) => tab.getAttribute("aria-label")),
-    ).toEqual(["Topics", "Ask", "Reports"]);
+    ).toEqual(["Topics", "Ask", "Insights"]);
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/topics");
@@ -631,7 +635,7 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
       "Topics, What's happening?",
       "Ask, Is this happening?",
-      "Reports, Why is it happening?",
+      "Insights, Why is it happening?",
     ]);
     links.forEach((link) => expect(link).not.toHaveAttribute("aria-disabled"));
     expect(links[1]).toHaveAttribute("href", "/dashboard/insights/ask");
@@ -641,7 +645,9 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
       within(dialog).queryByRole("heading", { name: /^How Topics counts/ }),
     ).toBeNull();
     fireEvent.mouseOver(links[2]);
-    expect(await screen.findByText("Open the Reports tab")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Open the Insights tab"),
+    ).toBeInTheDocument();
     fireEvent.click(links[2]);
     expect(location()).toBe("/dashboard/insights/reports");
   });
@@ -686,6 +692,23 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
       within(card("Beta")).getByText("Traces · 30 days"),
     ).toBeInTheDocument();
   });
+
+  it.each(["ask", "reports"])(
+    "says on the %s page that a share of the sessions is read",
+    (tab) => {
+      setTopicsTabOverride(true);
+      const read = "70% of sessions read";
+      const total = { count: 807, label: "Sessions · 7 days", read };
+      state.headlines = new Map([
+        ["p1", { label: "Resolution rate · 7 days", text: "49%", total }],
+      ]);
+      renderAt(`/dashboard/insights/${tab}`);
+      expect(within(card("Alpha")).getByText(/^70% of/)).toHaveTextContent(
+        /^70% of sessions read · /,
+      );
+      expect(within(card("Beta")).queryByText(/sessions read/)).toBeNull();
+    },
+  );
 
   it("holds the numbers' place while the week's read is out", () => {
     setTopicsTabOverride(true);

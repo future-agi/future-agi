@@ -16,12 +16,14 @@ import (
 // shared resolver still stamps BYOK and the shared judge applies its policies.
 // This is not a promise that the org's credentials work or its upstream is up.
 // Warm inspection uses the existing provider's read-only identity instead.
-// Only ID and UsesOpenRouter are consumed before the managed probe stops.
+// Only ID, UsesOpenRouter and SupportsThoughtSignatureFallback are consumed
+// before the managed probe stops.
 // In particular, do not embed Provider: an accidentally called method must
 // refuse, not dereference a nil embedded adapter or dispatch upstream.
 type admissionProvider struct {
-	id         string
-	openRouter bool
+	id                 string
+	openRouter         bool
+	thoughtSigFallback bool
 }
 
 func inspectOrgProvider(id string, cfg config.ProviderConfig) (Provider, error) {
@@ -50,12 +52,18 @@ func inspectOrgProvider(id string, cfg config.ProviderConfig) (Provider, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &admissionProvider{id: id, openRouter: cfg.APIFormat == "openai" && cfg.Type == "openrouter"}, nil
+	return &admissionProvider{
+		id:                 id,
+		openRouter:         cfg.APIFormat == "openai" && cfg.Type == "openrouter",
+		thoughtSigFallback: cfg.APIFormat == "gemini" || cfg.APIFormat == "google",
+	}, nil
 }
 
 func (p *admissionProvider) ID() string { return p.id }
 
 func (p *admissionProvider) UsesOpenRouter() bool { return p.openRouter }
+
+func (p *admissionProvider) SupportsThoughtSignatureFallback() bool { return p.thoughtSigFallback }
 
 func (*admissionProvider) ChatCompletion(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	return nil, models.ErrBadRequest("admission_dry_run", "policy inspection cannot execute")

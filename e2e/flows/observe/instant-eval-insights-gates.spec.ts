@@ -28,9 +28,9 @@ const DENIED = 'LICENSE_MISSING';
 // InstantEval/EvaluateMenu.jsx action titles, in menu order on the Traces view.
 // An item's text runs on into its mark and description, so match the title.
 // With the Insights hub and Topics on (the E2E frontend's build), the menu
-// ends with Sort into topics, which opens Topics, part of Insights; Score
-// analytics (no licence needed) sits before it.
-const ACTIONS = [/Ask a question/, /Find patterns/, /Add evaluators/, /Score analytics/, /Sort into topics/];
+// ends with Sort into topics, which opens Topics, part of Insights; Annotation
+// scores (no licence needed) sits before it.
+const ACTIONS = [/Ask a question/, /Find patterns/, /Add evaluators/, /Annotation scores/, /Sort into topics/];
 const LOCKED_ACTIONS = [/Ask a question/, /Find patterns/, /Sort into topics/];
 // capability-gate/EnterpriseMark.jsx: the lock and this word mark a denied action.
 const ENTERPRISE = 'Enterprise';
@@ -82,7 +82,7 @@ async function openEvaluateMenu(page: Page, projectId: string): Promise<Locator>
   await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
   const items = page.getByRole('menu').getByRole('menuitem');
   await ui(items).toHaveText(ACTIONS);
-  // Exactly the Enterprise actions carry the mark; Add evaluators and Score analytics do not.
+  // Exactly the Enterprise actions carry the mark; Add evaluators and Annotation scores do not.
   await ui(items.filter({ has: page.getByText(ENTERPRISE, { exact: true }) })).toHaveText(LOCKED_ACTIONS);
   return items;
 }
@@ -120,7 +120,7 @@ test('OBS-E2E-053: without a licence, Ask a question opens the Instant eval upgr
       'the estimate API answers 402 with upgrade_required, code LICENSE_MISSING and feature instant_eval',
     ],
     browserChecks: [
-      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, Score analytics and Sort into topics, and exactly Ask a question, Find patterns and Sort into topics carry the Enterprise mark',
+      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, Annotation scores and Sort into topics, and exactly Ask a question, Find patterns and Sort into topics carry the Enterprise mark',
       'Ask a question lands on the Insights hub\'s /insights/:id/ask showing the Instant eval upgrade page, its upgrade link and the Jev footnote',
       'the bookmarked Observe /observe/:id/ask link opens the hub\'s /insights/:id/ask with the same upgrade page',
       'the browser never requests an Instant eval endpoint',
@@ -184,7 +184,7 @@ test('OBS-E2E-058: without a licence, Find patterns opens the Insights upgrade p
       'the report list API answers 402 with upgrade_required, code LICENSE_MISSING and feature insights',
     ],
     browserChecks: [
-      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, Score analytics and Sort into topics, and exactly Ask a question, Find patterns and Sort into topics carry the Enterprise mark',
+      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, Annotation scores and Sort into topics, and exactly Ask a question, Find patterns and Sort into topics carry the Enterprise mark',
       'Find patterns lands on the Insights hub\'s /insights/:id/reports showing the Insights upgrade page and its upgrade link',
       'the bookmarked Observe /observe/:id/insights link opens the hub\'s /insights/:id/reports with the same upgrade page',
       'the browser never requests an Insights endpoint',
@@ -209,13 +209,13 @@ test('OBS-E2E-058: without a licence, Find patterns opens the Insights upgrade p
 
   await test.step('UI: Find patterns opens the Insights upgrade page', async () => {
     await items.filter({ hasText: LOCKED_ACTIONS[1] }).click();
-    // With the Insights hub on (the E2E frontend's build), Reports live only there.
+    // With the Insights hub on (the E2E frontend's build), reports live only there.
     await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/reports(\\?.*)?$`));
     await expectUpgradeGate(page, INSIGHTS_TITLE);
     await testInfo.attach('insights-gate', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: a bookmarked Observe Insights link opens the hub\'s Reports with the same upgrade page', async () => {
+  await test.step('UI: a bookmarked Observe Insights link opens the hub\'s Insights tab with the same upgrade page', async () => {
     await page.goto(`/dashboard/observe/${projectId}/insights`, { waitUntil: 'domcontentloaded' });
     await ui(page).toHaveURL(url => url.pathname === `/dashboard/insights/${projectId}/reports`);
     await expectUpgradeGate(page, INSIGHTS_TITLE);

@@ -9,7 +9,7 @@ vi.mock("src/utils/axios", async () => {
   return { ...actual, default: { post: http.post } };
 });
 
-import { stopLiveTask } from "../useInstantEval";
+import { resumeLiveTask, stopLiveTask } from "../useInstantEval";
 
 const TASK = "11111111-1111-4111-8111-111111111111";
 const PAUSE = `/tracer/eval-task/pause_eval_task/?eval_task_id=${TASK}`;
@@ -30,23 +30,45 @@ describe("Stop answering", () => {
     expect(http.post.mock.calls.map(([url]) => url)).toEqual([PAUSE]);
   });
 
-  it("removes a task stopped before it started, which cannot be paused", async () => {
-    http.post.mockImplementation(async (url) => {
-      if (url === PAUSE)
-        throw refused(
-          "Cannot pause eval task with status 'pending'. Only running tasks can be paused.",
-        );
-      return { data: { status: true } };
-    });
-    await stopLiveTask(TASK);
-    expect(http.post).toHaveBeenLastCalledWith(DELETE, {
-      eval_task_ids: [TASK],
-    });
-  });
+  // A resumed task is pending again while it still holds its answers.
+  const PENDING =
+    "Cannot pause eval task with status 'pending'. Only running tasks can be paused.";
+  it.each([
+    ["the raw request error", refused(PENDING)],
+    [
+      "the app's error envelope",
+      { status: false, message: PENDING, statusCode: 400 },
+    ],
+  ])(
+    "never deletes a pending task, keeping its answers (%s)",
+    async (_shape, failure) => {
+      http.post.mockImplementation(async (url) => {
+        if (url === PAUSE) throw failure;
+        return { data: { status: true } };
+      });
+      await expect(stopLiveTask(TASK)).rejects.toBe(failure);
+      expect(http.post.mock.calls.map(([url]) => url)).toEqual([PAUSE]);
+      expect(http.post).not.toHaveBeenCalledWith(DELETE, expect.anything());
+    },
+  );
 
   it("deletes nothing when the pause fails for another reason", async () => {
     http.post.mockRejectedValue(refused("Eval task not found"));
     await expect(stopLiveTask(TASK)).rejects.toThrow();
     expect(http.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Answering again", () => {
+  const RESUME = `/tracer/eval-task/unpause_eval_task/?eval_task_id=${TASK}`;
+
+  it("goes back over the stop, unless it starts from now", async () => {
+    http.post.mockResolvedValue({ data: { status: true } });
+    await resumeLiveTask(TASK);
+    await resumeLiveTask(TASK, { fromNow: true });
+    expect(http.post.mock.calls).toEqual([
+      [RESUME, {}],
+      [RESUME, {}, { params: { from_now: true } }],
+    ]);
   });
 });

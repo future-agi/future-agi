@@ -53,9 +53,10 @@ var cat2PlanCallers = []string{"mixedCataloguePlan", "openRoutedStream", "runNon
 const cat2RouteMaterializer = "fixFallbackRoute"
 
 var (
-	// Native computer-use admission is in hook_computer_use.go:98. It must
-	// satisfy the same fix-before-each-admission invariant, not bypass it.
-	cat2RouteMaterializers = []string{"resolveRoute", "AnthropicMessages", "AnthropicCountTokens", "attachNativeEntry"}
+	// Native computer-use admission is in hook_computer_use.go:98, and canonical
+	// /v1/responses admission is in handlers_responses.go. Both must satisfy the
+	// same fix-before-each-admission invariant, not bypass it.
+	cat2RouteMaterializers = []string{"resolveRoute", "AnthropicMessages", "AnthropicCountTokens", "CreateResponse", "attachNativeEntry"}
 	cat2DispatchEntries    = []string{"runNonStream", "openRoutedStream"}
 )
 

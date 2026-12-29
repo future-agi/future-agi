@@ -42,6 +42,7 @@ from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
 from tracer.services.clickhouse.query_builders.trace_usage import usage_coverage_sql
 
 _SAFE_CLUSTER_NAME_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+_IS_TRACE_ROOT = "(parent_span_id IS NULL OR parent_span_id = '')"
 
 
 class GraphCostCoverage(TypedDict):
@@ -461,6 +462,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         self,
         rows: list[tuple] | list[dict[str, Any]],
         columns: list[str],
+        *,
+        gaps: bool = False,
     ) -> dict[str, Any]:
         """Post-process raw ClickHouse rows into the standard response dict.
 
@@ -470,6 +473,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         Args:
             rows: Rows returned by ClickHouse.
             columns: Column name list.
+            gaps: Give the averages no value where a bucket holds nothing, as
+                the Observe charts draw them, instead of 0.
 
         Returns:
             Dict with keys ``latency``, ``tokens``, ``cost``, ``traffic``.
@@ -575,7 +580,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 return r.get(key, default)
             return r[idx] if len(r) > idx else default
 
-        # Zero-fill missing buckets for each metric
+        # Fill missing buckets for each metric
+        of_nothing = None if gaps else 0
         latency_data = self.format_time_series(
             rows=[(_get(r, "time_bucket", 0), _get(r, "avg_latency", 1)) for r in rows],
             columns=["time_bucket", "value", "latency"],
@@ -583,6 +589,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value", "latency"],
+            fill=of_nothing,
         )
         tokens_data = self.format_time_series(
             rows=[
@@ -601,6 +608,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value", "cost"],
+            fill=of_nothing,
         )
         traffic_data = self.format_time_series(
             rows=[
@@ -642,6 +650,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value"],
+            fill=of_nothing,
         )
 
         coverage = graph_cost_coverage_series(
@@ -991,6 +1000,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             "status",
         ]
         scalar_columns.append(f"{graph_cost_flags_sql()} AS graph_cost_flags")
+        if self.observe_type == "trace":
+            scalar_columns.append("parent_span_id")
         if with_version:
             scalar_columns.append("_version")
         scalar_columns.extend(
@@ -1288,18 +1299,14 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         contribution_condition = " AND ".join(
             f"({predicate})" for predicate in contribution_terms
         )
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
+            match_condition_terms(
+                exact_filter_plan.match_condition_groups, "graph_row_match_"
             )
-            for group in exact_filter_plan.match_condition_groups
         )
         filters = [contribution_condition]
         if row_filter:
@@ -1441,18 +1448,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 f"AS graph_match_{index}"
                 for index in range(len(row_predicates))
             )
+            from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+                match_condition_terms,
+            )
+
             match_having = "\n              AND ".join(
-                (
-                    f"graph_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                    if len(group) == 1
-                    else "("
-                    + " OR ".join(
-                        f"graph_match_{index} = {1 if required else 0}"
-                        for index, required in group
-                    )
-                    + ")"
-                )
-                for group in match_condition_groups
+                match_condition_terms(match_condition_groups, "graph_match_")
             )
             sentinel_bucket = (
                 f"{bucket_fn}(toDateTime64('1970-01-01 00:00:00', 6, 'UTC'))"
@@ -1480,12 +1481,20 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
 
             if root_contribution:
                 row_count = f"toUInt64(countIf({contribution_condition}) > 0)"
+                # The population is one root per trace already.
+                trace_count = row_count
                 error_count = (
                     f"toUInt64(upper({contributed('status')})"
                     " IN ('ERROR', 'ERRORED', 'FAILED'))"
                 )
             else:
                 row_count = f"countIf({contribution_condition})"
+                # The averages divide by spans; the bars count the traces that
+                # began in the bucket, as the Traffic chart does.
+                trace_count = (
+                    f"toUInt64(countIf(({contribution_condition})"
+                    f" AND {_IS_TRACE_ROOT}) > 0)"
+                )
                 error_count = f"""countIf(
                             ({contribution_condition})
                             AND upper(status) IN ('ERROR', 'ERRORED', 'FAILED')
@@ -1509,7 +1518,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                             graph_error_count,
                             graph_cost_known_subtotal,
                             graph_known_cost_fact_count,
-                            graph_unknown_cost_fact_count
+                            graph_unknown_cost_fact_count,
+                            graph_trace_count
                         ),
                         graph_in_output_window = 1 AND graph_row_count > 0
                     ) AS graph_output_buckets
@@ -1534,6 +1544,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                         {contributed("toInt64(completion_tokens)")}
                             AS graph_completion_tokens_sum,
                         {error_count} AS graph_error_count,
+                        {trace_count} AS graph_trace_count,
                         {contributed("if(graph_cost_flags.1, cost, 0)")} AS graph_cost_known_subtotal,
                         {contributed("toUInt64(graph_cost_flags.1)")} AS graph_known_cost_fact_count,
                         {contributed("toUInt64(graph_cost_flags.2)")} AS graph_unknown_cost_fact_count,
@@ -1556,7 +1567,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             sum(tupleElement(graph_output_bucket, 4))
                 / greatest(sum(tupleElement(graph_output_bucket, 5)), 1)
                 AS avg_cost,
-            sum(tupleElement(graph_output_bucket, 5)) AS traffic_count,
+            sum(tupleElement(graph_output_bucket, 12)) AS traffic_count,
             sum(tupleElement(graph_output_bucket, 6)) AS prompt_tokens,
             sum(tupleElement(graph_output_bucket, 7)) AS completion_tokens,
             sum(tupleElement(graph_output_bucket, 8)) * 100.0
@@ -1571,18 +1582,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         """
             return query, self.params
 
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
-            )
-            for group in match_condition_groups
+            match_condition_terms(match_condition_groups, "graph_row_match_")
         )
         filters = [contribution_condition]
         if row_filter:
@@ -1594,13 +1599,21 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             scan_start_param="start_date",
             scan_end_param="end_date",
         )
+        # The averages divide by spans; the bars of a trace graph count the traces
+        # that began in the bucket. A contribution predicate here leaves out
+        # dates, not child spans.
+        traffic_count = (
+            f"uniqExactIf(trace_id, {_IS_TRACE_ROOT})"
+            if self.observe_type == "trace"
+            else "count()"
+        )
         query = f"""
         SELECT
             {bucket_fn}(start_time) AS time_bucket,
             avg(latency_ms) AS avg_latency,
             sum(total_tokens) AS total_tokens,
             avg(cost) AS avg_cost,
-            count() AS traffic_count,
+            {traffic_count} AS traffic_count,
             sum(prompt_tokens) AS prompt_tokens,
             sum(completion_tokens) AS completion_tokens,
             countIf(upper(status) IN ('ERROR', 'ERRORED', 'FAILED'))

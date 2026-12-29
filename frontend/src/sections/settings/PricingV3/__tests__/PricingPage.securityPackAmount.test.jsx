@@ -349,9 +349,10 @@ describe("PricingPage, the amount before the Security Pack is added", () => {
     await within(dialog).findByTestId("exact-charge");
     fireEvent.click(confirmButton(dialog));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Failed to add add-on", {
-      variant: "error",
-    });
+    expect(screen.getByTestId("card-problem-notice")).toHaveTextContent(
+      "The card was declined.",
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
     expect(callsTo(PREVIEW)).toHaveLength(1);
   });
 

@@ -6,15 +6,13 @@ import {
   Box,
   Button,
   Chip,
-  IconButton,
-  InputAdornment,
   Skeleton,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
 
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -40,6 +38,7 @@ import {
   resolveLiveTrialVerdict,
 } from "./liveScenarioList.constants";
 import { formatTrialAttemptLabel } from "./liveRunView.constants";
+import LiveScenarioFilterChip from "./LiveScenarioFilterChip";
 import useLiveTrialSelection from "./useLiveTrialSelection";
 
 const LiveScenarioRow = memo(function LiveScenarioRow({
@@ -303,7 +302,7 @@ function LoadingRows() {
  * memoized rows, and wires URL `?trial=` selection with auto-follow and a
  * "Back to the running call" return control.
  */
-export default function LiveScenarioList({
+function LiveScenarioList({
   trials = [],
   totalCount,
   selectedTrialId,
@@ -547,37 +546,6 @@ export default function LiveScenarioList({
     }
   }, [activeSelectedTrial]);
 
-  const handleSearchChange = useCallback((event) => {
-    setSearchQuery(event.target.value);
-  }, []);
-
-  const handleClearSearch = useCallback(() => {
-    setSearchQuery("");
-  }, []);
-
-  const searchInputProps = useMemo(
-    () =>
-      searchQuery.length > 0
-        ? {
-            endAdornment: (
-              <InputAdornment position="end">
-                <Tooltip arrow title={LIVE_SCENARIO_COPY.clearSearchAriaLabel}>
-                  <IconButton
-                    size="small"
-                    edge="end"
-                    aria-label={LIVE_SCENARIO_COPY.clearSearchAriaLabel}
-                    onClick={handleClearSearch}
-                  >
-                    <Iconify icon="solar:close-circle-linear" width={15} />
-                  </IconButton>
-                </Tooltip>
-              </InputAdornment>
-            ),
-          }
-        : undefined,
-    [handleClearSearch, searchQuery.length],
-  );
-
   const displayedTotal = totalCount ?? trials.length;
   const searchPlaceholder =
     visibleTrials.length === trials.length
@@ -715,13 +683,13 @@ export default function LiveScenarioList({
             borderColor: "divider",
           }}
         >
-          <FormSearchField
+          <DebouncedSearchField
             fullWidth
-            searchQuery={searchQuery}
-            onChange={handleSearchChange}
+            label={LIVE_SCENARIO_COPY.searchAriaLabel}
             placeholder={searchPlaceholder}
-            inputProps={{ "aria-label": LIVE_SCENARIO_COPY.searchAriaLabel }}
-            InputProps={searchInputProps}
+            value={searchQuery}
+            onSearch={setSearchQuery}
+            clearLabel={LIVE_SCENARIO_COPY.clearSearchAriaLabel}
           />
         </ListToolbar>
 
@@ -736,46 +704,15 @@ export default function LiveScenarioList({
             py: 1,
           }}
         >
-          {LIVE_SCENARIO_FILTER_OPTIONS.map((option) => {
-            const isFilterActive = activeFilter === option.id;
-            const optionCount = filterCounts[option.id] ?? 0;
-            return (
-              <Chip
-                key={option.id}
-                size="small"
-                clickable
-                variant={isFilterActive ? "filled" : "outlined"}
-                color={isFilterActive ? option.chipColor : "default"}
-                aria-pressed={isFilterActive}
-                data-testid={`live-scenario-filter-${option.id}`}
-                onClick={() => setActiveFilter(option.id)}
-                label={
-                  <Stack direction="row" alignItems="center" spacing={0.5}>
-                    <Box component="span">{option.label}</Box>
-                    <Box
-                      component="span"
-                      sx={{
-                        fontVariantNumeric: "tabular-nums",
-                        opacity: 0.75,
-                      }}
-                    >
-                      {optionCount}
-                    </Box>
-                  </Stack>
-                }
-                sx={{
-                  borderColor:
-                    isFilterActive && option.chipColor === "default"
-                      ? "border.strong"
-                      : undefined,
-                  color:
-                    isFilterActive && option.chipColor === "default"
-                      ? "text.primary"
-                      : undefined,
-                }}
-              />
-            );
-          })}
+          {LIVE_SCENARIO_FILTER_OPTIONS.map((option) => (
+            <LiveScenarioFilterChip
+              key={option.id}
+              option={option}
+              isActive={activeFilter === option.id}
+              count={filterCounts[option.id] ?? 0}
+              onSelect={setActiveFilter}
+            />
+          ))}
         </Box>
 
         {isSelectedTrialHidden && (
@@ -928,3 +865,5 @@ LiveScenarioList.propTypes = {
   loading: PropTypes.bool,
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
 };
+
+export default memo(LiveScenarioList);

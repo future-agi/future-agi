@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { UNSAFE_LocationContext, UNSAFE_NavigationContext, useLocation } from "react-router-dom";
+import { onPopBeforeRouter } from "src/utils/popBeforeRouter";
 
 // Report only a boolean; draft values never leave their form for navigation.
 export function useReportConnectorDraft(report, dirty) {
@@ -142,9 +143,9 @@ export function useConnectorNavigationGuard(onDiscard) {
       window.clearTimeout(trip.timer);
       trip.timer = window.setTimeout(() => window.history.go(-delta), 0);
     };
-    window.addEventListener("popstate", handlePop, true);
+    const stopAsking = onPopBeforeRouter(handlePop);
     return () => {
-      window.removeEventListener("popstate", handlePop, true);
+      stopAsking();
       window.clearTimeout(returning.current?.timer);
       returning.current = null;
       if (navigator.push === guardedPush) navigator.push = push;
@@ -254,9 +255,9 @@ export function useUnsavedNavigationGuard(dirty, onDiscard) {
       window.clearTimeout(trip.timer);
       trip.timer = window.setTimeout(() => window.history.go(-delta), 0);
     };
-    window.addEventListener("popstate", handlePop, true);
+    const stopAsking = onPopBeforeRouter(handlePop);
     return () => {
-      window.removeEventListener("popstate", handlePop, true);
+      stopAsking();
       window.clearTimeout(returning.current?.timer);
       returning.current = null;
       if (navigator.push === guardedPush) navigator.push = push;

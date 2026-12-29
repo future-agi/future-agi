@@ -62,7 +62,8 @@ func r7Fixture(t *testing.T) map[string]json.RawMessage {
 var (
 	r7DjangoOnce sync.Once
 	r7DjangoOut  map[string]json.RawMessage
-	r7DjangoErr  string
+	r7DjangoErr  string // why the comparison cannot run here
+	r7DjangoFail string // why the repository's own source did not run
 )
 
 // r7DjangoPush runs Django's own set-budget and push functions (extracted from
@@ -78,26 +79,24 @@ func r7DjangoPush(t *testing.T) map[string]json.RawMessage {
 		}
 		root, _ := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 		configPushPath := filepath.Join(root, "futureagi", "agentcc", "services", "config_push.py")
-		configPushSrc, err := os.ReadFile(configPushPath)
-		if err != nil {
+		if _, err := os.Stat(configPushPath); err != nil {
 			r7DjangoErr = "no futureagi/ beside agentcc-gateway/: " + err.Error()
-			return
-		}
-		if !bytes.Contains(configPushSrc, []byte("throttle_rpm")) {
-			r7DjangoErr = "Django config_push.py does not yet emit throttle_rpm/action budget schema on this branch"
 			return
 		}
 		var stdout, stderr bytes.Buffer
 		cmd := exec.Command(py, "-I", filepath.Join("testdata", "r7_django_budget_push.py"), root)
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if err := cmd.Run(); err != nil {
-			r7DjangoErr = "django transform failed: " + err.Error() + ": " + stderr.String()
+			r7DjangoFail = "django transform failed: " + err.Error() + ": " + stderr.String()
 			return
 		}
 		if err := json.Unmarshal(stdout.Bytes(), &r7DjangoOut); err != nil {
-			r7DjangoErr = "django transform output: " + err.Error()
+			r7DjangoFail = "django transform output: " + err.Error()
 		}
 	})
+	if r7DjangoFail != "" {
+		t.Fatal(r7DjangoFail)
+	}
 	if r7DjangoErr != "" {
 		t.Skip(r7DjangoErr)
 	}

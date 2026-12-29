@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
@@ -16,7 +15,7 @@ import (
 // Counts tokens for a given model + messages without making an LLM call.
 func (h *Handlers) CountTokens(w http.ResponseWriter, r *http.Request) {
 	// Parse request body.
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return

@@ -44,6 +44,7 @@ from tracer.utils.property_registry import (
     validate_property_filter_binding,
     validate_property_graph_binding,
 )
+from tracer.utils.score_filter import SCORE_FILTER_TYPE, parse_score_filter_value
 
 # Serializer context key set only by validate_persisted_filter_list.
 PERSISTED_METRIC_FILTER_CONTEXT_KEY = "metric_filter_persistence"
@@ -53,7 +54,7 @@ FILTER_CONFIG_SCHEMA = {
     "properties": {
         "filter_type": {
             "type": "string",
-            "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+            "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
         },
         "filter_op": {
             "type": "string",
@@ -273,55 +274,6 @@ FILTER_CONFIG_ALLOWED_KEYS = set(FILTER_CONFIG_SCHEMA["properties"])
 FILTER_ITEM_REQUIRED_KEYS = set(FILTER_ITEM_SCHEMA["required"])
 FILTER_CONFIG_REQUIRED_KEYS = set(FILTER_CONFIG_SCHEMA["required"])
 EVAL_TASK_FILTER_ALLOWED_KEYS = set(EVAL_TASK_FILTERS_SCHEMA["properties"])
-
-# A dataset-source task (tracer.services.eval_tasks.dataset_source) keeps its
-# dataset scope in the same saved filters object. Only the dataset-source
-# endpoints write these keys, so they are documented on the read side only:
-# the strict request field above still refuses them.
-EVAL_TASK_DATASET_SOURCE_FILTER_PROPERTIES = {
-    "source_type": {
-        "type": "string",
-        "enum": ["trace", "dataset"],
-        "description": "Where the task reads rows from. Absent on trace tasks.",
-    },
-    "dataset_id": {
-        "type": "string",
-        "description": "Source dataset of a dataset-source task.",
-    },
-    "dataset_name": {
-        "type": "string",
-        "x-nullable": True,
-        "description": "Source dataset name, saved when the task was made.",
-    },
-    "dataset_version_id": {
-        "type": "string",
-        "x-nullable": True,
-        "description": "Pinned dataset version. Absent means the latest rows.",
-    },
-    "row_ids": {
-        "type": "array",
-        "items": {"type": "string"},
-        "x-nullable": True,
-        "description": "Selected dataset rows. Absent means every row.",
-    },
-    "column_mapping": {
-        "type": "object",
-        "additionalProperties": True,
-        "description": "Eval input key to dataset column.",
-    },
-    "dataset_progress": {
-        "type": "object",
-        "additionalProperties": True,
-        "description": "Scoring ledger kept by the dataset-source runner.",
-    },
-}
-EVAL_TASK_DETAILS_FILTERS_SCHEMA = {
-    **EVAL_TASK_FILTERS_SCHEMA,
-    "properties": {
-        **EVAL_TASK_FILTERS_SCHEMA["properties"],
-        **EVAL_TASK_DATASET_SOURCE_FILTER_PROPERTIES,
-    },
-}
 
 
 class PageDepthExceededErrorSerializer(ApiErrorResponseSerializer):
@@ -821,6 +773,16 @@ class FilterItemField(serializers.JSONField):
                 )
         elif filter_op not in NO_VALUE_FILTER_OPS and "filter_value" not in config:
             raise serializers.ValidationError(f"{filter_op!r} requires filter_value.")
+
+        if filter_type == SCORE_FILTER_TYPE:
+            if normalize_col_type(config.get("col_type")) != "ANNOTATION":
+                raise serializers.ValidationError(
+                    "A score filter is supported only for ANNOTATION columns."
+                )
+            try:
+                parse_score_filter_value(filter_value)
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
 
         is_session_numeric_membership = (
             self.allow_session_numeric_membership
@@ -1684,22 +1646,6 @@ def session_bounded_filter_list_query_param_field(
 
 def eval_task_filters_field(**kwargs):
     return EvalTaskFiltersField(**kwargs)
-
-
-class EvalTaskDetailsFiltersField(serializers.JSONField):
-    """Saved task filters as the task details read returns them.
-
-    Same wrapper as EvalTaskFiltersField plus the dataset-source keys, which
-    only the dataset-source endpoints write. Read-side only: never use it to
-    validate a request body.
-    """
-
-    class Meta:
-        swagger_schema_fields = EVAL_TASK_DETAILS_FILTERS_SCHEMA
-
-
-def eval_task_details_filters_field(**kwargs):
-    return EvalTaskDetailsFiltersField(**kwargs)
 
 
 def json_object_query_param_field(**kwargs):

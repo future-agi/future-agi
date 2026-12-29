@@ -53,6 +53,16 @@ def story():
     return units
 
 
+def large_story():
+    """The same sessions five times over, so that the shares hold too."""
+    return [
+        {**one, "key": f"{n}", "unit_id": f"s{n}"}
+        for copy in range(5)
+        for one in story()
+        for n in (int(one["key"]) + 40 * copy,)
+    ]
+
+
 def run(question="What do Prompt v2.4 sessions do differently?"):
     return SimpleNamespace(id="run-1", unit="sessions", settings={"question": question})
 
@@ -112,7 +122,10 @@ def test_measure_counts_each_group_and_cites_both_for_the_largest_difference():
     assert first["b"] == {"k": 1, "n": 6, "value": 0.1667}
     # v2.4's unresolved sessions, and earlier versions' resolved ones.
     assert first["evidence"] == {"a": ["s0", "s1"], "b": ["s21", "s22"]}
-    shares = by_id(measured["differences"])
+    # 12 of 20 against 6 of 20 can be chance: the shares are in the rows, and
+    # no difference is said of them until more sessions show the same.
+    assert len(measured["differences"]) == 1
+    shares = by_id(contrast.measure(large_story(), CATEGORIES, SPLIT)["differences"])
     assert shares["share:refund"]["evidence"] == {
         "a": ["s0", "s1"],
         "b": ["s20", "s21"],
@@ -121,6 +134,46 @@ def test_measure_counts_each_group_and_cites_both_for_the_largest_difference():
         "b": ["s26", "s27"],
         "a": ["s12", "s13"],
     }
+
+
+def test_a_large_gap_between_a_few_sessions_is_not_said():
+    # 4 of 6 unresolved against 1 of 6: 50 points, and chance alone.
+    units = [
+        unit(i, group, "refund", "unresolved" if i % 6 < worse else "resolved")
+        for first, group, worse in ((0, "a", 4), (6, "b", 1))
+        for i in range(first, first + 6)
+    ]
+    result = contrast.contrast(
+        run(), {"categories": CATEGORIES}, units, {}, Spend(), SPLIT
+    )
+    assert (result["differences"], result["statements"]) == ([], [])
+    assert result["status"] == contrast.EMPTY
+    assert [row["id"] for row in result["rows"]] == ["refund"]
+
+
+def test_a_category_and_its_subcategory_tell_one_fact_once():
+    """All of Cancel subscription's unresolved sessions are in Cancel Plus
+    membership: the subcategory is said, with the category it is in."""
+    units = []
+    for i in range(80):
+        group, plus = "ab"[i % 2], i % 4 < 2
+        bad = group == "a" and i % 8 == 0
+        one = unit(i, group, "cancel", "unresolved" if bad else "resolved")
+        units.append({**one, "sub_category_id": "plus" if plus else ""})
+    categories = [
+        {"id": "cancel", "name": "Cancel subscription", "parent_id": None},
+        {"id": "plus", "name": "Cancel Plus membership", "parent_id": "cancel"},
+    ]
+
+    measured = contrast.measure(units, categories, SPLIT)
+
+    [only] = measured["differences"]
+    assert (only["id"], only["parent"]) == ("unresolved:plus", "Cancel subscription")
+    [said] = contrast.draft([only], measured["groups"], "sessions")
+    assert said["detail"].startswith(
+        "In Cancel subscription › Cancel Plus membership, "
+    )
+    assert contrast.verified_statements([said], [only], measured["groups"]) == [said]
 
 
 def test_a_split_reads_only_tagged_units_and_days_read_the_start():
@@ -269,7 +322,7 @@ def test_a_share_draft_is_number_first_and_short():
 def test_the_models_statements_are_kept_only_with_the_differences_numbers_and_both_groups(
     monkeypatch,
 ):
-    measured = contrast.measure(story(), CATEGORIES, SPLIT)
+    measured = contrast.measure(large_story(), CATEGORIES, SPLIT)
     asked = []
 
     def fixed(system, user, **kwargs):
@@ -279,7 +332,7 @@ def test_the_models_statements_are_kept_only_with_the_differences_numbers_and_bo
                 {
                     "difference_id": "unresolved:refund",
                     "headline": "v2.4 leaves refunds unresolved: 83% against 17%",
-                    "detail": "10 of 12 v2.4 refund chats stay open; 1 of 6 before.",
+                    "detail": "50 of 60 v2.4 refund chats stay open; 5 of 30 before.",
                     "refs_a": ["s0"],
                     "refs_b": ["s21"],
                 },
@@ -314,7 +367,7 @@ def test_the_models_statements_are_kept_only_with_the_differences_numbers_and_bo
     result = contrast.contrast(
         run(),
         {"categories": CATEGORIES},
-        story(),
+        large_story(),
         {"0": "I still have no refund"},
         Spend(),
         SPLIT,

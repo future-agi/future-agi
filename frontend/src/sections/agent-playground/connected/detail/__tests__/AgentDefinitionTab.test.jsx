@@ -698,6 +698,7 @@ describe("AgentDefinitionTab", () => {
     await screen.findByText("Stored by SDK 0.2.3 on 14-10-2026");
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${CODE_AGENT_DETAIL.id}/versions/${CODE_VERSION_DETAIL.id}/agent/`,
+      { signal: expect.any(AbortSignal) },
     );
   });
 

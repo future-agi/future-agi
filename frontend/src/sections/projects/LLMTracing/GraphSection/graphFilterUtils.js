@@ -11,6 +11,9 @@ const isNativeScopeFilter = (filter) =>
 export const isCreatedAtFilter = (f) =>
   f?.column_id === CREATED_AT && isNativeScopeFilter(f);
 
+export const isProjectScopeFilter = (f) =>
+  f?.column_id === "project_id" && isNativeScopeFilter(f);
+
 // Default created_at entry derived from the date picker, added only when the
 // combined filters don't already carry an explicit created_at filter.
 export const buildDefaultDateEntry = (existingFilters, dateFilter) => {
@@ -88,9 +91,7 @@ export const selectPanelGraphFilters = (
  * multi-project, negative, or otherwise non-equality predicate.
  */
 export const singleProjectIdFromFilters = (filters) => {
-  const projectFilters = (filters || []).filter(
-    (filter) => filter?.column_id === "project_id" && isNativeScopeFilter(filter),
-  );
+  const projectFilters = (filters || []).filter(isProjectScopeFilter);
   if (projectFilters.length !== 1) return null;
 
   const config = projectFilters[0]?.filter_config || {};
@@ -122,3 +123,59 @@ export const resolveAgentGraphProjectScopes = ({
   compareProjectId:
     routeProjectId || singleProjectIdFromFilters(compareFilters),
 });
+
+const NON_FILTERABLE_AGENT_NODE_TYPES = new Set(["start", "end", "aggregate"]);
+
+/**
+ * Return true when an Agent Graph / Agent Path node represents a real span
+ * type that can be turned into a `node_type` filter. Start/end sentinels and
+ * folded overflow buckets (`is_aggregate: true` or `type: "aggregate"`) are
+ * synthetic display nodes that match no spans.
+ */
+export const isFilterableAgentNode = (node) => {
+  if (!node || typeof node !== "object") return false;
+  if (node.is_aggregate === true) return false;
+  if (typeof node.type !== "string" || node.type.trim().length === 0) {
+    return false;
+  }
+  return !NON_FILTERABLE_AGENT_NODE_TYPES.has(node.type.trim().toLowerCase());
+};
+
+/**
+ * Toggle the `node_type` extra filter for a clicked Agent Graph / Agent Path
+ * node. Non-filterable nodes leave the existing filters unchanged.
+ */
+export const toggleAgentNodeTypeFilter = (extraFilters, nodeData) => {
+  const current = Array.isArray(extraFilters) ? extraFilters : [];
+  if (!isFilterableAgentNode(nodeData)) return current;
+  const isSame = current.some(
+    (f) =>
+      f.column_id === "node_type" &&
+      (Array.isArray(f.filter_config?.filter_value)
+        ? f.filter_config.filter_value.includes(nodeData.type)
+        : f.filter_config?.filter_value === nodeData.type),
+  );
+  const others = current.filter((f) => f.column_id !== "node_type");
+  return isSame
+    ? others
+    : [
+        ...others,
+        {
+          column_id: "node_type",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "in",
+            filter_value: [nodeData.type],
+          },
+        },
+      ];
+};
+
+/**
+ * Build a node-click handler bound to one pane's filter setter so primary and
+ * compare Agent Graph / Agent Path panes update only their own filter state.
+ */
+export const createAgentNodeClickHandler = (setPaneFilters) => (nodeData) => {
+  if (!isFilterableAgentNode(nodeData)) return;
+  setPaneFilters((prev) => toggleAgentNodeTypeFilter(prev, nodeData));
+};

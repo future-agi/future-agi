@@ -6,14 +6,19 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 )
+
+const pricingInvalidateChannel = "fi:pricing:invalidate"
 
 // rowQuerier is the subset of *pgxpool.Pool we need. Local interface keeps
 // the package testable without a live Postgres.
@@ -29,10 +34,15 @@ type rowQuerier interface {
 // workspace outside the organization sees nothing. deleted=false mirrors
 // Django's soft-delete manager, not a uniqueness constraint.
 const customPricingQuery = `
-SELECT m.input_token_cost, m.output_token_cost
+SELECT m.input_token_cost, m.output_token_cost, h.froms, h.ins, h.outs
 FROM model_hub_customaimodel m
 JOIN accounts_workspace w ON w.id = $3 AND w.organization_id = $1
 LEFT JOIN accounts_workspace mw ON mw.id = m.workspace_id
+LEFT JOIN LATERAL (
+  SELECT array_agg(effective_from ORDER BY effective_from)   AS froms,
+         array_agg(input_token_cost ORDER BY effective_from)  AS ins,
+         array_agg(output_token_cost ORDER BY effective_from) AS outs
+  FROM model_hub_customaimodelprice WHERE custom_model_id = m.id) h ON true
 WHERE m.organization_id = $1 AND m.user_model_id = $2 AND m.deleted = false
   AND (m.workspace_id = w.id
        OR (w.is_default AND (m.workspace_id IS NULL
@@ -41,6 +51,8 @@ LIMIT 1`
 
 type customEntry struct {
 	inPerMillion, outPerMillion float64
+	froms                       []time.Time
+	ins, outs                   []float64
 	found                       bool
 	expires                     time.Time
 }
@@ -67,10 +79,11 @@ const pgQueryTimeout = 500 * time.Millisecond
 const cacheSweepThreshold = 8192
 
 // CustomPricing resolves per-org model prices from PG with a TTL cache keyed
-// by organization, workspace and model, the scope the query reads. Mirrors
-// Django's Redis cache of the same scope (24h, negative results included).
-// Like Django, it keys the cache by a keyed digest of the model name instead
-// of the name; the key is random per process.
+// by organization, workspace and model, the scope the query reads. Django's
+// write path evicts entries over fi:pricing:invalidate, and the TTL bounds
+// staleness if a pub/sub message is missed. Like Django, it keys the cache by
+// a keyed digest of the model name instead of the name; the key is random per
+// process.
 type CustomPricing struct {
 	db        rowQuerier
 	ttl       time.Duration
@@ -78,6 +91,7 @@ type CustomPricing struct {
 	digestKey [32]byte
 
 	mu    sync.RWMutex
+	epoch uint64
 	cache map[string]customEntry
 }
 
@@ -116,13 +130,63 @@ func modelNameHidden(ctx context.Context) bool {
 	return hidden
 }
 
+// InvalidateOrg drops every cached entry for orgID and advances epoch so an
+// in-flight lookup that started before the invalidation will not store a stale
+// entry back into the cache.
+func (c *CustomPricing) InvalidateOrg(orgID string) {
+	if c == nil || orgID == "" {
+		return
+	}
+	prefix := orgID + "\x00"
+	c.mu.Lock()
+	for k := range c.cache {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.cache, k)
+		}
+	}
+	c.epoch++
+	c.mu.Unlock()
+}
+
+// WatchInvalidations subscribes to fi:pricing:invalidate and evicts cached
+// custom model prices for the named organization. Returns when ctx is done;
+// no-op when c or rdb is nil.
+func (c *CustomPricing) WatchInvalidations(ctx context.Context, rdb *redis.Client) {
+	if c == nil || rdb == nil {
+		return
+	}
+	pubsub := rdb.Subscribe(ctx, pricingInvalidateChannel)
+	defer pubsub.Close()
+
+	for {
+		select {
+		case msg, ok := <-pubsub.Channel():
+			if !ok {
+				return
+			}
+			var payload struct {
+				OrganizationID string `json:"organization_id"`
+			}
+			if err := json.Unmarshal([]byte(msg.Payload), &payload); err != nil || payload.OrganizationID == "" {
+				if c.log != nil {
+					c.log.Warn("ignoring malformed pricing invalidation payload")
+				}
+				continue
+			}
+			c.InvalidateOrg(payload.OrganizationID)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 // Cost applies the configured USD rates per million input and output tokens,
 // or the legacy per-thousand units when perMillion is false. It returns
 // ok=false when no price for this model is visible from workspaceID, and
 // without a workspace it reads nothing: one workspace's price never prices
 // another workspace's span.
 func (c *CustomPricing) Cost(
-	ctx context.Context, orgID, workspaceID, model string, promptTokens, completionTokens int32, perMillion bool,
+	ctx context.Context, orgID, workspaceID, model string, promptTokens, completionTokens int32, perMillion bool, at time.Time,
 ) (float64, bool) {
 	if orgID == "" || workspaceID == "" {
 		return 0, false
@@ -131,6 +195,7 @@ func (c *CustomPricing) Cost(
 
 	c.mu.RLock()
 	e, hit := c.cache[key]
+	epoch := c.epoch
 	c.mu.RUnlock()
 
 	if !hit || time.Now().After(e.expires) {
@@ -142,11 +207,21 @@ func (c *CustomPricing) Cost(
 		// own timeout instead.
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgQueryTimeout)
 		var in, out float64
-		err := c.db.QueryRow(qctx, customPricingQuery, orgID, model, workspaceID).Scan(&in, &out)
+		var froms []time.Time
+		var ins, outs []float64
+		err := c.db.QueryRow(qctx, customPricingQuery, orgID, model, workspaceID).Scan(&in, &out, &froms, &ins, &outs)
 		cancel()
 		switch {
 		case err == nil:
-			e = customEntry{inPerMillion: in, outPerMillion: out, found: true, expires: time.Now().Add(c.ttl)}
+			e = customEntry{
+				inPerMillion:  in,
+				outPerMillion: out,
+				froms:         froms,
+				ins:           ins,
+				outs:          outs,
+				found:         true,
+				expires:       time.Now().Add(c.ttl),
+			}
 		case errors.Is(err, pgx.ErrNoRows):
 			e = customEntry{found: false, expires: time.Now().Add(c.ttl)}
 		default:
@@ -168,20 +243,34 @@ func (c *CustomPricing) Cost(
 				}
 			}
 		}
-		c.cache[key] = e
+		if c.epoch == epoch {
+			c.cache[key] = e
+		}
 		c.mu.Unlock()
 	}
 
 	if !e.found {
 		return 0, false
 	}
+	inRate, outRate := e.inPerMillion, e.outPerMillion
+	if len(e.froms) > 0 && len(e.ins) == len(e.froms) && len(e.outs) == len(e.froms) {
+		when := at
+		if when.IsZero() {
+			when = time.Now()
+		}
+		i := sort.Search(len(e.froms), func(i int) bool { return e.froms[i].After(when) }) - 1
+		if i < 0 {
+			i = 0
+		}
+		inRate, outRate = e.ins[i], e.outs[i]
+	}
 	// The cache contains raw configured rates; the caller picks the units.
 	unit := 1_000.0
 	if perMillion {
 		unit = 1_000_000
 	}
-	return float64(promptTokens)*(e.inPerMillion/unit) +
-		float64(completionTokens)*(e.outPerMillion/unit), true
+	return float64(promptTokens)*(inRate/unit) +
+		float64(completionTokens)*(outRate/unit), true
 }
 
 // logLookupFailure logs a failed lookup. For a project whose values are

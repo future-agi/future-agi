@@ -46,7 +46,7 @@ vi.mock("src/components/content-skeleton", async (importOriginal) => ({
 
 const SESSION = "session-a";
 const CREATED = "2026-11-11T12:29:00.000Z";
-const EMPTY = "No session-level evaluations yet.";
+const EMPTY = "No evals of this session yet";
 const PASS_OUTPUT = '{"score": 1, "choice": "Pass"}';
 const FAIL_OUTPUT = '{"score": 0, "choice": "Fail"}';
 // The first load plus twelve checks: about a minute at the default interval.
@@ -181,6 +181,26 @@ describe("SessionEvalsList results", () => {
 
     expect(screen.queryByText(/"score"/)).not.toBeInTheDocument();
     expect(screen.queryByText(/"choice"/)).not.toBeInTheDocument();
+  });
+
+  it("shows the answer to a question somebody asked without a score that judges it", async () => {
+    const output = '{"score": 1.0, "choice": "Yes"}';
+    const answer = {
+      ...sessionEval({
+        id: "log-ask",
+        name: "Said it was done too early?",
+        result: output,
+        reason: "The tool said pending.",
+        detail: { output_str: output },
+      }),
+      asked: { question: "Said it was done too early?", problem_answer: null },
+    };
+    axios.get.mockResolvedValue(page([answer]));
+    render(ui());
+    await screen.findByText("Said it was done too early?");
+    const row = rowOf("Said it was done too early?");
+    expect(row.getByText("Yes")).toBeInTheDocument();
+    expect(row.queryByText("1.00")).toBeNull();
   });
 
   it("reads a single-quoted output when only the result carries it", async () => {
