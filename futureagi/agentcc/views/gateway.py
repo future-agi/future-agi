@@ -3754,6 +3754,19 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         asks = payload["enabled"] and "reason" not in payload
         if org and servers and isinstance(servers, dict) and asks:
             payload |= server_status(str(org.id), servers)
+        if org and payload.get("enabled") is True:
+            try:
+                live = get_gateway_client().mcp_status(org_id=str(org.id))
+                if isinstance(live, dict):
+                    for key in ("sessions", "tools", "resources", "prompts"):
+                        if key in live:
+                            payload[key] = int(live.get(key) or 0)
+                    if isinstance(live.get("servers"), list):
+                        payload["servers"] = live["servers"]
+            except GatewayClientError as e:
+                if not (e.status_code == 404 and (e.error_code or e.plain_error_code) == "org_not_found"):
+                    logger.warning("mcp_status_gateway_read_failed", org_id=str(org.id), status_code=e.status_code, error_code=e.error_code or e.plain_error_code)
+                    payload["live_status_unavailable"] = True
         if "tools_enabled" in caps:
             payload["gateway_tools_enabled"] = caps["tools_enabled"]
         elif profile == "hosted":
@@ -3941,8 +3954,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
 
+            outcome = {"turned_on": False}
+
             def updater(cfg):
-                mcp_cfg = cfg.mcp or {}
+                mcp_cfg = dict(cfg.mcp or {})
                 if add_only and server_id in (mcp_cfg.get("servers") or {}):
                     raise _ServerIdTaken(
                         f'A server with the ID "{server_id}" exists already. '
@@ -3976,6 +3991,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     saved,
                     actor=request.user,
                 )
+                if (
+                    mcp_cfg.get("enabled") is not True
+                    and server_config.get("enabled", True) is not False
+                ):
+                    mcp_cfg["enabled"] = True
+                    outcome["turned_on"] = True
                 cfg.mcp = {**mcp_cfg, "servers": servers}
 
             try:
@@ -3996,6 +4017,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "config_saved": True,
                 "gateway_synced": synced,
                 "connection_state": "not_attempted",
+                "mcp_enabled": bool((new_config.mcp or {}).get("enabled") is True),
+                "mcp_turned_on": outcome["turned_on"],
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -4075,6 +4098,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         try:
             org = self._current_org(request)
             guardrail_config = request.validated_data.get("config")
+            base = request.validated_data.get("base")
             if not guardrail_config:
                 return self._gm.bad_request("config is required")
             # Checked before the write: the database error for such text
@@ -4087,6 +4111,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
+                if base is not None and mcp_cfg.get("guardrails") != base:
+                    raise SettingsRefused(
+                        "conflict: MCP guardrails were modified by another user; reload and retry"
+                    )
                 mcp_cfg["guardrails"] = guardrail_config
                 cfg.mcp = mcp_cfg
 
@@ -4107,6 +4135,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except DatabaseError as e:
             logger.error("update_mcp_guardrails_error", **error_log_fields(e))
             return self._gm.bad_request(SAVE_FAILED_MESSAGE)
+        except SettingsRefused as e:
+            return self._gm.custom_error_response(409, str(e), code="conflict")
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_mcp_guardrails_error", e)
 

@@ -161,6 +161,24 @@ def _payload_has_api_key(data):
     )
 
 
+def _normalize_oauth_create_credentials(data):
+    """Merge nested and flat OAuth token spellings into the gateway payload."""
+    payload = dict(data or {})
+    nested = payload.get("credentials")
+    creds = dict(nested) if isinstance(nested, dict) else {}
+    for target, names in (("access_token", ("oauth_access_token", "access_token")), ("refresh_token", ("oauth_refresh_token", "refresh_token"))):
+        if not creds.get(target):
+            for name in names:
+                if payload.get(name):
+                    creds[target] = payload[name]
+                    break
+    payload["credentials"] = creds
+    if creds.get("access_token"):
+        payload["oauth_access_token"] = creds["access_token"]
+    if creds.get("refresh_token"):
+        payload["oauth_refresh_token"] = creds["refresh_token"]
+    return payload
+
 def _oauth_create_error(data):
     """Return an error Response when a create payload is not a real OAuth account."""
     auth_type = str(data.get("auth_type") or "").strip().lower()
@@ -569,6 +587,7 @@ class AccountPoolsCollectionView(APIView):
             return err
         org_id, user_id, _ = caller
         data = request.data if isinstance(request.data, dict) else {}
+        data = _normalize_oauth_create_credentials(data)
         invalid = _oauth_create_error(data)
         if invalid is not None:
             return invalid
@@ -577,7 +596,7 @@ class AccountPoolsCollectionView(APIView):
         # Ownership is always the verified caller, never a client-supplied id.
         payload["owner_user_id"] = user_id
         if _is_codex_provider(payload.get("provider")):
-            payload["provider"] = "openai-codex"
+            payload["provider"] = "openai"
             payload.setdefault("oauth_provider", "openai-codex")
         payload["scope"] = _account_scope(payload.get("scope"))
         blocked = _codex_workspace_sharing_error(
@@ -616,6 +635,28 @@ class AccountPoolsCollectionView(APIView):
                     or payload.get("oauth_provider", ""),
                 )
         return Response(body or {}, status=gw_status)
+
+
+class AccountPoolsUsageView(APIView):
+    """Proxy one pooled account usage snapshot to the gateway."""
+    permission_classes = [IsAuthenticated]
+    def get(self, request, account_id):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        code, body = _forward_gateway("GET", f"/-/account-pools/{account_id}/usage", caller)
+        return Response(body or {}, status=code)
+
+
+class AccountPoolsUsageRefreshView(APIView):
+    """Proxy one pooled account usage refresh to the gateway."""
+    permission_classes = [IsAuthenticated]
+    def post(self, request, account_id):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        code, body = _forward_gateway("POST", f"/-/account-pools/{account_id}/usage/refresh", caller)
+        return Response(body or {}, status=code)
 
 
 class AccountPoolsDetailView(APIView):
@@ -817,7 +858,7 @@ def _oauth_start_response(request, gw_status, body, caller):
             secure = (
                 samesite == "None"
                 or request.is_secure()
-                or not getattr(settings, "DEBUG", False)
+                or (_frontend_origin() or "").startswith("https://")
             )
             resp.set_cookie(
                 OAUTH_COOKIE_NAME,
@@ -1255,6 +1296,13 @@ class AccountPoolsOAuthCallbackView(APIView):
                 f"{origin}{OAUTH_RETURN_PATH}" if origin else OAUTH_RETURN_PATH
             )
             sep = "&" if "?" in target_path else "?"
+            error_obj = body.get("error") if isinstance(body, dict) else None
+            error_code = error_obj.get("code") if isinstance(error_obj, dict) else None
+            if isinstance(error_code, str) and error_code:
+                safe_code = re.sub(r"[^A-Za-z0-9_.-]", "_", error_code)[:80]
+                sep_code = "&" if "?" in target_path else "?"
+                target_path = f"{target_path}{sep_code}error_code={safe_code}"
+                sep = "&"
             redirect_resp = HttpResponseRedirect(f"{target_path}{sep}oauth={outcome}")
             redirect_resp["Cache-Control"] = "no-store"
             redirect_resp["Referrer-Policy"] = "no-referrer"

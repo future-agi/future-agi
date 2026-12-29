@@ -11,11 +11,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
+from django.conf import settings
+
 from agentcc.services import mcp_safe_fetch
 from agentcc.services.mcp_credentials import origin_of
 
 METADATA_LIMIT = 256 * 1024
 DISCOVERY_TIMEOUT_SECONDS = 8.0
+CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CONFIDENTIAL_AUTH_METHODS = ("client_secret_basic", "client_secret_post")
 
 
@@ -45,6 +48,19 @@ class Discovery:
     auth_methods: tuple[str, ...] | None = None
     authorize_params: tuple[tuple[str, str], ...] = ()
 
+
+
+def callback_url() -> str:
+    """Return the canonical redirect URI shared by upstream MCP OAuth flows."""
+    for attr in ("AGENTCC_MCP_CONNECT_CALLBACK_URL", "AGENTCC_MCP_OAUTH_CALLBACK_URL"):
+        raw = getattr(settings, attr, None)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    for attr in ("BASE_URL", "BACKEND_URL", "SITE_URL"):
+        raw = getattr(settings, attr, None)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().rstrip("/") + CALLBACK_PATH
+    return f"https://api.futureagi.com{CALLBACK_PATH}"
 
 def registration_host(url: object) -> str | None:
     """Return the lowercase host (and explicit port) of a registration endpoint."""
@@ -195,13 +211,12 @@ def _metadata(url: str) -> dict[str, object] | None:
     return body if isinstance(body, dict) else None
 
 
-def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
+def _resource_covers(resource: str, server_url: str, from_root: bool = False) -> bool:
+    del from_root
     if origin_of(resource) != origin_of(server_url):
         return False
     resource_path = urlsplit(resource).path.rstrip("/")
     server_path = urlsplit(server_url).path.rstrip("/")
     if resource_path == server_path:
         return True
-    return from_root and (
-        not resource_path or server_path.startswith(resource_path + "/")
-    )
+    return not resource_path or server_path.startswith(resource_path + "/")

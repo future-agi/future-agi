@@ -391,7 +391,7 @@ def rehydrate_org_policy_to_gateway(client, org_id, headers, gateway_policy=None
         return {**current, **persisted}
     try:
         gw_status, _ = client.account_pools_request(
-            "PUT",
+            "POST",
             "/-/account-pools/policy",
             headers=headers,
             json_body=persisted,
@@ -482,6 +482,12 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "monthly_usd_cap": rec.monthly_usd_cap,
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
+        creds = payload["credentials"]
+        if isinstance(creds, dict):
+            if creds.get("access_token"):
+                payload["oauth_access_token"] = creds["access_token"]
+            if creds.get("refresh_token"):
+                payload["oauth_refresh_token"] = creds["refresh_token"]
         base_url = str(getattr(rec, "base_url", "") or "").strip()
         if base_url:
             payload["base_url"] = base_url
@@ -556,6 +562,16 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
             }
         )
 
+    oauth_client_configs: list[dict] = []
+    for cfg in AgentccAccountPoolOAuthConfig.objects.filter(deleted=False):
+        secret = _decrypt_payload(cfg.encrypted_client_secret)
+        oauth_client_configs.append({
+            "workspace_id": str(cfg.organization_id), "provider": cfg.provider,
+            "client_id": cfg.client_id, "client_secret": secret.get("client_secret", "") if isinstance(secret, dict) else "",
+            "redirect_uri": cfg.redirect_uri, "auth_url": cfg.auth_url,
+            "token_url": cfg.token_url, "scopes": list(cfg.scopes or []),
+        })
+
     accounts: list[dict] = []
     for rec in AgentccAccountPoolRecord.objects.filter(deleted=False):
         if not rec.encrypted_credentials:
@@ -598,4 +614,4 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
                 "account": account_payload,
             }
         )
-    return {"policies": policies, "accounts": accounts}
+    return {"policies": policies, "accounts": accounts, "oauth_client_configs": oauth_client_configs}

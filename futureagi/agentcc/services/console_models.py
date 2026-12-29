@@ -47,6 +47,8 @@ KNOWN_PROVIDER_NAMES = frozenset(
         "replicate",
         "openrouter",
         "deepseek",
+        "vercel",
+        "vercel-ai-gateway",
     }
 )
 
@@ -391,8 +393,8 @@ def _mark_top(rows, created_by_model=None, info_by_model=None):
         row["top_rank"] = rank
 
 
-def list_console_models(organization, workspace=None):
-    """The org's Console model list (attested 13-key row shape)."""
+def list_console_models(organization, workspace=None, *, user=None):
+    """Return the organization Console model list including BYOS models."""
     del workspace
     org_id = str(organization.id)
     client = get_gateway_client()
@@ -534,6 +536,28 @@ def list_console_models(organization, workspace=None):
                 info.get("context_length"),
             )
 
+    byos = {"available": False, "providers": [], "error": None}
+    try:
+        headers = {"X-Org-Id": org_id, "X-Account-Pool-User-Id": str(user.pk) if user else "workspace"}
+        response = client.account_pools_request("GET", "/-/account-pools/models", headers=headers)
+        pool = response[1] if isinstance(response, tuple) else response
+        pool_models = pool.get("models", []) if isinstance(pool, dict) else []
+        pool_providers = set()
+        for item in pool_models if isinstance(pool_models, list) else []:
+            if not isinstance(item, dict):
+                continue
+            model_id = item.get("model") or item.get("id")
+            if not isinstance(model_id, str) or not _showable(model_id):
+                continue
+            provider = str(item.get("provider") or model_id.split("/", 1)[0])
+            pool_providers.add(provider)
+            if model_id in rows:
+                rows[model_id]["payers"] = sorted(set(rows[model_id].get("payers", [])) | {"byos"})
+            else:
+                rows[model_id] = _row(model_id, item.get("name"), _provider_label(provider), item.get("vendor"), "byos", ["byos"], (0.0, 0.0), item.get("context_length"))
+        byos = {"available": bool(pool_models), "providers": sorted(_provider_label(p) for p in pool_providers), "error": None}
+    except Exception as exc:  # noqa: BLE001 - optional BYOS mirror
+        byos["error"] = type(exc).__name__
     ordered = list(rows.values())
     _mark_top(ordered, created_by_model=created_by_model, info_by_model=info_by_model)
     ordered.sort(
@@ -554,6 +578,7 @@ def list_console_models(organization, workspace=None):
                 "error": None,
             },
             "managed": managed,
+            "byos": byos,
         },
         "models": ordered[:MAX_ROWS],
         "total": len(ordered),

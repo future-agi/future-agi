@@ -430,6 +430,8 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
         choices=["hosted", "self-hosted"], required=False
     )
     gateway_mcp_enabled = serializers.BooleanField(required=False)
+    live_status_unavailable = serializers.BooleanField(required=False)
+    access_default = serializers.CharField(required=False, allow_blank=True)
     gateway_tools_enabled = serializers.BooleanField(required=False)
     gateway_triggers_enabled = serializers.BooleanField(required=False)
     features = GatewayMCPFeaturesSerializer(required=False)
@@ -547,7 +549,11 @@ class GatewayMCPServerUpdateResultSerializer(GatewayMutationResultSerializer):
     gateway_synced = serializers.BooleanField(
         help_text="Configuration sync only; this does not confirm an MCP connection."
     )
-    connection_state = serializers.ChoiceField(choices=("not_attempted",))
+    connection_state = serializers.CharField()
+    mcp_enabled = serializers.BooleanField(required=False)
+    mcp_turned_on = serializers.BooleanField(required=False)
+    live_status_unavailable = serializers.BooleanField(required=False)
+    access_default = serializers.CharField(required=False, allow_blank=True)
 
 
 class GatewayMCPServerUpdateResponseSerializer(GatewayMutationResponseSerializer):
@@ -787,6 +793,9 @@ class GatewayMCPGuardrailsUpdateRequestSerializer(serializers.Serializer):
     """MCP guardrail settings. NUL and non-UTF-8 text is refused."""
 
     config = serializers.DictField(child=JsonValueField())
+    base = serializers.DictField(
+        child=JsonValueField(), required=False, allow_null=True
+    )
 
 
 class GatewayMCPToolTestRequestSerializer(serializers.Serializer):

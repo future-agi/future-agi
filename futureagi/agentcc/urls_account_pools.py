@@ -16,6 +16,8 @@ from agentcc.views.account_pools import (
     AccountPoolsOAuthStartView,
     AccountPoolsPolicyView,
     AccountPoolsTestView,
+    AccountPoolsUsageView,
+    AccountPoolsUsageRefreshView,
     account_pools_internal_mirror,
     account_pools_internal_state,
 )
@@ -85,6 +87,16 @@ urlpatterns = [
         r"^account-pools/oauth/client-config/?$",
         AccountPoolsOAuthClientConfigView.as_view(),
         name="agentcc-account-pools-oauth-client-config",
+    ),
+    re_path(
+        r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/usage/refresh/?$",
+        AccountPoolsUsageRefreshView.as_view(),
+        name="agentcc-account-pools-usage-refresh",
+    ),
+    re_path(
+        r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/usage/?$",
+        AccountPoolsUsageView.as_view(),
+        name="agentcc-account-pools-usage",
     ),
     re_path(
         r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/oauth/refresh/?$",

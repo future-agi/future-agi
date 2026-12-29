@@ -84,7 +84,6 @@ import hashlib
 import hmac
 import ipaddress
 import json
-import os
 import re
 import secrets
 import uuid
@@ -125,7 +124,8 @@ from agentcc.services import (
 )
 from agentcc.services import mcp_connect_clients as connect_clients
 from agentcc.services import mcp_shared_oauth as shared_account
-from agentcc.services.connector_oauth_discovery import ConnectRefused
+from agentcc.services import connector_oauth_discovery
+from agentcc.services.connector_oauth_discovery import ConnectRefused, callback_url
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
@@ -311,15 +311,6 @@ class _Tokens:
 
 # --- Settings ----------------------------------------------------------------
 
-
-def callback_url() -> str:
-    """The one redirect URI every vendor app registers (AM-C19): a configured
-    value, never fetched."""
-    configured = getattr(settings, "AGENTCC_MCP_CONNECT_CALLBACK_URL", "") or ""
-    configured = configured or os.environ.get("AGENTCC_MCP_CONNECT_CALLBACK_URL", "")
-    if configured:
-        return configured
-    return settings.BASE_URL.rstrip("/") + CALLBACK_PATH
 
 
 def issuer_part(found: "Discovery") -> str:
@@ -656,7 +647,7 @@ def internal_secret() -> str | None:
     not the gateway admin token. None refuses every use."""
     from agentcc.services import gateway_client
 
-    value = os.environ.get(INTERNAL_SECRET_ENV, "")
+    value = getattr(settings, INTERNAL_SECRET_ENV, "") or ""
     if len(value) < MIN_INTERNAL_SECRET_CHARS:
         return None
     admin = gateway_client.AGENTCC_ADMIN_TOKEN or ""
@@ -1089,9 +1080,7 @@ def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
     server_path = urlsplit(server_url).path.rstrip("/")
     if resource_path == server_path:
         return True
-    return from_root and (
-        not resource_path or server_path.startswith(resource_path + "/")
-    )
+    return not resource_path or server_path.startswith(resource_path + "/")
 
 
 def endpoint_of(meta: dict, name: str, issuer: str, *, required=False) -> str:
@@ -1911,6 +1900,18 @@ def _sign_in_client(
         connect_clients.preflight_identity(org, server_id, entry)
     except ConnectorOAuthClientError as refused:
         raise ConnectRefused(refused.code, str(refused), 409) from None
+    pilot_result = connector_k2.sign_in(org, server_id, entry)
+    if pilot_result is not None:
+        found, client = pilot_result
+        return found, client, client.kind == connect_clients.ORG, callback_url()
+    try:
+        org_app_result = connector_org_app_oauth.resolve_org_app_sign_in(org, server_id, entry)
+    except connector_oauth_discovery.ConnectRefused as refused:
+        raise ConnectRefused(refused.code, str(refused), refused.status) from None
+    if org_app_result is not None:
+        found, client_ref = org_app_result
+        client = connect_clients.Client(client_ref.client_id, connect_clients.ORG, connect_clients.POST)
+        return found, client, True, callback_url()
     found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
@@ -2643,6 +2644,7 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
     own_token_type = False
     if client.confidential:
         entry = server_entry(org.pk, row.server_id) or {}
+        own_token_type = bool(row.org_only and connector_org_app_oauth.is_org_app_server(entry))
         org_only = bool(row.org_only)
         try:
             issued, ref = connect_clients.issuing(

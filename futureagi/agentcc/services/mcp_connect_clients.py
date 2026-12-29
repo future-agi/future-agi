@@ -198,7 +198,28 @@ def resolve(
 ) -> ClientRef | None:
     """Resolve the organization's own OAuth client for ``server_id``, or None."""
     microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
-    return _server_client(org, server_id, issuing_client_id=issuing_client_id)
+    ref = _server_client(org, server_id, issuing_client_id=issuing_client_id)
+    if ref is not None or not isinstance(entry, Mapping):
+        return ref
+    try:
+        from agentcc.services import connector_catalog_oauth, connector_oauth_clients
+        record = connector_catalog_oauth.provider_record(entry)
+        auth = record.get("auth") if isinstance(record, Mapping) else None
+        oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
+        token_url = oauth2.get("tokenUrl") if isinstance(oauth2, Mapping) else None
+        group = oauth2.get("clientGroup") if isinstance(oauth2, Mapping) else None
+        app_id = record.get("app") if isinstance(record, Mapping) else None
+        if isinstance(token_url, str) and isinstance(app_id, str):
+            resolved = connector_oauth_clients.resolve(
+                org, app_id, group if isinstance(group, str) else None,
+                token_url=token_url, revocation_url=None, server_id=server_id,
+                platform=platform, issuing_client_id=issuing_client_id,
+            )
+            if resolved is not None:
+                return ClientRef(resolved.client_id, resolved.source, resolved._encrypted_secret)
+    except (ConnectorOAuthClientError, ImportError, AttributeError, TypeError, ValueError):
+        return None
+    return None
 
 
 def preflight_identity(

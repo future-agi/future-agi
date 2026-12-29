@@ -30,6 +30,7 @@ class AccountPoolItemSerializer(serializers.Serializer):
     daily_token_cap = serializers.IntegerField(required=False)
     monthly_usd_cap = serializers.FloatField(required=False)
     needs_reconnect = serializers.BooleanField(required=False)
+    quota = serializers.DictField(required=False)
     created_at = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
@@ -52,6 +53,10 @@ class AccountPoolCreateRequestSerializer(serializers.Serializer):
     models = serializers.ListField(child=serializers.CharField(), required=False)
     user_models = serializers.ListField(child=serializers.CharField(), required=False)
     oauth_provider = serializers.CharField(required=False, allow_blank=True)
+    oauth_access_token = serializers.CharField(required=False, write_only=True)
+    access_token = serializers.CharField(required=False, write_only=True)
+    oauth_refresh_token = serializers.CharField(required=False, write_only=True)
+    refresh_token = serializers.CharField(required=False, write_only=True)
 
 
 class AccountPoolUpdateRequestSerializer(serializers.Serializer):
@@ -106,6 +111,11 @@ class AccountPoolOAuthStartRequestSerializer(serializers.Serializer):
     label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     redirect_uri = serializers.CharField(required=False, allow_blank=True)
+    callback_url = serializers.CharField(required=False, allow_blank=True)
+    client_id = serializers.CharField(required=False, allow_blank=True)
+    base_url = serializers.CharField(required=False, allow_blank=True)
+    strategy = serializers.CharField(required=False, allow_blank=True)
+    flow = serializers.CharField(required=False, allow_blank=True)
     auth_url = serializers.CharField(required=False, allow_blank=True)
     token_url = serializers.CharField(required=False, allow_blank=True)
     scopes = serializers.ListField(child=serializers.CharField(), required=False)

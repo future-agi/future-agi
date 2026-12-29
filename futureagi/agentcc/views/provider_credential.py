@@ -102,6 +102,23 @@ _OPENROUTER_BASE_URL = "https://openrouter.ai/api"
 _OPENROUTER_KEY_PATH = "/api/v1/key"
 _HUGGING_FACE_ROUTER_HOST = "router.huggingface.co"
 _HUGGING_FACE_KEY_URL = "https://huggingface.co/api/whoami-v2"
+_VERCEL_AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh"
+_VERCEL_AI_GATEWAY_HOST = "ai-gateway.vercel.sh"
+_VERCEL_AI_GATEWAY_KEY_PATH = "/v1/credits"
+_PERPLEXITY_BASE_URL = "https://api.perplexity.ai"
+_PERPLEXITY_HOST = "api.perplexity.ai"
+_PERPLEXITY_KEY_PATH = "/orchestrator/v1/models"
+_PRESET_DEFAULT_BASE_URLS = {
+    "openai": "https://api.openai.com/v1", "anthropic": "https://api.anthropic.com",
+    "google": "https://generativelanguage.googleapis.com", "gemini": "https://generativelanguage.googleapis.com",
+    "cohere": "https://api.cohere.com", "groq": "https://api.groq.com/openai",
+    "mistral": "https://api.mistral.ai", "together": "https://api.together.xyz",
+    "fireworks": "https://api.fireworks.ai/inference", "deepinfra": "https://api.deepinfra.com",
+    "perplexity": _PERPLEXITY_BASE_URL, "cerebras": "https://api.cerebras.ai", "xai": "https://api.x.ai",
+    "huggingface": f"https://{_HUGGING_FACE_ROUTER_HOST}", "openrouter": _OPENROUTER_BASE_URL,
+    "deepseek": "https://api.deepseek.com", "vercel": _VERCEL_AI_GATEWAY_BASE_URL,
+    "vercel-ai-gateway": _VERCEL_AI_GATEWAY_BASE_URL,
+}
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
@@ -331,6 +348,10 @@ def _key_rejected_as_bad_request(response):
     error = body.get("error") if isinstance(body, dict) else None
     if isinstance(error, str):
         return error.lower().startswith(_XAI_KEY_REJECTED)
+    if isinstance(error, dict):
+        msg = str(error.get("message") or "").lower()
+        if msg.startswith(_XAI_KEY_REJECTED) or "invalid api key" in msg:
+            return True
     details = error.get("details") if isinstance(error, dict) else None
     reasons = {
         str(item["reason"])
@@ -348,6 +369,26 @@ def _is_openrouter_host(base_url: str) -> bool:
     host = _url_host(base_url)
     return host == _OPENROUTER_HOST or host.endswith(f".{_OPENROUTER_HOST}")
 
+
+def _is_vercel_gateway_host(base_url: str) -> bool:
+    host = _url_host(base_url)
+    return host == _VERCEL_AI_GATEWAY_HOST or host.endswith(f".{_VERCEL_AI_GATEWAY_HOST}")
+
+def _is_perplexity_host(base_url: str) -> bool:
+    host = _url_host(base_url)
+    return host == _PERPLEXITY_HOST or host.endswith(f".{_PERPLEXITY_HOST}")
+
+def _vercel_gateway_key_url(base_url: str) -> str:
+    if not base_url:
+        return _VERCEL_AI_GATEWAY_BASE_URL + _VERCEL_AI_GATEWAY_KEY_PATH
+    parsed = urlsplit(base_url)
+    return urlunsplit((parsed.scheme, parsed.netloc, _VERCEL_AI_GATEWAY_KEY_PATH, "", ""))
+
+def _perplexity_key_url(base_url: str) -> str:
+    if not base_url:
+        return _PERPLEXITY_BASE_URL + _PERPLEXITY_KEY_PATH
+    parsed = urlsplit(base_url)
+    return urlunsplit((parsed.scheme, parsed.netloc, _PERPLEXITY_KEY_PATH, "", ""))
 
 def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
     """Return True when the credential targets OpenRouter."""
@@ -1061,7 +1102,7 @@ class AgentccProviderCredentialViewSet(
             if "api_path_prefix" in request.data:
                 api_path_prefix = request.data.get("api_path_prefix")
         api_key = request.data.get("api_key") or api_key or ""
-        base_url = base_url or ""
+        base_url = base_url or _PRESET_DEFAULT_BASE_URLS.get((provider_name or "").strip().lower(), "")
         api_format = api_format or "openai"
 
         if not api_key:
@@ -1088,7 +1129,7 @@ class AgentccProviderCredentialViewSet(
 
         try:
             if not uses_saved_key:
-                self._refuse_key_of_public_listing(base_url, api_key)
+                self._refuse_key_of_public_listing(base_url, api_key, provider_name=provider_name)
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
@@ -1220,7 +1261,7 @@ class AgentccProviderCredentialViewSet(
                 code=InvalidProviderCredentialContext.code,
             )
         api_key = decrypted.get("api_key") or fallback.get("api_key", "")
-        base_url = cred.base_url.rstrip("/") if cred.base_url else ""
+        base_url = (cred.base_url.rstrip("/") if cred.base_url else "") or _PRESET_DEFAULT_BASE_URLS.get((cred.provider_name or "").lower(), "")
         api_format = cred.api_format or "openai"
         api_path_prefix = stated_api_path_prefix(cred.extra_config)
         if api_format in _SYSTEM_ONE_API_FORMATS:
@@ -1242,7 +1283,7 @@ class AgentccProviderCredentialViewSet(
                     refuse_redirects=True,
                 )
             else:
-                self._refuse_key_of_public_listing(base_url, api_key)
+                self._refuse_key_of_public_listing(base_url, api_key, provider_name=cred.provider_name)
                 self._fetch_models_from_provider(
                     cred.provider_name,
                     base_url,
@@ -1275,7 +1316,7 @@ class AgentccProviderCredentialViewSet(
         ) as e:
             return outcome(*_provider_test_error_outcome(e))
 
-    def _refuse_key_of_public_listing(self, base_url: str, api_key: str) -> None:
+    def _refuse_key_of_public_listing(self, base_url: str, api_key: str, *, provider_name: str | None = None) -> None:
         """Raise the refusal of a key whose provider lists its models to anybody.
 
         OpenRouter and Hugging Face do, so listing models says nothing about
@@ -1288,11 +1329,15 @@ class AgentccProviderCredentialViewSet(
         try:
             if _is_openrouter_host(base_url):
                 self._probe_openrouter_key(base_url, api_key)
-            elif _url_host(base_url) == _HUGGING_FACE_ROUTER_HOST:
-                # Not the router's own host, so a network may block it: only
-                # Hugging Face itself says 401 here.
+            elif _url_host(base_url) == _HUGGING_FACE_ROUTER_HOST or (not base_url and (provider_name or "").lower() == "huggingface"):
                 refusals = (401,)
                 self._probe_key(_HUGGING_FACE_KEY_URL, api_key)
+            elif _is_vercel_gateway_host(base_url) or (not base_url and (provider_name or "").lower() in ("vercel", "vercel-ai-gateway")):
+                refusals = (401,)
+                self._probe_key(_vercel_gateway_key_url(base_url), api_key, base_url=base_url)
+            elif _is_perplexity_host(base_url) or (not base_url and (provider_name or "").lower() == "perplexity"):
+                refusals = (401,)
+                self._probe_key(_perplexity_key_url(base_url), api_key, base_url=base_url)
         except http_requests.HTTPError as e:
             if getattr(e.response, "status_code", None) in refusals:
                 raise
@@ -1532,7 +1577,7 @@ class AgentccProviderCredentialViewSet(
             else _DEFAULT_API_PATH_PREFIX
         )
         url = _join_api_endpoint(
-            base_url or "https://api.openai.com/v1", prefix, "/models"
+            base_url or _PRESET_DEFAULT_BASE_URLS.get(name, "https://api.openai.com/v1"), prefix, "/models"
         )
         return _read_listing(
             http,

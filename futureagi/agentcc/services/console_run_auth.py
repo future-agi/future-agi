@@ -99,7 +99,7 @@ def authorize_console_run(
             "Console model calls are not set up on this deployment yet.",
         )
     try:
-        listed = list_console_models(organization, workspace)["models"]
+        listed = list_console_models(organization, workspace, user=request.user)["models"]
     except ConsoleModelsUnavailable as unavailable:
         raise ConsoleRunRefused(
             unavailable.status,
