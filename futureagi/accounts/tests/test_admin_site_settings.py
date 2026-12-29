@@ -6,6 +6,7 @@ Users and authenticator secrets are created per test and are synthetic.
 import importlib
 import time
 import uuid
+from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -23,6 +24,7 @@ from django.http import HttpRequest
 from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, clear_url_caches, resolve, reverse
+from django.utils import timezone
 from structlog.testing import capture_logs
 
 from accounts.admin import (
@@ -92,7 +94,10 @@ def _make_user(organization, label, **flags):
 def _confirm_authenticator(user):
     """Give ``user`` a confirmed authenticator app; returns its secret."""
     _device, _uri, secret = create_totp_device(user)
-    assert confirm_totp_device(user, pyotp.TOTP(secret).now())
+    totp = pyotp.TOTP(secret)
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        assert confirm_totp_device(user, totp.at(setup_time))
     return secret
 
 
