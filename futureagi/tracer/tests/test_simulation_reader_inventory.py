@@ -3682,6 +3682,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.trace_delete": {
+        "_span_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "span ids, and nothing else, of the traces of deleted sessions in "
+                "the one project the session delete took from "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.topics.change_dimensions": {
         "deployment_query": filed(
             PROJECT_SET,
