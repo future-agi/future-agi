@@ -207,8 +207,10 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
     InvalidTagsError,
     SavedTagsError,
+    TagProjectError,
     clamp_redacted_tag_items,
     normalize_tag_items,
+    parse_tag_project_id,
     trace_project_in_scope,
     write_saved_tags,
 )
@@ -1519,15 +1521,20 @@ def _get_request_organization(request):
     return organization
 
 
-def _collector_trace_project(request, trace_id: Any) -> Project | None:
+def _collector_trace_project(
+    request, trace_id: Any, requested_project_id: UUID | None = None
+) -> Project | None:
     """The caller's project that holds ``trace_id`` in ClickHouse, for a trace
     with no Postgres row; ``None`` when no project the caller can write holds it
-    or the id is not a UUID."""
+    or the id is not a UUID. ``requested_project_id`` narrows the lookup to that
+    project; without it, an id several projects hold raises ``TagProjectError``."""
     try:
         parsed = UUID(str(trace_id))
     except ValueError:
         return None
     projects = _project_queryset_for_request(request).using("default")
+    if requested_project_id is not None:
+        projects = projects.filter(id=requested_project_id)
     project_id = trace_project_in_scope(
         str(parsed), projects.values_list("id", flat=True)
     )
@@ -3412,23 +3419,34 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # only in ClickHouse can be tagged too. The PII-scrubbed tags are saved
         # to the Postgres row first, when there is one, and then to the
         # saved-tags table. A failed saved-tags write answers 500 and leaves the
-        # Postgres edit in place.
+        # Postgres edit in place. An optional ``project_id`` in the body limits
+        # the edit to that project's trace, and is a 404 when the caller has no
+        # such project; a collector-only trace id that several projects hold
+        # needs it, and is a 400 without it.
         if not saved_tags_enabled():
             return self._update_tags_postgres_only(request, **kwargs)
         try:
             trace_id = kwargs.get("pk")
             tags = request.validated_data["tags"]
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": trace_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             trace = (
                 self.get_queryset()
                 .using("default")
                 .select_related("project")
-                .filter(id=trace_id)
+                .filter(**lookup)
                 .first()
             )
+            if trace is None and project_id is not None:
+                projects = _project_queryset_for_request(request).using("default")
+                if not projects.filter(id=project_id).exists():
+                    return self._gm.not_found("Project not found")
             project = (
                 trace.project
                 if trace is not None
-                else _collector_trace_project(request, trace_id)
+                else _collector_trace_project(request, trace_id, project_id)
             )
             if project is None:
                 return self._gm.bad_request("Trace not found")
@@ -3463,6 +3481,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 updated_by=getattr(request.user, "id", None),
             )
             return self._gm.success_response({"id": entity_id, "tags": tags})
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except SavedTagsError:
             logger.exception("Error saving trace tags")
             return self._gm.internal_server_error_response("Error updating tags")
@@ -3481,16 +3501,30 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             trace_id = kwargs.get("pk")
             tags = request.validated_data["tags"]
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": trace_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             traces = self.get_queryset().using("default").select_related("project")
-            trace = traces.filter(id=trace_id).first()
-            if trace is None:
-                return self._update_collector_trace_tags(request, trace_id, tags)
-            row: dict[str, Any] = {"project": trace.project, "tags": tags}
-            scrub_pii_in_trace_rows([row])
-            trace.tags = row["tags"]
-            trace.save(update_fields=["tags", "updated_at"])
-            mirror_traces_on_commit([trace.id])
-            return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
+            trace = traces.filter(**lookup).first()
+            if trace is not None:
+                row: dict[str, Any] = {"project": trace.project, "tags": tags}
+                scrub_pii_in_trace_rows([row])
+                trace.tags = row["tags"]
+                trace.save(update_fields=["tags", "updated_at"])
+                mirror_traces_on_commit([trace.id])
+                return self._gm.success_response(
+                    {"id": str(trace.id), "tags": trace.tags}
+                )
+            if project_id is not None:
+                projects = _project_queryset_for_request(request).using("default")
+                if not projects.filter(id=project_id).exists():
+                    return self._gm.not_found("Project not found")
+            return self._update_collector_trace_tags(
+                request, trace_id, tags, project_id=project_id
+            )
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except SavedTagsError:
             # The ClickHouse lookup of a collector trace's project failed.
             logger.error("trace_tags_update_failed", error_type="SavedTagsError")
@@ -3501,16 +3535,20 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
 
-    def _update_collector_trace_tags(self, request, trace_id, tags):
+    def _update_collector_trace_tags(
+        self, request, trace_id, tags, project_id: UUID | None = None
+    ):
         """Replace the tags of a trace that exists only in ClickHouse, in the
         ``traces`` row that the trace list and the tag filter read. Its project
         must be one the caller could edit a Postgres trace in. A failed project
         lookup or PII scrub is raised to the caller, before anything is written."""
         # A deleted trace is not looked up in ClickHouse, whose copy may lag.
         deleted = Trace._base_manager.using("default").filter(id=trace_id, deleted=True)
+        if project_id is not None:
+            deleted = deleted.filter(project_id=project_id)
         if not collector_tombstones.clickhouse_reads_enabled() or deleted.exists():
             return self._gm.bad_request("Trace not found")
-        project = _collector_trace_project(request, trace_id)
+        project = _collector_trace_project(request, trace_id, project_id)
         if project is None:
             return self._gm.bad_request("Trace not found")
         row: dict[str, Any] = {"project": project, "tags": tags}

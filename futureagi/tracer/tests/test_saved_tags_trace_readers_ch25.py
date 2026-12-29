@@ -99,10 +99,10 @@ def saved_ch(ch, monkeypatch):
     return ch
 
 
-def _seed_trace(ch, project_id, *, ingested=None, root_tags=None):
+def _seed_trace(ch, project_id, *, ingested=None, root_tags=None, trace_id=None):
     """A collector trace: one root span with ``root_tags`` and a ``traces`` row
     with ``ingested`` tags. Returns the trace id."""
-    trace_id = str(uuid4())
+    trace_id = trace_id or str(uuid4())
     seed_ch_spans(
         [
             {
@@ -481,6 +481,33 @@ def test_flag_off_patch_tags_updates_collector_only_trace_and_filters_match(
     assert _list_tags(public_ch, str(foreign_project.id), [foreign_trace_id]) == {
         foreign_trace_id: ["secret"]
     }
+
+
+def test_flag_off_patch_tags_edits_only_the_named_projects_copy(
+    auth_client, project, observe_project, public_ch, settings, monkeypatch
+):
+    settings.FI_SAVED_TAGS_ENABLED = False
+    clear_saved_tags_table_cache()
+    monkeypatch.setattr(trace_writer, "_reset_client", lambda: None)
+    first, second = str(project.id), str(observe_project.id)
+    trace_id = _seed_trace(public_ch, first, ingested=["first"])
+    _seed_trace(public_ch, second, ingested=["second"], trace_id=trace_id)
+    url = f"/tracer/trace/{trace_id}/tags/"
+
+    refused = auth_client.patch(url, {"tags": ["edited"]}, format="json")
+
+    assert refused.status_code == 400, refused.content
+    assert b"more than one project" in refused.content
+    assert _list_tags(public_ch, first, [trace_id]) == {trace_id: ["first"]}
+    assert _list_tags(public_ch, second, [trace_id]) == {trace_id: ["second"]}
+
+    saved = auth_client.patch(
+        url, {"tags": ["edited"], "project_id": first}, format="json"
+    )
+
+    assert saved.status_code == 200, saved.content
+    assert _list_tags(public_ch, first, [trace_id]) == {trace_id: ["edited"]}
+    assert _list_tags(public_ch, second, [trace_id]) == {trace_id: ["second"]}
 
 
 # --------------------------------------------------------------------------- #

@@ -433,6 +433,7 @@ import type {
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
   BulkExportCreateApi,
+  BulkExportListResponseApi,
   BulkExportStatusApi,
   BulkRedeliverRequestApi,
   BulkRemoveItemsApi,
@@ -145251,23 +145252,48 @@ export const tracerBulkAnnotationCreate = async (
 };
 
 export type tracerBulkExportsListResponse200 = {
-  data: void;
+  data: BulkExportListResponseApi;
   status: 200;
+};
+
+export type tracerBulkExportsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type tracerBulkExportsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
 };
 
 export type tracerBulkExportsListResponseSuccess =
   tracerBulkExportsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerBulkExportsListResponseError =
-  tracerBulkExportsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerBulkExportsListResponseError = (
+  | tracerBulkExportsListResponse400
+  | tracerBulkExportsListResponse401
+  | tracerBulkExportsListResponse403
+  | tracerBulkExportsListResponse404
+  | tracerBulkExportsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerBulkExportsListResponse =
   | tracerBulkExportsListResponseSuccess
@@ -184316,7 +184342,7 @@ export const getUsageLedgerV1InvoicesListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesList = async (
   params?: UsageLedgerV1InvoicesListParams,

@@ -31,12 +31,13 @@ pytestmark = pytest.mark.django_db
 
 URL = "/metrics"
 TOKEN = "metrics-test-token"
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DASHBOARD = json.loads(
-    (
-        Path(__file__).resolve().parents[3]
-        / "deploy/grafana/dashboards/backend-eval-workers.json"
-    ).read_text(encoding="utf-8")
+    (REPO_ROOT / "deploy/grafana/dashboards/backend-eval-workers.json").read_text(
+        encoding="utf-8"
+    )
 )
+COLLECTOR_METRICS = REPO_ROOT / "fi-collector/cmd/fi-collector/metrics.go"
 SAMPLE = re.compile(r'^([a-z_0-9]+)(?:\{[a-z]+="([a-z_]+)"\})? (\S+)$')
 
 
@@ -371,19 +372,61 @@ def test_scrapes_close_together_share_one_read(monkeypatch):
     assert len(calls) == 2
 
 
-def test_the_dashboard_only_reads_backend_metrics_that_are_served():
-    expressions = [
-        target["expr"]
+def _dashboard_metrics(prefix):
+    """The metric names with ``prefix`` in the dashboard's queries."""
+    return {
+        name
         for panel in DASHBOARD["panels"]
         for target in panel.get("targets", [])
-    ]
-    used = {
-        name
-        for expression in expressions
-        for name in re.findall(r"\bfutureagi_[a-z0-9_]+", expression)
+        for name in re.findall(rf"\b{prefix}[a-z0-9_]+", target["expr"])
     }
 
-    assert used == {name for name, _ in _samples(_scrape())}
+
+def test_the_dashboard_only_reads_backend_metrics_that_are_served():
+    served = {name for name, _ in _samples(_scrape())}
+
+    assert _dashboard_metrics("futureagi_") == served
+
+
+def test_the_dashboard_only_reads_collector_metrics_that_are_served():
+    source = COLLECTOR_METRICS.read_text(encoding="utf-8")
+    served = dict(
+        re.findall(r'writeMetric\(w, "(fi_collector_\w+)", "(counter|gauge)"', source)
+    )
+    used = _dashboard_metrics("fi_collector_")
+
+    assert used <= served.keys()
+    # The writer's queue, lag and batch results each have a panel.
+    assert {
+        "fi_collector_writer_ingest_lag_seconds",
+        "fi_collector_writer_queue_depth",
+        "fi_collector_writer_last_batch_flush_duration_seconds",
+        "fi_collector_writer_batches_inserted_total",
+        "fi_collector_writer_batches_retried_total",
+        "fi_collector_writer_batches_failed_total",
+    } <= used
+    # Only a counter has a rate: a gauge inside rate() or increase() is wrong.
+    ranged = {
+        name
+        for panel in DASHBOARD["panels"]
+        for target in panel.get("targets", [])
+        for name in re.findall(r"(fi_collector_\w+)\[", target["expr"])
+    }
+    assert ranged
+    assert {served[name] for name in ranged} == {"counter"}
+
+
+def test_the_dashboard_panels_do_not_overlap():
+    taken = {}
+    for panel in DASHBOARD["panels"]:
+        grid = panel["gridPos"]
+        assert grid["w"] > 0 and grid["h"] > 0
+        # Grafana's grid is 24 columns wide.
+        assert 0 <= grid["x"] and grid["x"] + grid["w"] <= 24
+        for x in range(grid["x"], grid["x"] + grid["w"]):
+            for y in range(grid["y"], grid["y"] + grid["h"]):
+                other = taken.setdefault((x, y), panel["id"])
+                assert other == panel["id"], f"panels {other} and {panel['id']} overlap"
 
 
 def test_the_dashboard_panels_are_distinct_and_use_the_chosen_datasource():

@@ -20,7 +20,10 @@ from agentcc.permissions import IsOrganizationAdminOrAbove
 from agentcc.services import managed_tool_usage as usage
 from agentcc.services.config_push import OrgConfigRejected
 from tfc.middleware.workspace_context import get_current_organization
-from tfc.permissions.rbac import bound_key_names_other_workspace
+from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
+    bound_key_names_other_workspace,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -94,8 +97,9 @@ def _resolve_scope(request: Request) -> tuple[Organization, Workspace]:
 
     Raises ``PermissionDenied`` without an organization context, ``ValidationError``
     for a missing or malformed ``workspace``, and ``NotFound`` when the workspace
-    is outside the organization or the caller has no access to it. A key of one
-    workspace has access to that workspace only.
+    is outside the organization or the caller has no access to it. A
+    workspace-bound API key naming another workspace is a ``PermissionDenied``
+    too, even when its user may access that workspace.
     """
     org = _resolve_organization(request)
     if org is None:
@@ -119,9 +123,12 @@ def _resolve_scope(request: Request) -> tuple[Organization, Workspace]:
         workspace is None
         or not isinstance(request.user, User)
         or not request.user.can_access_workspace(workspace)
-        or bound_key_names_other_workspace(request, workspace.pk)
     ):
         raise NotFound("Workspace not found.")
+    # Authentication keeps a bound key in its own workspace, but these routes act on
+    # the one their ``workspace`` parameter names.
+    if bound_key_names_other_workspace(request, workspace.pk):
+        raise PermissionDenied(BOUND_KEY_OTHER_WORKSPACE)
     return org, workspace
 
 

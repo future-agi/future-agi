@@ -642,7 +642,7 @@ def test_workspace_member_cannot_read_another_workspace_usage_or_settings(monkey
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "key_type, other_workspace_status", [("user", 404), ("system", 200)]
+    "key_type, other_workspace_status", [("user", 403), ("system", 200)]
 )
 def test_a_workspace_key_reads_and_sets_only_its_own_workspace(
     key_type, other_workspace_status

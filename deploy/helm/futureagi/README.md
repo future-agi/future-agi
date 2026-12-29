@@ -1462,8 +1462,10 @@ writes fail, which `/metrics` counts.
   mismatched). The API serves its eval backlog at `/metrics` when
   authenticated with `Authorization: Bearer <METRICS_AUTH_TOKEN>` (set it in
   `secrets.extra`; `401` when unset or mismatched), and `worker.metricsPort`
-  exposes the workers' Temporal metrics. A sample dashboard for both is
+  exposes the workers' Temporal metrics. A sample dashboard for all three is
   [`backend-eval-workers.json`](../../grafana/dashboards/backend-eval-workers.json).
+  The [metrics runbook](../../../docs/runbooks/platform-metrics.md) has scrape
+  settings, alert rules and what to check when one fires.
   The LLM gateway serves Prometheus metrics at `/-/metrics`
   (with the admin token) when `agentccGateway.config.prometheus.enabled` is
   true. Watch the datastores and Temporal with their own exporters.

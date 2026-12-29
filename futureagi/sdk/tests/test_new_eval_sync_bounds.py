@@ -11,6 +11,7 @@ Covers:
   3. A single (non-batched) sync call has no deadline: a slow, charged run
      returns its result.
   4. Timing logs carry ids, sizes and timings only, never inputs.
+  5. An async batch needs at least one item.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import pytest
 from django.core.cache import cache
 from structlog.testing import capture_logs
 
+from model_hub.models.evaluation import Evaluation
 from sdk.tests import test_eval_after_charge_and_batch_stop as charge_fixtures
 from sdk.tests import test_evaluations as evaluation_fixtures
 from sdk.utils.evaluations import (
@@ -304,6 +306,67 @@ def test_new_eval_rejects_mismatched_batched_input_list_lengths(
     assert response.status_code == 400, response.data
     assert response.data["code"] == "invalid_batch_inputs"
     run_batched.assert_not_called()
+
+
+def _post_async(client, template, inputs, required_keys):
+    """Submit with the real async handler; workflow starts and events are stubbed."""
+    template.config = {**template.config, "required_keys": required_keys}
+    template.save(update_fields=["config"])
+    with (
+        patch("tfc.temporal.evaluations.start_evaluation_workflow"),
+        patch("tfc.temporal.evaluations.start_evaluation_batch_workflow"),
+        patch(
+            "sdk.views.evaluations.track_mixpanel_event_in_background"
+        ) as track_event,
+    ):
+        response = client.post(
+            "/sdk/api/v1/new-eval/",
+            {"eval_name": template.name, "inputs": inputs, "is_async": True},
+            format="json",
+        )
+    return response, track_event
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("required_keys", "inputs"),
+    [
+        pytest.param(["input"], {"input": []}, id="one-list"),
+        pytest.param(["input", "output"], {"input": [], "output": []}, id="every-list"),
+        pytest.param(
+            ["input", "output"], {"input": [], "output": "out"}, id="list-and-string"
+        ),
+    ],
+)
+def test_new_eval_async_batch_requires_at_least_one_item(
+    sdk_client, eval_template, required_keys, inputs
+):
+    response, track_event = _post_async(
+        sdk_client, eval_template, inputs, required_keys
+    )
+
+    assert response.status_code == 400, response.data
+    assert response.data["code"] == "invalid_batch_inputs"
+    assert (
+        response.data["message"]
+        == "Batched input lists must contain at least one item."
+    )
+    assert not Evaluation.no_workspace_objects.filter(
+        eval_template=eval_template
+    ).exists()
+    track_event.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_new_eval_async_batch_of_one_item_creates_one_evaluation(
+    sdk_client, eval_template
+):
+    response, _ = _post_async(sdk_client, eval_template, {"input": ["a"]}, ["input"])
+
+    assert response.status_code == 200, response.data
+    [entry] = response.data["result"][0]["evaluations"]
+    created = Evaluation.no_workspace_objects.get(eval_template=eval_template)
+    assert entry["eval_id"] == str(created.id)
 
 
 @pytest.mark.django_db
