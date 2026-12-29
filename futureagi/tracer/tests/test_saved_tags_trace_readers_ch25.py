@@ -18,6 +18,8 @@ from uuid import uuid4
 
 import pytest
 
+from accounts.models.workspace import Workspace
+from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.services import current_tags, trace_tags
 from tracer.services.clickhouse.v2 import (
@@ -402,6 +404,84 @@ def test_public_api_edits_and_shows_the_saved_tags(public_ch, observe_project):
     assert public_service._trace_tags(builder, rows, ("tags",)) == {
         edited: ["vip", "billing"],
         fresh: ["billing"],
+    }
+
+
+def test_flag_off_patch_tags_updates_collector_only_trace_and_filters_match(
+    auth_client, observe_project, organization, user, public_ch, settings, monkeypatch
+):
+    settings.FI_SAVED_TAGS_ENABLED = False
+    clear_saved_tags_table_cache()
+    monkeypatch.setattr(trace_writer, "_reset_client", lambda: None)
+
+    project_id = str(observe_project.id)
+    trace_id = _seed_trace(public_ch, project_id, ingested=["initial"])
+
+    foreign_workspace = Workspace.objects.create(
+        name="Other Workspace Flag Off Trace Tags",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    foreign_project = Project.objects.create(
+        name="Foreign Collector Project",
+        organization=organization,
+        workspace=foreign_workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
+    )
+    foreign_trace_id = _seed_trace(
+        public_ch, str(foreign_project.id), ingested=["secret"]
+    )
+
+    response = auth_client.patch(
+        f"/tracer/trace/{trace_id}/tags/",
+        {
+            "tags": [
+                {"name": "initial", "color": "#7857FC"},
+                {"name": "qa-1229-bulk-tag", "color": "#3B82F6"},
+            ]
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["result"] == {
+        "id": trace_id,
+        "tags": ["initial", "qa-1229-bulk-tag"],
+    }
+    assert _list_tags(public_ch, project_id, [trace_id]) == {
+        trace_id: ["initial", "qa-1229-bulk-tag"]
+    }
+    assert _filter_matches(public_ch, project_id, "contains", ["qa-1229-bulk-tag"]) == {
+        trace_id
+    }
+    assert (
+        public_ch.http.query(
+            "SELECT count() FROM saved_tags WHERE entity_id = %(id)s",
+            parameters={"id": trace_id},
+        ).result_rows
+        == [(0,)]
+    )
+
+    cleared = auth_client.patch(
+        f"/tracer/trace/{trace_id}/tags/", {"tags": []}, format="json"
+    )
+    assert cleared.status_code == 200, cleared.content
+    assert cleared.json()["result"] == {"id": trace_id, "tags": []}
+    assert _list_tags(public_ch, project_id, [trace_id]) == {trace_id: []}
+    assert (
+        _filter_matches(public_ch, project_id, "contains", ["qa-1229-bulk-tag"])
+        == set()
+    )
+
+    foreign_response = auth_client.patch(
+        f"/tracer/trace/{foreign_trace_id}/tags/", {"tags": ["leaked"]}, format="json"
+    )
+    assert foreign_response.status_code == 400, foreign_response.content
+    assert _list_tags(public_ch, str(foreign_project.id), [foreign_trace_id]) == {
+        foreign_trace_id: ["secret"]
     }
 
 
