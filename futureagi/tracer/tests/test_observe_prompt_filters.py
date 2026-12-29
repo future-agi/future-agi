@@ -181,9 +181,7 @@ def test_explicit_span_attribute_keeps_literal_key_without_alias_expansion(
 def test_prompt_filter_binds_hostile_values_as_parameters(column_id: str):
     hostile_value = "v1'; DROP TABLE spans; --"
     builder = ClickHouseFilterBuilderV2(query_mode="trace")
-    sql, params = builder.translate(
-        _prompt_filter(column_id, "equals", hostile_value)
-    )
+    sql, params = builder.translate(_prompt_filter(column_id, "equals", hostile_value))
 
     assert hostile_value not in sql
     assert hostile_value.lower() in params.values()
@@ -521,9 +519,7 @@ def test_chdb_prompt_filters_match_otlp_openinference_numeric_and_legacy_spans()
             ") WHERE latest_is_deleted = 0 "
             f"GROUP BY trace_id HAVING {having}"
         )
-        rows = _chdb_query_rows(
-            session, sql, {**plan.params, "project_id": PROJECT_ID}
-        )
+        rows = _chdb_query_rows(session, sql, {**plan.params, "project_id": PROJECT_ID})
         return {str(row["trace_id"]) for row in rows}
 
     all_with_prompt_version = {

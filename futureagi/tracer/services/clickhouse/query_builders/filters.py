@@ -3745,10 +3745,7 @@ class ClickHouseFilterBuilder:
         ):
             return self.SYSTEM_METRIC
 
-        if (
-            col_id in self.PROMPT_SYSTEM_METRIC_EXPRS
-            and col_type == self.NORMAL
-        ):
+        if col_id in self.PROMPT_SYSTEM_METRIC_EXPRS and col_type == self.NORMAL:
             return self.SYSTEM_METRIC
 
         # Preserve native and legacy aliases, after honoring explicit raw keys.
