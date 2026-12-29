@@ -391829,6 +391829,10 @@
                         "x-nullable": true
                     },
                     "x-nullable": true
+                },
+                "agent_editable": {
+                    "title": "Agent editable",
+                    "type": "boolean"
                 }
             }
         },

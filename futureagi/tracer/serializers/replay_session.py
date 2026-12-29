@@ -144,6 +144,7 @@ class ReplaySessionSuggestionsSerializer(serializers.Serializer):
     scenario_name = serializers.CharField()
     version_name = serializers.CharField(allow_null=True)
     original_voice_config = serializers.DictField(required=False, allow_null=True)
+    agent_editable = serializers.BooleanField(required=False)
 
 
 class CreateReplaySessionResponseSerializer(ReplaySessionResponseSerializer):

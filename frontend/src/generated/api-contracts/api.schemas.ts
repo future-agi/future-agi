@@ -84102,6 +84102,7 @@ export interface ReplaySessionSuggestionsApi {
   /** @minLength 1 */
   version_name: string;
   original_voice_config?: ReplaySessionSuggestionsApiOriginalVoiceConfig;
+  agent_editable?: boolean;
 }
 
 export interface CreateReplaySessionResponseApi {
