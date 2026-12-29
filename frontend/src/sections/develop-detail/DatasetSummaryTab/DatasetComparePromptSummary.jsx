@@ -65,15 +65,13 @@ const DatasetComparePromptSummary = (props) => {
       commonColumn,
     ],
     queryFn: () => {
-      return axios.post(
-        endpoints.dataset.getSummaryTable(selectedDatasets?.[0] || ""),
-        {
-          dataset_ids: selectedDatasets?.slice(1),
-          common_column_names: commonColumn,
-          base_column_name: baseColumn,
-          stat_type: "run_prompt",
-        },
-      );
+      const [primaryDatasetId, ...otherDatasetIds] = selectedDatasets;
+      return axios.post(endpoints.dataset.getSummaryTable(primaryDatasetId), {
+        dataset_ids: otherDatasetIds,
+        common_column_names: commonColumn,
+        base_column_name: baseColumn,
+        stat_type: "run_prompt",
+      });
     },
     select: (data) => data?.data?.result || {},
     enabled: Boolean(selectedDatasets?.[0]),
