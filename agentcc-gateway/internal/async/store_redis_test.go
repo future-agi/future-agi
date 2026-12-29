@@ -416,3 +416,70 @@ func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 		t.Fatalf("in-limit async payload made %d Redis calls, want 3", redisCalls)
 	}
 }
+
+// A job whose expiry has passed is not stored, so its submission must fail.
+func TestRedisStore_RefusesExpiredJob(t *testing.T) {
+	store := NewRedisStore(nil, "test:async:expired:")
+	redisCalls := 0
+	store.redis.exec = func(func(rdb redis.UniversalClient) error) error {
+		redisCalls++
+		return nil
+	}
+	expired := &Job{ID: "job-expired-1", Status: StatusQueued, ExpiresAt: time.Now().Add(-time.Hour)}
+
+	if err := store.PutErr(expired); !errors.Is(err, ErrJobExpired) {
+		t.Fatalf("PutErr expired = %v, want ErrJobExpired", err)
+	}
+	worker := NewWorker(store, WorkerConfig{MaxWorkers: 1})
+	if err := worker.SubmitErr(expired); !errors.Is(err, ErrJobExpired) {
+		t.Fatalf("SubmitErr expired = %v, want ErrJobExpired", err)
+	}
+	if redisCalls != 0 {
+		t.Fatalf("expired jobs made %d Redis calls, want 0", redisCalls)
+	}
+}
+
+// The delete that removes a job reports the status Redis had for it then, so
+// a job claimed after it was last read is not taken for a queued one.
+func TestRedisStore_DeleteForOwnerReturnsTheJobItRemoved(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"async:v1:")
+
+	for _, want := range []JobStatus{StatusQueued, StatusProcessing} {
+		now := time.Now()
+		job := &Job{
+			ID:        GenerateJobID(),
+			Status:    StatusQueued,
+			OrgID:     "org-a",
+			Principal: "org:org-a",
+			Metadata:  map[string]string{"hold": "h-1"},
+			CreatedAt: now,
+			ExpiresAt: now.Add(time.Hour),
+		}
+		if err := store.PutErr(job); err != nil {
+			t.Fatalf("PutErr: %v", err)
+		}
+		if want == StatusProcessing {
+			if _, claimed, err := store.redis.claimLease(job.ID, "worker-1", time.Minute); err != nil || claimed == nil {
+				t.Fatalf("claimLease = (%+v, %v), want the job", claimed, err)
+			}
+		}
+		if other, err := store.DeleteForOwnerErr(job.ID, "org-b", "org:org-b"); err != nil || other != nil {
+			t.Fatalf("another org's delete = (%+v, %v), want (nil, nil)", other, err)
+		}
+		removed, err := store.DeleteForOwnerErr(job.ID, "org-a", "org:org-a")
+		if err != nil || removed == nil || removed.Status != want || removed.Metadata["hold"] != "h-1" {
+			t.Fatalf("delete = (%+v, %v), want the job with status %q", removed, err, want)
+		}
+		if _, claimed, err := store.redis.claimLease(job.ID, "worker-2", time.Minute); err != nil || claimed != nil {
+			t.Fatalf("claim after the delete = (%+v, %v), want (nil, nil)", claimed, err)
+		}
+		if again, err := store.DeleteForOwnerErr(job.ID, "org-a", "org:org-a"); err != nil || again != nil {
+			t.Fatalf("second delete = (%+v, %v), want (nil, nil)", again, err)
+		}
+	}
+}

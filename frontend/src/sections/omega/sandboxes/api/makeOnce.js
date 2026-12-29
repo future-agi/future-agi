@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 
+import { MALFORMED_RESPONSE } from "../../shared/omegaClient";
 import { OMEGA_STATE, OmegaError } from "../../shared/omegaStates";
 import { formatDateTime } from "../lib/format";
 import { waitsForKey, wasNotSent, wouldWait } from "../lib/notSent";
@@ -108,6 +109,12 @@ const connectionLost = (error) =>
     error.status == null &&
     (error.code ?? "network_error") === "network_error");
 
+const isMalformedOk = (error) =>
+  error?.code === MALFORMED_RESPONSE &&
+  typeof error.status === "number" &&
+  error.status >= 200 &&
+  error.status < 300;
+
 /**
  * Nobody can say whether the work was done, or what came of it. A plain refusal
  * is an answer.
@@ -117,7 +124,9 @@ export const isUnanswered = (error) =>
   isStillWorking(error) ||
   gatewayGaveUp(error) ||
   connectionLost(error) ||
+  isMalformedOk(error) ||
   Boolean(error?.leftBefore) ||
+  (Boolean(error?.signInExpired) && !wasNotSent(error)) ||
   isSandboxMachineDown(error);
 
 /** Soon after a lost answer, then slower while the server is still working. */
@@ -178,8 +187,21 @@ function cloneWithSignInExpired(prev, expired) {
     );
   }
   const copy = new Error(prev.message || "");
+  if (prev.leftBefore) copy.leftBefore = true;
   if (expired) copy.signInExpired = true;
   return copy;
+}
+
+function priorSendUnanswered() {
+  return Object.assign(
+    new OmegaError({
+      state: OMEGA_STATE.ERROR,
+      status: null,
+      code: "prior_send_unanswered",
+      message: "No answer came back from the earlier request.",
+    }),
+    { leftBefore: true },
+  );
 }
 
 function markSignInExpired(prev, fallback) {
@@ -189,7 +211,8 @@ function markSignInExpired(prev, fallback) {
 
 function clearSignInExpired(prev) {
   if (!prev || typeof prev !== "object" || !prev.signInExpired) return prev;
-  return cloneWithSignInExpired(prev, false);
+  const cleared = cloneWithSignInExpired(prev, false);
+  return isUnanswered(cleared) ? cleared : priorSendUnanswered();
 }
 
 /**

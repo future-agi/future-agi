@@ -289,7 +289,9 @@ def _saml_two_factor_challenge(
     user = saml_tenants.a1
     _device, _uri, secret = create_totp_device(user)
     totp = pyotp.TOTP(secret)
-    assert confirm_totp_device(user, totp.now())
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        assert confirm_totp_device(user, totp.at(setup_time))
     idp, attempt, candidate, binder = _stage_saml_completion(
         monkeypatch, settings, org=saml_tenants.org_a, user=user
     )

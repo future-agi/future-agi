@@ -166,6 +166,26 @@ func (q *QuotaTracker) Release(reservationID string) {
 	}
 }
 
+// ReleaseFor is Release for a reservation on accountID that another replica may have made: one this
+// tracker does not know is dropped from the shared store. Without a shared store only the replica
+// that made it can drop it, and it expires there after the reservation TTL.
+func (q *QuotaTracker) ReleaseFor(accountID, reservationID string) {
+	if q == nil || reservationID == "" {
+		return
+	}
+	q.mu.RLock()
+	_, known := q.reservations[reservationID]
+	store := q.store
+	q.mu.RUnlock()
+	if known {
+		q.Release(reservationID)
+		return
+	}
+	if reserver, ok := store.(QuotaReserver); ok {
+		reserver.ReleaseQuota(accountID, reservationID)
+	}
+}
+
 // Settle records the request's actual usage against the reserved account and then releases the
 // reservation. Usage is recorded before the reservation is dropped, so the account is never
 // momentarily under-counted.

@@ -240,7 +240,7 @@ def test_meter_unavailable_refuses_launch(bound):
 def test_webhook_requires_server_secret(bound):
     _, key, _, events, _ = bound
     response = post(entry(key), secret="guest-key")
-    assert response.status_code == 400
+    assert response.status_code == 401
     assert not HarnessAuthoringRequest.no_workspace_objects.exists()
     assert events == []
 

@@ -2273,8 +2273,13 @@ const TraceDetailDrawerV2 = ({
             sources={buildTraceAnnotationSources({
               traceId,
               spanId: annotateDrawerOpen?.spanId || rootSpanId,
+              rootSpanId,
               sessionId: data?.trace?.session,
               projectId,
+              targetSpanOnly: Boolean(
+                annotateDrawerOpen?.spanId &&
+                  (annotateDrawerOpen.spanId !== rootSpanId || initialSpanId),
+              ),
             })}
             onClose={() => setAnnotateDrawerOpen(null)}
             onAddLabel={() => setAddLabelDrawerOpen(true)}

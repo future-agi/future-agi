@@ -3,6 +3,7 @@
 import json
 import threading
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ from accounts.services.two_factor_challenge import (
     create_challenge,
     validate_challenge,
 )
+from accounts.tests.test_webauthn_input import credential_envelope
 
 FIFTEEN_MINUTES = 15 * 60
 ONE_DAY = 24 * 60 * 60
@@ -309,7 +311,8 @@ def _refused(response):
 @pytest.mark.django_db
 def test_totp_verification_holds_the_account_limit(api_client, user):
     _device, _uri, secret = create_totp_device(user)
-    confirm_totp_device(user, pyotp.TOTP(secret).now())
+    totp = pyotp.TOTP(secret)
+    confirm_totp_device(user, totp.at(timezone.now() - timedelta(seconds=30)))
     _use_up_account_window(user)
 
     # A correct code: only the limit can refuse it.
@@ -317,7 +320,7 @@ def test_totp_verification_holds_the_account_limit(api_client, user):
         "/accounts/2fa/verify/totp/",
         {
             "challenge_token": create_challenge(user, ["totp"]),
-            "code": pyotp.TOTP(secret).now(),
+            "code": totp.now(),
         },
         format="json",
     )
@@ -353,7 +356,7 @@ def _passkey_verify(api_client, user):
             "/accounts/2fa/verify/passkey/",
             {
                 "challenge_token": create_challenge(user, ["passkey"]),
-                "credential": {},
+                "credential": credential_envelope(),
                 "session_id": session_id,
             },
             format="json",

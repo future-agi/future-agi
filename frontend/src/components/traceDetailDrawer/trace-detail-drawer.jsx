@@ -817,8 +817,13 @@ const TraceDetailDrawerChild = ({
             sources={buildTraceAnnotationSources({
               traceId: traceData?.trace_id,
               spanId: selectedNode?.id || rootSpanId,
+              rootSpanId,
               sessionId: traceDetail?.trace?.session,
               projectId: projectIdToUse,
+              targetSpanOnly: Boolean(
+                selectedNode?.id &&
+                  (selectedNode.id !== rootSpanId || isSpanNavigation),
+              ),
             })}
             onClose={() => setAnnotationSidebarOpen(false)}
             onAddLabel={() => setAddLabelDrawerOpen(true)}

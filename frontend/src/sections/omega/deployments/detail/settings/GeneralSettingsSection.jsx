@@ -1,10 +1,14 @@
-import React, { useEffect, useId, useReducer, useState } from "react";
+import React, { useEffect, useId, useReducer, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
+import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import FormLabel from "@mui/material/FormLabel";
 import MenuItem from "@mui/material/MenuItem";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -36,7 +40,12 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
-import { githubSourceBody, githubSourceProblem } from "../../lib/githubSource";
+import {
+  githubSourceBody,
+  githubSourceProblem,
+  isAppSource,
+} from "../../lib/githubSource";
+import GithubAppPicker from "./GithubAppPicker";
 import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
@@ -401,6 +410,46 @@ ServingCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
+/** What a part of the card needs that is not connected, and the way there. */
+function NeedsGithubApp({ what, source, canManage, onGo, testId }) {
+  if (isAppSource(source)) return null;
+  return (
+    <Box
+      data-testid={testId}
+      sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}
+    >
+      <Typography
+        typography="s2"
+        color="text.secondary"
+        sx={{ flex: "1 1 260px", minWidth: 0 }}
+      >
+        {what} a repository that is connected through the GitHub App.{" "}
+        {source?.connected
+          ? "This one is connected as a public repository."
+          : "None is connected."}
+        {canManage
+          ? ""
+          : " Ask an owner or admin of the organization to connect one."}
+      </Typography>
+      {canManage ? (
+        <Button size="small" variant="outlined" color="inherit" onClick={onGo}>
+          {source?.connected
+            ? "Go to the connected repository"
+            : "Connect through the GitHub App"}
+        </Button>
+      ) : null}
+    </Box>
+  );
+}
+
+NeedsGithubApp.propTypes = {
+  what: PropTypes.string.isRequired,
+  source: PropTypes.object,
+  canManage: PropTypes.bool.isRequired,
+  onGo: PropTypes.func.isRequired,
+  testId: PropTypes.string,
+};
+
 function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
   const [source, setSource] = useState(null);
@@ -412,6 +461,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
   const [rootPath, setRootPath] = useState("");
+  const [way, setWay] = useState("public-webhook");
+  // The repository chosen from the list of the GitHub App.
+  const [picked, setPicked] = useState(null);
+  const wayLabelId = useId();
+  const appChoice = useRef(null);
+  const connectedLine = useRef(null);
+  const byApp = source?.connected ? isAppSource(source) : way === "app";
   // What GitHub's settings ask for: shown once, after connecting or a new secret.
   const [webhook, setWebhook] = useState(null);
   const [waitForCiEnabled, setWaitForCiEnabled] = useState(
@@ -476,10 +532,44 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     };
   }, [api, deployment.id, tries]);
 
+  const chooseWay = (next) => {
+    setWay(next);
+    setPicked(null);
+    begin("source");
+  };
+  const pick = (next) => {
+    setPicked(next);
+    if (next?.defaultBranch) setBranch(next.defaultBranch);
+  };
+  /** From a part that needs the GitHub App to where one is connected. */
+  const goToSource = () => {
+    if (source?.connected) {
+      connectedLine.current?.focus();
+      return;
+    }
+    if (way !== "app") chooseWay("app");
+    appChoice.current?.focus();
+  };
+
+  // Connecting through the App turns previews on, disconnecting takes them down.
+  const readPreviews = async () => {
+    const [setting, rows] = await Promise.all([
+      api.getPreviewSettings?.(deployment.id).catch(() => null),
+      api.listPreviews?.(deployment.id).catch(() => null),
+    ]);
+    if (setting) setPreviewsSetting(setting);
+    if (Array.isArray(rows)) setPreviewsList(rows);
+  };
+
   const handleConnect = async () => {
     if (typeof api?.connectGithubSource !== "function") return;
     begin("source");
-    if (!repo.trim() || !branch.trim()) {
+    if (byApp && !source?.connected && (!picked || !branch.trim())) {
+      setError("Choose an account and a repository, and name the branch.");
+      return;
+    }
+    // A connected one of the App has its repository; only the branch is typed.
+    if (!branch.trim() || (!byApp && !repo.trim())) {
       setError("Repository (owner/name) and branch are required.");
       return;
     }
@@ -487,15 +577,19 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     try {
       const res = await api.connectGithubSource(
         deployment.id,
-        githubSourceBody(source, { repo, branch, path: rootPath }),
+        githubSourceBody(source, { repo, branch, path: rootPath, picked }),
         { idempotencyKey: newIdempotencyKey("gh") },
       );
-      setSource(res?.source || res);
+      const connected = res?.source || res;
+      setSource(connected);
+      setPicked(null);
+      if (connected?.repo) setRepo(connected.repo);
       if (res?.webhook?.secret) setWebhook(res.webhook);
       setNotice("GitHub source connected.");
       onUpdated?.();
+      await readPreviews();
     } catch (err) {
-      setError(githubSourceProblem(err));
+      setError(githubSourceProblem(err, source));
     } finally {
       setSaving(false);
     }
@@ -508,9 +602,12 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     try {
       await api.disconnectGithubSource(deployment.id);
       setSource({ connected: false });
+      setWay(byApp ? "app" : "public-webhook");
+      if (byApp) setRepo("");
       setWebhook(null);
       setNotice("GitHub source disconnected.");
       onUpdated?.();
+      await readPreviews();
     } catch (err) {
       setError(errorText(err, "Failed to disconnect GitHub source."));
     } finally {
@@ -600,7 +697,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="GitHub source, CI gate & pull-request previews"
-      description="Connect a public GitHub repository for auto-deploy on push, require passing checks before deploying, and configure PR previews."
+      description="Connect a GitHub repository for auto-deploy on push, require passing checks before deploying, and configure PR previews."
       testId="settings-general-github"
     >
       {unavailable ? (
@@ -611,15 +708,61 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
         <Unread error={error} />
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            <TextField
-              size="small"
-              label="Repository (owner/repo)"
-              value={repo}
-              onChange={(e) => setRepo(e.target.value)}
-              disabled={!canManage || saving || source?.mode === "app"}
-              inputProps={{ "data-testid": "github-repo-input" }}
+          {source?.connected ? (
+            <Typography
+              ref={connectedLine}
+              tabIndex={-1}
+              typography="s2"
+              color="text.secondary"
+              data-testid="github-connected-as"
+            >
+              {byApp
+                ? "Connected through the GitHub App."
+                : "Connected as a public repository."}{" "}
+              To connect it the other way, disconnect it first.
+            </Typography>
+          ) : (
+            <FormControl disabled={!canManage || saving}>
+              <FormLabel id={wayLabelId} sx={{ typography: "s2" }}>
+                How the repository is connected
+              </FormLabel>
+              <RadioGroup
+                row
+                aria-labelledby={wayLabelId}
+                value={way}
+                onChange={(e) => chooseWay(e.target.value)}
+              >
+                <FormControlLabel
+                  value="public-webhook"
+                  control={<Radio size="small" />}
+                  label="Public repository"
+                />
+                <FormControlLabel
+                  value="app"
+                  control={<Radio size="small" inputRef={appChoice} />}
+                  label="GitHub App (also private ones)"
+                />
+              </RadioGroup>
+            </FormControl>
+          )}
+          {byApp && !source?.connected && canManage ? (
+            <GithubAppPicker
+              picked={picked}
+              onPick={pick}
+              disabled={saving}
             />
+          ) : null}
+          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+            {byApp && !source?.connected ? null : (
+              <TextField
+                size="small"
+                label="Repository (owner/repo)"
+                value={repo}
+                onChange={(e) => setRepo(e.target.value)}
+                disabled={!canManage || saving || byApp}
+                inputProps={{ "data-testid": "github-repo-input" }}
+              />
+            )}
             <TextField
               size="small"
               label="Branch"
@@ -663,12 +806,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                 ) : null}
                 <DangerButton
                   title={`Disconnect ${source.repo || "this repository"}?`}
-                  description={
-                    // The server takes the previews down only for this kind.
-                    source.mode === "public-webhook"
-                      ? "A push no longer deploys, and the open previews are taken down. What runs now stays."
-                      : "A push no longer deploys. What runs now stays."
-                  }
+                  description="A push no longer deploys, and the open previews are taken down. What runs now stays."
                   disabled={!canManage || saving}
                   onConfirm={handleDisconnect}
                   testId="github-disconnect-btn"
@@ -761,6 +899,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
             </Button>
           </Box>
           {answerOf("ci")}
+          <NeedsGithubApp
+            what="Waiting for CI needs"
+            source={source}
+            canManage={canManage}
+            onGo={goToSource}
+            testId="wait-for-ci-needs-app"
+          />
 
           {previewsSetting ? (
             <Box
@@ -836,6 +981,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                 </Button>
               </Box>
               {answerOf("previews")}
+              <NeedsGithubApp
+                what="Previews of pull requests need"
+                source={source}
+                canManage={canManage}
+                onGo={goToSource}
+                testId="previews-need-app"
+              />
               {previewsList.length > 0 ? (
                 <Typography typography="s3" color="text.secondary">
                   Active previews: {previewsList.length}

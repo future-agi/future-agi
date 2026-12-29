@@ -754,14 +754,15 @@ func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model
 	return billing.DefaultMaxOut(modelOut, h.reserveDefaultOutputTokens)
 }
 
-// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
+// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any. An
+// async job on a shared store may run on another replica than the one that made it.
 func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
 	if id := rc.Metadata[accountPoolReservationKey]; id != "" {
 		delete(rc.Metadata, accountPoolReservationKey)
-		h.accountPoolMgr.Quota().Release(id)
+		h.accountPoolMgr.Quota().ReleaseFor(rc.Metadata["account_pool_id"], id)
 	}
 }
 

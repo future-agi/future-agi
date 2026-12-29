@@ -8,6 +8,7 @@ import { sendTrace } from '../lib/otlp';
 import { SkillsFixtures } from '../lib/skills-fixtures';
 import type { FixtureRule } from '../lib/skills-fixtures';
 import { overlayInit, cardHtml, personHtml, terminalHtml } from './overlay';
+import { auditText, rulesFromEnv } from './recorder/audit';
 // @ts-expect-error plain ESM content module
 import { REFUND_V2, V1_PHRASE, V2_PHRASE, FAKE_SECRET_LINE, REQUESTS } from './content.mjs';
 
@@ -128,10 +129,12 @@ test('skills walkthrough', async ({ browser, request }) => {
   let shotN = 0;
   const shot = async (name: string) => { if (FAST) await page.screenshot({ path: `${OUT}/shots/${String(++shotN).padStart(3, '0')}-${name}.png` }); };
   const dwell = (ms = 1500) => page.waitForTimeout(FAST ? Math.min(ms, 250) : ms);
-  // On-screen audit: any loopback address or test-infrastructure word visible at a caption is logged to events.json.
+  // On-screen audit: whatever recorder/audit.ts would stop at, visible at a caption, is logged to events.json.
+  const rules = rulesFromEnv();
+  rules.allowed.push(FAKE_SECRET_LINE); // chapter 1 types this fake credential on purpose
   const audit = async (at: string) => {
-    const hits = await page.evaluate(() => (document.body.innerText.match(/.{0,40}(localhost|127\.0\.0\.1|e2e|fixture|ctxhub|playwright).{0,40}/gi) ?? []).slice(0, 5)).catch(() => []);
-    if (hits.length) mark('audit', { label: `${at} :: ${hits.join(' | ')}` });
+    const hits = auditText(await page.evaluate(() => document.body.innerText).catch(() => ''), rules).slice(0, 5);
+    if (hits.length) mark('audit', { label: `${at} :: ${hits.map((hit) => `${hit.kind} ${hit.sample}`).join(' | ')}` });
   };
   // Captions: one line each, held for at least MIN_HOLD of kept (uncut) time before the next one replaces it.
   // Time inside cut stretches (hidden steps, loads, trimmed waits, placeholders) does not count towards the hold.

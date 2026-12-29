@@ -27,6 +27,17 @@ export const STEPUP_PASSKEY_OPTIONS_PATH = apiPath(
   "/accounts/step-up/passkey/options/",
 );
 export const STEPUP_PASSKEY_PATH = apiPath("/accounts/step-up/passkey/");
+export const STEPUP_STATUS_PATH = apiPath("/accounts/step-up/status/");
+const STATUS_TIMEOUT_MS = 10_000;
+
+// The methods this person's account can step up with, {password, passkey, sso}.
+// Rejects with the server's refusal for a session that cannot step up at all.
+export async function readStepUpMethods() {
+  const { data } = await axios.get(STEPUP_STATUS_PATH, {
+    timeout: STATUS_TIMEOUT_MS,
+  });
+  return data.methods;
+}
 
 const FAILED = Object.freeze({ state: "failed" });
 

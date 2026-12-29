@@ -24,7 +24,7 @@ export function buildWidgetTable({
   const rows = previewSeries.map((s) => {
     // Agg column header is aggregation-derived, so the value must
     // honour that aggregation too.
-    const avg = getSeriesScalar(s.data, s.aggregation);
+    const avg = getSeriesScalar(s.data, s.aggregation, s.aggregateValue);
     return [
       s.name,
       avg == null || !Number.isFinite(avg) ? "—" : Number(avg.toFixed(2)),

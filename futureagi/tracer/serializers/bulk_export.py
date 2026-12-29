@@ -215,3 +215,20 @@ class BulkExportStatusSerializer(serializers.ModelSerializer):
             "download_url",
         ]
         read_only_fields = fields
+
+
+class BulkExportColumnSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class BulkExportListResponseSerializer(serializers.Serializer):
+    # A query with row_type answers the column catalog in "fields"; any other
+    # query answers the caller's recent exports in "jobs". Never both.
+    jobs = BulkExportStatusSerializer(many=True, required=False)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # As a class attribute, "fields" would shadow DRF's Serializer.fields.
+        fields["fields"] = BulkExportColumnSerializer(many=True, required=False)
+        return fields

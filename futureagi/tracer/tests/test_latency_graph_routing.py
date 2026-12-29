@@ -47,7 +47,7 @@ ALWAYS_TRUE = {
 }
 
 # Every id the trace dispatcher publishes as the latency series.
-LATENCY_IDS = ["latency", " Latency ", "", None, "time_to_first_token"]
+LATENCY_IDS = ["latency", " Latency ", "", None, "unknown_metric"]
 NON_LATENCY_IDS = [
     "tokens",
     "total_tokens",
@@ -64,13 +64,17 @@ class _RecordingAnalytics:
 
     supports_per_query_read_settings = True
 
-    def __init__(self):
+    def __init__(self, extra_columns: tuple[str, ...] = ()):
         self.statements: list[str] = []
+        self._extra_columns = extra_columns
 
     def execute_ch_query(self, query, params=None, **_):
         self.statements.append(query)
         return SimpleNamespace(
-            data=[], columns=sorted(graph_dispatch._TRACE_ROLLUP_RESULT_COLUMNS)
+            data=[],
+            columns=sorted(
+                graph_dispatch._TRACE_ROLLUP_RESULT_COLUMNS | set(self._extra_columns)
+            ),
         )
 
 
@@ -127,6 +131,42 @@ def test_unfiltered_latency_runs_the_raw_span_statement(observe_type, metric_id)
     ]
     assert len(graph_statements) == 1, analytics.statements
     # The filtered path's provenance, not the rollup's.
+    assert response["query_provenance"] != "materialized_rollup"
+    assert response["metric_statistic"] == "mean"
+
+
+@pytest.mark.parametrize("observe_type", ["trace", "span"])
+@pytest.mark.parametrize(
+    ("metric_id", "output_column", "attribute_marker"),
+    [
+        (
+            "time_to_first_token",
+            "avg_time_to_first_token",
+            "gen_ai.server.time_to_first_token",
+        ),
+        (
+            "agent_talk_percentage",
+            "avg_agent_talk_percentage",
+            "call.talk_ratio",
+        ),
+    ],
+)
+def test_unfiltered_derived_attribute_metrics_run_the_raw_span_statement(
+    observe_type, metric_id, output_column, attribute_marker
+):
+    analytics = _RecordingAnalytics(extra_columns=(output_column,))
+    response, analytics = _trace_graph(
+        metric_id, [WINDOW], observe_type=observe_type, analytics=analytics
+    )
+
+    assert response["query_status"] == "complete", response
+    assert not any(_is_hourly_state_statement(sql) for sql in analytics.statements)
+    graph_statements = [
+        sql for sql in analytics.statements if _is_raw_span_statement(sql)
+    ]
+    assert len(graph_statements) == 1, analytics.statements
+    assert f"AS {output_column}" in graph_statements[0]
+    assert attribute_marker in graph_statements[0]
     assert response["query_provenance"] != "materialized_rollup"
     assert response["metric_statistic"] == "mean"
 

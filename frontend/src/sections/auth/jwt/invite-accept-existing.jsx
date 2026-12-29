@@ -2,6 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuthContext } from "src/auth/hooks";
+import {
+  TOO_MANY_REQUESTS_TITLE,
+  tooManyRequestsText,
+} from "src/auth/startup-wait";
 import { useSnackbar } from "src/components/snackbar";
 import { useParams } from "src/routes/hooks";
 import { paths } from "src/routes/paths";
@@ -42,7 +46,12 @@ export default function InviteAcceptExistingPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { enqueueSnackbar } = useSnackbar();
-  const { authenticated, loading: authLoading, logout } = useAuthContext();
+  const {
+    authenticated,
+    loading: authLoading,
+    startupWait,
+    logout,
+  } = useAuthContext();
 
   const [status, setStatus] = useState("loading");
   const [invite, setInvite] = useState(null);
@@ -204,6 +213,16 @@ export default function InviteAcceptExistingPage() {
   const inviteEmail = invite?.email || "";
 
   const renderContent = () => {
+    // The start-up read waits after a 429 (src/auth/startup-wait.js).
+    if (authLoading && startupWait) {
+      return (
+        <Wait
+          title={TOO_MANY_REQUESTS_TITLE}
+          sub={tooManyRequestsText(startupWait)}
+        />
+      );
+    }
+
     if (status === "loading") {
       return (
         <Wait

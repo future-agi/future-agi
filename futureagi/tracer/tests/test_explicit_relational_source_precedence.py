@@ -167,7 +167,7 @@ def test_relational_dates_do_not_become_session_time_scope(source, key):
 
 def test_mixed_session_native_raw_and_annotation_clauses_stay_separate():
     native = _filter(
-        "session_id", ["excluded-native"], operation="not_in", source="SYSTEM_METRIC"
+        "session_id", [SESSION], operation="not_in", source="SYSTEM_METRIC"
     )
     raw = _filter("session_id", ["excluded-raw"], operation="not_in")
     annotation = _filter(
@@ -184,7 +184,7 @@ def test_mixed_session_native_raw_and_annotation_clauses_stay_separate():
     assert ("excluded-raw",) in plans[0].params.values()
     params = {}
     assert "NOT IN" in builder._build_resolved_session_clause(params)
-    assert list(params.values()) == [("excluded-native",)]
+    assert list(params.values()) == [(SESSION,)]
 
 
 @pytest.mark.parametrize("source", [None, "NORMAL", "SYSTEM_METRIC"])

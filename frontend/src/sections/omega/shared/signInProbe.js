@@ -9,6 +9,13 @@ export const SIGN_IN_EXPIRED_DESCRIPTION =
   "Reload the page to sign in again. If this comes back after a reload, ask your administrator to check the sign-in for this site.";
 export const SIGN_IN_EXPIRED_ACTION = "Reload page";
 
+export const HEALTHZ_PROBE = Object.freeze({
+  EXPIRED: "expired",
+  LIVE: "live",
+  DOWN: "down",
+  SILENT: "silent",
+});
+
 const defaultInFlight = new Map();
 const customInFlight = new WeakMap();
 
@@ -38,6 +45,31 @@ export function isSignInProxyResponse(response) {
   return status === 401 || status === 403;
 }
 
+async function classifyHealthzResponse(response) {
+  if (!response) return HEALTHZ_PROBE.SILENT;
+  if (isSignInProxyResponse(response)) return HEALTHZ_PROBE.EXPIRED;
+  if (response.type === "error" || response.status === 0) {
+    return HEALTHZ_PROBE.SILENT;
+  }
+  if (response.status === 429 || response.status >= 500) {
+    return HEALTHZ_PROBE.SILENT;
+  }
+  if (!response.ok) return HEALTHZ_PROBE.DOWN;
+  try {
+    const type = (response.headers?.get?.("content-type") || "").toLowerCase();
+    if (!type.includes("json") || typeof response.json !== "function") {
+      return HEALTHZ_PROBE.DOWN;
+    }
+    const body = await response.json();
+    return body?.live === true ? HEALTHZ_PROBE.LIVE : HEALTHZ_PROBE.DOWN;
+  } catch (error) {
+    if (error instanceof SyntaxError || error?.name === "SyntaxError") {
+      return HEALTHZ_PROBE.DOWN;
+    }
+    return HEALTHZ_PROBE.SILENT;
+  }
+}
+
 function inFlightMapFor(fetchImpl) {
   if (!fetchImpl || fetchImpl === defaultFetch) return defaultInFlight;
   let map = customInFlight.get(fetchImpl);
@@ -50,10 +82,11 @@ function inFlightMapFor(fetchImpl) {
 
 /**
  * Ask <base>/healthz with `redirect: "manual"` and `credentials: "same-origin"`
- * to distinguish an expired sign-in proxy session from an unreachable server.
- * Coalesces concurrent checks for the same (fetchImpl, url). Never rejects.
+ * and classify the answer: expired sign-in proxy, live gateway, non-gateway
+ * answer, or no answer. Coalesces concurrent checks for the same (fetchImpl,
+ * url). Never rejects.
  */
-export function checkSignInExpired({
+export function probeSignInHealthz({
   fetchImpl = defaultFetch,
   basePath,
   url,
@@ -67,17 +100,17 @@ export function checkSignInExpired({
   const promise = new Promise((resolve) => {
     let done = false;
     let timer = null;
-    const finish = (expired) => {
+    const finish = (outcome) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve(Boolean(expired));
+      resolve(outcome);
     };
     const controller =
       typeof AbortController === "function" ? new AbortController() : null;
     timer = setTimeout(() => {
       controller?.abort();
-      finish(false);
+      finish(HEALTHZ_PROBE.SILENT);
     }, timeoutMs);
     try {
       Promise.resolve(
@@ -88,12 +121,15 @@ export function checkSignInExpired({
           redirect: "manual",
           ...(controller ? { signal: controller.signal } : {}),
         }),
-      ).then(
-        (response) => finish(isSignInProxyResponse(response)),
-        () => finish(false),
-      );
+      )
+        .then(
+          (response) =>
+            done ? HEALTHZ_PROBE.SILENT : classifyHealthzResponse(response),
+          () => HEALTHZ_PROBE.SILENT,
+        )
+        .then(finish, () => finish(HEALTHZ_PROBE.SILENT));
     } catch {
-      finish(false);
+      finish(HEALTHZ_PROBE.SILENT);
     }
   }).finally(() => {
     if (map.get(targetUrl) === promise) map.delete(targetUrl);
@@ -101,6 +137,17 @@ export function checkSignInExpired({
 
   map.set(targetUrl, promise);
   return promise;
+}
+
+/**
+ * Ask <base>/healthz with `redirect: "manual"` and `credentials: "same-origin"`
+ * to distinguish an expired sign-in proxy session from an unreachable server.
+ * Coalesces concurrent checks for the same (fetchImpl, url). Never rejects.
+ */
+export function checkSignInExpired(options) {
+  return probeSignInHealthz(options).then(
+    (outcome) => outcome === HEALTHZ_PROBE.EXPIRED,
+  );
 }
 
 /**
