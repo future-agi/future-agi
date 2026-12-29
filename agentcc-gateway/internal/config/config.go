@@ -1929,7 +1929,7 @@ type AlertRuleConfig struct {
 // AlertChannelConfig defines an alert delivery channel.
 type AlertChannelConfig struct {
 	Name    string            `yaml:"name" json:"name"`
-	Type    string            `yaml:"type" json:"type"` // webhook, slack, log
+	Type    string            `yaml:"type" json:"type"` // webhook, slack, teams, log
 	URL     string            `yaml:"url" json:"url,omitempty"`
 	Headers map[string]string `yaml:"headers" json:"headers,omitempty"`
 }
