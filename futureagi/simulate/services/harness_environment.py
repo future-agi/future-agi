@@ -3470,6 +3470,112 @@ def _world_section(
     }
 
 
+_TABLE_SCHEMA_CONTAINER_KEYS = frozenset(
+    {
+        "type",
+        "description",
+        "title",
+        "required",
+        "additionalProperties",
+        "$schema",
+        "items",
+    }
+)
+
+
+def _field_type(kind: Any) -> str:
+    """Normalize a column type descriptor to text without raw container repr strings."""
+    if isinstance(kind, str):
+        return kind.strip()
+    if isinstance(kind, dict):
+        for key in ("type", "native_type", "data_type", "sql_type", "column_type"):
+            value = kind.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, list):
+                parts = [
+                    item.strip()
+                    for item in value
+                    if isinstance(item, str) and item.strip()
+                ]
+                if parts:
+                    return " | ".join(parts)
+        return ""
+    return ""
+
+
+def _fields_from_mapping(
+    mapping: Mapping[Any, Any], *, wrapped: bool
+) -> list[TableField]:
+    result: list[TableField] = []
+    for field_name, kind in mapping.items():
+        name = str(field_name or "").strip()
+        if not name:
+            continue
+        if isinstance(kind, str):
+            result.append({"name": name, "type": kind.strip()})
+        elif isinstance(kind, dict):
+            field_type = _field_type(kind)
+            if wrapped or field_type or not kind:
+                result.append({"name": name, "type": field_type})
+    return result
+
+
+def _fields_from_list(entries: list[Any]) -> list[TableField]:
+    result: list[TableField] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            name = entry.strip()
+            if name:
+                result.append({"name": name, "type": ""})
+        elif isinstance(entry, dict):
+            raw_name = entry.get("name") or entry.get("column") or entry.get("field")
+            name = str(raw_name).strip() if isinstance(raw_name, str) else ""
+            if name:
+                result.append({"name": name, "type": _field_type(entry)})
+    return result
+
+
+def _table_fields(spec: Any) -> list[TableField]:
+    """Extract normalized `{name, type}` columns from a contract `data_schema` table entry."""
+    if isinstance(spec, list):
+        return _fields_from_list(spec)
+    if not isinstance(spec, dict):
+        return []
+    for key in ("fields", "columns"):
+        nested = spec.get(key)
+        if isinstance(nested, dict):
+            return _fields_from_mapping(nested, wrapped=True)
+        if isinstance(nested, list):
+            return _fields_from_list(nested)
+    properties = spec.get("properties")
+    if isinstance(properties, dict):
+        return _fields_from_mapping(properties, wrapped=True)
+    items = spec.get("items")
+    if isinstance(items, dict) and isinstance(items.get("properties"), dict):
+        return _fields_from_mapping(items["properties"], wrapped=True)
+    if (
+        spec.get("type") in ("object", "array")
+        and set(spec) <= _TABLE_SCHEMA_CONTAINER_KEYS
+    ):
+        return []
+    return _fields_from_mapping(spec, wrapped=False)
+
+
+def _schema_entry_for_table(schema: dict[str, Any], name: str) -> Any:
+    if name in schema:
+        return schema[name]
+    if "." not in name:
+        matches = [
+            value
+            for identity, value in schema.items()
+            if isinstance(identity, str) and identity.rsplit(".", 1)[-1] == name
+        ]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
 def _world_tables(
     stores: Any, contract: dict[str, Any], rules: ActorRules
 ) -> list[WorldTable]:
@@ -3490,21 +3596,19 @@ def _world_tables(
             name = str(table.get("name") or "") if isinstance(table, dict) else ""
             if not name or harness_table(name, rules):
                 continue
-            fields = schema.get(name)
+            fields = _table_fields(_schema_entry_for_table(schema, name))
+            if not fields and isinstance(table.get("columns"), list):
+                fields = _fields_from_list(table["columns"])
             rows = table.get("rows")
+            row_count = (
+                rows if isinstance(rows, int) and not isinstance(rows, bool) else 0
+            )
             tables.append(
                 {
                     "name": name,
-                    "rows": rows if isinstance(rows, int) else 0,
+                    "rows": row_count,
                     "note": note or None,
-                    "fields": (
-                        [
-                            {"name": str(field), "type": str(kind)}
-                            for field, kind in fields.items()
-                        ]
-                        if isinstance(fields, dict)
-                        else []
-                    ),
+                    "fields": fields,
                 }
             )
     return tables
