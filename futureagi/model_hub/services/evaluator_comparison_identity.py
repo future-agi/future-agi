@@ -54,8 +54,6 @@ def with_comparison_identity(pin, metric, version, dataset):
     source metric. Every execution-affecting field still participates in equality.
     The writer must finalize the complete set before persisting any of these pins.
     """
-    from django.db.models import Q
-
     from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
 
     identity = _identity(metric, version)
@@ -69,22 +67,27 @@ def with_comparison_identity(pin, metric, version, dataset):
     candidates = UserEvalMetric.no_workspace_objects.select_related(
         "template", "pinned_version"
     ).filter(
-        Q(organization_id=dataset.organization_id)
-        | Q(organization_id__isnull=True),
-        Q(workspace_id=dataset.workspace_id) | Q(workspace_id__isnull=True),
+        organization_id=dataset.organization_id,
+        workspace_id=dataset.workspace_id,
         template_id=metric.template_id,
         deleted=False,
     ).order_by("id")
-    matches = []
+    resolved_default = None
+    if metric.pinned_version_id is None:
+        resolved_default = EvalTemplateVersion.objects.get_default(metric.template)
     for source in candidates:
-        resolved = EvalTemplateVersion.objects.resolve_for_metric(source)
+        resolved = (
+            source.pinned_version
+            if source.pinned_version_id is not None
+            else resolved_default
+        )
         if (
             resolved is not None
             and resolved.id == version.id
             and _identity(source, resolved) == identity
         ):
-            matches.append(str(source.id))
-    key = matches[0] if matches else str(metric.id)
+            return {**pin, "comparison": {"metric_id": str(source.id), "identity": identity}}
+    key = str(metric.id)
     return {**pin, "comparison": {"metric_id": key, "identity": identity}}
 
 

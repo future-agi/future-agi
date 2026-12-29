@@ -834,9 +834,13 @@ def native_evaluator_version(
     # configuration error and must not be silently synthesized.
     if pin is None and recorded is None and system and not template.deleted:
         from model_hub.services.eval_template_as_of import save_row_as_first_version
+        from tfc.middleware.workspace_context import workspace_context
 
         try:
-            pin = save_row_as_first_version(template)
+            # System templates and their versions are global.  Never let an
+            # active request workspace stamp a tenant onto this first version.
+            with workspace_context(None, organization=None, user=None):
+                pin = save_row_as_first_version(template)
         except ValueError as exc:
             # Another admission may have materialized the same legacy system
             # template while this transaction was waiting on its row lock.

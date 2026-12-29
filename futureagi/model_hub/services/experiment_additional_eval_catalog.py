@@ -33,7 +33,7 @@ def append_metric_to_recorded_runs(
 
     updated = 0
     runs = (
-        ExperimentRun.no_workspace_objects.select_for_update()
+        ExperimentRun.no_workspace_objects.select_for_update(of=("self",))
         .select_related("native_binding__snapshot")
         .filter(
             experiment=experiment,

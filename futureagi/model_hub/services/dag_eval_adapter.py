@@ -39,6 +39,8 @@ class DecisionTreeEvaluator:
         from accounts.models.organization import Organization
         from accounts.models.workspace import Workspace
 
+        if not self.organization_id:
+            return None, None
         org = Organization.objects.filter(id=self.organization_id).first()
         workspace = (
             Workspace.objects.filter(id=self.workspace_id, organization=org).first()

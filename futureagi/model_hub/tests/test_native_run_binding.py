@@ -549,14 +549,15 @@ def test_system_evaluator_without_version_gets_recorded_run_pin(native_world):
     )
 
     w = native_world
-    template = EvalTemplate.no_workspace_objects.create(
-        name=f"system-native-{uuid.uuid4().hex}",
-        owner="system",
-        organization=None,
-        workspace=None,
-        eval_type="code",
-        config={"eval_type_id": "CustomCodeEval", "code": "return True"},
-    )
+    with workspace_context(None, organization=None, user=None):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"system-native-{uuid.uuid4().hex}",
+            owner="system",
+            organization=None,
+            workspace=None,
+            eval_type="code",
+            config={"eval_type_id": "CustomCodeEval", "code": "return True"},
+        )
     metric = UserEvalMetric.no_workspace_objects.create(
         name=template.name,
         template=template,

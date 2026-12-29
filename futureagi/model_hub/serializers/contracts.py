@@ -53,6 +53,8 @@ def _validate_eval_choice_labels(value):
     if not isinstance(value, dict):
         raise serializers.ValidationError("choice_scores must be an object.")
     labels = list(value.keys())
+    if not labels:
+        return value
     if len(labels) < 2:
         raise serializers.ValidationError(
             "At least two distinct choices are required."

@@ -295,10 +295,10 @@ def test_deleted_source_can_be_renamed_and_removed(auth_client, source):
     )
     assert renamed.status_code == 200, renamed.data
     assert renamed.data["result"]["definition"]["name"] == "Retired release"
-    assert renamed.data["result"]["definition"]["dataset_ids"] == [
-        str(source[0].id)
-    ]
+    assert renamed.data["result"]["definition"]["dataset_ids"] == []
     assert renamed.data["result"]["unavailable_dataset_count"] == 1
+    board.refresh_from_db()
+    assert board.definition["dataset_ids"] == [str(source[0].id)]
 
     # Removing the unavailable source is still a valid edit, even though the
     # source was the only one that advertised the board's ranking metric.
@@ -343,7 +343,7 @@ def test_duplicate_leaderboard_columns_are_rejected(auth_client, source):
 
 def test_delete_rejects_unknown_query_fields(auth_client, source):
     board = create(auth_client, source)
-    response = auth_client.delete(detail(board), {"bogus": "1"})
+    response = auth_client.delete(f"{detail(board)}?bogus=1")
     assert response.status_code == 400, response.data
 
 

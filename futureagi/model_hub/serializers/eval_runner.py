@@ -12,6 +12,8 @@ def _validate_legacy_choice_labels(value):
 
     if not isinstance(value, dict):
         raise serializers.ValidationError("choices_map must be an object.")
+    if not value:
+        return value
     labels = [str(label).strip().casefold() for label in value]
     if len(labels) < 2:
         raise serializers.ValidationError(

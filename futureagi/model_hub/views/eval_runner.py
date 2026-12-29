@@ -3818,6 +3818,8 @@ class EvaluationRunner:
         """
         from evaluations.engine.instance import create_eval_instance
         from evaluations.engine.registry import get_eval_class
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import is_template_version_copy
 
         if self.eval_template is not None:
             self.eval_template = self._prepare_template(self.eval_template)
@@ -3844,7 +3846,7 @@ class EvaluationRunner:
                 org_id = dataset.organization_id
                 workspace_id = dataset.workspace_id
             self.eval_instance = DecisionTreeEvaluator(
-                dag=(self.eval_template.config or {}).get("dag") or {},
+                dag=self._get_effective_eval_config().get("dag") or {},
                 organization_id=org_id,
                 workspace_id=workspace_id,
                 tree_name=getattr(self.eval_template, "name", "decision-tree"),
@@ -3905,9 +3907,18 @@ class EvaluationRunner:
         if (
             not getattr(self, "use_working_copy", False)
             and getattr(self, "_resolved_version", None) is not None
-            and getattr(
-                getattr(self, "user_eval_metric", None), "pinned_version_id", None
-            ) is not None
+            and (
+                getattr(
+                    getattr(self, "user_eval_metric", None),
+                    "pinned_version_id",
+                    None,
+                )
+                is not None
+                or (
+                    build_from_version_enabled()
+                    and is_template_version_copy(self.eval_template)
+                )
+            )
         ):
             create_kwargs["resolved_version"] = self._resolved_version
 

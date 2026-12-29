@@ -2508,9 +2508,6 @@ class GetDatasetTableView(APIView):
                         raise ValueError("Invalid filter item.")
                     continue
 
-                if strict and str(column_id) not in columns_map:
-                    raise ValueError(f"Unknown filter column: {column_id}")
-
                 # System filters operate on row metadata/collaboration records,
                 # so they must run before the physical-cell filter path.
                 if column_id == "system:splits":
@@ -2524,6 +2521,9 @@ class GetDatasetTableView(APIView):
                         raise ValueError("Collaboration filters require a scoped user.")
                     rows = apply_collab_filter(rows, filter_item, dataset, user_id)
                     continue
+
+                if strict and str(column_id) not in columns_map:
+                    raise ValueError(f"Unknown filter column: {column_id}")
 
                 filter_type = filter_config.get("filter_type")
                 filter_op = filter_config.get("filter_op")
