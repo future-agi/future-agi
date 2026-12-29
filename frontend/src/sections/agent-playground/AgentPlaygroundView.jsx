@@ -1,9 +1,17 @@
 import React, { useEffect } from "react";
-import { Outlet, useParams, useSearchParams } from "react-router-dom";
+import {
+  Outlet,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import Header from "./components/Header";
-import { Divider, Box } from "@mui/material";
+import { Box, Divider, IconButton } from "@mui/material";
+import ErrorState from "src/components/error-state";
+import Iconify from "src/components/iconify";
 import { LoadingScreen } from "src/components/loading-screen";
 import AgentPlayGroundTabs from "./components/AgentPlayGroundTabs";
+import VersionLoadError from "./components/VersionLoadError";
 import DraftConfirmationDialog from "./components/DraftConfirmationDialog";
 import SaveAgentDialog from "./components/SaveAgentDialog";
 import ExecutionStopDialog from "./components/ExecutionStopDialog";
@@ -20,7 +28,10 @@ import {
   useGetGraphDetail,
   useGetVersionDetail,
 } from "src/api/agent-playground/agent-playground";
+import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
+import { PLAYGROUND_AGENTS_PATH } from "./agentsTabs";
 import { VERSION_STATUS } from "./utils/constants";
+import { parseUrlVersionId } from "./utils/parseUrlVersionId";
 import usePrefillRowVariables from "./hooks/usePrefillRowVariables";
 
 const TabContentLoader = () => (
@@ -29,11 +40,11 @@ const TabContentLoader = () => (
 
 const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
   const { agentId } = useParams();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawUrlVersion = searchParams.get("version");
-  // Guard against literal "undefined" string in URL
-  const urlVersionId =
-    rawUrlVersion && rawUrlVersion !== undefined ? rawUrlVersion : null;
+  // Guard against literal "undefined"/"null" or blank values in URL
+  const urlVersionId = parseUrlVersionId(rawUrlVersion);
 
   const { currentAgent, setCurrentAgent } = useAgentPlaygroundStoreShallow(
     (s) => ({
@@ -51,14 +62,28 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
 
   // Fetch graph detail only when navigating directly (e.g. row click from list).
   // When coming from create, currentAgent is already set in the store so this is skipped.
-  const { data: agentData } = useGetGraphDetail(agentId, {
+  const {
+    data: agentData,
+    isError: isGraphError,
+    error: graphError,
+    refetch: refetchGraph,
+    isRefetching: isGraphRefetching,
+  } = useGetGraphDetail(agentId, {
     enabled: !!agentId && !currentAgent,
+    meta: { errorHandled: true },
   });
 
   // Fetch version detail when URL points to a specific version (needed for correct isDraft/versionName)
   const shouldFetchUrlVersion = !!agentId && !!urlVersionId && !currentAgent;
-  const { data: urlVersionData } = useGetVersionDetail(agentId, urlVersionId, {
+  const {
+    data: urlVersionData,
+    isError: isVersionError,
+    error: versionError,
+    refetch: refetchVersion,
+    isRefetching: isVersionRefetching,
+  } = useGetVersionDetail(agentId, urlVersionId, {
     enabled: shouldFetchUrlVersion,
+    meta: { errorHandled: true },
   });
 
   // ONE-TIME initial setup — once currentAgent is set, this never runs again.
@@ -77,17 +102,30 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
         version_status: urlVersionData.status,
       });
     } else {
-      // No URL version — use active version and sync URL
+      // No valid URL version — use active version and sync URL only when present
       setCurrentAgent({
         ...agentData,
       });
-      setSearchParams({ version: agentData.version_id }, { replace: true });
+      const activeVersionId = parseUrlVersionId(agentData.version_id);
+      if (activeVersionId) {
+        if (rawUrlVersion !== activeVersionId) {
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.set("version", activeVersionId);
+          setSearchParams(nextParams, { replace: true });
+        }
+      } else if (searchParams.has("version")) {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete("version");
+        setSearchParams(nextParams, { replace: true });
+      }
     }
   }, [
     agentData,
     currentAgent,
     urlVersionId,
     urlVersionData,
+    rawUrlVersion,
+    searchParams,
     setCurrentAgent,
     setSearchParams,
   ]);
@@ -103,6 +141,72 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
       resetTemplateLoadingStore();
     };
   }, []);
+
+  const handleBack = () => navigate(PLAYGROUND_AGENTS_PATH);
+
+  if (isGraphError && !currentAgent) {
+    return (
+      <Box sx={{ p: 2, flex: 1, display: "flex", flexDirection: "column" }}>
+        <Box>
+          <IconButton size="small" onClick={handleBack} aria-label="Back">
+            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+          </IconButton>
+        </Box>
+        <ErrorState
+          role="alert"
+          title="Couldn't load this agent"
+          detail={getInlineLoadErrorMessage(
+            graphError,
+            "Try again in a moment.",
+          )}
+          onRetry={() => {
+            refetchGraph();
+            if (shouldFetchUrlVersion && isVersionError) {
+              refetchVersion();
+            }
+          }}
+          retrying={isGraphRefetching}
+          sx={{ height: "auto", py: 8 }}
+        />
+      </Box>
+    );
+  }
+
+  if (
+    shouldFetchUrlVersion &&
+    isVersionError &&
+    !urlVersionData &&
+    !currentAgent
+  ) {
+    const activeVersionId = parseUrlVersionId(agentData?.version_id);
+    const canOpenActiveVersion = Boolean(
+      activeVersionId && activeVersionId !== urlVersionId,
+    );
+    const handleOpenActiveVersion = () => {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set("version", activeVersionId);
+      setSearchParams(nextParams, { replace: true });
+    };
+
+    return (
+      <Box sx={{ p: 2, flex: 1, display: "flex", flexDirection: "column" }}>
+        <Box>
+          <IconButton size="small" onClick={handleBack} aria-label="Back">
+            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+          </IconButton>
+        </Box>
+        <VersionLoadError
+          error={versionError}
+          onRetry={() => refetchVersion()}
+          retrying={isVersionRefetching}
+          onOpenActiveVersion={
+            canOpenActiveVersion ? handleOpenActiveVersion : undefined
+          }
+          sx={{ height: "auto", py: 8 }}
+        />
+      </Box>
+    );
+  }
 
   return (
     <>

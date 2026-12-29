@@ -6,6 +6,8 @@ import { useGetExecutions } from "src/api/agent-playground/agent-playground";
 import ExecutionsList from "./ExecutionsList";
 import ExecutionDetailView from "./ExecutionDetailView";
 import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
+import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 
 export default function Executions() {
   const { agentId } = useParams();
@@ -15,8 +17,17 @@ export default function Executions() {
 function AgentExecutions({ agentId }) {
   const [chosenExecutionId, setChosenExecutionId] = useState(null);
 
-  const { data, isLoading, isFetchingNextPage, fetchNextPage, hasNextPage } =
-    useGetExecutions(agentId);
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isRefetching,
+    isFetchingNextPage,
+    fetchNextPage,
+    hasNextPage,
+  } = useGetExecutions(agentId, { meta: { errorHandled: true } });
 
   const executions = useMemo(
     () =>
@@ -45,6 +56,18 @@ function AgentExecutions({ agentId }) {
       >
         <ContentSkeleton variant="rows" />
       </Box>
+    );
+  }
+
+  if (isError && !data) {
+    return (
+      <ErrorState
+        role="alert"
+        title="Couldn't load executions"
+        detail={getInlineLoadErrorMessage(error, "Try again in a moment.")}
+        onRetry={() => refetch()}
+        retrying={isRefetching}
+      />
     );
   }
 
