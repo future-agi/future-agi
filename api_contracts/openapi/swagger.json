@@ -395338,31 +395338,6 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "metadata": {
-                    "title": "Metadata",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "config": {
-                    "title": "Config",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "session_config": {
-                    "title": "Session config",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "tags": {
-                    "title": "Tags",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "organization": {
-                    "title": "Organization",
-                    "type": "string",
-                    "minLength": 1
-                },
                 "url_path": {
                     "title": "Url path",
                     "type": "string",

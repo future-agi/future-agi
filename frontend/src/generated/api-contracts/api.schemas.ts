@@ -85446,14 +85446,6 @@ export type SharedLinkResolvedDataApiObservationSpansItem = {
   [key: string]: unknown;
 };
 
-export type SharedLinkResolvedDataApiMetadata = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiConfig = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiSessionConfig = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiTags = { [key: string]: unknown };
-
 export type SharedLinkResolvedDataApiCreatedBy = { [key: string]: unknown };
 
 export type SharedLinkResolvedDataApiUpdatedBy = { [key: string]: unknown };
@@ -85472,12 +85464,6 @@ export interface SharedLinkResolvedDataApi {
   trace_type?: string;
   /** @minLength 1 */
   model_type?: string;
-  metadata?: SharedLinkResolvedDataApiMetadata;
-  config?: SharedLinkResolvedDataApiConfig;
-  session_config?: SharedLinkResolvedDataApiSessionConfig;
-  tags?: SharedLinkResolvedDataApiTags;
-  /** @minLength 1 */
-  organization?: string;
   /** @minLength 1 */
   url_path?: string;
   description?: string;
