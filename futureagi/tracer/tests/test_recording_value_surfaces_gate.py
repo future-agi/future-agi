@@ -2586,9 +2586,7 @@ def test_dashboard_url_breakdown_two_metrics_keep_urls_after_whole_window_timeou
     now = [1_000.0]
     monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
-    def slow_or_timed_out(
-        _number: int, params: dict[str, Any]
-    ) -> BaseException | None:
+    def slow_or_timed_out(_number: int, params: dict[str, Any]) -> BaseException | None:
         low, high = params.get("sv_from"), params.get("sv_to")
         if low is not None and high is not None and high - low > DAY_MICROS:
             now[0] += store.source_timeouts[-1] / 1000
