@@ -17279,6 +17279,16 @@ export interface TraceFiltersApi {
   conditions?: TraceConditionApi[];
 }
 
+export type SourceApiWindow =
+  (typeof SourceApiWindow)[keyof typeof SourceApiWindow];
+
+export const SourceApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export type SourceApiColumnMap = { [key: string]: string };
 
 export interface SourceApi {
@@ -17311,6 +17321,7 @@ export interface SourceApi {
   column_map?: SourceApiColumnMap;
   project_version?: string;
   filters?: TraceFiltersApi;
+  window?: SourceApiWindow;
 }
 
 export interface NewTargetApi {
@@ -17437,6 +17448,8 @@ export interface DatasetImportPreviewItemApi {
   session_id?: string;
   /** @minLength 1 */
   trace_id?: string;
+  source_session_ids?: string[];
+  source_trace_ids?: string[];
 }
 
 export interface DatasetImportUnmatchedItemsApi {
@@ -71869,6 +71882,74 @@ export interface BulkAnnotationResponseApi {
   result: BulkAnnotationResponseResultApi;
 }
 
+export type BulkExportStatusApiRowType =
+  (typeof BulkExportStatusApiRowType)[keyof typeof BulkExportStatusApiRowType];
+
+export const BulkExportStatusApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type BulkExportStatusApiFormat =
+  (typeof BulkExportStatusApiFormat)[keyof typeof BulkExportStatusApiFormat];
+
+export const BulkExportStatusApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export type BulkExportStatusApiCompression =
+  (typeof BulkExportStatusApiCompression)[keyof typeof BulkExportStatusApiCompression];
+
+export const BulkExportStatusApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export type BulkExportStatusApiStatus =
+  (typeof BulkExportStatusApiStatus)[keyof typeof BulkExportStatusApiStatus];
+
+export const BulkExportStatusApiStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export type BulkExportStatusApiFields = { [key: string]: unknown };
+
+export interface BulkExportStatusApi {
+  readonly id?: string;
+  readonly project_id?: string;
+  readonly row_type?: BulkExportStatusApiRowType;
+  readonly format?: BulkExportStatusApiFormat;
+  readonly fields?: BulkExportStatusApiFields;
+  readonly compression?: BulkExportStatusApiCompression;
+  readonly status?: BulkExportStatusApiStatus;
+  readonly row_count?: number;
+  /** @minLength 1 */
+  readonly error?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly started_at?: string;
+  readonly finished_at?: string;
+  /** @minLength 1 */
+  readonly download_url?: string;
+}
+
+export interface BulkExportColumnApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface BulkExportListResponseApi {
+  jobs?: BulkExportStatusApi[];
+  fields?: BulkExportColumnApi[];
+}
+
 export type BulkExportCreateApiCompression =
   (typeof BulkExportCreateApiCompression)[keyof typeof BulkExportCreateApiCompression];
 
@@ -71904,62 +71985,6 @@ export interface BulkExportCreateApi {
   row_type: BulkExportCreateApiRowType;
   filters?: BulkExportCreateApiFilters;
   format?: BulkExportCreateApiFormat;
-}
-
-export type BulkExportStatusApiRowType =
-  (typeof BulkExportStatusApiRowType)[keyof typeof BulkExportStatusApiRowType];
-
-export const BulkExportStatusApiRowType = {
-  traces: "traces",
-  spans: "spans",
-  sessions: "sessions",
-} as const;
-
-export type BulkExportStatusApiFormat =
-  (typeof BulkExportStatusApiFormat)[keyof typeof BulkExportStatusApiFormat];
-
-export const BulkExportStatusApiFormat = {
-  csv: "csv",
-  parquet: "parquet",
-} as const;
-
-export type BulkExportStatusApiFields = { [key: string]: unknown };
-
-export type BulkExportStatusApiCompression =
-  (typeof BulkExportStatusApiCompression)[keyof typeof BulkExportStatusApiCompression];
-
-export const BulkExportStatusApiCompression = {
-  none: "none",
-  gzip: "gzip",
-} as const;
-
-export type BulkExportStatusApiStatus =
-  (typeof BulkExportStatusApiStatus)[keyof typeof BulkExportStatusApiStatus];
-
-export const BulkExportStatusApiStatus = {
-  queued: "queued",
-  running: "running",
-  completed: "completed",
-  failed: "failed",
-} as const;
-
-export interface BulkExportStatusApi {
-  readonly id?: string;
-  readonly project_id?: string;
-  readonly row_type?: BulkExportStatusApiRowType;
-  readonly format?: BulkExportStatusApiFormat;
-  readonly fields?: BulkExportStatusApiFields;
-  readonly compression?: BulkExportStatusApiCompression;
-  readonly status?: BulkExportStatusApiStatus;
-  readonly row_count?: number;
-  /** @minLength 1 */
-  readonly error?: string;
-  readonly created_at?: string;
-  readonly updated_at?: string;
-  readonly started_at?: string;
-  readonly finished_at?: string;
-  /** @minLength 1 */
-  readonly download_url?: string;
 }
 
 export type FetchGraphResponseApiResultMetricStatistic =
@@ -73672,6 +73697,16 @@ export type DatasetSourcePreviewApiFiltersItem = {
   filter_config: DatasetSourcePreviewApiFiltersItemFilterConfig;
 };
 
+export type DatasetSourcePreviewApiWindow =
+  (typeof DatasetSourcePreviewApiWindow)[keyof typeof DatasetSourcePreviewApiWindow];
+
+export const DatasetSourcePreviewApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export interface DatasetSourcePreviewApi {
   project: string;
   source_kind: DatasetSourcePreviewApiSourceKind;
@@ -73686,6 +73721,7 @@ export interface DatasetSourcePreviewApi {
   span_ids?: string[];
   /** @maxItems 200 */
   session_ids?: string[];
+  window?: DatasetSourcePreviewApiWindow;
 }
 
 export interface DatasetSourceItemApi {
@@ -112667,7 +112703,7 @@ export type UsageLedgerV1InvoicesListParams = {
    */
   limit?: number;
   /**
-   * Invoice kinds, comma-separated.
+   * Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.
    */
   kind?: UsageLedgerV1InvoicesListKindItem[];
   /**

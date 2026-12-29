@@ -31978,6 +31978,7 @@ export const DatasetImportsCreateBody = zod.object({
           .optional(),
       })
       .optional(),
+    window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
   }),
   target: zod.object({
     dataset_id: zod.guid().optional(),
@@ -32109,6 +32110,8 @@ export const DatasetImportsCreateResponse = zod.object({
               .optional(),
             session_id: zod.string().min(1).optional(),
             trace_id: zod.string().min(1).optional(),
+            source_session_ids: zod.array(zod.string().min(1)).optional(),
+            source_trace_ids: zod.array(zod.string().min(1)).optional(),
           }),
         )
         .optional(),
@@ -36696,6 +36699,7 @@ export const DatasetImportSourcesListResponse = zod.object({
                   .optional(),
               })
               .optional(),
+            window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
           }),
           target: zod.object({
             dataset_id: zod.guid().optional(),
@@ -36957,6 +36961,7 @@ export const DatasetImportSourcesCreateBody = zod.object({
             .optional(),
         })
         .optional(),
+      window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
     }),
     target: zod.object({
       dataset_id: zod.guid().optional(),
@@ -37209,6 +37214,7 @@ export const DatasetImportSourceUpdateResponse = zod.object({
               .optional(),
           })
           .optional(),
+        window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
       }),
       target: zod.object({
         dataset_id: zod.guid().optional(),
@@ -160823,6 +160829,39 @@ export const TracerBulkExportsListQueryParams = zod.object({
   filters: zod.string().default(tracerBulkExportsListQueryFiltersDefault),
 });
 
+export const TracerBulkExportsListResponse = zod.object({
+  jobs: zod
+    .array(
+      zod.object({
+        id: zod.guid().optional(),
+        project_id: zod.string().optional(),
+        row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+        format: zod.enum(["csv", "parquet"]).optional(),
+        fields: zod.looseObject({}).optional(),
+        compression: zod.enum(["none", "gzip"]).optional(),
+        status: zod
+          .enum(["queued", "running", "completed", "failed"])
+          .optional(),
+        row_count: zod.number().optional(),
+        error: zod.string().min(1).optional(),
+        created_at: zod.iso.datetime({ offset: true }).optional(),
+        updated_at: zod.iso.datetime({ offset: true }).optional(),
+        started_at: zod.iso.datetime({ offset: true }).optional(),
+        finished_at: zod.iso.datetime({ offset: true }).optional(),
+        download_url: zod.string().min(1).optional(),
+      }),
+    )
+    .optional(),
+  fields: zod
+    .array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
+});
+
 export const tracerBulkExportsCreateBodyFieldsItemMax = 512;
 
 export const tracerBulkExportsCreateBodyFieldsDefault = [];
@@ -160870,6 +160909,41 @@ export const TracerBulkExportsReadResponse = zod.object({
   finished_at: zod.iso.datetime({ offset: true }).optional(),
   download_url: zod.string().min(1).optional(),
 });
+
+/**
+ * Stop the caller's queued or running one-off export.
+ */
+export const TracerBulkExportsCancelCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const TracerBulkExportsCancelCreateBody = zod.object({});
+
+export const TracerBulkExportsCancelCreateResponse = zod.object({
+  id: zod.guid().optional(),
+  project_id: zod.string().optional(),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+  format: zod.enum(["csv", "parquet"]).optional(),
+  fields: zod.looseObject({}).optional(),
+  compression: zod.enum(["none", "gzip"]).optional(),
+  status: zod.enum(["queued", "running", "completed", "failed"]).optional(),
+  row_count: zod.number().optional(),
+  error: zod.string().min(1).optional(),
+  created_at: zod.iso.datetime({ offset: true }).optional(),
+  updated_at: zod.iso.datetime({ offset: true }).optional(),
+  started_at: zod.iso.datetime({ offset: true }).optional(),
+  finished_at: zod.iso.datetime({ offset: true }).optional(),
+  download_url: zod.string().min(1).optional(),
+});
+
+/**
+ * Start a failed or cancelled one-off export again as a new job.
+ */
+export const TracerBulkExportsRetryCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const TracerBulkExportsRetryCreateBody = zod.object({});
 
 /**
  * Handles 1M+ datapoints efficiently with:
@@ -165101,6 +165175,7 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
     )
     .max(tracerDatasetPreviewSourcesBodySessionIdsMax)
     .optional(),
+  window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
 });
 
 export const tracerDatasetPreviewSourcesResponseResultMatchingMin = 0;
@@ -216869,7 +216944,7 @@ export const UsageLedgerV1EventsCreateResponse = zod.object({
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesListQueryLimitDefault = 25;
 export const usageLedgerV1InvoicesListQueryLimitMax = 100;
@@ -216890,7 +216965,9 @@ export const UsageLedgerV1InvoicesListQueryParams = zod.object({
   kind: zod
     .array(zod.enum(["usage", "plan", "topup", "one_off", "legacy"]))
     .optional()
-    .describe("Invoice kinds, comma-separated."),
+    .describe(
+      "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.",
+    ),
   format: zod.enum(["json"]).optional().describe("Omit or use json for JSON."),
 });
 
