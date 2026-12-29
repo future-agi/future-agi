@@ -221,7 +221,7 @@ def test_score_chart_keeps_a_member_that_joined_in_the_window_with_an_old_eval(
 
 def _overview_cards(cluster):
     with (
-        patch.object(feed, "_fetch_events_over_time", return_value=[]),
+        patch.object(feed, "_fetch_events_over_time", return_value=([], 0)),
         patch.object(
             feed, "_fetch_pattern_summary", return_value=feed.PatternSummary()
         ),
