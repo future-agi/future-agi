@@ -548,6 +548,11 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         if v2_call_type is not None:
             paused_by.append(v2_call_type[0])
     for scope in dict.fromkeys(paused_by):
+        # Jev is counted under the eval-judge dimension. An unrelated
+        # ai_feature_usd pause must never gate a hosted judge run, even when a
+        # mixed legacy/V2 catalog advertises that dimension for the event.
+        if event_type == "jev_evaluator" and scope == "ai_feature_usd":
+            continue
         refusal = _budget_pause_refusal(org_id, scope)
         if refusal is not None:
             return refusal

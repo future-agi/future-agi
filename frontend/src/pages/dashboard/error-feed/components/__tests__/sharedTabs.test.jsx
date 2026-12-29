@@ -30,7 +30,8 @@ const shared = {
     metrics: [{ label: "Error rate", value: "12%", delta: 0 }],
     events_over_time: [],
     score_trends: [],
-    activity_heatmap: [],
+    activity_heatmap: [[{ day: 0, hour: 0, value: 1 }]],
+    time_zone: "UTC",
   },
 };
 
@@ -56,6 +57,10 @@ describe("Error Feed tabs on a shared issue", () => {
     inShared(<TrendsTab error={{ cluster_id: "E-1" }} />);
 
     expect(screen.getByText("Error rate")).toBeInTheDocument();
+    expect(screen.getByText("Score Trends (UTC)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Activity Heatmap (errors by hour, last 30 days, UTC)"),
+    ).toBeInTheDocument();
     expect(useErrorFeedTrends).toHaveBeenCalled();
     for (const [clusterId] of useErrorFeedTrends.mock.calls) {
       expect(clusterId).toBeFalsy();

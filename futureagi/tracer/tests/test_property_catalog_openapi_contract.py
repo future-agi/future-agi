@@ -26,6 +26,7 @@ def test_unified_property_catalog_openapi_is_cursor_complete() -> None:
         "context",
         "level",
         "role",
+        "dashboard_query",
         "source",
         "page",
         "page_size",

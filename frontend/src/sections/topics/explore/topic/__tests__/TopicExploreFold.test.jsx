@@ -9,6 +9,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import TopicExploreFold from "../TopicExploreFold";
 import { pairAxes } from "../topicPageModel";
+import { createLiveCohorts } from "../../live/liveCohort";
 
 const h = vi.hoisted(() => ({ views: vi.fn(), post: null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -66,9 +67,11 @@ const GRID = {
   answer: { text: "Worst: Go × 1.9 · two causes together", kind: "two_causes" },
 };
 
-function mount(props = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } });
-  render(
+function mount(
+  props = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } }),
+) {
+  return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <ThemeProvider theme={theme}>
@@ -158,6 +161,57 @@ describe("Explore this topic", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "300 sessions, 12 with a value: too few to compare",
     );
+  });
+
+  it("re-reads the grid when the hub filters change", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 0 } },
+    });
+    const grid = () =>
+      screen.findByRole("region", { name: "One group, or two together?" });
+    const gridCalls = () =>
+      h.post.mock.calls.filter(([url]) => url.includes("/topics/grid/"));
+    const first = mount({ focus: "explore" }, client);
+    expect(await within(await grid()).findByText("380")).toBeInTheDocument();
+    expect(gridCalls()).toHaveLength(1);
+
+    const store = createLiveCohorts("p1", "w1", "u1");
+    const { filters } = store.get(
+      store.save([
+        {
+          field: "tenant",
+          fieldType: "string",
+          apiColType: "SPAN_ATTRIBUTE",
+          operator: "equals",
+          value: "acme",
+        },
+      ]),
+    );
+    h.post.mockResolvedValue({
+      data: {
+        result: {
+          ...GRID,
+          margins: { ...GRID.margins, all: { sessions: 412, value: 0.71 } },
+        },
+      },
+    });
+    first.unmount();
+    const second = mount(
+      { focus: "explore", scope: { ...scope, filters } },
+      client,
+    );
+    const filtered = await grid();
+    expect(await within(filtered).findByText("412")).toBeInTheDocument();
+    expect(within(filtered).queryByText("380")).not.toBeInTheDocument();
+    expect(gridCalls()).toHaveLength(2);
+    expect(gridCalls()[1][1].filters).toEqual(filters);
+
+    h.post.mockResolvedValue({ data: { result: GRID } });
+    second.unmount();
+    mount({ focus: "explore" }, client);
+    const cleared = await grid();
+    expect(await within(cleared).findByText("380")).toBeInTheDocument();
+    expect(within(cleared).queryByText("412")).not.toBeInTheDocument();
   });
 
   // explore.js:393-394: each view can be added to a dashboard.

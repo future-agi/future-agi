@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
@@ -16,31 +16,16 @@ import {
   useCanCreateAlerts,
 } from "src/sections/projects/runPermission";
 
-export function buildEvalAlertCreateUrl(evalName) {
+export function buildEvalAlertCreateUrl(evalId) {
   const params = new URLSearchParams({
     create: "1",
     metric_type: "evaluation_metrics",
   });
-  const trimmed = typeof evalName === "string" ? evalName.trim() : "";
+  const trimmed = typeof evalId === "string" ? evalId.trim() : "";
   if (trimmed) {
     params.set("metric", trimmed);
   }
   return `${paths.dashboard.alerts}?${params.toString()}`;
-}
-
-export function filterAlertsForEval(monitors, evalName) {
-  if (!Array.isArray(monitors)) return [];
-  const target =
-    typeof evalName === "string" ? evalName.trim().toLowerCase() : "";
-  if (!target) return [];
-  return monitors.filter((monitor) => {
-    const label =
-      typeof monitor?.metric_type === "string"
-        ? monitor.metric_type.trim().toLowerCase()
-        : "";
-    if (!label) return false;
-    return label === target || label.startsWith(`${target} (`);
-  });
 }
 
 function formatLastTriggered(timestamp) {
@@ -63,7 +48,7 @@ function statusBadgeProps(monitor) {
   return { label: "Healthy", role: "success" };
 }
 
-const EvalAlertsTab = ({ evalName = "" }) => {
+const EvalAlertsTab = ({ evalId = "", evalName = "" }) => {
   const navigate = useNavigate();
   const listEndpoint = endpoints?.project?.getMonitorList;
 
@@ -74,12 +59,13 @@ const EvalAlertsTab = ({ evalName = "" }) => {
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["eval-template-alerts", evalName],
+    queryKey: ["eval-template-alerts", evalId],
     queryFn: async ({ signal }) => {
       const res = await axios.get(listEndpoint(), {
         signal,
         params: {
           metric_type: "evaluation_metrics",
+          eval_template_id: evalId,
           page_number: 0,
           page_size: 100,
         },
@@ -88,7 +74,7 @@ const EvalAlertsTab = ({ evalName = "" }) => {
       const totalRows = res?.data?.result?.metadata?.total_rows ?? table.length;
       return { monitors: table, totalRows };
     },
-    enabled: Boolean(evalName && typeof listEndpoint === "function"),
+    enabled: Boolean(evalId && typeof listEndpoint === "function"),
     meta: { errorHandled: true },
   });
 
@@ -96,18 +82,13 @@ const EvalAlertsTab = ({ evalName = "" }) => {
   const totalRows = queryResult?.totalRows ?? monitors.length;
   const isTruncated = totalRows > monitors.length;
 
-  const matchingAlerts = useMemo(
-    () => filterAlertsForEval(monitors, evalName),
-    [monitors, evalName],
-  );
-
   const canCreateAlerts = useCanCreateAlerts();
 
   const handleCreateAlert = () => {
-    navigate(buildEvalAlertCreateUrl(evalName));
+    navigate(buildEvalAlertCreateUrl(evalId));
   };
 
-  const showHeaderAction = isLoading || isError || matchingAlerts.length > 0;
+  const showHeaderAction = isLoading || isError || monitors.length > 0;
 
   return (
     <Box
@@ -164,7 +145,7 @@ const EvalAlertsTab = ({ evalName = "" }) => {
           onRetry={() => refetch()}
           retrying={isFetching}
         />
-      ) : matchingAlerts.length === 0 ? (
+      ) : monitors.length === 0 ? (
         <Box data-testid="eval-alerts-empty">
           <EmptyState
             variant="first-run"
@@ -192,7 +173,7 @@ const EvalAlertsTab = ({ evalName = "" }) => {
         </Box>
       ) : (
         <Stack spacing={1} data-testid="eval-alerts-list">
-          {matchingAlerts.map((monitor) => {
+          {monitors.map((monitor) => {
             const badge = statusBadgeProps(monitor);
             return (
               <Box
@@ -271,6 +252,7 @@ const EvalAlertsTab = ({ evalName = "" }) => {
 };
 
 EvalAlertsTab.propTypes = {
+  evalId: PropTypes.string,
   evalName: PropTypes.string,
 };
 

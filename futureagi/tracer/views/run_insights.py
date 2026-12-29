@@ -43,6 +43,7 @@ from tracer.services.insight_lost_runs import settle_lost_runs
 from tracer.services.insight_runs import active_report_run, reserve_report_run
 from tracer.services.run_insights import (
     MAX_CALLS,
+    PREVIEW_CANDIDATES,
     RunInsightsRefused,
     finished_call_count,
     population_for,
@@ -101,7 +102,8 @@ class RunInsightLaunchSerializer(serializers.Serializer):
 
 class RunInsightPreviewSerializer(serializers.Serializer):
     config = RunInsightConfigSerializer()
-    # Calls of this run; without them, the first three finished ones.
+    # Calls of this run; without them, up to three calls that can be read,
+    # from the first PREVIEW_CANDIDATES finished ones.
     call_ids = serializers.ListField(
         child=serializers.CharField(max_length=64),
         min_length=1,
@@ -269,7 +271,8 @@ class RunInsightPreviewView(InsightsLicenseRequired, APIView):
             scope.organization,
             data["config"],
             unit="calls",
-            unit_ids=data.get("call_ids") or [call_id for call_id, _ in calls[:3]],
+            unit_ids=data.get("call_ids")
+            or [call_id for call_id, _ in calls[:PREVIEW_CANDIDATES]],
             source_id=scope.execution.id,
             engine=engine,
             read_options={"test_execution_id": str(scope.execution.id)},

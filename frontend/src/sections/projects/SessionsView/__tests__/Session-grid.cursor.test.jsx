@@ -1027,10 +1027,11 @@ describe("SessionGrid walked through from an open session", () => {
     render(grid());
     answer(1, 25);
     const first = await showPage(1);
-    await press(first, 22);
+    // Five rows below it, then four.
+    await press(first, 20);
     await readOn();
     expect(getMock).toHaveBeenCalledTimes(1);
-    await go("session-23");
+    await go("session-21");
     answer(26, 50);
     await readOn();
     expect(getMock).toHaveBeenCalledTimes(2);
@@ -1223,6 +1224,46 @@ describe("SessionGrid cursor continuation", () => {
         gridState.drawer.navigationContext.filters[1].filter_config
           .filter_value,
       ).toEqual([2, 5, 10]);
+    },
+  );
+
+  it.each([
+    ["restored without the flag", undefined, true],
+    ["already carrying the flag", true, false],
+  ])(
+    "takes the backend sortable flag for columns %s",
+    async (_label, restoredSortable, expectRefresh) => {
+      const config = [
+        { id: "session_id", isVisible: true, sortable: true },
+        { id: "user_id", isVisible: true, sortable: false },
+      ];
+      getMock.mockResolvedValue({
+        data: {
+          result: {
+            config,
+            table: [row(1)],
+            metadata: { total_rows: 1, total_rows_is_lower_bound: false },
+          },
+        },
+      });
+      const setColumns = vi.fn();
+      const restored =
+        restoredSortable === undefined
+          ? [
+              { id: "session_id", isVisible: true },
+              { id: "user_id", isVisible: true },
+            ]
+          : config;
+      renderGrid({ columns: restored, setColumns });
+      await waitFor(() => expect(gridState.props).not.toBeNull());
+
+      await getRows(makeParams());
+
+      if (expectRefresh) {
+        expect(setColumns).toHaveBeenCalledWith(config);
+      } else {
+        expect(setColumns).not.toHaveBeenCalled();
+      }
     },
   );
 

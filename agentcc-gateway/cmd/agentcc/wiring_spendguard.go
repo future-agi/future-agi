@@ -123,6 +123,8 @@ func anomalyChannels(global config.AlertingConfig, tenants *tenant.Store, orgEgr
 				add(ch.Name, alertpkg.NewWebhookChannel(ch.URL, ch.Headers))
 			case "slack":
 				add(ch.Name, alertpkg.NewSlackChannel(ch.URL))
+			case "teams":
+				add(ch.Name, alertpkg.NewTeamsChannel(ch.URL))
 			case "log":
 				add(ch.Name, &alertpkg.LogChannel{})
 			default:
@@ -148,6 +150,8 @@ func anomalyChannels(global config.AlertingConfig, tenants *tenant.Store, orgEgr
 			add(name, alertpkg.NewWebhookChannelWithClient(client, ch.URL, ch.Headers))
 		case "slack":
 			add(name, alertpkg.NewSlackChannelWithClient(client, ch.URL))
+		case "teams":
+			add(name, alertpkg.NewTeamsChannelWithClient(client, ch.URL))
 		case "log":
 			add(name, &alertpkg.LogChannel{})
 		default:

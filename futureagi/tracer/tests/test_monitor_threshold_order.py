@@ -9,7 +9,7 @@ import pytest
 from model_hub.models.ai_model import AIModel
 from tracer.models.monitor import MonitorMetricTypeChoices, UserAlertMonitor
 from tracer.models.project import Project
-from tracer.serializers.monitor import PCT_ORDER_MESSAGE
+from tracer.serializers.monitor import PCT_ORDER_MESSAGE, UserAlertMonitorSerializer
 
 pytestmark = [pytest.mark.django_db]
 
@@ -191,3 +191,66 @@ def test_static_threshold_ordering_rules_remain_unchanged(
         **headers,
     )
     assert static_above_bad.status_code == 400, static_above_bad.content
+
+
+def _non_finite_warning_monitor(organization, workspace, *, operator, warning):
+    project = _observe_project(organization, workspace)
+    return UserAlertMonitor.no_workspace_objects.create(
+        name=f"Non-finite Warning {uuid.uuid4().hex[:6]}",
+        project=project,
+        organization=organization,
+        metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME.value,
+        alert_frequency=60,
+        threshold_type="static",
+        threshold_operator=operator,
+        critical_threshold_value=5,
+        warning_threshold_value=warning,
+        notification_emails=_payload(project)["notification_emails"],
+    )
+
+
+def _form_update(monitor, **overrides):
+    """The fields the alert form sends on an update that leaves Warning out."""
+    data = {
+        "name": monitor.name,
+        "threshold_type": monitor.threshold_type,
+        "threshold_operator": monitor.threshold_operator,
+        "critical_threshold_value": monitor.critical_threshold_value,
+    }
+    data.update(overrides)
+    return UserAlertMonitorSerializer(monitor, data=data, partial=True)
+
+
+@pytest.mark.parametrize("warning", [float("inf"), float("nan")])
+def test_update_leaving_out_stored_non_finite_warning_skips_order_check(
+    organization, workspace, warning
+):
+    monitor = _non_finite_warning_monitor(
+        organization, workspace, operator="greater_than", warning=warning
+    )
+
+    rename = _form_update(monitor, name=f"{monitor.name} renamed")
+    assert rename.is_valid(), rename.errors
+
+    new_critical = _form_update(monitor, critical_threshold_value=7)
+    assert new_critical.is_valid(), new_critical.errors
+
+
+def test_operator_flip_leaving_out_stored_infinite_warning_is_allowed(
+    organization, workspace
+):
+    monitor = _non_finite_warning_monitor(
+        organization, workspace, operator="less_than", warning=float("inf")
+    )
+
+    flip = _form_update(monitor, threshold_operator="greater_than")
+    assert flip.is_valid(), flip.errors
+
+
+def test_update_sending_non_finite_warning_still_checks_order(organization, workspace):
+    monitor = _non_finite_warning_monitor(
+        organization, workspace, operator="greater_than", warning=float("inf")
+    )
+
+    resent = _form_update(monitor, warning_threshold_value="inf")
+    assert not resent.is_valid()
