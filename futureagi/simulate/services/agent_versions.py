@@ -30,7 +30,6 @@ from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import (
     chat_transport_of,
     is_chat_endpoint,
-    is_websocket_url,
     runtime_connection,
 )
 from simulate.services.harness_agent_versions import (
@@ -225,7 +224,7 @@ def _configured_connector(definition: AgentDefinition) -> str:
         and not str(definition.websocket_url or "").strip()
     ):
         return "phone"
-    if connector == "http" or (
+    if (
         connector == "others"
         and definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
         and bool(_CHAT_ENDPOINT_URL_RE.match(str(definition.websocket_url or "")))
@@ -237,9 +236,6 @@ def _configured_connector(definition: AgentDefinition) -> str:
 def _first_version_connector(definition: AgentDefinition) -> str:
     if is_chat_endpoint(
         definition.provider, definition.agent_type, definition.websocket_url
-    ) or (
-        str(definition.provider or "").strip().lower() == "http"
-        and not is_websocket_url(definition.websocket_url)
     ):
         return "http"
     return _configured_connector(definition)
@@ -264,12 +260,9 @@ def configured_connector_expression() -> Case:
             then=Value("phone"),
         ),
         When(
-            Q(provider="http")
-            | Q(
-                provider="others",
-                agent_type=AgentDefinition.AgentTypeChoices.TEXT,
-                websocket_url__iregex=_CHAT_ENDPOINT_URL_REGEX,
-            ),
+            provider="others",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            websocket_url__iregex=_CHAT_ENDPOINT_URL_REGEX,
             then=Value("chat_endpoint"),
         ),
         default=F("provider"),

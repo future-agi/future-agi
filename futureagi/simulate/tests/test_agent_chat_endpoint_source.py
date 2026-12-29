@@ -64,7 +64,16 @@ class TestChatEndpointSourceResolution:
 
     def test_http_provider_and_code_agents_resolve_distinctly(self):
         http_agent = _stub(provider="http", agent_type="text")
-        assert _configured_connector(http_agent) == "chat_endpoint"
+        assert _configured_connector(http_agent) == "http"
+        assert (
+            _resolve_agent_source(
+                http_agent,
+                agent_kind=None,
+                version_source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+                build_source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            )
+            == "http"
+        )
         # Code agents keep github/archive even if AgentDefinition.provider is "http".
         assert (
             _resolve_agent_source(
@@ -145,11 +154,11 @@ class TestChatEndpointSourceResolution:
         assert _first_version_connector(http_without_url) == "http"
         assert _first_version_connector(http_with_https) == "http"
         assert _first_version_connector(others_with_https) == "http"
+        assert _first_version_connector(http_with_ws) == "http"
         assert "http" in _FIRST_VERSION_KINDS
         assert "Add a version of the agent" in unchecked_version_message(
             http_without_url, "v1"
         )
-        assert _first_version_connector(http_with_ws) == "chat_endpoint"
         assert _first_version_connector(others_with_ws) == "chat_endpoint"
         assert "chat_endpoint" not in _FIRST_VERSION_KINDS
 
