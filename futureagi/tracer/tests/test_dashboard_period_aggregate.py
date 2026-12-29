@@ -182,9 +182,7 @@ class TestPeriodAggregateSql:
         assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
         assert "GROUP BY GROUPING SETS ((time_bucket), ())" in compact
 
-        plain, _ = _builder(_config([metric]), period=False).build_metric_query(
-            metric
-        )
+        plain, _ = _builder(_config([metric]), period=False).build_metric_query(metric)
         assert "is_period_aggregate" not in plain
         assert "GROUPING(time_bucket)" not in plain
 
