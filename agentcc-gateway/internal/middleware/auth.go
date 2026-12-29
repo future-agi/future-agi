@@ -380,7 +380,8 @@ func isGenAIRoot(path, root string) bool {
 		return false
 	}
 	if root == GenAIV1Root || root == GenAIV1AlphaRoot {
-		return strings.Contains(strings.TrimPrefix(path, root+"/models/"), ":")
+		_, _, err := genaifmt.ExtractModelFromPath(strings.TrimPrefix(path, root+"/models/"))
+		return err == nil
 	}
 	return true
 }
