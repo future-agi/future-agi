@@ -144,6 +144,7 @@ from tracer.serializers.trace import (
     TraceNavigationResponseSerializer,
     TraceSerializer,
 )
+from tracer.services.attachments.references import attributes_as_sent
 from tracer.services.clickhouse.attribute_reads import (
     ATTRIBUTE_READ_EXPLICIT_SEGMENT,
     AttributeReadMetadata,
@@ -1088,6 +1089,20 @@ def _drop_bulk_skill_read_markers(rows: list[dict[str, Any]]) -> None:
                 cleaned = drop_skill_read_markers_from_text(attributes)
                 if cleaned is not None:
                     row[field] = cleaned
+
+
+def _keep_generic_bulk_attributes(rows: list[dict[str, Any]]) -> None:
+    """Keep, in place, only the generic attributes of the bulk rows.
+
+    Attachment references live in the attachment control plane. Conversion takes
+    their namespace out of a span's attributes; no conversion runs on this path,
+    so the same rule is applied to each row here, for attributes sent as an
+    object or as JSON text.
+    """
+    for row in rows:
+        for field in _BULK_ATTRIBUTE_FIELDS:
+            if row.get(field) is not None:
+                row[field] = attributes_as_sent(row[field])
 
 
 def allowed_root_spans_for_request(
@@ -2512,6 +2527,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # No adapter runs on this path, so a skill-read marker a row carries
             # was sent with it: drop it for every project, before the scrub.
             _drop_bulk_skill_read_markers(observation_span_data)
+            _keep_generic_bulk_attributes(observation_span_data)
             # Redact the whole request before any span is stored, so a failure
             # stores none of them.
             requested = len(observation_span_data)
