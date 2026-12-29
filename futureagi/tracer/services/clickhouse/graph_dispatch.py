@@ -113,7 +113,9 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # Sessions cost and token snapshots that summed root spans only; those charts
 # now sum the billable usage of every live member span.
 # 6: retires snapshots where Month on windows over 90 days was bucketed weekly.
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 6
+# 7: retires session snapshots where first/last message in/not_in compiled to
+# 0 = 1.
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.

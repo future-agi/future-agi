@@ -906,8 +906,9 @@ class TestTraceSessionGraphAPI:
             # 3 retired snapshots without latest-live monetary coverage; 4
             # retires those read with whole-second window bounds; 5 retires
             # root-only session cost and token sums; 6 retires weekly-bucketed
-            # Month snapshots on windows over 90 days.
-            "payload_version": 6,
+            # Month snapshots on windows over 90 days; 7 retires session
+            # snapshots where first/last message in/not_in compiled to 0 = 1.
+            "payload_version": 7,
             "organization_id": GRAPH_ORGANIZATION_ID,
             "workspace_id": GRAPH_WORKSPACE_ID,
         }
