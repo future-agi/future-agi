@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Value, When
 from django.db.models.fields.json import KeyTextTransform
@@ -15,14 +15,26 @@ from simulate.models import (
     CallExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    SimulateEvalConfig,
     TestExecution,
 )
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
+    ERRORED_EVAL_STATUSES,
     HARNESS_ERROR,
+    SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
+    EvalScoringSpec,
+    LiveEvals,
+    judge_stored_eval,
+    judged_by_required_evals,
+    live_eval_specs_by_run_test,
 )
-from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
+from simulate.types import is_worker_subject
+from simulate.utils.processing_outcomes import (
+    HARNESS_VERDICT_WITHHELD_KEY,
+    REASON_INPUT_MISSING,
+)
 
 _TERMINAL = frozenset(
     {
@@ -287,6 +299,78 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
     )
 
 
+def _configured_eval_verdict(eval_data: Any, spec: EvalScoringSpec) -> str | None:
+    """One configured eval's verdict on a stored call output, matching ``call_outcome``."""
+    if not isinstance(eval_data, dict):
+        return None
+    if eval_data.get("reason_code") == REASON_INPUT_MISSING:
+        return "error"
+    status = str(eval_data.get("status") or "").strip().lower()
+    if status in ERRORED_EVAL_STATUSES:
+        return "error"
+    if status in SKIPPED_EVAL_STATUSES:
+        return "skipped"
+    if status == "pending":
+        return None
+    return judge_stored_eval(eval_data, spec).outcome
+
+
+def _receipt_outcome_with_evals(
+    *,
+    outcome: str,
+    call_outcome: str,
+    call_status: str | None,
+    eval_outputs: Any,
+    live_evals: LiveEvals,
+    required_ids: frozenset[str],
+    by_required: bool,
+) -> tuple[str, bool]:
+    """Adjust a current receipt's graded outcome for configured evaluation verdicts.
+
+    Mirrors ``call_outcome`` / ``_outcome_by_required`` so ``outcome_passed``,
+    ``outcome_failed``, ``outcome_skipped``, ``outcome_no_score``, ``outcome_status``,
+    and ``pass_rate`` reflect required (and active) evaluation failures consistently
+    with ``graded_passed`` / ``graded_measured`` / ``graded_pass_rate``.
+    """
+    is_no_score = call_outcome == NO_SCORE
+    if (
+        outcome in ("cancelled", "errored", "failed")
+        or call_status != CallExecution.CallStatus.COMPLETED
+        or not isinstance(eval_outputs, dict)
+        or not eval_outputs
+    ):
+        return outcome, is_no_score
+
+    if by_required:
+        required_verdicts = {
+            _configured_eval_verdict(data, live_evals[eval_id].spec)
+            for eval_id in required_ids
+            if isinstance((data := eval_outputs.get(eval_id)), dict)
+            and not is_worker_subject(data.get("subject"))
+        }
+        if "failed" in required_verdicts:
+            return "failed", False
+        if outcome == "passed" and (
+            "error" in required_verdicts or "skipped" in required_verdicts
+        ):
+            return "skipped", False
+        return outcome, is_no_score
+
+    verdicts = {
+        _configured_eval_verdict(data, live.spec)
+        for eval_id, live in live_evals.items()
+        if isinstance((data := eval_outputs.get(eval_id)), dict)
+        and not is_worker_subject(data.get("subject"))
+    }
+    if "failed" in verdicts:
+        return "failed", False
+    if outcome == NO_SCORE and "passed" in verdicts:
+        return ("skipped", False) if "error" in verdicts else ("passed", False)
+    if outcome == "passed" and "error" in verdicts:
+        return "skipped", False
+    return outcome, is_no_score
+
+
 def receipt_outcome_counts(
     job_ids: Iterable[uuid.UUID],
     *,
@@ -294,8 +378,10 @@ def receipt_outcome_counts(
 ) -> dict[uuid.UUID, ReceiptTally]:
     """Each job's receipts counted by status, and how many of each belong to a call with no score.
 
-    A call the user stopped counts as cancelled, receipt or not. Soft-deleted calls are not counted. ``job_ids`` must
-    already be scoped to the caller."""
+    A call the user stopped counts as cancelled, receipt or not. Soft-deleted calls are not counted.
+    Configured evaluation verdicts (including required-evaluation failures, errors, and skips) adjust
+    each current receipt's graded outcome so run summaries agree with ``graded_passed`` /
+    ``graded_measured``. ``job_ids`` must already be scoped to the caller."""
     job_list = list(jobs) if jobs is not None else None
     job_ids = [job.pk for job in job_list] if job_list is not None else list(job_ids)
     tallies: dict[uuid.UUID, ReceiptTally] = {}
@@ -308,13 +394,26 @@ def receipt_outcome_counts(
 
     current = Q(pk__in=[])
     selected_reruns = Q(pk__in=[])
-    job_rows = (
-        job_list
-        if job_list is not None
-        else HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
-            "id", "current_attempt_number", "payload"
+    if job_list is not None:
+        job_rows = job_list
+        eval_run_test_ids = {job.run_test_id for job in job_rows if job.run_test_id}
+    else:
+        job_rows = list(
+            HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids)
+            .annotate(
+                _has_evals=Exists(
+                    SimulateEvalConfig.objects.filter(
+                        run_test_id=OuterRef("run_test_id"), deleted=False
+                    )
+                )
+            )
+            .only("id", "current_attempt_number", "payload", "run_test_id")
         )
-    )
+        eval_run_test_ids = {
+            job.run_test_id
+            for job in job_rows
+            if job.run_test_id and getattr(job, "_has_evals", False)
+        }
     for job in job_rows:
         current |= Q(job_id=job.pk) & current_receipt_filter(job)
         rerun_keys = (job.payload.get("metadata") or {}).get(RERUN_EXECUTION_KEYS)
@@ -331,21 +430,98 @@ def receipt_outcome_counts(
         receipt_of_deleted_call
     )
     call_outcome, outcome = receipt_outcome_expressions()
-    for row in (
-        receipts.annotate(call_outcome=call_outcome, outcome=outcome)
-        .values("job_id", "outcome", "call_outcome")
-        .annotate(count=Count("id"))
-        .order_by()
-    ):
-        tally = tallies.setdefault(
-            row["job_id"], {"by_status": {}, "no_score_by_status": {}}
+
+    eval_context_by_job: dict[uuid.UUID, tuple[LiveEvals, frozenset[str], bool]] = {}
+    if eval_run_test_ids:
+        specs = live_eval_specs_by_run_test(eval_run_test_ids)
+        for job in job_rows:
+            live = specs.get(job.run_test_id) if job.run_test_id else None
+            if live:
+                required = live.required_ids()
+                eval_context_by_job[job.pk] = (
+                    live,
+                    required,
+                    judged_by_required_evals(required),
+                )
+
+    plain_job_ids = [
+        job.pk for job in job_rows if job.pk not in eval_context_by_job
+    ]
+    if plain_job_ids:
+        plain_receipts = (
+            receipts.filter(job_id__in=plain_job_ids)
+            if eval_context_by_job
+            else receipts
         )
-        status = row["outcome"]
-        tally["by_status"][status] = tally["by_status"].get(status, 0) + row["count"]
-        if row["call_outcome"] == NO_SCORE:
-            tally["no_score_by_status"][status] = (
-                tally["no_score_by_status"].get(status, 0) + row["count"]
+        for row in (
+            plain_receipts.annotate(call_outcome=call_outcome, outcome=outcome)
+            .values("job_id", "outcome", "call_outcome")
+            .annotate(count=Count("id"))
+            .order_by()
+        ):
+            tally = tallies.setdefault(
+                row["job_id"], {"by_status": {}, "no_score_by_status": {}}
             )
+            status = row["outcome"]
+            tally["by_status"][status] = (
+                tally["by_status"].get(status, 0) + row["count"]
+            )
+            if row["call_outcome"] == NO_SCORE:
+                tally["no_score_by_status"][status] = (
+                    tally["no_score_by_status"].get(status, 0) + row["count"]
+                )
+
+    if eval_context_by_job:
+        for (
+            job_id,
+            receipt_outcome,
+            receipt_call_outcome,
+            execution_id,
+            exec_call_status,
+            scen_call_status,
+            exec_eval_outputs,
+            scen_eval_outputs,
+        ) in (
+            receipts.filter(job_id__in=eval_context_by_job)
+            .annotate(call_outcome=call_outcome, outcome=outcome)
+            .values_list(
+                "job_id",
+                "outcome",
+                "call_outcome",
+                "execution_id",
+                "execution__call_execution__status",
+                "scenario__call_execution__status",
+                "execution__call_execution__eval_outputs",
+                "scenario__call_execution__eval_outputs",
+            )
+            .order_by()
+        ):
+            live_evals, required_ids, by_required = eval_context_by_job[job_id]
+            call_status = (
+                exec_call_status if execution_id is not None else scen_call_status
+            )
+            eval_outputs = (
+                exec_eval_outputs if execution_id is not None else scen_eval_outputs
+            )
+            final_status, is_no_score = _receipt_outcome_with_evals(
+                outcome=receipt_outcome,
+                call_outcome=receipt_call_outcome,
+                call_status=call_status,
+                eval_outputs=eval_outputs,
+                live_evals=live_evals,
+                required_ids=required_ids,
+                by_required=by_required,
+            )
+            tally = tallies.setdefault(
+                job_id, {"by_status": {}, "no_score_by_status": {}}
+            )
+            tally["by_status"][final_status] = (
+                tally["by_status"].get(final_status, 0) + 1
+            )
+            if is_no_score:
+                tally["no_score_by_status"][final_status] = (
+                    tally["no_score_by_status"].get(final_status, 0) + 1
+                )
     # A rerun can stop or fail before replacing its old receipt. Only a current
     # receipt for this job and call takes precedence over the terminal call status.
     call_receipts = receipts.filter(
