@@ -51106,6 +51106,7 @@ export interface HarnessEnvironmentStoreApi {
 export interface HarnessEnvironmentTableFieldApi {
   /** @minLength 1 */
   name: string;
+  /** @minLength 1 */
   type: string;
 }
 

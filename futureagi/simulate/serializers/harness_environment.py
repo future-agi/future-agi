@@ -1303,7 +1303,7 @@ class HarnessEnvironmentStoreSerializer(serializers.Serializer):
 
 class HarnessEnvironmentTableFieldSerializer(serializers.Serializer):
     name = serializers.CharField()
-    type = serializers.CharField(allow_blank=True)
+    type = serializers.CharField()
 
 
 class HarnessEnvironmentWorldTableSerializer(serializers.Serializer):

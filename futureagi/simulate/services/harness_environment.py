@@ -3471,6 +3471,31 @@ def _world_section(
     }
 
 
+_COLUMN_NOTES = frozenset(
+    {
+        "type",
+        "title",
+        "description",
+        "items",
+        "enum",
+        "default",
+        "nullable",
+        "required",
+        "unique",
+        "primary_key",
+        "references",
+    }
+)
+
+
+def _field_type(declaration: object) -> str:
+    kind = column_type(declaration)
+    if kind:
+        return kind
+    nested = isinstance(declaration, dict) and set(declaration) - _COLUMN_NOTES
+    return "object" if nested else "unknown"
+
+
 def _world_tables(
     stores: Any, contract: dict[str, Any], rules: ActorRules
 ) -> list[WorldTable]:
@@ -3501,7 +3526,7 @@ def _world_tables(
                     "rows": rows if isinstance(rows, int) else 0,
                     "note": note or None,
                     "fields": [
-                        {"name": column, "type": column_type(declaration)}
+                        {"name": column, "type": _field_type(declaration)}
                         for column, declaration in columns.items()
                     ],
                 }

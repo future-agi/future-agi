@@ -131,14 +131,14 @@ def test_world_tables_preserves_flat_column_type_mappings():
             },
             [
                 {"name": "session_id", "type": "TEXT"},
-                {"name": "agent_id", "type": ""},
+                {"name": "agent_id", "type": "unknown"},
             ],
         ),
         (
             {"columns": ["order_id", "status"]},
             [
-                {"name": "order_id", "type": ""},
-                {"name": "status", "type": ""},
+                {"name": "order_id", "type": "unknown"},
+                {"name": "status", "type": "unknown"},
             ],
         ),
         (
@@ -174,7 +174,7 @@ def test_world_tables_preserves_flat_column_type_mappings():
             [
                 {"name": "email", "type": "string"},
                 {"name": "relevance", "type": "integer | null"},
-                {"name": "meta", "type": ""},
+                {"name": "meta", "type": "unknown"},
             ],
         ),
         (
@@ -227,10 +227,10 @@ def test_world_tables_preserves_flat_column_type_mappings():
             },
             [
                 {"name": "product_id", "type": "string"},
-                {"name": "offers", "type": ""},
-                {"name": "status", "type": ""},
-                {"name": "total", "type": ""},
-                {"name": "note", "type": ""},
+                {"name": "offers", "type": "object"},
+                {"name": "status", "type": "unknown"},
+                {"name": "total", "type": "unknown"},
+                {"name": "note", "type": "unknown"},
             ],
         ),
         ({"fields": {}, "primary_key": ["id"]}, []),
@@ -295,11 +295,17 @@ def test_world_tables_preserves_flat_column_type_mappings():
         ({"type": "array", "items": {"type": "string"}}, []),
         (
             {"event_id": "text", "properties": {"plan": {"type": "text"}}},
-            [{"name": "event_id", "type": "text"}, {"name": "properties", "type": ""}],
+            [
+                {"name": "event_id", "type": "text"},
+                {"name": "properties", "type": "object"},
+            ],
         ),
         (
             {"title": {"type": "text"}, "properties": {"plan": {"type": "text"}}},
-            [{"name": "title", "type": "text"}, {"name": "properties", "type": ""}],
+            [
+                {"name": "title", "type": "text"},
+                {"name": "properties", "type": "object"},
+            ],
         ),
         (None, []),
         ("TEXT", []),
@@ -315,7 +321,8 @@ def test_world_tables_reads_every_declared_table_shape(spec, expected):
 
 @pytest.mark.parametrize("column", ["properties", "fields", "columns", "items"])
 @pytest.mark.parametrize(
-    ("declaration", "kind"), [({"plan": "text"}, ""), ({"type": "jsonb"}, "jsonb")]
+    ("declaration", "kind"),
+    [({"plan": "text"}, "object"), ({"type": "jsonb"}, "jsonb")],
 )
 def test_world_tables_keeps_a_table_whose_object_column_is_named_like_a_wrapper(
     column, declaration, kind
@@ -329,7 +336,7 @@ def test_world_tables_keeps_a_table_whose_object_column_is_named_like_a_wrapper(
 def test_world_tables_keeps_a_type_column_beside_an_object_column():
     assert _fields("events", {"type": "text", "properties": {"plan": "text"}}) == [
         {"name": "type", "type": "text"},
-        {"name": "properties", "type": ""},
+        {"name": "properties", "type": "object"},
     ]
 
 
