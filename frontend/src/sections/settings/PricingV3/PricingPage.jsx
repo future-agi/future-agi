@@ -1009,6 +1009,7 @@ function securityPackPlans(pricingV2) {
   };
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function resolveMatrixPlans(plansData, { isAnnual = false } = {}) {
   const hasV2 = hasV2MatrixPlans(plansData);
   if (hasV2) {
@@ -1054,6 +1055,7 @@ const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
   evals: ["eval_code_checks", "eval_judge_runs"],
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatCatalogUnitPrice(price) {
   const num = Number(price);
   if (!Number.isFinite(num)) return "$0.00";
@@ -1083,6 +1085,7 @@ const gatewayMarkup = (pricing) =>
     maximumFractionDigits: 2,
   })}% markup`;
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function buildPlatformSummaryRateRows(
   pricing,
   { isOlderPlan = false } = {},
@@ -1132,6 +1135,7 @@ export function buildPlatformSummaryRateRows(
   });
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function buildCatalogUsageRateRows(
   pricing,
   { isOlderPlan = false } = {},
