@@ -302,12 +302,13 @@ def _v2_eval_judge_usd_rate() -> float:
             tier_usd = first_tier[1]
         else:
             tier_usd = getattr(first_tier, "usd", None)
-        try:
-            value = float(tier_usd)
-        except (TypeError, ValueError, UnboundLocalError):
-            value = default_rate
-        if isfinite(value) and value > 0:
-            return value
+        if tier_usd is not None:
+            try:
+                value = float(tier_usd)
+            except (TypeError, ValueError):
+                value = default_rate
+            if isfinite(value) and value > 0:
+                return value
 
     usd = (
         rate_config.get("usd")
