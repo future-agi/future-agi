@@ -72,6 +72,7 @@ type Server struct {
 	serverInfo            Implementation
 	sseClients            map[string]chan []byte // session ID → SSE channel
 	sseMu                 sync.RWMutex
+	legacySSE             map[string]*legacySSESession
 	guard                 ToolCallGuard    // optional static pre/post tool call guardrail
 	orgGuardFactory       OrgGuardFactory  // optional per-org input/output guardrail builder
 	orgRateCounters       sync.Map         // "<org>\x00<tool>" → *orgToolRateCounter
@@ -151,6 +152,7 @@ func NewServer(cfg ServerConfig) *Server {
 			Version: "1.0.0",
 		},
 		sseClients: make(map[string]chan []byte),
+		legacySSE:  make(map[string]*legacySSESession),
 	}
 }
 

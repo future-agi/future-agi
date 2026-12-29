@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -69,18 +70,28 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 	if p.closed {
 		return errors.New("pool closed")
 	}
+	var loadMsgs *map[string]string
 	if len(errs) > 0 {
 		msgs := make(map[string]string, len(errs))
+		var fatal []error
 		for id, err := range errs {
-			// Served as last_error by /-/mcp/status.
-			msgs[id] = "config_invalid: " + withoutAddresses(err.Error())
+			msg := err.Error()
+			if strings.HasPrefix(msg, "catalog_disabled:") {
+				msgs[id] = msg
+				continue
+			}
+			msgs[id] = "config_invalid: " + withoutAddresses(msg)
+			fatal = append(fatal, err)
 		}
-		p.loadErrs.Store(&msgs)
-		p.touch()
-		if !p.accepted.Load() {
-			return fmt.Errorf("%w: %v", ErrNoLastKnownGood, errors.Join(slices.Collect(maps.Values(errs))...))
+		loadMsgs = &msgs
+		if len(specs) == 0 && len(fatal) > 0 {
+			p.loadErrs.Store(loadMsgs)
+			p.touch()
+			if !p.accepted.Load() {
+				return fmt.Errorf("%w: %v", ErrNoLastKnownGood, errors.Join(fatal...))
+			}
+			return nil
 		}
-		return nil
 	}
 	cur := p.current()
 	next := make(map[string]*entry, len(specs))
@@ -143,7 +154,7 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 		}
 	}
 	p.entries.Store(&next)
-	p.loadErrs.Store(nil)
+	p.loadErrs.Store(loadMsgs)
 	p.snapshot.Store(snapshot)
 	p.accepted.Store(true)
 	p.touch()

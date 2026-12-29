@@ -24,16 +24,52 @@ func scanResult(s *Server, cc *CallContext) *Denial {
 
 // scanResource is filled by the scanner to scan a resources/read result.
 // Until then it does nothing. Keep observeHook as its first statement.
-func scanResource(_ *Server, cc *CallContext) *Denial {
+func scanResource(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanResource)
-	return nil
+	if cc.legacy.readResult == nil {
+		return nil
+	}
+	blocks := make([]ContentPart, 0, len(cc.legacy.readResult.Contents))
+	for _, item := range cc.legacy.readResult.Contents {
+		if item.Text != "" {
+			blocks = append(blocks, ContentPart{Type: "text", Text: item.Text})
+		}
+	}
+	if len(blocks) == 0 {
+		return nil
+	}
+	return scanOutputBlocks(s, cc, &ToolCallResult{Content: blocks}, "resource_result_blocked")
 }
 
-// scanPrompt is filled by the scanner to scan a prompts/get result.
-// Until then it does nothing. Keep observeHook as its first statement.
-func scanPrompt(_ *Server, cc *CallContext) *Denial {
+// scanPrompt applies output guardrails to prompt messages.
+func scanPrompt(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanPrompt)
-	return nil
+	if cc.legacy.promptResult == nil {
+		return nil
+	}
+	blocks := make([]ContentPart, 0, len(cc.legacy.promptResult.Messages))
+	for _, msg := range cc.legacy.promptResult.Messages {
+		if msg.Content.Text != "" {
+			blocks = append(blocks, ContentPart{Type: "text", Text: msg.Content.Text})
+		}
+	}
+	if len(blocks) == 0 {
+		return nil
+	}
+	return scanOutputBlocks(s, cc, &ToolCallResult{Content: blocks}, "prompt_result_blocked")
+}
+
+func scanOutputBlocks(s *Server, cc *CallContext, synthetic *ToolCallResult, code string) *Denial {
+	prev := cc.legacy.toolResult
+	cc.legacy.toolResult = synthetic
+	defer func() { cc.legacy.toolResult = prev }()
+	d := s.Deps().Scanner.ScanResult(cc)
+	if d != nil && code != "" {
+		out := *d
+		out.Code = code
+		return &out
+	}
+	return d
 }
 
 // identityShaper is Deps.ResultShaper's default: results pass unchanged and
