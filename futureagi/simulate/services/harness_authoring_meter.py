@@ -19,6 +19,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from agentcc.services.auth_bridge import (
+    KEY_NOT_HELD_TOMBSTONED,
+    REVOCATION_NOT_BROADCAST,
+)
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from simulate.models import HarnessAuthoringKey, HarnessAuthoringRequest
@@ -403,14 +407,28 @@ def revoke_attempt_keys(attempt_id):
 
 
 def _revoke(key):
+    """Revoke ``key`` on the gateway; the sweep repeats this until it is confirmed.
+
+    A revoked key leaves the key list that gateways load, so a gateway may have dropped
+    it before a retry arrives. It then answers ``revocation_not_broadcast`` every time,
+    the same as when it could not reach the other replicas. That does not confirm the
+    revoke, but the key's expiry does: gateways refuse an expired key.
+    """
     try:
         get_gateway_client().revoke_key(key_id(key))
     except (GatewayClientError, httpx.HTTPError) as exc:
-        if getattr(exc, "status_code", None) != 404:
-            logger.error(
-                "authoring_meter_revoke_failed key=%s error=%s",
+        status = getattr(exc, "status_code", None)
+        code = getattr(exc, "error_code", None)
+        gone = status == 404 or (status == 503 and code == KEY_NOT_HELD_TOMBSTONED)
+        if not gone and key.expires_at > timezone.now():
+            expected = status == 503 and code == REVOCATION_NOT_BROADCAST
+            logger.log(
+                logging.WARNING if expected else logging.ERROR,
+                "authoring_meter_revoke_failed key=%s error=%s status=%s code=%s",
                 key.id,
                 type(exc).__name__,
+                status,
+                code,
             )
             return
     key.revocation_confirmed_at = timezone.now()
