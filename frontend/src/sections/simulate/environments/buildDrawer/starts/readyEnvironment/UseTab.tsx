@@ -130,7 +130,8 @@ export default function UseTab({
   const chatEndpoint =
     modality === "text" &&
     (effectiveAgent?.provider === "others" ||
-      effectiveAgent?.source === "others");
+      effectiveAgent?.source === "others" ||
+      effectiveAgent?.source === "chat_endpoint");
   const rules = runRulesOf({ fit, counted, lockedBenchmark, chatEndpoint });
 
   return (

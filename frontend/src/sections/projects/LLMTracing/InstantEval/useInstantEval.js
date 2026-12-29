@@ -876,8 +876,11 @@ export function useLiveQuestions(projectId, { enabled = true, page = 0 } = {}) {
   };
 }
 
+const NO_LIVE_TASK_COUNT = { count: null, sampled: false };
+
 /**
- * How many answers a live task has saved, or null until it is known. Read
+ * How many answers a live task has saved (`count`, null until it is known),
+ * and whether the logs counted only its newest entries (`sampled`). Read
  * again every minute while enabled: the count comes with the task's logs.
  */
 export function useLiveTaskCount(taskId, { enabled = true } = {}) {
@@ -889,14 +892,17 @@ export function useLiveTaskCount(taskId, { enabled = true } = {}) {
         params: { eval_task_id: taskId },
         signal,
       });
-      const count = result(response)?.success_count;
-      return typeof count === "number" ? count : null;
+      const logs = result(response);
+      const count = logs?.success_count;
+      return typeof count === "number"
+        ? { count, sampled: logs.counts_sampled === true }
+        : null;
     },
     staleTime: LIVE_REFRESH_MS,
     refetchInterval: enabled ? LIVE_REFRESH_MS : false,
     meta: { errorHandled: true },
   });
-  return query.data ?? null;
+  return query.data ?? NO_LIVE_TASK_COUNT;
 }
 
 // The most live questions whose answer split one read brings back.

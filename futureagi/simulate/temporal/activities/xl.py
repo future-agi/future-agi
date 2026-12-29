@@ -2778,10 +2778,14 @@ def _run_tool_evaluation_standalone(
         agent_definition = test_execution.agent_definition
         if not agent_definition:
             agent_definition = test_execution.run_test.agent_definition
-        agent_type = agent_definition.agent_type
-        is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        agent_type = agent_definition.agent_type if agent_definition else None
+        is_text_agent = (
+            agent_type == AgentDefinition.AgentTypeChoices.TEXT
+            or call_execution.simulation_call_type
+            == CallExecution.SimulationCallType.TEXT
+        )
 
-        if is_text_agent:
+        if is_text_agent and not livekit:
             logger.info("Processing TEXT agent - using chat session data")
             try:
                 from ee.agenthub.tool_eval_agent.adapters import (

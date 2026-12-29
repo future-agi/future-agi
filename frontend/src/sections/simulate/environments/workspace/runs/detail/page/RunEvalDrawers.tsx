@@ -45,7 +45,6 @@ export default function RunEvalDrawers({
           onClose={onCloseAllEvals}
           env={env}
           runTestId={testId}
-          executionId={executionId}
           canRun={executionStatus === "completed"}
           grading={executionStatus === "evaluating"}
           rerunPending={evalRun.isPending}

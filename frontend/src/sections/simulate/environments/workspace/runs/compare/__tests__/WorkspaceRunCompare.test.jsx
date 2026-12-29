@@ -329,7 +329,7 @@ describe("RunCompare", () => {
     expect(screen.queryByText("Couldn't compare these runs")).toBeNull();
     expect(screen.getAllByTestId("compare-run-pill")).toHaveLength(3);
     expect(
-      screen.getAllByText("refund-double-charge · Trial 1")[0],
+      screen.getAllByText("Routine refund · Trial 1")[0],
     ).toBeInTheDocument();
   });
 
@@ -567,12 +567,8 @@ describe("RunCompare", () => {
     // A row per refund trial, each named with its trial; run 3 played neither.
     expect(screen.getAllByText("Impatient caller")).toHaveLength(2);
     expect(screen.getAllByText("Not run")).toHaveLength(2);
-    expect(
-      screen.getByText("refund-double-charge · Trial 1"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("refund-double-charge · Trial 2"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Routine refund · Trial 1")).toBeInTheDocument();
+    expect(screen.getByText("Routine refund · Trial 2")).toBeInTheDocument();
   });
 
   it("lists a call's sub-goals on hover of its count", async () => {
@@ -640,7 +636,7 @@ describe("RunCompare", () => {
   it("opens a row's calls side by side, one run per column", async () => {
     renderCompare();
     await loaded();
-    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
@@ -655,7 +651,7 @@ describe("RunCompare", () => {
   it("brings the row's drawer back when its call is closed", async () => {
     renderCompare();
     await loaded();
-    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
     await screen.findByText(`Hello from ${CALL.aRefund1}`);
 
     fireEvent.click(screen.getAllByRole("button", { name: "Open call" })[0]);
@@ -694,7 +690,7 @@ describe("RunCompare", () => {
       .querySelectorAll("tbody tr")
       .forEach((tr) => expect(tr).not.toHaveAttribute("tabindex"));
     const open = screen.getByRole("button", {
-      name: "Open calls for refund-double-charge · Trial 1",
+      name: "Open calls for Routine refund · Trial 1",
     });
     open.focus();
 
@@ -781,7 +777,7 @@ describe("RunCompare", () => {
   it("keeps the open row's drawer when a refetch drops the row", async () => {
     renderCompare();
     await loaded();
-    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
@@ -823,7 +819,7 @@ describe("RunCompare", () => {
 
     await waitFor(() => expect(lastParams().group_by).toBe("status"));
     expect(
-      screen.getAllByText("refund-double-charge · Trial 1")[0],
+      screen.getAllByText("Routine refund · Trial 1")[0],
     ).toBeInTheDocument();
   });
 
@@ -962,7 +958,7 @@ describe("RunCompare", () => {
     response.rows[0].calls[RUN.a] = [{ ...first, trial_index: null }];
     renderCompare({ response });
     await loaded();
-    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
 
     // The untagged baseline call stands in for the row's trial.
     expect(

@@ -32175,9 +32175,14 @@ export interface BulkCreateScoresApi {
   project_id?: string;
 }
 
+export type BulkCreateScoresResultApiFailedReasons = { [key: string]: string };
+
 export interface BulkCreateScoresResultApi {
   scores: ScoreApi[];
   errors: string[];
+  failed_labels: string[];
+  failed_reasons: BulkCreateScoresResultApiFailedReasons;
+  success_labels: string[];
 }
 
 export interface BulkCreateScoresResponseApi {
@@ -73330,7 +73335,7 @@ export interface DashboardWidgetExportApi {
   width?: number;
   /**
    * @minimum 1
-   * @maximum 100
+   * @maximum 10000
    */
   height?: number;
   query_config?: DashboardWidgetExportApiQueryConfig;
@@ -74531,8 +74536,8 @@ export interface DashboardWidgetApi {
    */
   width?: number;
   /**
-   * @minimum -2147483648
-   * @maximum 2147483647
+   * @minimum 1
+   * @maximum 10000
    */
   height?: number;
   /** Saved query in the same shape as the dashboard query request: time_range and metrics are required once any metric is set, with optional workflow, project_ids, granularity, filters, and breakdowns. */
@@ -77011,6 +77016,9 @@ export interface EvalTaskLogsResultApi {
   warnings_count: number;
   total_count: number;
   target_count: number;
+  counts_sampled: boolean;
+  /** @minimum 1 */
+  counts_row_limit: number;
   error_groups: EvalTaskLogsErrorGroupApi[];
   warning_groups: EvalTaskLogsWarningGroupApi[];
   error_groups_truncated: boolean;
@@ -77923,6 +77931,7 @@ export interface ExportScheduleReadApi {
   destination?: ExportDestinationReadApi;
   readonly interval?: ExportScheduleReadApiInterval;
   readonly last_run_at?: string;
+  readonly last_status?: string;
   readonly enabled?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
@@ -78676,6 +78685,7 @@ export interface OverviewResponseApi {
   pattern_summary: PatternSummaryApi;
   representative_traces: RepresentativeTraceApi[];
   representative_total?: number;
+  users_in_window?: number;
   /** @minLength 1 */
   voice_provider?: string;
 }
@@ -78827,6 +78837,7 @@ export interface TracesTabResponseApi {
   aggregates: TracesAggregatesApi;
   traces: TracesListRowApi[];
   total: number;
+  total_exact: boolean;
 }
 
 export interface TracesTabApiResponseApi {
@@ -86410,6 +86421,7 @@ export interface SharedLinkListApi {
   readonly resource_id?: string;
   /** @minLength 1 */
   readonly token?: string;
+  readonly token_revision?: number;
   readonly access_type?: SharedLinkListApiAccessType;
   readonly is_active?: boolean;
   readonly expires_at?: string;
@@ -86493,6 +86505,7 @@ export interface SharedLinkDetailApi {
   readonly resource_id?: string;
   /** @minLength 1 */
   readonly token?: string;
+  readonly token_revision?: number;
   readonly access_type?: SharedLinkDetailApiAccessType;
   readonly is_active?: boolean;
   readonly expires_at?: string;
@@ -87124,6 +87137,51 @@ export interface TopicAlertApi {
 export interface TopicAlertResponseApi {
   status?: boolean;
   result: TopicAlertApi;
+}
+
+export type UserAlertMonitorEntitlementResponseApiType =
+  (typeof UserAlertMonitorEntitlementResponseApiType)[keyof typeof UserAlertMonitorEntitlementResponseApiType];
+
+export const UserAlertMonitorEntitlementResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type UserAlertMonitorEntitlementResponseApiDetails = {
+  [key: string]: string[];
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
+  [key: string]: unknown;
+};
+
+export interface UserAlertMonitorEntitlementResponseApi {
+  status?: boolean;
+  type?: UserAlertMonitorEntitlementResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error: ApiErrorObjectApi;
+  attr?: string;
+  details?: UserAlertMonitorEntitlementResponseApiDetails;
+  upgrade_required: boolean;
+  /** Any valid JSON value. */
+  upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
 }
 
 export interface TopicAlertNowApi {
@@ -92395,7 +92453,7 @@ export interface TraceListTableRowApi {
   model?: string | null;
   provider?: string | null;
   user_id?: string | null;
-  trace_session_id?: string | null;
+  session_id?: string | null;
   cost?: number | null;
   total_tokens?: number | null;
   prompt_tokens?: number | null;
@@ -93163,21 +93221,22 @@ export interface UserAlertMonitorApi {
   auto_threshold_time_window?: number;
   /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
   threshold_rule?: UserAlertMonitorApiThresholdRule;
-  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  /**
+   * Anomaly detection: how many standard deviations from the mean count as an anomaly.
+   * @minimum 0.1
+   * @maximum 50
+   */
   anomaly_std_multiplier?: number;
   /**
    * Anomaly detection: how many past evaluation periods form the baseline.
-   * @minimum 0
-   * @maximum 2147483647
+   * @minimum 3
+   * @maximum 90
    */
   anomaly_history_periods?: number;
-  /**
-   * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
-   * @maxLength 32
-   */
-  last_evaluation_state?: string;
+  /** Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check. */
+  readonly last_evaluation_state?: string;
   /** Anomaly detection: when the last check ran. */
-  last_evaluation_at?: string;
+  readonly last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
@@ -93196,51 +93255,6 @@ export interface UserAlertMonitorCreateResponseApi {
   status: true;
   /** @minLength 1 */
   result: string;
-}
-
-export type UserAlertMonitorEntitlementResponseApiType =
-  (typeof UserAlertMonitorEntitlementResponseApiType)[keyof typeof UserAlertMonitorEntitlementResponseApiType];
-
-export const UserAlertMonitorEntitlementResponseApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
-} as const;
-
-export type UserAlertMonitorEntitlementResponseApiDetails = {
-  [key: string]: string[];
-};
-
-/**
- * Any valid JSON value.
- */
-export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
-  [key: string]: unknown;
-};
-
-export interface UserAlertMonitorEntitlementResponseApi {
-  status?: boolean;
-  type?: UserAlertMonitorEntitlementResponseApiType;
-  code?: string;
-  detail?: string;
-  result?: string;
-  message?: string;
-  error: ApiErrorObjectApi;
-  attr?: string;
-  details?: UserAlertMonitorEntitlementResponseApiDetails;
-  upgrade_required: boolean;
-  /** Any valid JSON value. */
-  upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
 }
 
 export type UserAlertMonitorBulkMuteRequestApiStatusItem =
@@ -93504,21 +93518,22 @@ export interface UserAlertMonitorPreviewGraphApi {
   auto_threshold_time_window?: number;
   /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
   threshold_rule?: UserAlertMonitorPreviewGraphApiThresholdRule;
-  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  /**
+   * Anomaly detection: how many standard deviations from the mean count as an anomaly.
+   * @minimum 0.1
+   * @maximum 50
+   */
   anomaly_std_multiplier?: number;
   /**
    * Anomaly detection: how many past evaluation periods form the baseline.
-   * @minimum 0
-   * @maximum 2147483647
+   * @minimum 3
+   * @maximum 90
    */
   anomaly_history_periods?: number;
-  /**
-   * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
-   * @maxLength 32
-   */
-  last_evaluation_state?: string;
+  /** Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check. */
+  readonly last_evaluation_state?: string;
   /** Anomaly detection: when the last check ran. */
-  last_evaluation_at?: string;
+  readonly last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
@@ -106049,6 +106064,7 @@ export const SimulateAgentDefinitionsListSourceItem = {
   bland: "bland",
   eleven_labs: "eleven_labs",
   phone: "phone",
+  chat_endpoint: "chat_endpoint",
 } as const;
 
 export type SimulateAgentDefinitionsListEnvironmentsItem =
@@ -109256,6 +109272,10 @@ export type TracerFeedIssuesTracesListParams = {
    * @minimum 0
    */
   offset?: number;
+  /**
+   * @maxLength 200
+   */
+  search?: string;
 };
 
 export type TracerFeedIssuesTrendsListParams = {

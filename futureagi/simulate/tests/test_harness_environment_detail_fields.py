@@ -123,7 +123,8 @@ def test_the_world_lists_only_its_own_tables(organization, workspace):
             "tables": [
                 {
                     **table,
-                    "internal": table["name"] == "harness_seed_sentinel",
+                    "internal": table["name"]
+                    in {"_alk_actors", "harness_seed_sentinel"},
                     "columns": None,
                 }
                 for table in STORES[0]["tables"]
@@ -304,6 +305,7 @@ def test_each_non_latin_key_shows_its_own_document(first, second, keyed_by):
             id=uuid4(),
             scenario_id=uuid4(),
             scenario_key=key,
+            name="",
             scenario=None,
             dataset_row_id=None,
             call_execution_id=None,

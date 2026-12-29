@@ -21,7 +21,8 @@ NORMAL = "normal"
 ANOMALY = "anomaly"
 INSUFFICIENT_HISTORY = "insufficient_history"
 
-# Range the monitor form and API accept.
+# Range the monitor API accepts (UserAlertMonitorSerializer); a row saved
+# before it was enforced falls back to the defaults in ``anomaly_settings``.
 MIN_STD_MULTIPLIER = 0.1
 MAX_STD_MULTIPLIER = 50.0
 MAX_HISTORY_PERIODS = 90
@@ -38,6 +39,14 @@ _COUNT_METRICS = frozenset({"count_of_errors"})
 # many periods it asks for and however long a period is.
 MAX_HISTORY_DAYS = 90
 
+# A total over a window longer than this (a 30-day spend) is judged from the
+# buckets of this size before it: whole windows before the current one would
+# not fit MIN_HISTORY_PERIODS of them in MAX_HISTORY_DAYS. Rolling totals of
+# the window would overlap and understate how much one total varies, so the
+# band is the prediction interval of a sum of independent buckets
+# (``evaluate_total_anomaly``).
+ROLLING_BUCKET_SECONDS = 24 * 60 * 60
+
 
 @dataclass(frozen=True)
 class AnomalyResult:
@@ -46,6 +55,9 @@ class AnomalyResult:
     std: float | None = None
     lower: float | None = None
     upper: float | None = None
+    # How many history values were used, and the band edge the operator watches.
+    count: int = 0
+    edge: float | None = None
 
 
 def _finite(values) -> list[float]:
@@ -74,6 +86,41 @@ def max_history_periods(period_seconds: int) -> int:
         return MAX_HISTORY_PERIODS
     days = MAX_HISTORY_DAYS * 24 * 60 * 60
     return max(1, min(MAX_HISTORY_PERIODS, days // period_seconds))
+
+
+def anomaly_settings(
+    std_multiplier: float | None,
+    history_periods: int | None,
+    period_seconds: int,
+    *,
+    default_std_multiplier: float,
+    default_history_periods: int,
+) -> tuple[float, int]:
+    """``(k, periods)`` a check uses: a stored value outside the accepted range
+    falls back to the default, and the periods are capped at
+    ``max_history_periods``."""
+    k = default_std_multiplier
+    if std_multiplier is not None:
+        try:
+            number = float(std_multiplier)
+        except (TypeError, ValueError):
+            number = math.nan
+        if math.isfinite(number) and MIN_STD_MULTIPLIER <= number <= MAX_STD_MULTIPLIER:
+            k = number
+    periods = default_history_periods
+    if history_periods is not None and history_periods >= MIN_HISTORY_PERIODS:
+        periods = int(history_periods)
+    return k, min(periods, max_history_periods(period_seconds))
+
+
+def max_rolling_periods(window_seconds: int, bucket_seconds: int) -> int:
+    """Most rolling totals of ``window_seconds`` whose buckets, ending at the
+    bucket boundary at or before the current window's start, all start within
+    MAX_HISTORY_DAYS of now (alignment can cost up to one bucket)."""
+    width = window_seconds // bucket_seconds
+    days = MAX_HISTORY_DAYS * 24 * 60 * 60
+    buckets = (days - window_seconds - bucket_seconds) // bucket_seconds
+    return max(0, buckets - width + 1)
 
 
 def aligned_history_window(
@@ -107,31 +154,88 @@ def evaluate_anomaly(
     """
     values = _finite(history)
     if len(values) < max(2, min_history):
-        return AnomalyResult(INSUFFICIENT_HISTORY)
+        return AnomalyResult(INSUFFICIENT_HISTORY, count=len(values))
+    mean, std = _mean_std(values)
+    return _verdict(current, mean, std, k, operator, metric_floor, len(values))
 
+
+def evaluate_total_anomaly(
+    current: float,
+    buckets,
+    window_buckets: int,
+    k: float,
+    operator: str,
+    metric_floor: float = 0.0,
+) -> AnomalyResult:
+    """Judge ``current``, a total over ``window_buckets`` buckets, against the
+    past buckets (oldest first; None, a bucket with no spend, counts as 0).
+
+    The band is the prediction interval of a sum of ``window_buckets``
+    independent buckets: mean ``w * m`` and std ``s * sqrt(w + w**2 / n)`` from
+    the buckets' mean ``m``, sample std ``s`` and count ``n``. Fewer buckets
+    than one window holds are not a baseline.
+    """
+    values = _finite(0.0 if value is None else value for value in buckets or [])
+    if len(values) < max(2, MIN_HISTORY_PERIODS, window_buckets):
+        return AnomalyResult(INSUFFICIENT_HISTORY, count=len(values))
+    mean, std = _mean_std(values)
+    count = len(values)
+    total_std = std * math.sqrt(window_buckets + window_buckets**2 / count)
+    return _verdict(
+        current, mean * window_buckets, total_std, k, operator, metric_floor, count
+    )
+
+
+def _mean_std(values: list[float]) -> tuple[float, float]:
+    """Mean and sample (n - 1) standard deviation of two or more values."""
     mean = sum(values) / len(values)
     std = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1))
+    return mean, std
+
+
+def _verdict(
+    current: float,
+    mean: float,
+    std: float,
+    k: float,
+    operator: str,
+    metric_floor: float,
+    count: int,
+) -> AnomalyResult:
     width = k * max(std, abs(mean) * RELATIVE_BAND_FLOOR, metric_floor)
     lower, upper = mean - width, mean + width
 
     if operator == "less_than":
+        edge = lower
         outside = current < lower
     else:
+        edge = upper
         outside = current > upper
-    return AnomalyResult(ANOMALY if outside else NORMAL, mean, std, lower, upper)
+    return AnomalyResult(
+        ANOMALY if outside else NORMAL, mean, std, lower, upper, count, edge
+    )
 
 
 def full_period_values(
-    rows, start: datetime, end: datetime, period_seconds: int
-) -> list[float]:
+    rows,
+    start: datetime,
+    end: datetime,
+    period_seconds: int,
+    *,
+    zero_fill: bool = False,
+) -> list[float | None]:
     """Values of the buckets that lie fully inside ``[start, end]``.
 
     Time-series buckets are aligned to the epoch, not to the history window,
     so the first and last may be partial; a partial period would pull the
     baseline down.
+
+    ``zero_fill``: a period with no row after the first period that has one
+    counts as 0 (earlier periods stay unknown). A NULL bucket stays None,
+    which ``evaluate_anomaly`` ignores.
     """
     period = timedelta(seconds=period_seconds)
-    values = []
+    found: list[tuple[datetime, float | None]] = []
     for row in rows or []:
         timestamp = row.get("timestamp")
         if not isinstance(timestamp, datetime):
@@ -139,5 +243,12 @@ def full_period_values(
         if timestamp.tzinfo is None and start.tzinfo is not None:
             timestamp = timestamp.replace(tzinfo=start.tzinfo)
         if timestamp >= start and timestamp + period <= end:
-            values.append(row.get("value"))
-    return values
+            found.append((timestamp, row.get("value")))
+    if zero_fill and found:
+        by_start = dict(found)
+        moment = min(by_start)
+        found = []
+        while moment + period <= end:
+            found.append((moment, by_start.get(moment, 0.0)))
+            moment += period
+    return [value for _, value in found]

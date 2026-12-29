@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from simulate.models import Scenarios
 from simulate.views.run_results_v3 import CallExecutionV3DetailView, _call_detail_etag
 
 
@@ -36,6 +37,8 @@ def _make_call(
     agent_def_name: str = "Support Agent",
     scenario_updated: datetime | None = None,
     scenario_name: str = "Billing Scenario",
+    scenario_type: str = Scenarios.ScenarioTypes.SCRIPT,
+    source_scenario_name: str | None = None,
     persona: dict | None = None,
     **extra_fields,
 ):
@@ -55,12 +58,16 @@ def _make_call(
             id=scenario_id,
             name=scenario_name,
             description="Scenario description",
+            scenario_type=scenario_type,
+            dataset_id=None,
+            metadata={},
             updated_at=scenario_updated or updated_at,
         ),
         hosted_harness_execution=SimpleNamespace(
             source_scenario=SimpleNamespace(
                 id="55555555-5555-5555-5555-555555555555",
-                name=scenario_name,
+                scenario_key="billing",
+                name=source_scenario_name or scenario_name,
                 persona=persona if persona is not None else {"role": "customer"},
                 updated_at=scenario_updated or updated_at,
             )
@@ -406,6 +413,27 @@ class CallDetailETagTests(SimpleTestCase):
         self.assertEqual(graph_resp.status_code, 200)
         self.assertNotEqual(graph_resp["ETag"], etag_v1)
         graph_build.assert_called_once()
+
+    def test_a_change_of_the_shown_scenario_name_invalidates_etag(self) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        names = {
+            "scenario_name": "Starter environment",
+            "source_scenario_name": "Refund a damaged item",
+        }
+        first_resp, _ = _call_get(_make_call(updated_at=ts, **names))
+
+        second_resp, mock_build = _call_get(
+            _make_call(
+                updated_at=ts,
+                scenario_type=Scenarios.ScenarioTypes.DATASET,
+                **names,
+            ),
+            if_none_match=first_resp["ETag"],
+        )
+
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertNotEqual(second_resp["ETag"], first_resp["ETag"])
+        mock_build.assert_called_once()
 
     def test_earlier_attempts_update_invalidates_etag(self) -> None:
         ts1 = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)

@@ -29813,6 +29813,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "503": {
                         "description": "",
                         "schema": {
@@ -102205,7 +102211,8 @@
                                 "retell",
                                 "bland",
                                 "eleven_labs",
-                                "phone"
+                                "phone",
+                                "chat_endpoint"
                             ]
                         },
                         "collectionFormat": "multi"
@@ -137548,6 +137555,13 @@
                         "type": "integer",
                         "default": 0,
                         "minimum": 0
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
                     }
                 ],
                 "responses": {
@@ -153356,7 +153370,7 @@
                     "402": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
                         }
                     },
                     "403": {
@@ -267643,7 +267657,10 @@
         "BulkCreateScoresResult": {
             "required": [
                 "scores",
-                "errors"
+                "errors",
+                "failed_labels",
+                "failed_reasons",
+                "success_labels"
             ],
             "type": "object",
             "properties": {
@@ -267654,6 +267671,28 @@
                     }
                 },
                 "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed_reasons": {
+                    "title": "Failed reasons",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "success_labels": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -368805,7 +368844,7 @@
                     "title": "Height",
                     "type": "integer",
                     "default": 4,
-                    "maximum": 100,
+                    "maximum": 10000,
                     "minimum": 1
                 },
                 "query_config": {
@@ -370803,8 +370842,8 @@
                 "height": {
                     "title": "Height",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": -2147483648
+                    "maximum": 10000,
+                    "minimum": 1
                 },
                 "query_config": {
                     "title": "Query config",
@@ -376033,6 +376072,8 @@
                 "warnings_count",
                 "total_count",
                 "target_count",
+                "counts_sampled",
+                "counts_row_limit",
                 "error_groups",
                 "warning_groups",
                 "error_groups_truncated",
@@ -376092,6 +376133,15 @@
                 "target_count": {
                     "title": "Target count",
                     "type": "integer"
+                },
+                "counts_sampled": {
+                    "title": "Counts sampled",
+                    "type": "boolean"
+                },
+                "counts_row_limit": {
+                    "title": "Counts row limit",
+                    "type": "integer",
+                    "minimum": 1
                 },
                 "error_groups": {
                     "type": "array",
@@ -378343,6 +378393,12 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "last_status": {
+                    "title": "Last status",
+                    "type": "string",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "enabled": {
                     "title": "Enabled",
                     "type": "boolean",
@@ -380366,6 +380422,11 @@
                     "type": "integer",
                     "default": 0
                 },
+                "users_in_window": {
+                    "title": "Users in window",
+                    "type": "integer",
+                    "default": 0
+                },
                 "voice_provider": {
                     "title": "Voice provider",
                     "type": "string",
@@ -380889,7 +380950,8 @@
             "required": [
                 "aggregates",
                 "traces",
-                "total"
+                "total",
+                "total_exact"
             ],
             "type": "object",
             "properties": {
@@ -380905,6 +380967,10 @@
                 "total": {
                     "title": "Total",
                     "type": "integer"
+                },
+                "total_exact": {
+                    "title": "Total exact",
+                    "type": "boolean"
                 }
             }
         },
@@ -398631,6 +398697,11 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "access_type": {
                     "title": "Access type",
                     "type": "string",
@@ -398810,6 +398881,11 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
                 },
                 "access_type": {
                     "title": "Access type",
@@ -400487,6 +400563,89 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicAlert"
+                }
+            }
+        },
+        "UserAlertMonitorEntitlementResponse": {
+            "required": [
+                "error",
+                "upgrade_required"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ApiErrorObject"
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "upgrade_required": {
+                    "title": "Upgrade required",
+                    "type": "boolean"
+                },
+                "upgrade_cta": {
+                    "title": "Upgrade cta",
+                    "type": "object",
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
                 }
             }
         },
@@ -414438,8 +414597,8 @@
                     "type": "string",
                     "x-nullable": true
                 },
-                "trace_session_id": {
-                    "title": "Trace session id",
+                "session_id": {
+                    "title": "Session id",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -416370,26 +416529,29 @@
                 "anomaly_std_multiplier": {
                     "title": "Anomaly std multiplier",
                     "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 50.0,
+                    "minimum": 0.1
                 },
                 "anomaly_history_periods": {
                     "title": "Anomaly history periods",
                     "description": "Anomaly detection: how many past evaluation periods form the baseline.",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": 0
+                    "maximum": 90,
+                    "minimum": 3
                 },
                 "last_evaluation_state": {
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {
@@ -416474,89 +416636,6 @@
                     "title": "Result",
                     "type": "string",
                     "minLength": 1
-                }
-            }
-        },
-        "UserAlertMonitorEntitlementResponse": {
-            "required": [
-                "error",
-                "upgrade_required"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": false
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "validation_error",
-                        "authentication_error",
-                        "payment_required",
-                        "entitlement_error",
-                        "permission_error",
-                        "not_found",
-                        "conflict",
-                        "client_error",
-                        "rate_limit",
-                        "server_error",
-                        "service_unavailable",
-                        "timeout",
-                        "api_error"
-                    ],
-                    "x-nullable": true
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "error": {
-                    "$ref": "#/definitions/ApiErrorObject"
-                },
-                "attr": {
-                    "title": "Attr",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "details": {
-                    "title": "Details",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "minLength": 1
-                        }
-                    }
-                },
-                "upgrade_required": {
-                    "title": "Upgrade required",
-                    "type": "boolean"
-                },
-                "upgrade_cta": {
-                    "title": "Upgrade cta",
-                    "type": "object",
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
                 }
             }
         },
@@ -417140,26 +417219,29 @@
                 "anomaly_std_multiplier": {
                     "title": "Anomaly std multiplier",
                     "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 50.0,
+                    "minimum": 0.1
                 },
                 "anomaly_history_periods": {
                     "title": "Anomaly history periods",
                     "description": "Anomaly detection: how many past evaluation periods form the baseline.",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": 0
+                    "maximum": 90,
+                    "minimum": 3
                 },
                 "last_evaluation_state": {
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {
