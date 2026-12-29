@@ -217,8 +217,8 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		passThrough := toolview.Anthropic(body)
 		rc.PassThrough = passThrough
 		rc.Request = nil
-		// The view shares the bytes that passThrough holds now: a check's rewrite of
-		// the body does not change it. A chain compares each attempt with it. For one
+		// The view is made from the bytes that passThrough holds now: a check's rewrite
+		// of the body does not change them. A chain compares each attempt with it. For one
 		// call it is made here too when a check or a key policy is expected to read
 		// it, and else by the first one that does.
 		asSent := passThrough.SharedBody()

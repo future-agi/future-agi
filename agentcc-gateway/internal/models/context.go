@@ -253,7 +253,8 @@ type RequestContext struct {
 	// working projection and remediation order.
 	GuardrailInspectionOnly bool
 	// Unsupported reasons describe route capabilities, never client content.
-	// Selected-key checks must not treat token IDs or binary output as empty text.
+	// Selected-key checks must not treat token IDs or binary output as empty text. The
+	// one for the input is known after SelectedGuardrailRequest.
 	GuardrailInputUnsupported  string
 	GuardrailOutputUnsupported string
 

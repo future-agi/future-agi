@@ -22,8 +22,10 @@ func (p *GuardrailPlugin) ChecksOnRequests(ctx context.Context, orgID, keyID str
 // organization is expected to read the selected view of a request of the key
 // (models.RequestContext.SelectedGuardrailRequest). It is a hint for when to make the
 // view, never for whether: a configuration that is published after it can add a reader,
-// and the view is made for that one when it reads. So it reads what is published now: no
-// request takes a snapshot here, and none is built or counted.
+// and the view is made for that one when it reads. That is later than in the handler,
+// after the request has let the next body be decoded (models.LeaveBodyLine). The answer
+// comes from what is published now: no request takes a snapshot here, and none is built
+// or counted.
 func (p *GuardrailPlugin) ReadsSelectedRequest(orgID, keyID string) bool {
 	if p.engine.PreCount() > 0 && p.engine.readsInspectionRequest() {
 		return true

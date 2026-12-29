@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
@@ -259,6 +258,7 @@ func TestAKeyGetsAPolicyWhileItsNativeCallRuns(t *testing.T) {
 type madeView struct {
 	priority    int
 	there, made bool
+	dropped     bool // the wait for a first reader had ended when the answer came
 	before      func()
 }
 
@@ -274,7 +274,9 @@ func (p *madeView) ProcessRequest(_ context.Context, rc *models.RequestContext) 
 	p.there = p.made
 	return pipeline.ResultContinue()
 }
-func (*madeView) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+func (p *madeView) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.dropped = false
+	rc.AfterSelectedGuardrailRequest(func() { p.dropped = true })
 	return pipeline.ResultContinue()
 }
 
@@ -327,6 +329,9 @@ func TestTheViewOfAMessagesRequestIsMadeForItsReader(t *testing.T) {
 				body := fmt.Sprintf(api.text, stream, "hi", "")
 				if code, answer := g.do(t, api.plain, body); code != 200 || !slices.Equal(g.bodies(), []string{body}) {
 					t.Fatalf("HTTP %d, the provider got %q: %s", code, g.bodies(), answer)
+				}
+				if !view.dropped {
+					t.Error("the request waited for a first reader during the call")
 				}
 				if view.there != tc.made || view.made != tc.made || marked.got || reads.got != strings.Contains(tc.name, "without the mark") {
 					t.Errorf("there at the first plugin %v, made %v, want %v; the marked check got it %v, the other one %v", view.there, view.made, tc.made, marked.got, reads.got)
@@ -387,21 +392,23 @@ func TestKeyPolicy_ReadsTheModelThatAMessagesRequestSends(t *testing.T) {
 	})
 }
 
+// aSecret is a text that secret-detection finds.
+const aSecret = "ghp_" + "0123456789abcdefghijABCDEFGHIJ012345"
+
 // secret-detection reads the members beside the messages too, also when a rule of the
 // config file has redacted the text before it.
 func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
-	const secret = "ghp_" + "0123456789abcdefghijABCDEFGHIJ012345"
 	members := map[string]string{
-		"messages":  `,"stop_sequences":["` + secret + `"]`,
-		"genai":     `,"generationConfig":{"stopSequences":["` + secret + `"]}`,
-		"responses": `,"metadata":{"note":"` + secret + `"}`,
+		"messages":  `,"stop_sequences":["` + aSecret + `"]`,
+		"genai":     `,"generationConfig":{"stopSequences":["` + aSecret + `"]}`,
+		"responses": `,"metadata":{"note":"` + aSecret + `"}`,
 	}
-	for _, redacts := range []bool{false, true} {
-		t.Run(fmt.Sprintf("after a rule that redacts %v", redacts), func(t *testing.T) {
+	for _, tc := range []struct{ redacts, failOpen bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("after a rule that redacts %v, fail open %v", tc.redacts, tc.failOpen), func(t *testing.T) {
 			eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
-				s := postBlockSetup{failOpen: true, checkTimeout: 500 * time.Millisecond, checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
+				s := postBlockSetup{failOpen: tc.failOpen, checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
 					orgChecks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}}
-				if redacts {
+				if tc.redacts {
 					s.requestRule, s.requestAction = requestCheck, "redact"
 				}
 				g := newNativeGateway(t, s)
@@ -409,16 +416,42 @@ func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
 				if code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, text, "")); code != 200 {
 					t.Errorf("without a secret: HTTP %d: %s", code, answer)
 				}
-				if sent := g.bodies(); len(sent) != 1 || strings.Contains(sent[0], "mail [REDACTED:email]") != redacts {
+				if sent := g.bodies(); len(sent) != 1 || strings.Contains(sent[0], "mail [REDACTED:email]") != tc.redacts {
 					t.Errorf("the provider got %q", sent)
 				}
 				code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, text, members[api.name]))
-				if code != 403 || strings.Contains(answer, secret) || len(g.bodies()) != 1 {
+				if code != 403 || strings.Contains(answer, aSecret) || len(g.bodies()) != 1 {
 					t.Errorf("with a secret: HTTP %d after %d calls: %s", code, len(g.bodies()), answer)
 				}
 			})
 		})
 	}
+}
+
+// secret-detection that is published after the handler has looked for a reader, and before
+// the request takes its snapshot, reads the request as the caller wrote it: a rule that
+// redacts the text before it changes nothing for it.
+func TestSecretDetection_PublishedWhileAMessagesRequestReachesTheChecks(t *testing.T) {
+	bothShapes(t, func(t *testing.T, stream bool) {
+		api, view := nativeAPIs[0], &madeView{}
+		g := newNativeGateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
+			requestRule: requestCheck, requestAction: "redact", plugins: []pipeline.Plugin{view}})
+		view.before = func() {
+			tenants := g.srv.handlers.tenantStore
+			tenants.Set(postBlockOrg, &tenant.OrgConfig{Providers: tenants.Get(postBlockOrg).Providers, Guardrails: &tenant.GuardrailConfig{
+				Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}}})
+			if err := g.srv.engine.Plugin("guardrails").(*guardrails.GuardrailPlugin).ReloadOrg(postBlockOrg); err != nil {
+				t.Error(err)
+			}
+		}
+		code, answer := g.do(t, api.plain, fmt.Sprintf(api.text, stream, "mail "+kpRedactEmail, `,"stop_sequences":["`+aSecret+`"]`))
+		if code != 403 || strings.Contains(answer, aSecret) || len(g.bodies()) != 0 {
+			t.Errorf("HTTP %d after %d calls: %s", code, len(g.bodies()), answer)
+		}
+		if view.there || !view.made {
+			t.Errorf("the view was there at the first plugin %v, made %v: the check did not come in between", view.there, view.made)
+		}
+	})
 }
 
 // A GenAI request that gives a function's parameters twice is refused before the provider
