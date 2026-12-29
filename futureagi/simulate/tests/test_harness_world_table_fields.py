@@ -274,3 +274,129 @@ def test_world_tables_resolves_qualified_schema_key_and_store_columns_fallback()
             "fields": [],
         },
     ]
+
+
+def test_world_tables_unwraps_top_level_tables_dict_wrapper():
+    stores = _store(
+        {"name": "Album", "rows": 347},
+        {"name": "Artist", "rows": 275},
+    )
+    contract = {
+        "data_schema": {
+            "tables": {
+                "Album": {
+                    "AlbumId": "INTEGER PRIMARY KEY",
+                    "Title": "NVARCHAR(160)",
+                    "ArtistId": "INTEGER",
+                },
+                "Artist": {
+                    "fields": {"ArtistId": "INTEGER", "Name": "NVARCHAR(120)"},
+                    "primary_key": ["ArtistId"],
+                },
+            }
+        }
+    }
+
+    tables = _world_tables(stores, contract, actor_rules({}))
+
+    assert tables == [
+        {
+            "name": "Album",
+            "rows": 347,
+            "note": "sessions · postgres",
+            "fields": [
+                {"name": "AlbumId", "type": "INTEGER PRIMARY KEY"},
+                {"name": "Title", "type": "NVARCHAR(160)"},
+                {"name": "ArtistId", "type": "INTEGER"},
+            ],
+        },
+        {
+            "name": "Artist",
+            "rows": 275,
+            "note": "sessions · postgres",
+            "fields": [
+                {"name": "ArtistId", "type": "INTEGER"},
+                {"name": "Name", "type": "NVARCHAR(120)"},
+            ],
+        },
+    ]
+
+
+def test_world_tables_unwraps_top_level_tables_list_wrapper():
+    stores = _store({"name": "tracks", "rows": 12})
+    contract = {
+        "data_schema": {
+            "tables": [
+                {
+                    "name": "public.tracks",
+                    "columns": [
+                        {"name": "track_id", "type": "INTEGER"},
+                        {"name": "name", "type": "TEXT"},
+                    ],
+                }
+            ]
+        }
+    }
+
+    tables = _world_tables(stores, contract, actor_rules({}))
+
+    assert tables == [
+        {
+            "name": "tracks",
+            "rows": 12,
+            "note": "sessions · postgres",
+            "fields": [
+                {"name": "track_id", "type": "INTEGER"},
+                {"name": "name", "type": "TEXT"},
+            ],
+        }
+    ]
+
+
+def test_world_tables_keeps_real_table_named_tables():
+    stores = _store({"name": "tables", "rows": 8})
+    contract = {
+        "data_schema": {
+            "tables": {"table_id": "INTEGER", "seats": "INTEGER"},
+        }
+    }
+
+    tables = _world_tables(stores, contract, actor_rules({}))
+
+    assert tables == [
+        {
+            "name": "tables",
+            "rows": 8,
+            "note": "sessions · postgres",
+            "fields": [
+                {"name": "table_id", "type": "INTEGER"},
+                {"name": "seats", "type": "INTEGER"},
+            ],
+        }
+    ]
+
+
+def test_world_tables_unwraps_nested_table_literally_named_tables():
+    stores = _store({"name": "tables", "rows": 8})
+    contract = {
+        "data_schema": {
+            "tables": {
+                "tables": {"table_id": "INTEGER", "seats": "INTEGER"},
+                "reservations": {"reservation_id": "INTEGER"},
+            }
+        }
+    }
+
+    tables = _world_tables(stores, contract, actor_rules({}))
+
+    assert tables == [
+        {
+            "name": "tables",
+            "rows": 8,
+            "note": "sessions · postgres",
+            "fields": [
+                {"name": "table_id", "type": "INTEGER"},
+                {"name": "seats", "type": "INTEGER"},
+            ],
+        }
+    ]

@@ -3562,17 +3562,49 @@ def _table_fields(spec: Any) -> list[TableField]:
     return _fields_from_mapping(spec, wrapped=False)
 
 
-def _schema_entry_for_table(schema: dict[str, Any], name: str) -> Any:
-    if name in schema:
-        return schema[name]
+def _lookup_table_in_mapping(mapping: Mapping[Any, Any], name: str) -> Any:
+    if name in mapping:
+        return mapping[name]
     if "." not in name:
         matches = [
             value
-            for identity, value in schema.items()
+            for identity, value in mapping.items()
             if isinstance(identity, str) and identity.rsplit(".", 1)[-1] == name
         ]
         if len(matches) == 1:
             return matches[0]
+    return None
+
+
+def _is_table_map_wrapper(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and bool(value)
+        and all(isinstance(entry, dict) for entry in value.values())
+        and not (set(value) & {"fields", "columns", "properties"})
+    )
+
+
+def _schema_entry_for_table(schema: dict[str, Any], name: str) -> Any:
+    direct = _lookup_table_in_mapping(schema, name)
+    if direct is not None and (name != "tables" or not _is_table_map_wrapper(direct)):
+        return direct
+    nested_tables = schema.get("tables")
+    if isinstance(nested_tables, dict):
+        found = _lookup_table_in_mapping(nested_tables, name)
+        if found is not None:
+            return found
+    elif isinstance(nested_tables, list):
+        for entry in nested_tables:
+            if not isinstance(entry, dict):
+                continue
+            entry_name = entry.get("name") or entry.get("table")
+            if not isinstance(entry_name, str):
+                continue
+            if entry_name == name or (
+                "." not in name and entry_name.rsplit(".", 1)[-1] == name
+            ):
+                return entry
     return None
 
 
