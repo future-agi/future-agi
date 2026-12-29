@@ -3783,7 +3783,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         elif caps.get("reason"):
             payload["reason"] = caps["reason"]
         org = self._current_org(request)
-        if org and payload.get("enabled") is True:
+        if org and payload.get("enabled") is True and not caps.get("reason"):
             try:
                 live = get_gateway_client().mcp_status(org_id=str(org.id))
                 if isinstance(live, dict):
@@ -4057,12 +4057,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     saved,
                     actor=request.user,
                 )
-                if (
-                    mcp_cfg.get("enabled") is not True
-                    and server_config.get("enabled", True) is not False
-                ):
-                    mcp_cfg["enabled"] = True
-                    outcome["turned_on"] = True
                 cfg.mcp = {**mcp_cfg, "servers": servers}
 
             try:

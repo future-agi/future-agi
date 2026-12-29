@@ -84,6 +84,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import re
 import secrets
 import time
@@ -657,7 +658,14 @@ def internal_secret() -> str | None:
     not the gateway admin token. None refuses every use."""
     from agentcc.services import gateway_client
 
-    value = getattr(settings, INTERNAL_SECRET_ENV, "") or ""
+    # Django settings are the testable/deployment configuration source, while
+    # direct environment lookup keeps ``monkeypatch.setenv`` and lightweight
+    # workers (which do not materialize every setting) compatible.  Prefer an
+    # explicit setting so an intentionally blank setting can still disable the
+    # channel even when a stale process environment contains a value.
+    value = getattr(settings, INTERNAL_SECRET_ENV, "") or os.environ.get(
+        INTERNAL_SECRET_ENV, ""
+    )
     if len(value) < MIN_INTERNAL_SECRET_CHARS:
         return None
     admin = gateway_client.AGENTCC_ADMIN_TOKEN or ""
