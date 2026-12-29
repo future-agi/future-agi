@@ -380,6 +380,15 @@ Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
 `TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
 `TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
 
+### A Messages request takes less processor time
+
+- A request to `POST /v1/messages` takes less processor time and memory when no guardrail
+  needs a second reading of it. Checks, key policies and answers stay the same.
+
+**Who notices:** people who run a gateway. **What to do:** nothing.
+
+Proof: `TestTheViewOfAMessagesRequestIsMadeForItsReader`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's

@@ -24,6 +24,9 @@ func New(cfg map[string]interface{}) *SystemPromptGuardrail {
 func (g *SystemPromptGuardrail) Name() string            { return "system-prompt-protection" }
 func (g *SystemPromptGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *SystemPromptGuardrail) ChecksRequestOnly() {}
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *SystemPromptGuardrail) ChecksRequestTextOnly() {}
 
