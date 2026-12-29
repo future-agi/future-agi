@@ -10324,8 +10324,13 @@ def _scenario_value_problem(field: str, value: Any) -> str | None:
             beds = ", ".join(sorted(SCENARIO_BACKGROUND_NOISE_BEDS))
             return f"background_noise must be a boolean or one of: {beds}"
     elif field == "tests":
-        if not isinstance(value, str) or not value.strip():
-            return "tests must say what the scenario checks"
+        from simulate.services.harness_source_citations import REVIEWED_SOURCE_MARKER
+
+        if isinstance(value, str):
+            head, marker, tail = value.rpartition(REVIEWED_SOURCE_MARKER)
+            if (head if marker else tail).strip():
+                return None
+        return "tests must say what the scenario checks"
     return None
 
 

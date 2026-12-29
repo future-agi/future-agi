@@ -51,3 +51,10 @@ def test_other_scenario_field_checks_remain_unchanged() -> None:
     assert _scenario_value_problem("keywords", "refund") is not None
     assert _scenario_value_problem("tests", "Agent confirms refund.") is None
     assert _scenario_value_problem("tests", "   ") is not None
+
+
+def test_tests_is_refused_when_only_the_reviewed_source_block_is_left() -> None:
+    hidden = '\n\nReviewed source expectations: {"citations": [], "starting_facts": []}'
+    assert _scenario_value_problem("tests", hidden) is not None
+    assert _scenario_value_problem("tests", "   " + hidden) is not None
+    assert _scenario_value_problem("tests", "Agent confirms refund." + hidden) is None

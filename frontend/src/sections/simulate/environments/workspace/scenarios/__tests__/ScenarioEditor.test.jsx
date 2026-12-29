@@ -857,13 +857,11 @@ describe("ScenarioEditor Passes when validation", () => {
     ).toBeInTheDocument();
     expect(saveButton).toBeDisabled();
 
-    // Even when another field also changes, blank Passes when keeps Save disabled.
     fireEvent.click(
       screen.getByRole("button", { name: `Mark ${ROW.name} as must pass` }),
     );
     expect(saveButton).toBeDisabled();
 
-    // Whitespace-only input is equally invalid.
     fireEvent.change(passesWhen, { target: { value: "   \n\t  " } });
     expect(passesWhen).toHaveAttribute("aria-invalid", "true");
     expect(
@@ -874,7 +872,6 @@ describe("ScenarioEditor Passes when validation", () => {
     fireEvent.click(saveButton);
     expect(onSave).not.toHaveBeenCalled();
 
-    // Entering non-empty criteria clears the error and re-enables Save.
     fireEvent.change(passesWhen, {
       target: { value: "Refunds once and confirms by email." },
     });
@@ -883,6 +880,27 @@ describe("ScenarioEditor Passes when validation", () => {
       screen.getByText("What a pass looks like. Evals grade against this."),
     ).toBeInTheDocument();
     expect(saveButton).toBeEnabled();
+  });
+
+  it("blocks clearing Passes when on a row that also stores a hidden reviewed-source block", () => {
+    const hidden =
+      "\n\nReviewed source expectations: " +
+      JSON.stringify({ citations: [], starting_facts: [] });
+    const { onSave } = openEditor(
+      undefined,
+      scenarioFromApi({ ...ROW_API, tests: `refunds once${hidden}` }),
+    );
+
+    const passesWhen = screen.getByLabelText("Passes when");
+    expect(passesWhen).toHaveValue("refunds once");
+
+    fireEvent.change(passesWhen, { target: { value: "" } });
+    expect(passesWhen).toHaveAttribute("aria-invalid", "true");
+    const saveButton = screen.getByRole("button", { name: "Save scenario" });
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(saveButton);
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("does not show a validation error when Passes when is read-only", () => {
