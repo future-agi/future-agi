@@ -14,7 +14,11 @@ const drawCell = (column, row) => {
   const params = { data: { [ID]: row }, colDef: column };
   const Cell = column.cellRenderer;
   return render(
-    <Cell {...column.cellRendererParams} value={column.valueGetter(params)} />,
+    <Cell
+      {...column.cellRendererParams}
+      data={params.data}
+      value={column.valueGetter(params)}
+    />,
   );
 };
 
@@ -47,6 +51,26 @@ describe("annotation cells of the lists", () => {
     expect(screen.getByText("Too long")).toBeInTheDocument();
     drawCell(nobody, row);
     expect(screen.getByText("Too short")).toBeInTheDocument();
+  });
+
+  it("writes an average beside the stars, and of how many answers it is", () => {
+    drawCell(traceColumns("star")[0], { score: 5 / 3, count: 3 });
+    expect(screen.getByText("1.67 (3)")).toBeInTheDocument();
+  });
+
+  it("draws one whole star rating as stars alone", () => {
+    const { container } = drawCell(traceColumns("star")[0], {
+      score: 4,
+      count: 1,
+    });
+    expect(container).toHaveTextContent(/^$/);
+  });
+
+  it("keeps the decimals of a number score", () => {
+    drawCell(traceColumns("numeric")[0], { score: 0.7, count: 1 });
+    expect(screen.getByText("0.7")).toBeInTheDocument();
+    drawCell(traceColumns("numeric", [ID])[0], { score: 4.6666, count: 3 });
+    expect(screen.getByText("4.67 (3)")).toBeInTheDocument();
   });
 
   // React stops drawing the whole list at an object given to it as a text.

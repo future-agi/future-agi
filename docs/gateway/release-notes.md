@@ -675,6 +675,22 @@ do:** nothing.
 Proof: `TestALargeEventBoundsTheConnectionOfItsClient`, `TestASlowClientLeavesLittle`,
 `TestEachListenerBoundsWhatASlowClientLeaves`.
 
+### The gateway closes an HTTP/2 connection that takes nothing for a minute
+
+- This is for clients that connect to the gateway over HTTP/2. When such a connection takes
+  nothing for about one minute while more than about 128 KB waits for it, the gateway closes
+  it, with all requests on it. The same holds when the client's network is gone for that long
+  in the middle of a large answer.
+- With the usual network settings of Linux, a client that takes at least 20 KB per second is
+  not affected. A slower one can lose its connection.
+
+**Who notices:** a client that reads very slowly, or that stops reading or has no network for
+more than a minute and then goes on. It has to connect and send its requests again. This is
+for a gateway on Linux with HTTPS. **What to do:** nothing.
+
+Proof: `TestAnHTTP2ClientThatTakesNothingLosesItsConnection`,
+`TestTheHTTPSListenerEndsStoppedHTTP2Clients`, `TestAPausingConnWritesAsItsUserWants`.
+
 ### The check for personal data takes less processor time on long texts
 
 - The guardrail `pii-detection` takes less processor time on long texts. What it finds does

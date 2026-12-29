@@ -45,6 +45,8 @@ from accounts.views.credentials_since_invite import (
     CredentialRevokeView,
     CredentialsSinceInviteView,
 )
+from mcp_server.models.connection import MCPConnection
+from mcp_server.models.oauth_refresh_token import MCPOAuthRefreshFamily
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -143,6 +145,48 @@ def _refresh(refresh_token, client_id, secret):
         format="json",
         REMOTE_ADDR="198.51.100.21",
     )
+
+
+def _endpoint_grant(
+    account, workspace, client_id="endpoint-client", secret="endpoint-secret"
+):
+    from mcp_server.models.oauth_code import MCPOAuthCode
+    from mcp_server.views.oauth import LEGACY_CODE_SESSION_PREFIX
+
+    client = _oauth_client(client_id, secret)
+    code_value = f"code-{uuid.uuid4().hex}"
+    MCPOAuthCode.objects.create(
+        code=code_value,
+        client=client,
+        user=account,
+        organization=account.organization,
+        workspace=workspace,
+        redirect_uri="https://client.example.com/callback",
+        scope=["evaluations"],
+        state="state-1",
+    )
+    cache.set(
+        f"{LEGACY_CODE_SESSION_PREFIX}{code_value}",
+        account.get_session_auth_hash(),
+        600,
+    )
+    response = APIClient().post(
+        "/mcp/oauth/token/",
+        {
+            "grant_type": "authorization_code",
+            "code": code_value,
+            "client_id": client_id,
+            "client_secret": secret,
+            "redirect_uri": "https://client.example.com/callback",
+        },
+        format="json",
+        REMOTE_ADDR="198.51.100.22",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    connection = MCPConnection.no_workspace_objects.get(
+        user=account, workspace=workspace, deleted=False
+    )
+    return client, connection, response.data
 
 
 def _bearer_works(token) -> bool:
@@ -414,16 +458,15 @@ class TestRevokeOne:
         key.refresh_from_db()
         assert key.enabled is True
 
-    def test_revokes_own_grant_for_bearer_and_refresh(
+    def test_revoking_a_grant_issued_by_the_endpoint_ends_its_renewal(
         self, auth_client, user, other_user, workspace, since
     ):
         _mark_invite_password(user, since)
-        _oauth_client("own-client", "own-secret")
+        client, grant, issued = _endpoint_grant(user, workspace)
         _oauth_client("other-client", "other-secret")
-        grant = _grant(user, workspace, client_id="own-client")
         control = _grant(other_user, workspace, client_id="other-client")
-        access = grant.oauth_token_encrypted
-        refresh = grant.oauth_refresh_token_encrypted
+        access = issued["access_token"]
+        refresh = issued["refresh_token"]
         assert _bearer_works(access)
 
         response = auth_client.post(
@@ -432,17 +475,152 @@ class TestRevokeOne:
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert not _bearer_works(access)
-        refused = _refresh(refresh, "own-client", "own-secret")
+        refused = _refresh(refresh, client.client_id, "endpoint-secret")
         assert refused.status_code == status.HTTP_400_BAD_REQUEST
         assert refused.json()["error"] == "invalid_grant"
         grant.refresh_from_db()
         assert grant.oauth_token_encrypted is None
         assert grant.oauth_refresh_token_encrypted is None
-        # The same request for an untouched grant still works.
         renewed = _refresh(
             control.oauth_refresh_token_encrypted, "other-client", "other-secret"
         )
         assert renewed.status_code == status.HTTP_200_OK, renewed.content
+
+    def test_a_live_grant_without_stored_tokens_is_listed(
+        self, auth_client, user, workspace, since
+    ):
+        _mark_invite_password(user, since)
+        client, grant, issued = _endpoint_grant(user, workspace)
+        MCPConnection.no_workspace_objects.filter(pk=grant.pk).update(
+            oauth_token_encrypted=None,
+            oauth_refresh_token_encrypted=None,
+            oauth_token_expires_at=None,
+        )
+
+        listed = auth_client.get(LIST_URL)
+        assert listed.status_code == status.HTTP_200_OK, listed.content
+        assert str(grant.pk) in {item["id"] for item in listed.data["items"]}
+
+        response = auth_client.post(
+            REVOKE_URL, {"kind": "mcp_grant", "id": str(grant.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert not _bearer_works(issued["access_token"])
+        refused = _refresh(issued["refresh_token"], client.client_id, "endpoint-secret")
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        access = issued["access_token"]
+        from mcp_server.oauth_utils import decrypt_oauth_token
+
+        family = MCPOAuthRefreshFamily.objects.get(
+            pk=decrypt_oauth_token(access)["refresh_family_id"]
+        )
+        assert family.revoked_reason == "connection_revoked"
+
+    def test_a_revoke_during_a_renewal_wins(
+        self, auth_client, user, workspace, since, monkeypatch
+    ):
+        _mark_invite_password(user, since)
+        client, grant, issued = _endpoint_grant(user, workspace)
+        from mcp_server.oauth_utils import generate_oauth_token
+
+        calls = 0
+
+        def mint(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                from accounts.services.credentials_since_invite import _revoke_mcp_grant
+
+                assert _revoke_mcp_grant(grant.pk)
+            return generate_oauth_token(*args, **kwargs)
+
+        monkeypatch.setattr("mcp_server.views.oauth.generate_oauth_token", mint)
+        refused = _refresh(issued["refresh_token"], client.client_id, "endpoint-secret")
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert refused.json()["error"] == "invalid_grant"
+        assert calls == 1
+
+    def test_a_settings_save_does_not_bring_a_revoked_grant_back(
+        self, user, workspace, since
+    ):
+        _mark_invite_password(user, since)
+        _oauth_client("settings-client", "settings-secret")
+        grant = _grant(user, workspace, client_id="settings-client")
+        refresh = grant.oauth_refresh_token_encrypted
+        stale = MCPConnection.no_workspace_objects.get(pk=grant.pk)
+        assert revoke_credential(user, "mcp_grant", grant.pk)
+
+        from mcp_server.serializers.connection import MCPConnectionUpdateSerializer
+
+        serializer = MCPConnectionUpdateSerializer(
+            stale,
+            data={
+                "connection_mode": stale.connection_mode,
+                "is_active": stale.is_active,
+            },
+            partial=True,
+        )
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+
+        grant.refresh_from_db()
+        assert grant.oauth_refresh_token_encrypted is None
+        refused = _refresh(refresh, "settings-client", "settings-secret")
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_an_app_connection_on_the_same_workspace_is_left_alone(
+        self, auth_client, user, other_user, workspace, since
+    ):
+        _mark_invite_password(user, since)
+        _client, grant, _issued = _endpoint_grant(user, workspace)
+        app_family = MCPOAuthRefreshFamily.objects.create(
+            connection=grant, client_id="app-client", scope=["evaluations"]
+        )
+        app_connection = MCPConnection.no_workspace_objects.create(
+            user=other_user,
+            organization=other_user.organization,
+            workspace=workspace,
+            is_active=True,
+        )
+        other_app_family = MCPOAuthRefreshFamily.objects.create(
+            connection=app_connection,
+            client_id="other-app-client",
+            scope=["evaluations"],
+        )
+
+        listed = auth_client.get(LIST_URL)
+        assert str(app_connection.pk) not in {
+            item["id"] for item in listed.data["items"]
+        }
+        response = auth_client.post(
+            REVOKE_URL, {"kind": "mcp_grant", "id": str(grant.pk)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        app_family.refresh_from_db()
+        other_app_family.refresh_from_db()
+        assert app_family.revoked_at is None
+        assert other_app_family.revoked_at is None
+        relisted = auth_client.get(LIST_URL)
+        assert str(grant.pk) not in {item["id"] for item in relisted.data["items"]}
+
+    def test_revoking_twice_reports_nothing_to_revoke(
+        self, auth_client, user, workspace, since
+    ):
+        _mark_invite_password(user, since)
+        _client, grant, _issued = _endpoint_grant(user, workspace)
+
+        first = auth_client.post(
+            REVOKE_URL, {"kind": "mcp_grant", "id": str(grant.pk)}, format="json"
+        )
+        second = auth_client.post(
+            REVOKE_URL, {"kind": "mcp_grant", "id": str(grant.pk)}, format="json"
+        )
+
+        assert first.status_code == status.HTTP_200_OK, first.content
+        assert second.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.django_db

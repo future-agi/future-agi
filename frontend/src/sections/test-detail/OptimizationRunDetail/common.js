@@ -1,4 +1,4 @@
-import { KeyOptimizerMapping } from "../CreateEditOptimization/common";
+import { KeyOptimizerMapping } from "src/api/simulate-environments/optimizerLabels";
 import OptimizationNameRenderer from "./CellRenderers/OptimizationNameRenderer";
 import StatusCellRenderer from "./CellRenderers/StatusCellRenderer";
 

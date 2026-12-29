@@ -5,8 +5,23 @@ import {
 } from "src/utils/sessionKeys";
 import { RUN_SUBMIT_OUTCOME } from "./liveRunPlan.constants";
 
+/**
+ * @typedef {object} UnconfirmedSubmission
+ * @property {string} code
+ * @property {string | null} idempotencyKey
+ */
+
+/**
+ * Whose submission it is; one left out reads as "default".
+ * @typedef {object} SubmissionScope
+ * @property {string} userId
+ * @property {string} orgId
+ * @property {string} workspaceId
+ */
+
 const STORAGE_PREFIX = "simulate.liveView.unconfirmedRunSubmission";
 const DEFAULT_SCOPE = "default";
+/** @type {Map<string, UnconfirmedSubmission>} */
 const memoryStore = new Map();
 const memoryOnlyKeys = new Set();
 const inFlightTokensByKey = new Map();
@@ -47,12 +62,17 @@ const normalizeScope = (scope) => ({
   workspaceId: scope?.workspaceId ? String(scope.workspaceId) : DEFAULT_SCOPE,
 });
 
+/** @returns {SubmissionScope} */
 export const captureUnconfirmedSubmissionScope = () => ({
   userId: scopeSegment(SS_KEY_USER_ID),
   orgId: scopeSegment(SS_KEY_ORG_ID),
   workspaceId: scopeSegment(SS_KEY_WORKSPACE_ID),
 });
 
+/**
+ * @param {Partial<SubmissionScope> | null} [firstScope]
+ * @param {Partial<SubmissionScope> | null} [secondScope]
+ */
 export const isSameUnconfirmedSubmissionScope = (firstScope, secondScope) => {
   const first = normalizeScope(firstScope);
   const second = normalizeScope(secondScope);
@@ -63,6 +83,10 @@ export const isSameUnconfirmedSubmissionScope = (firstScope, secondScope) => {
   );
 };
 
+/**
+ * @param {string} envId
+ * @param {Partial<SubmissionScope> | null} [scope] The signed-in user's, when left out.
+ */
 export const unconfirmedSubmissionStorageKey = (envId, scope = null) => {
   const resolved = scope
     ? normalizeScope(scope)
@@ -78,6 +102,7 @@ const isValidSubmission = (record) =>
       record.idempotencyKey.length > 0,
   );
 
+/** @param {() => void} listener */
 export const subscribeUnconfirmedSubmissionStore = (listener) => {
   if (typeof listener !== "function") return () => {};
   listeners.add(listener);
@@ -86,6 +111,11 @@ export const subscribeUnconfirmedSubmissionStore = (listener) => {
   };
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {Partial<SubmissionScope> | null} [scope]
+ * @returns {UnconfirmedSubmission | null}
+ */
 export const readUnconfirmedSubmission = (envId, scope = null) => {
   if (!envId) return null;
   const key = unconfirmedSubmissionStorageKey(envId, scope);
@@ -120,6 +150,11 @@ export const readUnconfirmedSubmission = (envId, scope = null) => {
   return isValidSubmission(cached) ? cached : null;
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {UnconfirmedSubmission} submission Not kept without an idempotency key.
+ * @param {Partial<SubmissionScope> | null} [scope]
+ */
 export const writeUnconfirmedSubmission = (envId, submission, scope = null) => {
   if (!envId || !isValidSubmission(submission)) return;
   const key = unconfirmedSubmissionStorageKey(envId, scope);
@@ -146,6 +181,11 @@ export const writeUnconfirmedSubmission = (envId, submission, scope = null) => {
   notifyListeners();
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {Partial<SubmissionScope> | null} [scope]
+ * @param {{ expectedKey?: string | null }} [options] With a key, clears only that submission.
+ */
 export const clearUnconfirmedSubmission = (
   envId,
   scope = null,
@@ -173,6 +213,11 @@ export const clearUnconfirmedSubmission = (
   return true;
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {symbol | string} token
+ * @param {Partial<SubmissionScope> | null} [scope]
+ */
 export const markSubmissionInFlight = (envId, token, scope = null) => {
   if (!envId || !token) return;
   const key = unconfirmedSubmissionStorageKey(envId, scope);
@@ -185,6 +230,11 @@ export const markSubmissionInFlight = (envId, token, scope = null) => {
   notifyListeners();
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {symbol | string} token
+ * @param {Partial<SubmissionScope> | null} [scope]
+ */
 export const clearSubmissionInFlight = (envId, token, scope = null) => {
   if (!envId || !token) return;
   const key = unconfirmedSubmissionStorageKey(envId, scope);
@@ -197,6 +247,10 @@ export const clearSubmissionInFlight = (envId, token, scope = null) => {
   notifyListeners();
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {Partial<SubmissionScope> | null} [scope]
+ */
 export const isSubmissionInFlight = (envId, scope = null) => {
   if (!envId) return false;
   const key = unconfirmedSubmissionStorageKey(envId, scope);

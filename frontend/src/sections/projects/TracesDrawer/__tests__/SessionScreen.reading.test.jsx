@@ -27,6 +27,10 @@ import {
 } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { answer, found, said } from "../reading/__tests__/conversations";
+import {
+  resetTopicLookups,
+  useTopicLookupStore,
+} from "src/sections/topics/explore/observe/observeTopicColumn";
 import { useScreenChoices } from "../screenChoices";
 import TracesDrawer from "../TracesDrawer";
 import { useTraceDrawerStore } from "../useTraceDrawerStore";
@@ -97,15 +101,17 @@ const known = (id, n, at) => ({
 });
 
 const isReading = ({ path }) => path.includes("/topics/transcript/");
-/** The server of the fixture, which also knows what was read. */
+/** The server of the fixture, which also knows what was read. `later` holds by
+ * session what its reading waits for. */
 const serveRead = (sessions, readings, more = {}) => {
-  const server = serve({ sessions, ...more });
+  const server = Object.assign(serve({ sessions, ...more }), { later: {} });
   const others = axios.defaults.adapter;
   axios.defaults.adapter = async (config) => {
     const path = String(config.url).split("?")[0];
     if (!isReading({ path })) return others(config);
     server.asked.push({ method: config.method, path, params: config.params });
     await server.gate;
+    await server.later[config.params.unit_id];
     const result = readings[config.params.unit_id];
     const reply = {
       status: result ? 200 : 404,
@@ -148,6 +154,7 @@ const soon = (ms = 60) =>
 const wide = window.innerWidth;
 beforeEach(() => {
   resetApp();
+  resetTopicLookups();
   gate.answer = OPEN;
   window.innerWidth = 1440;
   useScreenChoices.setState({
@@ -430,6 +437,40 @@ describe("A session that was read, opened in Observe", () => {
     await letGo();
     expect(await claim()).toBeVisible();
     expect(screen.queryByTestId("reading-held")).toBeNull();
+  });
+
+  it("holds it also where the list it was opened from has its topics", async () => {
+    const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
+    const letGo = server.hold(page(0));
+    useTopicLookupStore.setState({
+      entries: {
+        [`${PROJECT}:${A}`]: [
+          { lens: "want", topic_id: "t1", name: "Refund status" },
+        ],
+      },
+    });
+    render(drawer({ navigationContext: LIST }));
+    expect(screen.getByTestId("reading-held")).toBeInTheDocument();
+    // Asked for beside the words, not after them.
+    await waitFor(() => expect(readings(server)).toHaveLength(1));
+    expect(await claim()).toBeVisible();
+    await letGo();
+    await showsTurns([1, 2, 3]);
+    // It still opens at its beginning.
+    expect(document.querySelectorAll(".reply.open")).toHaveLength(3);
+  });
+
+  it("says the outcome in the same words wherever it was opened", async () => {
+    serveRead(
+      { [A]: rows(3, 2) },
+      { [A]: read(A, 3, 2, { outcome: "partial" }) },
+    );
+    const labels = { partial: "Partly" };
+    render(drawer({ topic: TOPIC, awaitsReading: true, labels }));
+    expect(await claim()).toBeVisible();
+    expect(document.querySelector(".claimed")).toHaveTextContent(
+      /Partly resolved/,
+    );
   });
 
   it("only tints a turn in sight, until somebody goes to it", async () => {
@@ -757,15 +798,69 @@ describe("The list a conversation was opened from", () => {
   const plain = { topic: null, known: null, awaitsReading: false };
 
   it("is walked from the reading also where the next one's comes later", async () => {
-    serveBoth();
+    const server = serveBoth();
+    let letGo;
+    server.later[B] = new Promise((resolve) => {
+      letGo = resolve;
+    });
     render(<Page {...plain} />);
     const right = () => screen.findByRole("button", { name: "Right" });
     (await right()).focus();
     fireEvent.keyDown(await right(), { key: "j" });
     expect(box()).toHaveFocus();
     await showsSession(B);
+    await act(async () => letGo());
     await waitFor(async () => expect(await right()).toHaveFocus());
     expect(box()).toHaveAttribute("data-session-id", B);
+  });
+
+  it("has the next one's reading from its first paint", async () => {
+    const server = serveBoth();
+    render(<Page {...plain} />);
+    expect(await claim()).toBeVisible();
+    await waitFor(() =>
+      expect(readings(server).map(({ params }) => params.unit_id)).toEqual([
+        A,
+        B,
+      ]),
+    );
+    await soon();
+    fireEvent.keyDown(box(), { key: "j" });
+    expect(box()).toHaveAttribute("data-session-id", B);
+    expect(
+      screen.getByRole("heading", { name: "Refund claimed too early" }),
+    ).toBeVisible();
+    await soon();
+    expect(readings(server)).toHaveLength(2);
+  });
+
+  it("reads the evals of one that is gone to only once it has settled", async () => {
+    const passed = {
+      id: "e1",
+      eval_name: "Tone",
+      result: "Passed",
+      score: null,
+      status: "completed",
+      detail: { output_bool: 1 },
+      created_at: "2026-12-01T10:00:00Z",
+    };
+    const server = serveRead(
+      { [A]: rows(3, 2), [B]: rows(3, 2) },
+      { [A]: read(A, 3, 2), [B]: read(B, 3, 2) },
+      { evals: [passed] },
+    );
+    const pass = holdMoments(400);
+    render(<Page {...plain} />);
+    expect(await claim()).toBeVisible();
+    // Of the one that was opened at once.
+    await waitFor(() => expect(server.evalsAsked()).toBe(1));
+    fireEvent.keyDown(box(), { key: "j" });
+    await showsSession(B);
+    expect(await claim()).toBeVisible();
+    await soon();
+    expect(server.evalsAsked()).toBe(1);
+    await pass();
+    await waitFor(() => expect(server.evalsAsked()).toBe(2));
   });
 
   it("gives the focus to the words of a next one that was not read", async () => {

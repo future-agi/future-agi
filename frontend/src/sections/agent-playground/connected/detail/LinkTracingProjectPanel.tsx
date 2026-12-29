@@ -27,7 +27,7 @@ import {
 import { MONO } from "./format";
 import ObserveProjectPicker, {
   ObserveProjectOption,
-} from "./ObserveProjectPicker";
+} from "src/sections/common/agents/ObserveProjectPicker";
 import SendTracesSetup from "./SendTracesSetup";
 
 export interface TracingAgentSummary {

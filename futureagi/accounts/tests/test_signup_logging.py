@@ -74,6 +74,8 @@ def test_existing_email_uniform_response_logs_reason_without_pii():
         ),
         patch("accounts.views.signup._refund_signup_slots"),
         patch("accounts.views.signup.first_signup") as first_signup,
+        # The value checks read the database; these values pass them.
+        patch("accounts.views.signup.check_signup_values"),
         capture_logs() as records,
     ):
         response = user_signup(
@@ -113,7 +115,7 @@ def test_work_email_and_model_validation_refusals_log_without_pii():
         patch("accounts.views.signup.verify_recaptcha", return_value=True),
         patch("accounts.views.signup.User.objects.using", return_value=user_qs),
         patch(
-            "accounts.views.signup.first_signup",
+            "accounts.views.signup.check_signup_values",
             side_effect=WorkEmailRequired(),
         ),
         capture_logs() as records,
@@ -142,7 +144,7 @@ def test_work_email_and_model_validation_refusals_log_without_pii():
         patch("accounts.views.signup.verify_recaptcha", return_value=True),
         patch("accounts.views.signup.User.objects.using", return_value=user_qs),
         patch(
-            "accounts.views.signup.first_signup",
+            "accounts.views.signup.check_signup_values",
             side_effect=DRFValidationError({"password": ["Too common."]}),
         ),
         capture_logs() as records,
@@ -181,6 +183,7 @@ def test_signup_success_logs_outcome_without_email_or_name_pii():
         patch("accounts.views.signup.verify_recaptcha", return_value=True),
         patch("accounts.views.signup.User.objects.using", return_value=user_qs),
         patch("accounts.views.signup.first_signup", return_value=created_user),
+        patch("accounts.views.signup.check_signup_values"),
         capture_logs() as records,
     ):
         response = user_signup(

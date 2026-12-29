@@ -22,6 +22,10 @@ from rest_framework import status
 pytest.importorskip("ee.agenthub.topics")
 
 from ee.agenthub.topics import split_suggest  # noqa: E402
+from model_hub.models.ai_model import AIModel  # noqa: E402
+from tfc.constants.levels import Level  # noqa: E402
+from tfc.constants.roles import OrganizationRoles  # noqa: E402
+from tracer.models.project import Project  # noqa: E402
 from tracer.models.topics import TopicConfig, TopicStatus  # noqa: E402
 from tracer.services.topics import add_preview, store  # noqa: E402
 from tracer.tests._topics import live, switch_on, topic, viewer  # noqa: E402
@@ -29,6 +33,7 @@ from tracer.tests.test_instant_eval_insights_licensing import (  # noqa: E402
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_instant_eval_insights_licensing import enterprise  # noqa: E402
+from tracer.tests.test_instant_eval_insights_roles import _signed_in  # noqa: E402
 from tracer.views.topics import edit_tools  # noqa: E402
 
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
@@ -47,7 +52,7 @@ OUTCOMES = {
 @pytest.fixture(autouse=True)
 def topics_on(_keep_service_state, settings, monkeypatch):
     switch_on(settings, monkeypatch, "insights", "turing_models")
-    monkeypatch.setattr(edit_tools, "credits_refused", lambda *args: None)
+    monkeypatch.setattr(edit_tools, "credits_refused", lambda *args, **kwargs: None)
     cache.clear()
     yield settings
     cache.clear()
@@ -272,15 +277,73 @@ def test_a_preview_needs_some_text(auth_client, observe_project, previews):
     assert previews == []
 
 
+USER_LIMIT = "You've used this hour's previews. Try again in 60 min."
+ORG_LIMIT = "Your organization has used this hour's previews. Try again in 60 min."
+
+
+@pytest.fixture
+def teammate(organization, workspace):
+    """A second Member of the organization and a live project of their own."""
+    project = Project.objects.create(
+        name="Second Observe Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    live(project)
+    client = _signed_in(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+    )
+    return client, project
+
+
 def test_previews_past_the_hourly_bound_are_refused(
     auth_client, observe_project, previews, monkeypatch
 ):
-    assert edit_tools.ADD_PREVIEWS_PER_HOUR == 60
-    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_HOUR", 1)
+    assert edit_tools.ADD_PREVIEWS_PER_USER_PER_HOUR == 200
+    assert edit_tools.ADD_PREVIEWS_PER_HOUR == 1000
+    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_USER_PER_HOUR", 1)
     assert preview(auth_client, observe_project).status_code == 200
     refused = preview(auth_client, observe_project)
     assert refused.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    assert refused.json()["code"] == "rate_limited"
+    assert refused.json()["message"] == USER_LIMIT
     assert len(previews) == 1
+
+
+def test_one_persons_previews_leave_a_teammate_theirs(
+    auth_client, observe_project, previews, teammate, monkeypatch
+):
+    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_USER_PER_HOUR", 1)
+    assert preview(auth_client, observe_project).status_code == 200
+    assert preview(auth_client, observe_project).status_code == 429
+    client, project = teammate
+    response = preview(client, project)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert len(previews) == 2
+
+
+def test_the_organizations_ceiling_spends_no_ones_own_previews(
+    auth_client, observe_project, previews, teammate, monkeypatch
+):
+    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_USER_PER_HOUR", 2)
+    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_HOUR", 1)
+    assert preview(auth_client, observe_project).status_code == 200
+    client, project = teammate
+    refused = preview(client, project)
+    assert refused.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    assert refused.json()["code"] == "rate_limited"
+    assert refused.json()["message"] == ORG_LIMIT
+    monkeypatch.setattr(edit_tools, "ADD_PREVIEWS_PER_HOUR", 1000)
+    assert preview(client, project).status_code == 200
+    assert preview(client, project).status_code == 200
+    assert len(previews) == 3
 
 
 def test_a_preview_needs_topics_live(auth_client, observe_project, previews):
