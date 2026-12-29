@@ -40,6 +40,7 @@ import useIsPhone from "./useIsPhone";
 import { copyToClipboard } from "src/utils/utils";
 import { useTags } from "src/sections/common/Tags/useTags";
 import LeaderboardEditor from "./LeaderboardEditor";
+import { useBoardReadOnly } from "./useBoardReadOnly";
 import LeaderboardTable from "./LeaderboardTable";
 import { BestLegend, EditDatasetsButton } from "./BoardParts";
 import { useHiddenDatasetNames } from "./seenDatasets";
@@ -94,6 +95,7 @@ export default function LeaderboardBoard({ id }) {
     () => Object.fromEntries((reg?.tags ?? []).map((t) => [t.name, t])),
     [reg],
   );
+  const readOnly = useBoardReadOnly();
   const [editOpen, setEditOpen] = useState(false);
   // Edit opens on Name; the banner's Edit datasets opens on Datasets.
   const [editFocus, setEditFocus] = useState("name");
@@ -128,15 +130,26 @@ export default function LeaderboardBoard({ id }) {
   useEffect(() => {
     if (isLoading || !loadedId || locationState?.editDatasetsFor !== loadedId)
       return;
-    setEditFocus("datasets");
-    setEditOpen(true);
+    if (!readOnly) {
+      setEditFocus("datasets");
+      setEditOpen(true);
+    }
     // Consume the intent so Cancel, a refetch, or Back doesn't reopen Edit.
     const { editDatasetsFor, ...remainingState } = locationState;
     navigate(
       { pathname, search, hash },
       { replace: true, state: remainingState },
     );
-  }, [isLoading, loadedId, locationState, navigate, pathname, search, hash]);
+  }, [
+    isLoading,
+    loadedId,
+    locationState,
+    navigate,
+    pathname,
+    search,
+    hash,
+    readOnly,
+  ]);
   const [params] = useSearchParams();
   const deleted = useRef(false);
   const forget = useRef(remove.forget);
@@ -207,7 +220,7 @@ export default function LeaderboardBoard({ id }) {
         )}
         <Stack direction="row" gap={1}>
           {!missing && <Button onClick={() => refetch()}>Retry</Button>}
-          {exists && (
+          {exists && !readOnly && (
             <Button color="error" onClick={() => setConfirmDelete(true)}>
               Delete
             </Button>
@@ -448,7 +461,7 @@ export default function LeaderboardBoard({ id }) {
           </Stack>
         </Box>
         <Stack direction="row" gap={1} flexShrink={0} alignItems="center">
-          {phone ? (
+          {readOnly ? null : phone ? (
             <IconButton
               size="small"
               aria-label="Edit"
@@ -520,18 +533,20 @@ export default function LeaderboardBoard({ id }) {
               </ListItemIcon>
               <ListItemText>Export CSV</ListItemText>
             </MenuItem>
-            <MenuItem
-              data-testid="leaderboard-delete"
-              onClick={() => {
-                setMenuAnchor(null);
-                setConfirmDelete(true);
-              }}
-            >
-              <ListItemIcon>
-                <Iconify icon="solar:trash-bin-trash-linear" width={14} />
-              </ListItemIcon>
-              <ListItemText>Delete</ListItemText>
-            </MenuItem>
+            {!readOnly && (
+              <MenuItem
+                data-testid="leaderboard-delete"
+                onClick={() => {
+                  setMenuAnchor(null);
+                  setConfirmDelete(true);
+                }}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+                </ListItemIcon>
+                <ListItemText>Delete</ListItemText>
+              </MenuItem>
+            )}
           </Menu>
         </Stack>
       </Stack>
@@ -554,34 +569,36 @@ export default function LeaderboardBoard({ id }) {
               {removeSourcesError}
             </Typography>
           )}
-          <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
-            {canRemoveSources && (
-              <WrappingActionButton
-                color="inherit"
-                size="small"
-                variant="outlined"
-                data-testid="leaderboard-remove-sources"
-                disabled={update.isPending}
-                onClick={removeSources}
-              >
-                {update.isPending
-                  ? "Removing…"
-                  : unavailableCopy.removeLabel ??
-                    "Remove from this leaderboard"}
-              </WrappingActionButton>
-            )}
-            <EditDatasetsButton
-              data-testid="leaderboard-edit-sources"
-              onClick={() => openEdit("datasets")}
-            />
-          </Stack>
+          {readOnly ? null : (
+            <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
+              {canRemoveSources && (
+                <WrappingActionButton
+                  color="inherit"
+                  size="small"
+                  variant="outlined"
+                  data-testid="leaderboard-remove-sources"
+                  disabled={update.isPending}
+                  onClick={removeSources}
+                >
+                  {update.isPending
+                    ? "Removing…"
+                    : unavailableCopy.removeLabel ??
+                      "Remove from this leaderboard"}
+                </WrappingActionButton>
+              )}
+              <EditDatasetsButton
+                data-testid="leaderboard-edit-sources"
+                onClick={() => openEdit("datasets")}
+              />
+            </Stack>
+          )}
         </Alert>
       )}
       {remove.error && (
         <Alert severity="error">{boardErrorOf(remove.error).message}</Alert>
       )}
       {board.filter_error && (
-        <Alert severity="error">{`The rule no longer reads: ${board.filter_error}. Edit it to show runs again.`}</Alert>
+        <Alert severity="error">{`The rule no longer reads: ${board.filter_error}.${readOnly ? "" : " Edit it to show runs again."}`}</Alert>
       )}
       <Typography
         variant="body2"
