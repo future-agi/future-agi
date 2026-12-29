@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { useForm } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,7 +80,14 @@ vi.mock("src/sections/common/EvalPicker", () => ({
     ) : null,
 }));
 
-function DatasetPanelHarness({ sourceType, project = "", datasetId = "" }) {
+function DatasetPanelHarness({
+  sourceType,
+  project = "",
+  datasetId = "",
+  mode = "create",
+  readOnly = false,
+  evalsDetails = [],
+}) {
   const form = useForm({
     defaultValues: {
       name: "Dataset Task",
@@ -88,20 +96,30 @@ function DatasetPanelHarness({ sourceType, project = "", datasetId = "" }) {
       datasetId,
       rowType: "spans",
       filters: [],
-      evalsDetails: [],
+      evalsDetails,
       samplingRate: 100,
       runType: "historical",
     },
   });
   return (
     <TaskConfigPanel
-      mode="create"
+      mode={mode}
       control={form.control}
       getValues={form.getValues}
       setValue={form.setValue}
+      readOnly={readOnly}
     />
   );
 }
+
+DatasetPanelHarness.propTypes = {
+  sourceType: PropTypes.string.isRequired,
+  project: PropTypes.string,
+  datasetId: PropTypes.string,
+  mode: PropTypes.string,
+  readOnly: PropTypes.bool,
+  evalsDetails: PropTypes.array,
+};
 
 describe("TaskConfigPanel dataset-mode evaluation creation", () => {
   beforeEach(() => {
@@ -151,5 +169,61 @@ describe("TaskConfigPanel dataset-mode evaluation creation", () => {
     const [, payload] = mocks.post.mock.calls[0];
     expect(payload.project).toBe("proj-1");
     expect(payload).not.toHaveProperty("source_type");
+  });
+
+  it("shows a saved dataset task read-only: dataset source, no project, no edits", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <DatasetPanelHarness
+          sourceType="dataset"
+          project="proj-1"
+          datasetId="ds-1"
+          mode="edit"
+          readOnly
+          evalsDetails={[{ id: "cfg-1", name: "Toxicity" }]}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Toxicity")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByText("Run evaluations on")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /add evaluation/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /remove evaluation/i }),
+    ).not.toBeInTheDocument();
+    // Run condition and webhook are saved through the trace update path, which
+    // would drop the dataset scope.
+    expect(screen.queryByText("Run condition")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Result webhook (optional)"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps run condition, webhook and evaluation edits on a saved trace task", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <DatasetPanelHarness
+          sourceType="trace"
+          project="proj-1"
+          mode="edit"
+          evalsDetails={[{ id: "cfg-1", name: "Toxicity" }]}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Toxicity")).toBeInTheDocument();
+    expect(screen.getByText("Run condition")).toBeInTheDocument();
+    expect(screen.getByText("Result webhook (optional)")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /add evaluation/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /remove evaluation/i }),
+    ).toBeInTheDocument();
   });
 });

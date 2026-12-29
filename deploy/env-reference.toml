@@ -3204,6 +3204,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Lets the backend hand dashboard chart refreshes that need the newer ordered, source-scoped or grouped-filter formats to the exact-analytics worker. Turn on only after every worker polling `EXACT_AGGREGATION_TASK_QUEUE` runs this release; while it is off, those charts are read inline."
 
     [[part.section.row]]
+    keys = ["DASHBOARD_ZONED_REFRESH_WORKERS_READY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Lets the backend hand the exact-analytics worker dashboard reads for Today and Yesterday that name the viewer's time zone. Turn on only after every worker polling `EXACT_AGGREGATION_TASK_QUEUE` runs this release. While it is off, a refresh of a light chart is read inline, and a chart too heavy to read inline goes to the worker with the viewer's whole local day as fixed start and end times, which older workers accept; Today's chart then runs to the end of the local day, with empty points for the hours still to come."
+
+    [[part.section.row]]
     keys = ["TEMPORAL_EXCLUDED_QUEUES"]
     default = "`simulation_runner`"
     setups = ["S", "D", "H"]

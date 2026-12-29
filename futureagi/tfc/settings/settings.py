@@ -85,6 +85,11 @@ EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
 DASHBOARD_V1_REFRESH_WORKERS_READY = (
     os.getenv("DASHBOARD_V1_REFRESH_WORKERS_READY", "").strip().lower() == "true"
 )
+# Enable on producers only after every worker polling the configured exact queue
+# accepts ``time_range.timezone`` on dashboard query identities.
+DASHBOARD_ZONED_REFRESH_WORKERS_READY = (
+    os.getenv("DASHBOARD_ZONED_REFRESH_WORKERS_READY", "").strip().lower() == "true"
+)
 
 # Eval-usage API reads use ClickHouse in deployed environments. Keep the
 # source selection explicit so contract tests and standalone installs can use

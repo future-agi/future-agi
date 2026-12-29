@@ -163019,6 +163019,7 @@ export const TracerDashboardQueryBody = zod.object({
       .optional(),
     custom_start: zod.iso.datetime({ offset: true }).optional(),
     custom_end: zod.iso.datetime({ offset: true }).optional(),
+    timezone: zod.string().min(1).optional(),
   }),
   granularity: zod
     .enum(["minute", "hour", "day", "week", "month"])
@@ -164184,6 +164185,7 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
         .optional(),
       custom_start: zod.iso.datetime({ offset: true }).optional(),
       custom_end: zod.iso.datetime({ offset: true }).optional(),
+      timezone: zod.string().min(1).optional(),
     }),
     granularity: zod
       .enum(["minute", "hour", "day", "week", "month"])
@@ -190760,6 +190762,12 @@ export const TracerObservationSpanListSpansObserveQueryParams = zod.object({
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
     ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+    ),
 });
 
 export const tracerObservationSpanListSpansObserveResponseResultMetadataTotalRowsMin = 0;
@@ -190938,6 +190946,12 @@ export const TracerObservationSpanListSpansObserveCreateBody = zod.object({
     .optional()
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+    ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
     ),
 });
 

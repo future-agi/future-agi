@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
+import { ATTRIBUTE_KEY_BUDGET } from "src/api/contracts/filter-contract";
 import CustomColumnDialog from "../CustomColumnDialog";
 
 describe("CustomColumnDialog attributeKeyBudget", () => {
@@ -121,6 +122,31 @@ describe("CustomColumnDialog attributeKeyBudget", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "attr.b" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(applyBtn).not.toBeDisabled();
+  });
+
+  it("blocks a restored span view under the key cap but over the real byte budget", () => {
+    // 70 keys of 33 bytes: under maxKeys (100), over totalMaxUtf8Bytes (2048).
+    const existingColumns = Array.from({ length: 70 }, (_, index) => {
+      const id = `metadata.custom.attribute.key.${String(index).padStart(3, "0")}`;
+      return { id, name: id, isVisible: true, groupBy: "Custom Columns" };
+    });
+    render(
+      <CustomColumnDialog
+        open
+        onClose={vi.fn()}
+        attributes={[]}
+        existingColumns={existingColumns}
+        onAddColumns={vi.fn()}
+        onRemoveColumns={vi.fn()}
+        attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
+      />,
+    );
+
+    expect(existingColumns.length).toBeLessThan(ATTRIBUTE_KEY_BUDGET.maxKeys);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      new RegExp(`${ATTRIBUTE_KEY_BUDGET.totalMaxUtf8Bytes} bytes`),
+    );
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
   it("keeps unrestricted behavior when no attributeKeyBudget prop is passed", () => {
