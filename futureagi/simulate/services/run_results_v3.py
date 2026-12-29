@@ -555,6 +555,35 @@ def _harness_scenarios(
     }
 
 
+def call_scenario_name(
+    call: CallExecution, harness_scenario: HostedHarnessScenario | None
+) -> str:
+    if harness_scenario is None:
+        return call.scenario.name
+    metadata = call_row_metadata(call)
+    metadata = metadata if isinstance(metadata, dict) else {}
+    return resolve_call_scenario_name(
+        source_scenario_name=harness_scenario.name,
+        call_scenario_name=call.scenario.name,
+        call_scenario_type=call.scenario.scenario_type,
+        call_scenario_dataset_id=call.scenario.dataset_id,
+        has_harness_source=True,
+        scenario_key=harness_scenario.scenario_key,
+        suite_doc=getattr(harness_scenario, "_suite_doc", None)
+        or metadata.get("row_data"),
+        scenario_metadata=call.scenario.metadata,
+        call_metadata=metadata,
+    )
+
+
+def call_scenario_names(calls: list[CallExecution]) -> dict[str, str]:
+    harness_scenarios = _harness_scenarios(calls)
+    return {
+        str(call.id): call_scenario_name(call, harness_scenarios.get(str(call.id)))
+        for call in calls
+    }
+
+
 ROW_DIMENSION_COLUMNS = (
     "persona",
     "use_case",
@@ -689,6 +718,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
     if metadata.get(STARTED_BY_KEY) == STARTED_BY_TASK:
         # A run the scenario's own task started has no person, whatever persona the row was provisioned with.
         persona_details = None
+    scenario_name = call_scenario_name(call, sources.harness_scenario)
     goal = (
         getattr(call, "result_goal", None)
         or metadata.get("use_case")
@@ -699,7 +729,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or row_dimensions.get("goal")
         or sources.scenario_metadata.get("use_case")
         or sources.scenario_metadata.get("goal")
-        or call.scenario.name
+        or scenario_name
     )
     detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
     if detached_template:
@@ -716,29 +746,6 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
             or sources.scenario_dimensions.get("situation")
             or row_dimensions.get("situation")
         )
-    harness_scenario = getattr(sources, "harness_scenario", None)
-    scenario_name = call.scenario.name
-    if harness_scenario is not None:
-        suite_doc = getattr(harness_scenario, "_suite_doc", None) or row_data or None
-        scenario_name = resolve_call_scenario_name(
-            source_scenario_name=getattr(harness_scenario, "name", None) or None,
-            call_scenario_name=call.scenario.name,
-            call_scenario_type=getattr(call.scenario, "scenario_type", None),
-            call_scenario_dataset_id=(
-                getattr(call.scenario, "dataset_id", None)
-                or getattr(harness_scenario, "dataset_row_id", None)
-            ),
-            has_harness_source=True,
-            scenario_key=(
-                getattr(harness_scenario, "scenario_key", None)
-                or str(metadata.get("harness_scenario_key") or "")
-            ),
-            suite_doc=suite_doc,
-            scenario_metadata=sources.scenario_metadata,
-            call_metadata=metadata,
-        )
-    if goal == call.scenario.name and scenario_name != call.scenario.name:
-        goal = scenario_name
     return {
         "scenario": scenario_name,
         "scenario_details": str(situation) if situation else None,

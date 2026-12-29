@@ -2874,7 +2874,7 @@ def _scenarios(
     goals = _catalogue_index(catalogue)
     scenarios: list[dict[str, Any]] = []
     for reg in registrations:
-        scenario = getattr(reg, "scenario", None)
+        scenario = reg.scenario
         platform_name = getattr(scenario, "name", "") or ""
         doc = (
             exact.get(str(reg.scenario_key or ""))
@@ -2883,8 +2883,7 @@ def _scenarios(
         )
         raw_doc_name = doc.get("name")
         doc_name = raw_doc_name.strip() if isinstance(raw_doc_name, str) else ""
-        raw_reg_name = getattr(reg, "name", None)
-        reg_name = raw_reg_name.strip() if isinstance(raw_reg_name, str) else ""
+        reg_name = reg.name.strip()
         source_name = (
             next(
                 (
@@ -2902,10 +2901,7 @@ def _scenarios(
             source_scenario_name=source_name,
             call_scenario_name=platform_name or None,
             call_scenario_type=getattr(scenario, "scenario_type", None),
-            call_scenario_dataset_id=(
-                getattr(scenario, "dataset_id", None)
-                or getattr(reg, "dataset_row_id", None)
-            ),
+            call_scenario_dataset_id=getattr(scenario, "dataset_id", None),
             has_harness_source=True,
             scenario_key=reg.scenario_key,
             suite_doc=doc or None,

@@ -7,7 +7,7 @@ import re
 import time
 import traceback
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
@@ -262,6 +262,7 @@ from simulate.services.run_reliability_v3 import (
     default_baselines,
     run_verdict_summaries,
 )
+from simulate.services.run_results_v3 import call_scenario_names
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -319,6 +320,7 @@ from simulate.utils.test_execution_utils import (
     collect_execution_eval_outputs,
     repair_execution_column_order,
     resolve_execution_agent_type,
+    scenario_name_q,
     visible_transcripts_prefetch,
 )
 from simulate.views.scoping import run_test_workspace_filter
@@ -2511,7 +2513,7 @@ class CallExecutionAPIView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7295,25 +7297,6 @@ class RunTestExecutionsView(APIView):
             )
 
 
-def _export_scenario_names(call_executions: Sequence[Any]) -> dict[str, str]:
-    """Resolve per-call scenario names for CSV export without querying non-ORM stand-ins."""
-    real_calls = [call for call in call_executions if isinstance(call, CallExecution)]
-    if not real_calls:
-        return {}
-    from simulate.services.run_results_v3 import (
-        call_scenario_sources,
-        row_level_columns,
-    )
-
-    harness_scenarios, dimensions = call_scenario_sources(real_calls)
-    return {
-        str(call.id): str(
-            row_level_columns(call, harness_scenarios, dimensions)["scenario"]
-        )
-        for call in real_calls
-    }
-
-
 _escape_csv_cell = escape_csv_cell
 
 
@@ -7433,7 +7416,7 @@ class CSVExportView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7443,7 +7426,7 @@ class CSVExportView(APIView):
             # Stable creation-time ordering so eval-only reruns that advance
             # updated_at do not omit or duplicate calls across paginated reads.
             ordered_calls = list(call_executions.order_by("-created_at", "-id"))
-            scenario_names = _export_scenario_names(ordered_calls)
+            scenario_names = call_scenario_names(ordered_calls)
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
@@ -7544,9 +7527,7 @@ class CSVExportView(APIView):
                     "Call Type": call_type,
                     "Status": call_execution.status,
                     "Duration": duration or "",
-                    "Scenario": scenario_names.get(
-                        str(call_execution.id), call_execution.scenario.name
-                    ),
+                    "Scenario": scenario_names[str(call_execution.id)],
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
                     "Audio URL": (
