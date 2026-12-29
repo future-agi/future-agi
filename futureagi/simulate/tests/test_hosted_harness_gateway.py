@@ -12434,53 +12434,58 @@ _REFUSALS = {
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_api_key": (
+    "traceai_declares_endpoint": (
         {
             "instrumentation": "traceai",
-            "declared": {"FI_API_KEY": "their-api-key"},
+            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example"},
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_secret_key": (
+    "traceai_declares_endpoint_on_another_port_of_our_host": (
         {
             "instrumentation": "traceai",
-            "declared": {"FI_SECRET_KEY": "their-secret-key"},
+            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": f"{_COLLECTOR}:4318"},
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_api_and_secret_key": (
+    "traceai_declares_our_endpoint_and_a_traces_endpoint_of_theirs": (
         {
             "instrumentation": "traceai",
             "declared": {
-                "FI_API_KEY": "their-api-key",
-                "FI_SECRET_KEY": "their-secret-key",
+                "OTEL_EXPORTER_OTLP_ENDPOINT": _COLLECTOR,
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://theirs.example",
             },
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_credential_like_name": (
+    "traceai_declares_an_endpoint_that_is_not_a_url": (
         {
             "instrumentation": "traceai",
-            "declared": {"FI_POLICY_API_KEY": "their-policy-key"},
+            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": "collector.example.com"},
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_lowercase_fi_api_key": (
+    "traceai_declares_an_endpoint_twice_in_different_case": (
         {
             "instrumentation": "traceai",
-            "declared": {"fi_api_key": "their-api-key"},
+            "declared": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example",
+                "otel_exporter_otlp_endpoint": _COLLECTOR,
+            },
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_endpoint": (
+    "traceai_declares_an_endpoint_with_a_backslash": (
         {
             "instrumentation": "traceai",
-            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example"},
+            "declared": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example\\@collector.example.com/"
+            },
         },
         "customer_configuration",
         "warning",
@@ -12553,6 +12558,8 @@ def test_a_refused_export_leaves_the_mark_and_launches(
         "http://host.docker.internal:8000",
         "http://10.0.0.3:8000",
         "https://s3cret-user:s3cret-pass@collector.example.com",
+        "https://collector.example.com:99999",
+        "https://theirs.example\\@collector.example.com",
     ],
 )
 def test_an_unsafe_collector_address_is_refused_before_a_key_is_resolved(
@@ -12589,6 +12596,12 @@ def test_an_unsafe_collector_address_is_refused_before_a_key_is_resolved(
             "opentelemetry",
             {"FI_API_KEY": "their-api-key", "FI_SECRET_KEY": "their-secret-key"},
         ),
+        ("traceai", {"FI_API_KEY": "their-api-key"}),
+        ("traceai", {"fi_secret_key": "their-secret-key"}),
+        (
+            "traceai",
+            {"FI_API_KEY": "their-api-key", "FI_SECRET_KEY": "their-secret-key"},
+        ),
     ],
 )
 def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
@@ -12606,7 +12619,7 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
     ).launch()
     assert world.export_log() == []
     assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
-    assert "FI_BASE_URL" not in world.mark
+    assert world.mark.get("FI_BASE_URL") == (_COLLECTOR if word == "traceai" else None)
     # Their values reach the process untouched, whether one name, both or neither is
     # declared, and no alias of ours takes their names.
     assert world.secrets == {**declared, **_INGEST_PAIR}
@@ -12616,6 +12629,41 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
         if ref["purpose"] == "observability_export"
     } == set(_INGEST_PAIR)
     assert all(world.refs[alias]["purpose"] == "target_provider" for alias in declared)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("word", ["opentelemetry", "traceai"])
+@pytest.mark.parametrize(
+    "name, address",
+    [
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", _COLLECTOR),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", f"{_COLLECTOR}/tracer/v1/traces"),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://Collector.Example.com:443/"),
+        ("otel_exporter_otlp_endpoint", _COLLECTOR),
+    ],
+)
+def test_a_declared_endpoint_that_is_our_collector_does_not_refuse_the_export(
+    word, name, address, organization, workspace, user, settings, monkeypatch
+):
+    declared = {
+        "FI_API_KEY": "their-api-key",
+        "FI_SECRET_KEY": "their-secret-key",
+        name: address,
+    }
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="ours",
+        instrumentation=word,
+        declared=declared,
+    ).launch()
+    assert world.export_log() == []
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == f"{_COLLECTOR}/v1/traces"
+    assert world.secrets == {**declared, **_INGEST_PAIR}
 
 
 @pytest.mark.django_db
@@ -12685,16 +12733,14 @@ def test_harness_observability_url_does_not_reroute_simulation_trace_export_and_
     world.simulator_values = _platform_simulator_material()
     world.launch()
 
-    # Customer FI keys refuse traceAI export so FI_BASE_URL is never overwritten
-    # with the platform collector host, while the launch proceeds with customer keys intact.
-    assert world.export_log() == [
-        ("warning", {"job_id": str(world.job.id), "reason": "customer_configuration"})
-    ]
-    assert "FI_SIMULATION_EXPORT" not in world.mark
-    assert "FI_BASE_URL" not in world.mark
+    # The export goes to the platform collector, and the customer's keys stay intact.
+    assert world.export_log() == []
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
     assert world.secrets == {
         "FI_API_KEY": customer_key,
         "FI_SECRET_KEY": customer_secret,
+        **_INGEST_PAIR,
     }
     simulator_secrets = json.loads(
         world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")
