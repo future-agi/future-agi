@@ -1,3 +1,5 @@
+import { nextUtcPeriodResetIso } from "../utils/resetWindow";
+
 // Presentation helpers for organization and scoped gateway budgets.
 // When the API returns effective_org_budget, the enforced org row renders those
 // server-computed fields directly; local fallback handles unsaved drafts and
@@ -47,6 +49,10 @@ export const PERIOD_RESET = {
   monthly: "Resets on the 1st, 00:00 UTC",
   total: "Never resets",
 };
+
+// The time of that next start; null for a total.
+export const budgetNextReset = (period, nowMs) =>
+  nextUtcPeriodResetIso(period, nowMs);
 
 const isEntry = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);

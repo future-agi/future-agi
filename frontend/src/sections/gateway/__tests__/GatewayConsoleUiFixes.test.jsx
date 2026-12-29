@@ -32,6 +32,7 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
   }),
 }));
 vi.mock("../keys/hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({
     data: { id: "key-1", name: "Primary Key", status: "active" },
     error: null,

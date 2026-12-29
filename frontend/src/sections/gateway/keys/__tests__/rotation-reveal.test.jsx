@@ -75,6 +75,7 @@ vi.mock("../hooks/useApiKeys", async (importOriginal) => ({
   ...(await importOriginal()),
   // Keep the real rotation hook, composition and React Query mutation cache.
   useApiKeys: () => ({ data: [fixture.key], isLoading: false, isError: false }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: fixture.key, isLoading: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),

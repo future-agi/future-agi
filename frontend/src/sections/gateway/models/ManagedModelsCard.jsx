@@ -18,10 +18,12 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { GatewayStatusChip } from "../components/frame";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
+import { GATEWAY_CONFIG_QUERY_KEY } from "../providers/hooks/gatewayConfigCache";
 import { SavedButNotAppliedError } from "../providers/hooks/useGatewayConfig";
 import { formatBalance } from "../utils/formatters";
 import {
   saveErrorMessage,
+  useSetManagedDataCollection,
   useSetManagedModelsEnabled,
 } from "./hooks/useManagedModels";
 
@@ -77,6 +79,7 @@ const ManagedModelsCard = ({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const queryClient = useContext(QueryClientContext);
   const mutation = useSetManagedModelsEnabled();
+  const dataCollectionMutation = useSetManagedDataCollection();
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={64} />;
@@ -138,6 +141,43 @@ const ManagedModelsCard = ({
     rawBalance != null && rawBalance !== ""
       ? formatBalance(rawBalance)
       : "$0.00";
+
+  // The saved config when it is already read, else the status. Neither says:
+  // off, which is what the gateway enforces.
+  const savedConfig = gatewayId
+    ? queryClient?.getQueryData([GATEWAY_CONFIG_QUERY_KEY, gatewayId])
+    : null;
+  const allowDataCollection =
+    (savedConfig?.managed_models?.allow_data_collection ??
+      status.allow_data_collection) === true;
+
+  const handleDataCollectionChange = (event) => {
+    dataCollectionMutation.mutate(
+      { gatewayId, allowDataCollection: event.target.checked },
+      {
+        onSuccess: (result) => {
+          if (result?.gateway_synced === false) {
+            enqueueSnackbar(new SavedButNotAppliedError(result).message, {
+              variant: "warning",
+            });
+            return;
+          }
+          enqueueSnackbar("Data-collection policy updated", {
+            variant: "success",
+          });
+        },
+        onError: (err) => {
+          enqueueSnackbar(
+            saveErrorMessage(
+              err,
+              "Failed to update the data-collection policy",
+            ),
+            { variant: "error" },
+          );
+        },
+      },
+    );
+  };
 
   const handleConfirm = () => {
     mutation.mutate(
@@ -229,6 +269,38 @@ const ManagedModelsCard = ({
           </Typography>
         )}
 
+        <Divider />
+        <Stack
+          direction="row"
+          spacing={2}
+          alignItems="center"
+          justifyContent="space-between"
+        >
+          <Box sx={{ minWidth: 0 }}>
+            <Typography typography="s2" fontWeight="fontWeightMedium">
+              Allow unverified data-collection catalogs (e.g., Vercel AI
+              Gateway)
+            </Typography>
+            <Typography typography="s2" color="text.secondary">
+              Off by default (zero data collection enforced). Turn on only if
+              your organization permits routing to catalogs whose per-endpoint
+              data-collection policy is unreported.
+            </Typography>
+          </Box>
+          <GatewayAdminOnly allowed={Boolean(canWrite)}>
+            <Switch
+              size="small"
+              checked={allowDataCollection}
+              disabled={!canWrite || dataCollectionMutation.isPending}
+              onChange={handleDataCollectionChange}
+              inputProps={{
+                "aria-label": "Allow unverified data-collection catalogs",
+                "data-testid": "managed-allow-data-collection-switch",
+              }}
+            />
+          </GatewayAdminOnly>
+        </Stack>
+
         <ConfirmDialog
           open={confirmOpen}
           onClose={() => !mutation.isPending && setConfirmOpen(false)}
@@ -256,6 +328,7 @@ ManagedModelsCard.propTypes = {
   status: PropTypes.shape({
     available: PropTypes.bool,
     enabled: PropTypes.bool,
+    allow_data_collection: PropTypes.bool,
     balance_usd: PropTypes.number,
     available_usd: PropTypes.number,
     available_balance_usd: PropTypes.number,

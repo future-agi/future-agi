@@ -223,8 +223,6 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       "xai",
       "kimi",
       "qwen",
-      "devin",
-      "meta",
       "azure",
       "custom",
     ]);
@@ -248,31 +246,43 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("disables balancing selector and BYOK fallback until backend supports PUT, keeps Codex sharing enabled, hides Refresh Models, and toggles scope", async () => {
+  it("lets an admin change the balancing strategy, the BYOK fallback and Codex sharing, hides Refresh Models, and toggles scope", async () => {
     setupPanel();
     await screen.findByText("Claude Max #1");
 
     // Refresh Models stays hidden while /agentcc/account-pools/models* routes are not on dev
     expect(screen.queryByTestId("refresh-pool-models-btn")).toBeNull();
 
-    // Balancing selector and BYOK/Credits fallback switch are disabled until backend adds PUT /account-pools/policy
+    // The balancing strategy and the BYOK/Credits fallback are saved for an admin
     const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
     expect(fallbackToggle).toBeChecked();
-    expect(fallbackToggle).toBeDisabled();
+    expect(fallbackToggle).toBeEnabled();
+    await userEvent.click(fallbackToggle);
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        "/agentcc/account-pools/policy",
+        { fallback_to_byok: false },
+        expect.anything(),
+      ),
+    );
 
-    expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
     const strategySelect = screen.getByRole("combobox", {
       name: /Balancing strategy/i,
     });
-    expect(strategySelect).toHaveAttribute("aria-disabled", "true");
-
-    // Tooltip explains the disabled state on hover over the control wrapper
-    await userEvent.hover(screen.getByText(/Fall back to Providers/i));
-    expect(
-      await screen.findByText(
-        /Unavailable until backend gateway supports PUT/i,
+    await waitFor(() =>
+      expect(strategySelect).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    await userEvent.click(strategySelect);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Prefix-sticky" }),
+    );
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        "/agentcc/account-pools/policy",
+        { strategy: "prefix_sticky" },
+        expect.anything(),
       ),
-    ).toBeInTheDocument();
+    );
 
     // Codex workspace sharing remains enabled and persists via PUT
     const codexSharingToggle = screen.getByTestId("codex-sharing-toggle");
@@ -494,7 +504,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(
       screen.queryByText("019d7001-3330-7501-a1f1-raw-uuid-secret"),
     ).toBeNull();
-    expect(screen.getByText("No limit set")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting live usage")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("pool-pause-toggle-p1"));
     expect(api.patch).toHaveBeenCalledWith(

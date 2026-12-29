@@ -38,6 +38,7 @@ const { keyState, analyticsState, overviewCalls, usageCalls } = vi.hoisted(
 );
 
 vi.mock("./hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => {
     keyState.ids.push(id);
     return { ...keyState, isError: Boolean(keyState.error) };

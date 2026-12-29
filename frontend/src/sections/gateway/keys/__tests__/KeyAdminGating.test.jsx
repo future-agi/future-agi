@@ -65,6 +65,7 @@ let mockKeys = [KEY];
 vi.mock("../hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: mockKeys, isLoading: false, error: null }),
   useSyncApiKeys: () => mutation(),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: KEY, isLoading: false }),
   useRevokeApiKey: () => mutation(),
   useRotateApiKey: () => mutation(),

@@ -229,7 +229,12 @@ describe("ConnectedAccountsPage", () => {
       const { container } = renderPage();
       expect(await screen.findByText("Ann Admin")).toBeTruthy();
       expect(container.textContent).not.toContain(uuid);
-      expect(screen.getByText("5,000 tokens/day · $20/month")).toBeTruthy();
+      expect(
+        screen.getByText(/^0 \/ 5\.0K tokens\/day · Reset/),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(/^\$0\.00 \/ \$20\/month · Reset/),
+      ).toBeTruthy();
       expect(screen.getByText("80/100 RPM")).toBeTruthy();
     });
 
@@ -351,15 +356,21 @@ describe("ConnectedAccountsPage", () => {
       ).toBeTruthy();
     });
 
-    it("disables balancing select and BYOK & Credits fallback while PUT policy is unavailable on dev", async () => {
+    it("saves BYOK & Credits fallback changes via PUT policy for admins", async () => {
       accountsResponse([]);
       axios.put.mockResolvedValue({ data: {} });
       renderPage();
       const checkbox = await screen.findByTestId("byok-fallback-toggle");
-      expect(checkbox).toBeDisabled();
-      expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
+      expect(checkbox).not.toBeDisabled();
+      expect(screen.getByTestId("pool-strategy-select")).not.toBeDisabled();
       fireEvent.click(checkbox);
-      expect(axios.put).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith(
+          "/agentcc/account-pools/policy",
+          { fallback_to_byok: false },
+          expect.anything(),
+        ),
+      );
     });
 
     it("saves caps from the limits dialog", async () => {
@@ -377,7 +388,7 @@ describe("ConnectedAccountsPage", () => {
       axios.patch.mockResolvedValue({ data: {} });
       renderPage();
       expect(
-        await screen.findByText("5,000 tokens/day · $20/month"),
+        await screen.findByText(/^0 \/ 5\.0K tokens\/day · Reset/),
       ).toBeTruthy();
       fireEvent.click(screen.getByTestId("pool-limits-btn-acc_1"));
       fireEvent.change(await screen.findByLabelText("Daily token limit"), {

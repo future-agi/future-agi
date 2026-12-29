@@ -271,3 +271,38 @@ describe("ManagedModelsCard", () => {
     expect(screen.queryByText(/Ask an Owner or Admin/)).toBeNull();
   });
 });
+
+describe("the data-collection switch", () => {
+  const dataSwitch = () =>
+    screen.getByTestId("managed-allow-data-collection-switch");
+
+  it("is off until the saved setting says otherwise, and saves only that setting", async () => {
+    post.mockResolvedValue({ data: { result: { gateway_synced: true } } });
+    renderCard();
+    expect(dataSwitch()).not.toBeChecked();
+    await userEvent.click(dataSwitch());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(post.mock.calls[0])).toContain(
+      '"managed_models":{"allow_data_collection":true}',
+    );
+    await waitFor(() =>
+      expect(snackbars.map((s) => s.message)).toEqual([
+        "Data-collection policy updated",
+      ]),
+    );
+  });
+
+  it("shows a saved opt-in, and does not call a setting the gateway missed applied", async () => {
+    post.mockResolvedValue({ data: { result: { gateway_synced: false } } });
+    renderCard({ status: { ...STATUS, allow_data_collection: true } });
+    expect(dataSwitch()).toBeChecked();
+    await userEvent.click(dataSwitch());
+    await waitFor(() => expect(snackbars).toHaveLength(1));
+    expect(snackbars[0].options.variant).toBe("warning");
+  });
+
+  it("is read-only for a member", () => {
+    renderCard({ canWrite: false });
+    expect(dataSwitch()).toBeDisabled();
+  });
+});
