@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
+import { OBSERVE_WRITE_NOTICE } from "../bulkActionPermissions";
 import { EVIDENCE_ACTION_ID } from "src/sections/simulate/environments/evidence/evidence.constants";
 
 // Replaying calls creates scenarios and a Run Simulation run, which an org
@@ -188,8 +189,20 @@ vi.mock("src/hooks/useDashboards", async (importOriginal) => ({
   useDashboardFilterValues: () => ({ data: [] }),
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({
+    isReady: true,
+    currentOrganizationId: "org-1",
+    currentOrganizationRole: harness.orgRole ?? "Admin",
+  }),
+}));
+
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: "workspace-1" }),
+  useWorkspace: () => ({
+    isReady: true,
+    currentWorkspaceId: "workspace-1",
+    currentWorkspaceRole: harness.wsRole ?? "workspace_admin",
+  }),
 }));
 
 vi.mock("src/api/project/agent-graph", () => ({
@@ -454,5 +467,86 @@ describe("LLMTracingView replay for an org restricted to Environments", () => {
 
     expect(await voiceBulkActionIds()).toContain("replay");
     expect(screen.getByText(/Replay Call/)).toBeInTheDocument();
+  });
+
+  it.each(["workspace_viewer", "Viewer"])(
+    "disables write bulk actions on spans, traces, and simulator calls for %s",
+    async (wsRole) => {
+      harness.orgRole = "Member";
+      harness.wsRole = wsRole;
+      harness.user = { restrict_simulate_to_environments: false };
+      try {
+        harness.projectDetail = { source: "observe" };
+        harness.selectedTab = "spans";
+        const spansView = renderView();
+        await waitFor(() =>
+          expect(harness.toolbarProps.length).toBeGreaterThan(0),
+        );
+        const spanActions = harness.toolbarProps.at(-1).bulkActions;
+        for (const id of ["dataset", "tags", "annotation-queue", "annotate"]) {
+          expect(spanActions.find((a) => a.id === id)).toMatchObject({
+            disabled: true,
+            disabledReason: OBSERVE_WRITE_NOTICE,
+          });
+        }
+        spansView.unmount();
+
+        harness.toolbarProps = [];
+        harness.selectedTab = "trace";
+        const tracesView = renderView();
+        await waitFor(() =>
+          expect(harness.toolbarProps.length).toBeGreaterThan(0),
+        );
+        const traceActions = harness.toolbarProps.at(-1).bulkActions;
+        for (const id of ["dataset", "tags", "annotation-queue"]) {
+          expect(traceActions.find((a) => a.id === id)).toMatchObject({
+            disabled: true,
+            disabledReason: OBSERVE_WRITE_NOTICE,
+          });
+        }
+        expect(
+          traceActions.find((a) => a.id === "compare")?.disabled,
+        ).toBeFalsy();
+        tracesView.unmount();
+
+        harness.toolbarProps = [];
+        harness.projectDetail = { source: "simulator" };
+        const simView = renderView();
+        await waitFor(() =>
+          expect(harness.toolbarProps.length).toBeGreaterThan(0),
+        );
+        const simActions = harness.toolbarProps.at(-1).bulkActions;
+        for (const id of ["replay", "dataset", "tags", "annotation-queue"]) {
+          expect(simActions.find((a) => a.id === id)).toMatchObject({
+            disabled: true,
+            disabledReason: OBSERVE_WRITE_NOTICE,
+          });
+        }
+        simView.unmount();
+      } finally {
+        harness.orgRole = "Admin";
+        harness.wsRole = "workspace_admin";
+      }
+    },
+  );
+
+  it("keeps write bulk actions enabled for workspace_member", async () => {
+    harness.orgRole = "Member";
+    harness.wsRole = "workspace_member";
+    harness.projectDetail = { source: "observe" };
+    harness.selectedTab = "spans";
+    try {
+      renderView();
+      await waitFor(() =>
+        expect(harness.toolbarProps.length).toBeGreaterThan(0),
+      );
+      const actions = harness.toolbarProps.at(-1).bulkActions;
+      for (const id of ["dataset", "tags", "annotation-queue", "annotate"]) {
+        expect(actions.find((a) => a.id === id)?.disabled).toBeFalsy();
+      }
+    } finally {
+      harness.orgRole = "Admin";
+      harness.wsRole = "workspace_admin";
+    }
   });
 });

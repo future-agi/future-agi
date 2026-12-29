@@ -774,7 +774,7 @@ func TestSeenPolicyShippingClient(t *testing.T) {
 	})
 	now := time.Now()
 	s := trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{Now: func() time.Time { return now }})
-	items := []trajectory.Item{{ProjectID: "probe-project", ScopeID: "session", ItemHash: strings.Repeat("a", 64)}}
+	items := []trajectory.Item{{ProjectID: "11111111-1111-4111-8111-111111111111", ScopeID: "session", ItemHash: strings.Repeat("a", 64)}}
 	stamp := trajectory.SeenStamp{Committer: trajectory.SeenCommitterToken("trace")}
 	ctx := context.Background()
 	s.Commit(ctx, items, stamp)

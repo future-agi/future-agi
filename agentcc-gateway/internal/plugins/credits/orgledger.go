@@ -50,6 +50,21 @@ func (o *OrgLedger) Reserve(ctx context.Context, org, holdID string, micros int6
 	return o.l.Reserve(ctx, org, holdID, micros, ttl, mode)
 }
 
+// ReleaseAdd gives back up to micros from holdID's active hold when the
+// underlying ledger supports partial hold release.
+func (o *OrgLedger) ReleaseAdd(ctx context.Context, org, holdID string, micros int64) (billing.Account, error) {
+	if o.l == nil {
+		return billing.Account{}, billing.ErrUnavailable
+	}
+	releaser, ok := o.l.(interface {
+		ReleaseAdd(context.Context, string, string, int64) (billing.Account, error)
+	})
+	if !ok {
+		return billing.Account{}, billing.ErrUnavailable
+	}
+	return releaser.ReleaseAdd(ctx, org, holdID, micros)
+}
+
 // Settle is billing.Ledger.Settle.
 func (o *OrgLedger) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
 	if o.l == nil {
@@ -64,6 +79,32 @@ func (o *OrgLedger) Void(ctx context.Context, org, holdID string, rec billing.Se
 		return billing.SettleResult{}, billing.ErrUnavailable
 	}
 	return o.l.Void(ctx, org, holdID, rec)
+}
+
+// KeepWaiting is billing.Ledger.KeepWaiting.
+func (o *OrgLedger) KeepWaiting(ctx context.Context, org, holdID string, ttl time.Duration) (bool, error) {
+	if o.l == nil {
+		return false, billing.ErrUnavailable
+	}
+	return o.l.KeepWaiting(ctx, org, holdID, ttl)
+}
+
+// voidReplayer voids what a SettlementRetryQueue replays.
+type voidReplayer struct{ *OrgLedger }
+
+func (v voidReplayer) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
+	return v.Void(ctx, org, holdID, rec)
+}
+
+// settlementReplayer settles what the queue of settlements replays, or voids it when it
+// is the void of a call with a mark.
+type settlementReplayer struct{ *OrgLedger }
+
+func (s settlementReplayer) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
+	if rec.Kind == billing.KindVoid {
+		return s.Void(ctx, org, holdID, rec)
+	}
+	return s.OrgLedger.Settle(ctx, org, holdID, rec)
 }
 
 // Grant is billing.Ledger.Grant.

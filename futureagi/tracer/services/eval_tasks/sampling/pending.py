@@ -30,6 +30,14 @@ class _PageState(TypedDict):
     dropped: int
 
 
+class _RequeueState(TypedDict):
+    last_id: UUID | None
+    requeued: int
+
+
+# Marks a spend-skipped entry proved out of scope (see requeue_spend_skipped).
+SPEND_SCOPE_OUT = "spend_scope_out"
+
 IDENTITY_FIELDS = {
     "spans": "observation_span_id",
     "traces": "trace_id",
@@ -88,11 +96,113 @@ def revalidate_pending(
                 return state["dropped"]
 
 
+def selected_current(
+    task: EvalTask,
+    policy: dict,
+    version: str,
+    cohort: EvalSamplingCohort,
+    ids: list[str],
+    now: datetime,
+) -> tuple[dict[str, str], dict[str, EvalSamplingMember]]:
+    """Point-prove ``ids``: their current unit, and the selected cohort members
+    among those units. An identity is in scope when its unit is a key of the
+    members map."""
+    from tracer.services.eval_tasks.sampling.service import unit_key
+
+    current = read_current_rows(task, policy, version, ids, now)
+    members = {
+        member.unit_id: member
+        for member in EvalSamplingMember.objects.filter(
+            cohort=cohort,
+            selected=True,
+            unit_key__in=[unit_key(unit) for unit in set(current.values())],
+        )
+    }
+    return current, members
+
+
+def _proved_out(entry: EvalLogger, version: str) -> bool:
+    mark = ((entry.output_metadata or {}).get("_task_selection") or {}).get(
+        SPEND_SCOPE_OUT
+    )
+    return mark == {"version": version, "at": entry.updated_at.isoformat()}
+
+
+def requeue_spend_skipped(
+    task: EvalTask,
+    policy: dict,
+    version: str,
+    cohort: EvalSamplingCohort,
+    now: datetime,
+    *,
+    page_write: Callable[[], AbstractContextManager] = transaction.atomic,
+) -> int:
+    """Put the entries the weekly spend limit skipped back to pending when their
+    row is still selected, one bounded locked page per transaction. The caller
+    checks that the limit no longer blocks. An entry proved out of scope stays
+    skipped and is marked with the policy version and its terminal stamp, so it
+    is not read again until either changes."""
+    identity_field = IDENTITY_FIELDS[task.row_type]
+    state: _RequeueState = {"last_id": None, "requeued": 0}
+    while True:
+        with page_write():
+            if not _requeue_spend_page(
+                task, policy, version, cohort, now, identity_field, state
+            ):
+                return state["requeued"]
+
+
+def _requeue_spend_page(
+    task, policy, version, cohort, now, identity_field, state
+) -> bool:
+    from tracer.services.eval_tasks.reconciler import (
+        _flip_spend_skipped,
+        spend_skipped_entries,
+    )
+
+    query = spend_skipped_entries(task)
+    if state["last_id"] is not None:
+        query = query.filter(pk__gt=state["last_id"])
+    page = list(
+        query.select_for_update(of=("self",))
+        .order_by("pk")
+        .only("id", identity_field, "output_metadata", "updated_at")[:BATCH_SIZE]
+    )
+    if not page:
+        return False
+    state["last_id"] = page[-1].pk
+    unchecked = [entry for entry in page if not _proved_out(entry, version)]
+    if not unchecked:
+        return True
+    ids = list(
+        dict.fromkeys(str(getattr(entry, identity_field)) for entry in unchecked)
+    )
+    current, members = selected_current(task, policy, version, cohort, ids, now)
+    proven = {identity for identity, unit in current.items() if unit in members}
+    flip: list[EvalLogger] = []
+    out: list[EvalLogger] = []
+    for entry in unchecked:
+        in_scope = str(getattr(entry, identity_field)) in proven
+        (flip if in_scope else out).append(entry)
+    state["requeued"] += _flip_spend_skipped([entry.pk for entry in flip])
+    for entry in out:
+        metadata = deepcopy(entry.output_metadata or {})
+        metadata.setdefault("_task_selection", {})[SPEND_SCOPE_OUT] = {
+            "version": version,
+            "at": entry.updated_at.isoformat(),
+        }
+        entry.output_metadata = metadata
+    if out:
+        # bulk_update leaves updated_at (the terminal stamp) unchanged.
+        EvalLogger.objects.bulk_update(out, ["output_metadata"], batch_size=BATCH_SIZE)
+    return True
+
+
 def _revalidate_page(
     task, policy, version, cohort, now, witnesses, identity_field, state
 ) -> bool:
     from tracer.services.eval_tasks.entries import serialize_trace_witnesses
-    from tracer.services.eval_tasks.sampling.service import member_metadata, unit_key
+    from tracer.services.eval_tasks.sampling.service import member_metadata
 
     last_id = state["last_id"]
     query = EvalLogger.objects.filter(
@@ -113,15 +223,7 @@ def _revalidate_page(
         return False
     state["last_id"] = entries[-1].pk
     ids = list(dict.fromkeys(str(getattr(entry, identity_field)) for entry in entries))
-    current = read_current_rows(task, policy, version, ids, now)
-    members = {
-        member.unit_id: member
-        for member in EvalSamplingMember.objects.filter(
-            cohort=cohort,
-            selected=True,
-            unit_key__in=[unit_key(unit) for unit in set(current.values())],
-        )
-    }
+    current, members = selected_current(task, policy, version, cohort, ids, now)
     positive_ids = [identity for identity, unit in current.items() if unit in members]
     by_trace = serialize_trace_witnesses(witnesses.read(positive_ids))
     excluded = []

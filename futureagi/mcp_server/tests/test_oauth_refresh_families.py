@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
 from django.core.cache import cache
-from django.db import DEFAULT_DB_ALIAS, close_old_connections
+from django.db import DEFAULT_DB_ALIAS, close_old_connections, connections
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -456,3 +457,121 @@ def test_concurrent_refresh_with_one_token_yields_one_success_and_revokes_family
     assert after.status_code == 400
     assert after.data["error"] == "invalid_grant"
     assert _authenticate_via_oauth(winner_data["access_token"]) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_adoption_waits_for_a_concurrent_revoke(user, workspace, monkeypatch):
+    client, secret = _create_client("adoption-lock-client", "adoption-lock-secret")
+    connection = MCPConnection.no_workspace_objects.create(
+        user=user,
+        organization=user.organization,
+        workspace=workspace,
+        is_active=True,
+    )
+    legacy_refresh = generate_refresh_token(
+        user_id=user.id,
+        org_id=user.organization_id,
+        client_id=client.client_id,
+        scope=["context"],
+        session_hash=user.get_session_auth_hash(),
+        connection_id=connection.pk,
+        connection_generation=str(connection.oauth_generation),
+    )
+    access, access_expires_at = generate_oauth_token(
+        user_id=user.id,
+        org_id=user.organization_id,
+        workspace_id=str(workspace.id),
+        client_id=client.client_id,
+        scope=["context"],
+        session_hash=user.get_session_auth_hash(),
+        connection_id=connection.pk,
+        connection_generation=str(connection.oauth_generation),
+    )
+    MCPConnection.no_workspace_objects.filter(pk=connection.pk).update(
+        oauth_token_encrypted=access,
+        oauth_token_expires_at=access_expires_at,
+        oauth_refresh_token_encrypted=legacy_refresh,
+    )
+
+    holder_ready = threading.Event()
+    release_holder = threading.Event()
+    holder_result = {}
+    renewal_result = {}
+    renew_thread = None
+
+    def hold_access_revoke(*args, **kwargs):
+        holder_ready.set()
+        assert release_holder.wait(timeout=10)
+
+    monkeypatch.setattr(
+        "accounts.services.credentials_since_invite._revoke_access_token",
+        hold_access_revoke,
+    )
+
+    def revoke_in_thread():
+        close_old_connections()
+        try:
+            from accounts.services.credentials_since_invite import _revoke_mcp_grant
+
+            holder_result["revoked"] = _revoke_mcp_grant(connection.pk)
+        except BaseException as exc:
+            holder_result["error"] = exc
+        finally:
+            close_old_connections()
+
+    def renew_in_thread():
+        close_old_connections()
+        try:
+            renewal_result["response"] = _post_refresh(
+                client, secret, legacy_refresh, remote_addr="198.51.100.41"
+            )
+        except BaseException as exc:
+            renewal_result["error"] = exc
+        finally:
+            close_old_connections()
+
+    revoke_thread = threading.Thread(target=revoke_in_thread)
+    revoke_thread.start()
+    try:
+        assert holder_ready.wait(timeout=10), "revoke did not reach the held connection"
+
+        renew_thread = threading.Thread(target=renew_in_thread)
+        renew_thread.start()
+        probe = connections[DEFAULT_DB_ALIAS].copy(
+            alias=f"oauth_lock_probe_{uuid.uuid4().hex}"
+        )
+        saw_lock_wait = False
+        try:
+            deadline = time.monotonic() + 10
+            with probe.cursor() as cursor:
+                while time.monotonic() < deadline:
+                    cursor.execute(
+                        """
+                        SELECT 1
+                          FROM pg_stat_activity
+                         WHERE datname = current_database()
+                           AND wait_event_type = 'Lock'
+                           AND pid <> pg_backend_pid()
+                         LIMIT 1
+                        """
+                    )
+                    if cursor.fetchone() is not None:
+                        saw_lock_wait = True
+                        break
+                    time.sleep(0.05)
+        finally:
+            probe.close()
+
+        assert saw_lock_wait, "renewal did not wait for the connection row"
+    finally:
+        release_holder.set()
+        revoke_thread.join(timeout=15)
+        if renew_thread is not None:
+            renew_thread.join(timeout=15)
+
+    assert "error" not in holder_result, holder_result.get("error")
+    assert "error" not in renewal_result, renewal_result.get("error")
+    assert holder_result["revoked"] is True
+    response = renewal_result["response"]
+    assert response.status_code == 400, response.data
+    assert not MCPOAuthRefreshFamily.objects.filter(connection=connection).exists()

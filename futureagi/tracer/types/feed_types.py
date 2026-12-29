@@ -94,6 +94,9 @@ class FeedListRow:
     status_changed_at: datetime | None = None
     escalation: FeedEscalation | None = None
     escalation_error: str | None = None
+    root_cause_preview: str | None = None
+    # Sum of the list's 7 daily `trends` points; only the list sets it.
+    events_7d: int | None = None
 
 
 @dataclass
@@ -120,7 +123,6 @@ class FeedStats:
     acknowledged: int
     for_review: int
     resolved: int
-    affected_users: int
     reopened: int = 0
 
 
@@ -373,8 +375,8 @@ class ScoreTrend:
     """Score sparkline for a single CustomEvalConfig across the window."""
 
     label: str  # CustomEvalConfig.name
-    current: float  # avg over current window
-    prev: float  # avg over previous window
+    current: float | None  # avg over current half (None when no scores)
+    prev: float | None  # avg over previous half (None when no scores)
     sparkline: list[float] = field(default_factory=list)
 
 
@@ -391,6 +393,8 @@ class HeatmapCell:
 class TrendsTabResponse:
     """Payload for GET /tracer/feed/issues/{cluster_id}/trends/"""
 
+    # IANA key of the zone the day and hour buckets are cut in.
+    time_zone: str
     metrics: list[TrendMetric] = field(default_factory=list)
     events_over_time: list[EventsOverTimePoint] = field(default_factory=list)
     score_trends: list[ScoreTrend] = field(default_factory=list)
@@ -433,7 +437,7 @@ class EvaluationResult:
 
     label: str  # CustomEvalConfig.name
     type: str  # "llm_judge" | "deterministic"
-    result: str  # "passed" | "failed"
+    result: str  # "passed" | "failed" | "unscored" (label-only eval)
     score: float | None = None
     value: str | None = None
 

@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import {
   useBulkCreateScores,
+  useCreateScore,
   useScoresForSource,
   useSpanNotes,
 } from "../scores";
@@ -119,6 +120,34 @@ describe("Scores API", () => {
         }),
       );
     });
+  });
+
+  it("pins a single score to the project it was given in", async () => {
+    axios.post.mockResolvedValueOnce({ data: { result: { id: "score-1" } } });
+    const { result } = renderHook(() => useCreateScore(), {
+      wrapper: createQueryWrapper(),
+    });
+    result.current.mutate({
+      sourceType: "trace",
+      sourceId: "trace-1",
+      labelId: "label-1",
+      value: { value: "up" },
+      notes: "",
+      projectId: "project-1",
+    });
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post.mock.calls[0].slice(0, 2)).toEqual([
+      "/model-hub/scores/",
+      {
+        source_type: "trace",
+        source_id: "trace-1",
+        label_id: "label-1",
+        value: { value: "up" },
+        notes: "",
+        score_source: "human",
+        project_id: "project-1",
+      },
+    ]);
   });
 
   describe("scores for-source reads", () => {

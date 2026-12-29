@@ -52,6 +52,8 @@ OTHER = "__other__"
 UNSET = "__unset__"
 OTHER_LABEL = "Other"
 UNSET_LABEL = "Not set"
+OTHER_SUFFIX = " (rest)"
+UNSET_SUFFIX = " (no value)"
 YES_LABEL = "Yes"
 NO_LABEL = "No"
 TWO_CAUSES = "two_causes"
@@ -186,6 +188,20 @@ def _bucket(v, label, *, sessions, is_other=False, is_unset=False, cut=None):
     }
 
 
+def _unique_labels(buckets: list[dict]) -> list[dict]:
+    """Qualify an Other / Not set label that a real value on the same axis
+    already uses, so every label on an axis is distinct."""
+    taken = {b["label"] for b in buckets if not (b["is_other"] or b["is_unset"])}
+    for bucket in buckets:
+        if not (bucket["is_other"] or bucket["is_unset"]):
+            continue
+        suffix = OTHER_SUFFIX if bucket["is_other"] else UNSET_SUFFIX
+        while bucket["label"] in taken:
+            bucket["label"] += suffix
+        taken.add(bucket["label"])
+    return buckets
+
+
 def _quartile_cuts(numbers: list[float]) -> list[float]:
     import numpy as np
 
@@ -197,30 +213,19 @@ def _quartile_cuts(numbers: list[float]) -> list[float]:
     return cuts
 
 
-def _segments(cuts: list[float]) -> list[dict]:
-    """Ranges split at the cuts, ascending: "< q1", "q1–q2", …, "≥ q3"."""
-    last = len(cuts)
-    segments = [
-        {"v": "__n0__", "label": f"< {_sig3(cuts[0])}", "lo": None, "hi": cuts[0]}
-    ]
-    for i in range(1, last):
-        segments.append(
-            {
-                "v": f"__n{i}__",
-                "label": f"{_sig3(cuts[i - 1])}–{_sig3(cuts[i])}",
-                "lo": cuts[i - 1],
-                "hi": cuts[i],
-            }
-        )
-    segments.append(
+def _segments(cuts: list[float], whole: bool = False) -> list[dict]:
+    """Ranges split at the cuts, ascending: "< q1", "q1–q2", …, "≥ q3".
+    ``whole``: every number is one (``split.range_label``)."""
+    ends: list[float | None] = [None, *cuts, None]
+    return [
         {
-            "v": f"__n{last}__",
-            "label": f"≥ {_sig3(cuts[-1])}",
-            "lo": cuts[-1],
-            "hi": None,
+            "v": f"__n{i}__",
+            "label": split.range_label(lo, hi, _sig3, whole),
+            "lo": lo,
+            "hi": hi,
         }
-    )
-    return segments
+        for i, (lo, hi) in enumerate(zip(ends, ends[1:], strict=False))
+    ]
 
 
 def _segment_of(segments: list[dict], number: float) -> str | None:
@@ -257,7 +262,8 @@ def _bool_axis(normed: dict, present: list):
 
 
 def _number_axis(normed: dict, present: list):
-    segments = _segments(_quartile_cuts([float(value) for value in present]))
+    numbers = [float(value) for value in present]
+    segments = _segments(_quartile_cuts(numbers), split.all_whole(numbers))
     counts: Counter = Counter()
     unit_to: dict[str, str | None] = {}
     for uid, value in normed.items():
@@ -333,7 +339,7 @@ def _build(values: dict):
         buckets.append(_bucket(UNSET, UNSET_LABEL, sessions=len(unset), is_unset=True))
         for uid in unset:
             unit_to[uid] = UNSET
-    return buckets, unit_to, fit
+    return _unique_labels(buckets), unit_to, fit
 
 
 def buckets_for(values: dict[str, object]) -> tuple[list[dict], dict[str, str]]:
@@ -567,17 +573,20 @@ def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
     # which are unpacked under ``rows`` further down.
     by_unit = _fact_rows(c, measure_id) if c.ids else {}
 
-    def value_of(unit_ids):
+    def reading_of(unit_ids) -> tuple[float | None, int]:
+        """The measure over the units, and how many have a reading of it."""
         if not by_unit or not unit_ids:
-            return None
+            return None, 0
         members = [
             row
             for uid in unit_ids
             for row in by_unit.get(store.canonical_unit_id(uid), ())
         ]
-        if not members:
-            return None
-        return _r4(measures.reduce_python(measure_id, members))
+        value, measured = measures.reading_python(measure_id, members)
+        return _r4(value), measured
+
+    def value_of(unit_ids):
+        return reading_of(unit_ids)[0]
 
     topic_value = None
     if by_unit:
@@ -589,8 +598,11 @@ def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
         for by in yb:
             members = groups.get((bx["v"], by["v"]), [])
             n = len(members)
-            few = n < TOO_FEW
-            value = None if few else value_of(members)
+            value, measured = reading_of(members)
+            # Too few with a reading of the measure, however many there are.
+            few = measured < TOO_FEW
+            if few:
+                value = None
             if value is None or topic_value is None:
                 gap = None
             else:
@@ -600,6 +612,7 @@ def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
                     "x": bx["label"],
                     "y": by["label"],
                     "sessions": n,
+                    "measured": measured,
                     "value": value,
                     "worse": (not few) and _is_worse(gap, topic_value, rate),
                     "too_few": few,
@@ -729,7 +742,9 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
 
     crossing = _cross(project, unit, window, ids, x, y)
     hib = bool(measures.higher_is_better(measure_id))
-    rate = measures.unit_of(measure_id) == "pct"
+    # The catalog knows a numeric attribute is a score, not a rate.
+    measure_unit = measures.describe(project, measure_id, topic.lens)["unit"]
+    rate = measure_unit == "pct"
     unit_many = _unit_many(project, config)
     if frequency:
         cells, margins, base_rate = _frequency_body(crossing, unit_ids, x, y)
@@ -755,7 +770,7 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
         "mode": FREQUENCY_MODE if frequency else MEASURE_MODE,
         "measure": {
             "id": measure_id,
-            "unit": measures.unit_of(measure_id) or "pct",
+            "unit": measure_unit or "pct",
             "higher_is_better": hib,
         },
         "x": _axis_out(x, crossing.xb),

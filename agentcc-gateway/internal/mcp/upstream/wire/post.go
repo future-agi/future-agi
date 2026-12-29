@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 )
@@ -67,17 +68,21 @@ func Post(ctx context.Context, ex Exchange) (Reply, error) {
 	case resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent:
 		return rep, nil
 	case resp.StatusCode/100 != 2:
-		body, readErr := readContent(resp.Body, min(contentpolicy.ByteLimit(ex.MaxBytes), errorBodyLimit))
+		body, readErr := readContent(ctx, resp.Body, min(contentpolicy.ByteLimit(ex.MaxBytes), errorBodyLimit))
 		if readErr == nil {
 			rep.Message = body
 		}
 		return rep, nil
-	case IsEventStream(resp.Header):
-		rep.Message, err = answerOnStream(resp.Body, ex)
-		return rep, err
 	}
-	rep.Message, err = readContent(resp.Body, ex.MaxBytes)
-	return rep, err
+	stream := IsEventStream(resp.Header)
+	body := arrivingBody(ctx, resp, stream)
+	defer body.events.Close()
+	if stream {
+		rep.Message, err = answerOnStream(ctx, body, ex)
+	} else {
+		rep.Message, err = readContent(ctx, body, ex.MaxBytes)
+	}
+	return rep, body.cause(err)
 }
 
 // IsEventStream reports whether h's Content-Type is text/event-stream.
@@ -87,7 +92,7 @@ func IsEventStream(h http.Header) bool {
 }
 
 // answerOnStream reads events until the response to ex.ID.
-func answerOnStream(body io.Reader, ex Exchange) ([]byte, error) {
+func answerOnStream(ctx context.Context, body io.Reader, ex Exchange) ([]byte, error) {
 	events := NewReader(body, contentpolicy.ByteLimit(ex.MaxBytes))
 	for {
 		ev, err := events.Next()
@@ -100,10 +105,21 @@ func answerOnStream(body io.Reader, ex Exchange) ([]byte, error) {
 		if (ev.Name != "" && ev.Name != "message") || len(ev.Data) == 0 {
 			continue
 		}
-		if err := checkContent(ev.Data, ex.MaxBytes); err != nil {
+		var answers bool
+		check := func() {
+			if err = checkContent(ev.Data, ex.MaxBytes); err == nil {
+				answers = IsResponseTo(ev.Data, ex.ID)
+			}
+		}
+		if len(ev.Data) <= answer.SmallText {
+			check() // InTurn would count a larger event before it
+		} else {
+			answer.InTurn(ctx, len(ev.Data), check)
+		}
+		if err != nil {
 			return nil, err
 		}
-		if IsResponseTo(ev.Data, ex.ID) {
+		if answers {
 			return ev.Data, nil
 		}
 		if ex.OnMessage != nil {

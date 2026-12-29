@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -20,6 +21,13 @@ const hostRejection = (statusCode, body = {}) =>
   vi.fn(async () => {
     throw { ...body, statusCode };
   });
+
+// A key as the exchange signs it: header, claims and signature in base64url.
+const keyFor = (claims) => {
+  const part = (value) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `omega_delegate_${part({ alg: "RS256" })}.${part(claims)}.c2ln`;
+};
 
 const failureOf = async (mint) => {
   try {
@@ -96,6 +104,28 @@ describe("createAssertionMinter", () => {
     expect(error.state).toBe(MINT_STATE.NO_WORKSPACE);
     expect(error.status).toBe(403);
     expect(error.code).toBe("workspace_required");
+  });
+
+  it("calls an operator's key what it is, because the gateway takes none", async () => {
+    const accessToken = keyFor({ role: "operator", name: "Zoë Åström ???>>>" });
+    const post = ok({ ...GOOD, accessToken });
+    const error = await failureOf(createAssertionMinter({ post }));
+    expect(error).toBeInstanceOf(AssertionMintError);
+    expect(error.state).toBe(MINT_STATE.OPERATOR);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an owner's", keyFor({ role: "owner" })],
+    ["an admin's", keyFor({ role: "admin" })],
+    ["a member's", keyFor({ role: "member" })],
+    ["one without a role", keyFor({ sub: "u-1" })],
+    ["one whose claims are null", keyFor(null)],
+    ["one that cannot be read", "omega_delegate_abc.%%%.ghi"],
+    ["one without parts", "omega_delegate_k0"],
+  ])("hands on every other key: %s", async (_, accessToken) => {
+    const mint = createAssertionMinter({ post: ok({ ...GOOD, accessToken }) });
+    await expect(mint()).resolves.toMatchObject({ token: accessToken });
   });
 
   it("treats a network failure as unavailable", async () => {

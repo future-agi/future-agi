@@ -102,6 +102,44 @@ describe("estimateInputs", () => {
     expect(b.cost_per_call).toBe(judgeCallUsd("gpt-4.1"));
   });
 
+  it("says a judge without a price is not known, never another's price", () => {
+    const estimate = (customPrices) => {
+      const inputs = {
+        promptConfig: [prompt("gpt-4o-mini")],
+        rows: 10,
+        trials: 1,
+        evals: [{ name: "Answers the request", model: "my-own-model" }],
+        history: [],
+        customPrices,
+      };
+      const line = costLine(inputs);
+      const review = runEstimateLines({
+        ...inputs,
+        cards: inputs.promptConfig,
+        estimate: line.estimate,
+      });
+      return { line, review };
+    };
+    const { line, review } = estimate(null);
+    expect(review.judgeUsd).toBe(0);
+    expect(review.judges).toBe(
+      "10 judge calls at my-own-model: price unknown, not in the sum",
+    );
+    expect(review.headline).toMatch(/without judges, price unknown/);
+    expect(line.text).toContain("10 judge calls at my-own-model");
+    // One the person priced is in the sum.
+    const priced = estimate({ "my-own-model": [1, 2] }).review;
+    expect(priced.judgeUsd).toBeGreaterThan(0);
+    expect(priced.judges).toMatch(/^Judges billed to your provider keys ≈ /);
+    expect(priced.headline).not.toMatch(/unknown/);
+    // Future AGI's own judges stay as they were.
+    expect(judgesOf([{ name: "Tone", model: "turing_large" }])[0]).toEqual({
+      type: "judge",
+      judge_model: "turing_large",
+      cost_per_call: JUDGE_COST_PER_CALL,
+    });
+  });
+
   it("replay modes carry the engine's cost shares", () => {
     expect(replayOf({ replay: { mode: "score_only" } }).share).toBe(0);
     expect(replayOf({ replay: { mode: "rollout" } }).share).toBe(0.45);

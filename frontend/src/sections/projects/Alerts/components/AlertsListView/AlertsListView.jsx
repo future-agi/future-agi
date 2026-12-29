@@ -281,6 +281,13 @@ export default function AlertsListView() {
     [data],
   );
   const total = data?.metadata?.total_rows ?? 0;
+  // A shrinking total (delete, status change, another user's delete seen by
+  // the poll) can leave the page past the end; move back to the last page.
+  // Only on a settled response, so a stale cached total cannot move the user.
+  const lastPage = Math.max(0, (data?.metadata?.total_pages ?? 0) - 1);
+  if (data && !isFetching && page > lastPage) {
+    setPage(lastPage);
+  }
   const hasEarlierRule = items.some(usesEarlierRule);
   const viewport = usePhoneAlertGrid(
     listRef,
@@ -321,9 +328,7 @@ export default function AlertsListView() {
     if (data) {
       setTotalRows(total);
       setCurrentPageAlertList(items);
-      setHasData(
-        items.length > 0 || !!debouncedSearchTerm || !!extractedFilterObject,
-      );
+      setHasData(total > 0 || !!debouncedSearchTerm || !!extractedFilterObject);
       // Set column config from server
       const excludedKeys = ["created_at", "updated_at"];
       const filteredColumns = data?.column_config?.filter(

@@ -10,6 +10,10 @@ the manifests): it sets version 1.0.0 and the entry's draft disclosure from
 omega_hub/seeds/official-disclosures.json, written by hand from the entry's code. A maintainer still
 confirms or rewrites that draft in review. An entry with no seed, or whose code changed since its
 seed was written, is refused, and then nothing is imported: there is no placeholder text.
+
+It can run again. A version that is on the Hub already is left out, and so are an entry that was
+removed or moved there and an upload of the same commit that waits for its review, each with one
+line that names it. An upload of another commit takes the place of the one that waits.
 """
 
 import io
@@ -22,8 +26,10 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
 from omega_hub import official_seed
+from omega_hub.errors import HubError, error_body
 from omega_hub.models import Publisher
-from omega_hub.services import intake
+from omega_hub.services import intake, names
+from omega_hub.services.states import OPEN
 
 SOURCE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 SKIP = {"node_modules", ".git", "dist"}
@@ -115,35 +121,59 @@ class Command(BaseCommand):
                 "no Official future-agi publisher: an operator must run "
                 "omega_hub_ensure_official_publisher --owner-email <staff-email> first"
             )
-        wanted = {item for item in only.split(",") if item}
-        planned, refused = [], []
-        for entry_dir in sorted(
-            p for p in hub.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))
-        ):
+        wanted = {item.strip() for item in only.split(",") if item.strip()}
+        folders = [
+            folder
+            for folder in sorted(hub.iterdir())
+            if not folder.name.startswith((".", "_"))
+            and (folder / "omega.hub.json").is_file()
+        ]
+        planned, left_out = [], []
+        refused = [
+            f"{name}: {hub} has no such entry"
+            for name in sorted(wanted - {folder.name for folder in folders})
+        ]
+        for entry_dir in folders:
             if wanted and entry_dir.name not in wanted:
                 continue
-            manifest_path = entry_dir / "omega.hub.json"
-            if not manifest_path.is_file():
-                continue
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = json.loads(
+                (entry_dir / "omega.hub.json").read_text(encoding="utf-8")
+            )
             if fill_missing:
                 manifest.setdefault("version", "1.0.0")
-                if "disclosure" not in manifest:
-                    try:
-                        manifest["disclosure"] = official_seed.disclosure_for(
-                            str(manifest.get("id")),
-                            official_seed.fingerprint(entry_dir, manifest, omega),
-                        )
-                    except official_seed.SeedError as error:
-                        refused.append(str(error))
-                        continue
-            planned.append((entry_dir, manifest))
+            name, version = manifest.get("id"), manifest.get("version")
+            try:
+                intake.check_hints(publisher, name, version)
+            except HubError as error:
+                why = error_body(error.code, error.message)["error"]["message"]
+                if error.code == "OMEGA_HUB_INVALID":
+                    refused.append(f"{name}: {why}")
+                else:
+                    left_out.append(f"{name} {version} left out: {why}")
+                continue
+            waiting = names.submissions(publisher, str(name), str(version or ""))
+            if waiting.filter(github_commit=commit, status__in=OPEN).exists():
+                left_out.append(
+                    f"{name} {version} left out: the upload of this commit waits already"
+                )
+                continue
+            if fill_missing and "disclosure" not in manifest:
+                try:
+                    manifest["disclosure"] = official_seed.disclosure_for(
+                        str(name),
+                        official_seed.fingerprint(entry_dir, manifest, omega),
+                    )
+                except official_seed.SeedError as error:
+                    refused.append(str(error))
+                    continue
+            planned.append((manifest, pack_folder(entry_dir, manifest, omega)))
         if refused:
             # Checked for every entry first, so a refusal leaves no partial import behind.
             raise CommandError("nothing imported:\n" + "\n".join(refused))
+        for line in left_out:
+            self.stdout.write(line)
         created = []
-        for entry_dir, manifest in planned:
-            data = pack_folder(entry_dir, manifest, omega)
+        for manifest, data in planned:
             submission = intake.receive(
                 user,
                 publisher,
@@ -163,4 +193,12 @@ class Command(BaseCommand):
                 }
             )
             self.stdout.write(f"received {manifest.get('id')} as {submission.pk}")
-        self.stdout.write(json.dumps({"commit": commit, "submissions": len(created)}))
+        self.stdout.write(
+            json.dumps(
+                {
+                    "commit": commit,
+                    "submissions": len(created),
+                    "leftOut": len(left_out),
+                }
+            )
+        )

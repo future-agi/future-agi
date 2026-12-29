@@ -34,6 +34,9 @@ const (
 	codeUpstreamError  = "upstream_error"
 	attributionTimeout = "timeout"
 	attributionNetwork = "network"
+	// AttributionGateway is for an answer that the gateway could not take in time, for want
+	// of memory.
+	AttributionGateway = "gateway"
 )
 
 // Input is what classification reads from a finished call.
@@ -92,6 +95,8 @@ func classifyUpstream(in Input) Class {
 	switch {
 	case in.Cancelled:
 		c.Outcome, c.ErrorClass, c.ErrorOrigin = OutcomeCancelled, "cancelled", OriginClient
+	case in.Attribution == AttributionGateway:
+		c.ErrorClass, c.ErrorOrigin = "unknown", OriginGateway
 	case in.Attribution == attributionTimeout || in.TimedOut:
 		c.Outcome, c.ErrorClass, c.ErrorOrigin = OutcomeTimeout, "timeout", OriginUpstream
 	case in.Attribution == attributionNetwork:

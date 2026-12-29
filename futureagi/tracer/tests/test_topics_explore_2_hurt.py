@@ -42,6 +42,7 @@ def no_cache(monkeypatch):
             set=lambda key, value, timeout: stored.append((value, timeout)),
         ),
     )
+    monkeypatch.setattr(hurt, "data_stamp", lambda project, lens: "stamp")
     return stored
 
 
@@ -326,17 +327,17 @@ SPLIT = {
             "topic_id": "t1",
             "sessions": 1000,
             "cells": [
-                {"v": "v2.4", "sessions": 400, "value": 0.55},
-                {"v": "v2.3", "sessions": 400, "value": 0.91},
-                {"v": "v2.2", "sessions": 20, "value": 0.10},
-                {"v": "__other__", "sessions": 100, "value": 0.20},
-                {"v": "__unset__", "sessions": 80, "value": 0.95},
+                {"v": "v2.4", "sessions": 400, "measured": 400, "value": 0.55},
+                {"v": "v2.3", "sessions": 400, "measured": 400, "value": 0.91},
+                {"v": "v2.2", "sessions": 20, "measured": 20, "value": 0.10},
+                {"v": "__other__", "sessions": 100, "measured": 100, "value": 0.20},
+                {"v": "__unset__", "sessions": 80, "measured": 80, "value": 0.95},
             ],
         },
         {
             "topic_id": "t9",
             "sessions": 500,
-            "cells": [{"v": "v2.4", "sessions": 200, "value": 0.1}],
+            "cells": [{"v": "v2.4", "sessions": 200, "measured": 200, "value": 0.1}],
         },
     ],
     "blocked": None,
@@ -362,6 +363,35 @@ def test_want_candidates(fake_stats):
     assert c["topic_sessions"] == 1000
 
 
+def test_want_candidates_count_the_sessions_with_a_reading(fake_stats):
+    """Votes on few sessions: how many a group has, what it is tested on and
+    what the rest of its topic does are all of its votes."""
+
+    def res(measured):
+        cells = [
+            {"v": "a", "sessions": 500, "measured": measured, "value": 0.4},
+            {"v": "b", "sessions": 400, "measured": 90, "value": 0.1},
+            {"v": "c", "sessions": 9000, "measured": 10, "value": 0.5},
+            {"v": "d", "sessions": 70, "measured": 0, "value": None},
+        ]
+        return {
+            "values": [{"v": v} for v in "abcd"],
+            "rows": [{"topic_id": "t1", "sessions": 9970, "cells": cells}],
+        }
+
+    out = hurt.want_candidates(res(40), PROMPT, {"t1": "T"}, hib=False)
+    [c] = [c for c in out if c["v"] == "a"]
+    assert (c["sessions"], c["measured"], c["topic_sessions"]) == (500, 40, 9970)
+    assert c["rest"] == pytest.approx((0.1 * 90 + 0.5 * 10) / 100)
+    assert fake_stats.fisher[0] == (16, 40, 14, 100)
+    assert fake_stats.wilson[0] == (16, 40)
+    assert c["hurt"] == 16
+    assert c["about_more"] == round(40 * (0.4 - 0.14))
+    # Never on fewer than 30 votes, however many sessions there are.
+    few = hurt.want_candidates(res(29), PROMPT, {"t1": "T"}, hib=False)
+    assert "a" not in [c["v"] for c in few]
+
+
 def test_want_candidates_lower_is_better(fake_stats):
     res = {
         "values": [{"v": "a"}, {"v": "b"}],
@@ -370,8 +400,8 @@ def test_want_candidates_lower_is_better(fake_stats):
                 "topic_id": "t1",
                 "sessions": 100,
                 "cells": [
-                    {"v": "a", "sessions": 50, "value": 0.4},
-                    {"v": "b", "sessions": 50, "value": 0.1},
+                    {"v": "a", "sessions": 50, "measured": 50, "value": 0.4},
+                    {"v": "b", "sessions": 50, "measured": 50, "value": 0.1},
                 ],
             }
         ],
@@ -443,6 +473,7 @@ def cand(tid, key, mag, p=0.001, ratio=None):
         "v": "x",
         "v_label": "x",
         "sessions": 100,
+        "measured": 100,
         "topic_sessions": 1000,
         "value": 0.5,
         "rest": 0.5 + mag,
@@ -766,24 +797,14 @@ def fakes(monkeypatch, fake_stats):
         "split",
         SimpleNamespace(eligible=lambda prop: (True, None), split=fake_split),
     )
-    monkeypatch.setattr(
-        hurt,
-        "measures",
-        SimpleNamespace(
-            unit_of=lambda m: {
-                "resolution_rate": "pct",
-                "ended_badly": "pct",
-                "cost_per_session": "usd",
-            }.get(m, "pct")
-        ),
-    )
+    # The catalog's units: a numeric attribute is a score.
     monkeypatch.setattr(
         hurt,
         "measure_meta",
         lambda project, lens, m: {
             "id": m,
             "label": "Resolution rate" if m == "resolution_rate" else m,
-            "unit": "pct",
+            "unit": {"cost_per_session": "usd", "attr:tokens": "score"}.get(m, "pct"),
             "higher_is_better": m != "ended_badly",
         },
     )
@@ -843,6 +864,14 @@ def test_compute_ranks_the_default_attributes(fakes):
 def test_non_rate_measure_is_forced(fakes):
     out = run(measure_id="cost_per_session")
     assert out["scope_tag"] == "What users want · Resolution rate (this grouping)"
+    assert {c["measure"] for c in fakes.calls} == {"resolution_rate"}
+
+
+def test_a_numeric_attribute_measure_is_forced(fakes):
+    # The project-free table reads every attribute as a rate; the catalog
+    # knows tokens is a number, so the grouping's default rate is used.
+    run(measure_id="attr:tokens")
+    assert fakes.calls
     assert {c["measure"] for c in fakes.calls} == {"resolution_rate"}
 
 
@@ -1136,3 +1165,79 @@ def test_group_totals_count_every_unit_in_the_window_in_one_read(
     assert hurt.value_totals(
         observe_project, config, WEEK, None, {"key": "plan"}, plans
     ) == totals("plan", plans)
+
+
+def _number_totals(numbers: dict, values: list) -> dict:
+    counts = (
+        {"k": {"text": Counter(), "numbers": Counter(numbers), "unset": 0}},
+        sum(numbers.values()),
+    )
+    res = {"property": {"kind": "buckets"}, "values": values}
+    return hurt.value_totals(None, None, WEEK, None, {"key": "k"}, res, counts)[0]
+
+
+POINT_GROUPS = [
+    {"v": "q0", "cut": {"lo": 0, "hi": 0}},
+    {"v": "q4", "cut": {"lo": 0, "hi": None}},
+]
+
+
+def test_a_point_group_counts_its_own_value_and_the_range_above_leaves_it_out():
+    assert _number_totals({0.0: 60, 3.0: 40}, POINT_GROUPS) == {"q0": 60, "q4": 40}
+    # A unit below every listed group is in none of them.
+    assert _number_totals({-1.0: 5, 0.0: 60, 3.0: 40}, POINT_GROUPS) == {
+        "q0": 60,
+        "q4": 40,
+    }
+
+
+def test_a_listed_group_counts_only_its_own_cut():
+    assert _number_totals({0.0: 6, 3.0: 4}, POINT_GROUPS[:1]) == {"q0": 6}
+    q2 = [{"v": "q2", "cut": {"lo": 1, "hi": 3}}]
+    numbers = {0.0: 6, 1.0: 2, 2.0: 3, 3.0: 4, 9.0: 1}
+    assert _number_totals(numbers, q2) == {"q2": 5}
+
+
+def test_a_rounded_point_cut_still_holds_its_value():
+    values = [
+        {"v": "q0", "cut": {"lo": 0.1235, "hi": 0.1235}},
+        {"v": "q4", "cut": {"lo": 0.1235, "hi": None}},
+    ]
+    assert _number_totals({0.123456: 7, 0.5: 3}, values) == {"q0": 7, "q4": 3}
+
+
+def test_number_group_totals_match_how_split_groups_its_units():
+    from tracer.services.topics import split
+
+    units = [{"raw": 0, "n": 60}] + [{"raw": r, "n": 10} for r in (1, 2, 3, 4)]
+    groups = split._value_groups(units)
+    values = [split._value_out({**v, "sessions": 0}) for v in groups["values"]]
+    assert [v["v"] for v in values][0] == "q0"
+    by_split = Counter()
+    for u in units:
+        by_split[u["g"]] += u["n"]
+    # The window also holds units outside the topics, at -1 and 9.
+    numbers = {float(u["raw"]): u["n"] for u in units} | {-1.0: 5, 9.0: 2}
+    totals = _number_totals(numbers, values)
+    top = values[-1]["v"]
+    assert totals == {v: by_split[v] + (2 if v == top else 0) for v in by_split}
+
+
+def test_the_point_group_can_rank_on_falls_short(fake_stats):
+    res = {
+        "values": [{**POINT_GROUPS[0], "label": "None"}, POINT_GROUPS[1]],
+        "rows": [
+            {
+                "topic_id": "t1",
+                "sessions": 40,
+                "cells": [{"v": "q0", "sessions": 30}, {"v": "q4", "sessions": 10}],
+            }
+        ],
+    }
+    totals = _number_totals({0.0: 60, 3.0: 40}, res["values"])
+    prop = {**PROMPT, "key": "retry_count"}
+    out = hurt.short_candidates(res, prop, {"t1": "Missed"}, totals, 100)
+    assert [c["v"] for c in out] == ["q0"]
+    assert out[0]["value"] == pytest.approx(30 / 60)
+    assert out[0]["rest"] == pytest.approx(10 / 40)
+    assert fake_stats.fisher[-1] == (30, 60, 10, 40)

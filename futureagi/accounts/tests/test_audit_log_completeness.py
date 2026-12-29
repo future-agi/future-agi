@@ -503,6 +503,12 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     factory = APIRequestFactory()
     owner = _fake_user()
     owner.get_membership_level = MagicMock(return_value=Level.OWNER)
+    workspace = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=owner.organization.id,
+        is_active=True,
+        deleted=False,
+    )
     key_id = uuid.uuid4()
     fake_key = SimpleNamespace(
         id=key_id,
@@ -523,8 +529,13 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     )
     force_authenticate(create_req, user=owner)
     create_req.organization = owner.organization
+    create_req.workspace = workspace
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
+        patch(
+            "agentcc.services.key_budget_follow.active_org_budgets",
+            return_value={},
+        ),
         patch(
             "agentcc.views.api_key.auth_bridge.provision_key",
             return_value=(fake_key, "fagi_gw_secret_never_log_me"),
@@ -544,9 +555,14 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     )
     force_authenticate(patch_req, user=owner)
     patch_req.organization = owner.organization
+    patch_req.workspace = workspace
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
         patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
+        patch(
+            "agentcc.services.key_budget_follow.active_org_budgets",
+            return_value={},
+        ),
         patch(
             "agentcc.views.api_key.auth_bridge.update_key",
             side_effect=lambda key, **fields: SimpleNamespace(
@@ -567,6 +583,7 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     revoke_req = factory.post(f"/agentcc/api-keys/{key_id}/revoke/", {}, format="json")
     force_authenticate(revoke_req, user=owner)
     revoke_req.organization = owner.organization
+    revoke_req.workspace = workspace
     fake_key.status = "revoked"
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),

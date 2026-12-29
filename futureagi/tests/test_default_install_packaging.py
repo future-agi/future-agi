@@ -177,7 +177,8 @@ def test_standalone_app_service_contract() -> None:
     assert "FI_EMBEDDED_TEMPORAL_WORKER" not in env
     assert "code-executor:127.0.0.1" not in app.get("extra_hosts", [])
     assert env["CODE_EXECUTOR_URL"] == "${CODE_EXECUTOR_URL:-http://code-executor:8060}"
-    assert app["stop_grace_period"] == "60s"
+    # Standalone app allows time for the gateway and other supervised programs to stop.
+    assert app["stop_grace_period"] == "260s"
     # The image's HEALTHCHECK command, with its proxy-free opener.
     assert "test" not in app["healthcheck"]
     assert "app-data:/data" in app["volumes"]

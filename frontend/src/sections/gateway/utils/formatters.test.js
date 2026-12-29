@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { formatCost, formatCostTick, isUnpriced } from "./formatters";
+import {
+  formatCost,
+  formatCostTick,
+  isCostPending,
+  isEstimatedCost,
+  isUnpriced,
+  unknownCostText,
+} from "./formatters";
 
 describe("isUnpriced", () => {
   it.each([null, undefined, "", 0, "0", "0.000000"])(
@@ -35,6 +42,43 @@ describe("isUnpriced", () => {
   it("handles a missing log", () => {
     expect(isUnpriced(null)).toBe(false);
     expect(isUnpriced(undefined)).toBe(false);
+  });
+});
+
+describe("a cost that is not known yet", () => {
+  const unpriced = { cost: "0.000000", metadata: { cost_source: "unpriced" } };
+  const marked = (cost_pending) => ({
+    ...unpriced,
+    metadata: { ...unpriced.metadata, cost_pending },
+  });
+
+  it("is not a price that was not found", () => {
+    expect(isCostPending(marked(true))).toBe(true);
+    expect(unknownCostText(marked(true))).toBe("Cost not known yet");
+  });
+
+  it.each([undefined, null, false, "true", 1])(
+    "needs a real true, not %s",
+    (mark) => {
+      expect(isCostPending(marked(mark))).toBe(false);
+      expect(unknownCostText(marked(mark))).toBe("No price found");
+    },
+  );
+
+  it("is no estimate, whatever cost the row has", () => {
+    const row = (metadata) => ({
+      cost: "0.0021",
+      metadata: { cost_source: "unpriced", ...metadata },
+    });
+    expect(isEstimatedCost(row({ cost_pending: true }))).toBe(false);
+    expect(isEstimatedCost(row())).toBe(true);
+  });
+
+  it("says nothing about a known cost or a missing log", () => {
+    const priced = { cost: "0.5", metadata: { cost_source: "catalog" } };
+    expect(unknownCostText(priced)).toBeNull();
+    expect(unknownCostText(undefined)).toBeNull();
+    expect(isCostPending({ metadata: null })).toBe(false);
   });
 });
 

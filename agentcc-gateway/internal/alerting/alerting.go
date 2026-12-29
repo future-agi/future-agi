@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -125,6 +126,8 @@ func NewOrgChannel(client *http.Client, kind, url string, headers map[string]str
 		return NewWebhookChannelWithClient(client, url, headers), true
 	case "slack":
 		return NewSlackChannelWithClient(client, url), true
+	case "teams":
+		return NewTeamsChannelWithClient(client, url), true
 	case "log":
 		return &LogChannel{}, true
 	}
@@ -140,6 +143,8 @@ func NewManager(cfg config.AlertingConfig) *Manager {
 			channels[ch.Name] = NewWebhookChannel(ch.URL, ch.Headers)
 		case "slack":
 			channels[ch.Name] = NewSlackChannel(ch.URL)
+		case "teams":
+			channels[ch.Name] = NewTeamsChannel(ch.URL)
 		case "log":
 			channels[ch.Name] = &LogChannel{}
 		default:
@@ -216,6 +221,17 @@ func (r *Rule) WithCooldownState(state *CooldownState) *Rule {
 	return r
 }
 
+// KeepCounts makes r go on with prev's counts, so a rule rebuilt from a new
+// config does not start from zero. It does so only when both rules count the
+// same requests over the same window; the threshold may differ. A nil prev is
+// ignored. Returns r.
+func (r *Rule) KeepCounts(prev *Rule) *Rule {
+	if prev != nil && prev.Metric == r.Metric && prev.Window == r.Window && reflect.DeepEqual(prev.Filter, r.Filter) {
+		r.counter = prev.counter
+	}
+	return r
+}
+
 // WithFilter makes r count only the requests f matches (RecordRequest) and
 // returns r. An empty filter counts every request.
 func (r *Rule) WithFilter(f *Filter) *Rule {
@@ -261,6 +277,25 @@ func (r *Rule) value() (value float64, ok bool) {
 	return r.counter.Sum(), true
 }
 
+// quiet reports whether r asks for too little: a window without a request
+// meets it. Such a rule comes true while nothing is counted, so it is also
+// checked on a timer (Sender.EvaluateQuiet) and when a request ends a pause
+// (Sender.EvaluatePause), and only over a whole window of counts: until then a
+// low count says when the counting began.
+func (r *Rule) quiet() bool {
+	switch r.Condition {
+	case "<", "<=", "==":
+		return !averagedMetrics[r.Metric] && conditionMet(0, r.Condition, r.Threshold)
+	}
+	return false
+}
+
+// QuietCondition reports whether a rule on metric with this condition and
+// threshold is met by a window without a request.
+func QuietCondition(metric, condition string, threshold float64) bool {
+	return (&Rule{Metric: metric, Condition: condition, Threshold: threshold}).quiet()
+}
+
 // delivery is one alert for one of its rule's channels.
 type delivery struct {
 	name    string // the channel's
@@ -278,18 +313,33 @@ func (d delivery) send() {
 // Evaluate checks all rules and sends the alerts of those past their
 // threshold, one after another. A request path uses Sender.Evaluate.
 func (m *Manager) Evaluate() {
-	for _, d := range m.fire(func(string, int) bool { return true }) {
+	for _, d := range m.fire(nil, func(string, int) bool { return true }) {
 		d.send()
 	}
 }
 
-// fire checks all rules and returns the alerts of those past their threshold.
-// admit is asked before a rule fires, with its name and its number of sends: a
-// rule it refuses does not start its cooldown.
-func (m *Manager) fire(admit func(rule string, sends int) bool) []delivery {
+// fire checks all rules, or, when paused is set, the quiet ones that it takes,
+// and returns the alerts of those past their threshold. admit is asked before a
+// rule fires, with its name and its number of sends: a rule it refuses does not
+// start its cooldown.
+func (m *Manager) fire(paused func(r *Rule) bool, admit func(rule string, sends int) bool) []delivery {
 	var due []delivery
 	now := time.Now()
 	for _, r := range m.rules {
+		quiet, cooldown := r.quiet(), r.Cooldown
+		if quiet && r.counter.Age() < r.Window {
+			continue
+		}
+		if paused != nil {
+			if !quiet || !paused(r) {
+				continue
+			}
+			// No request limits how often a pause is checked, so a rule
+			// without a cooldown reports it once per window.
+			if cooldown == 0 {
+				cooldown = r.Window
+			}
+		}
 		value, ok := r.value()
 		if !ok || !conditionMet(value, r.Condition, r.Threshold) {
 			continue
@@ -301,7 +351,7 @@ func (m *Manager) fire(admit func(rule string, sends int) bool) []delivery {
 				sends++
 			}
 		}
-		if !r.cooldown.claim(now, r.Cooldown, func() bool { return admit(r.Name, sends) }) {
+		if !r.cooldown.claim(now, cooldown, func() bool { return admit(r.Name, sends) }) {
 			continue
 		}
 
@@ -363,6 +413,8 @@ type WindowCounter struct {
 	nBuckets int
 	cursor   int
 	lastTick time.Time
+	since    time.Time // when it began to count
+	now      func() time.Time
 }
 
 // NewWindowCounter creates a sliding window counter. Its buckets last at
@@ -372,14 +424,20 @@ func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 	if nBuckets <= 0 {
 		nBuckets = 60
 	}
+	now := time.Now()
 	return &WindowCounter{
 		buckets:  make([]float64, nBuckets),
 		samples:  make([]int, nBuckets),
 		interval: max(window/time.Duration(nBuckets), 1),
 		nBuckets: nBuckets,
-		lastTick: time.Now(),
+		lastTick: now,
+		since:    now,
+		now:      time.Now,
 	}
 }
+
+// Age is how long the counter has been counting.
+func (w *WindowCounter) Age() time.Duration { return w.now().Sub(w.since) }
 
 // Record adds a value to the current bucket.
 func (w *WindowCounter) Record(value float64) {
@@ -423,22 +481,18 @@ func (w *WindowCounter) Mean() (mean float64, ok bool) {
 // advance moves the cursor forward, zeroing stale buckets.
 // Snaps lastTick to tick boundary to prevent drift accumulation.
 func (w *WindowCounter) advance() {
-	now := time.Now()
-	elapsed := now.Sub(w.lastTick)
-	ticks := int(elapsed / w.interval)
+	ticks := w.now().Sub(w.lastTick) / w.interval
 	if ticks <= 0 {
 		return
 	}
-	if ticks > w.nBuckets {
-		ticks = w.nBuckets
-	}
-	for i := 0; i < ticks; i++ {
+	// After a pause longer than the window every bucket is stale, once.
+	for range min(ticks, time.Duration(w.nBuckets)) {
 		w.cursor = (w.cursor + 1) % w.nBuckets
 		w.buckets[w.cursor] = 0
 		w.samples[w.cursor] = 0
 	}
 	// Snap to tick boundary instead of using wall clock to prevent drift.
-	w.lastTick = w.lastTick.Add(time.Duration(ticks) * w.interval)
+	w.lastTick = w.lastTick.Add(ticks * w.interval)
 }
 
 // --- Channels ---
@@ -487,21 +541,27 @@ func (c *WebhookChannel) Deliver(alert Alert) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("marshal alert: %w", err)
 	}
-	req, err := http.NewRequest("POST", c.url, bytes.NewReader(body))
+	return sendJSON(c.client, c.url, "webhook", body, c.headers)
+}
+
+// sendJSON posts a JSON payload through the supplied client. All webhook-like
+// channels use this path so timeout, redirect and status handling stay aligned.
+func sendJSON(client *http.Client, destination, kind string, body []byte, headers map[string]string) (int, error) {
+	req, err := http.NewRequest("POST", destination, bytes.NewReader(body))
 	if err != nil {
 		return 0, fmt.Errorf("create request: %w", withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
-	for k, v := range c.headers {
-		req.Header.Set(k, v)
+	for key, value := range headers {
+		req.Header.Set(key, value)
 	}
-	resp, err := c.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("send webhook: %w", withoutURL(err))
+		return 0, fmt.Errorf("send %s: %w", kind, withoutURL(err))
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return resp.StatusCode, &StatusError{Kind: "webhook", Status: resp.StatusCode, Body: readSnippet(resp.Body)}
+	if resp.StatusCode >= http.StatusBadRequest {
+		return resp.StatusCode, &StatusError{Kind: kind, Status: resp.StatusCode, Body: readSnippet(resp.Body)}
 	}
 	return resp.StatusCode, nil
 }
@@ -644,23 +704,87 @@ func (c *SlackChannel) Send(alert Alert) error {
 // Deliver sends alert to Slack and returns the HTTP status Slack answered (0
 // when no answer came) and, for a failed send, why.
 func (c *SlackChannel) Deliver(alert Alert) (int, error) {
-	text := slackText(alert)
-
-	payload := map[string]string{"text": text}
+	payload := map[string]string{"text": slackText(alert)}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return 0, fmt.Errorf("marshal slack payload: %w", err)
 	}
+	return sendJSON(c.client, c.url, "slack", body, nil)
+}
 
-	resp, err := c.client.Post(c.url, "application/json", bytes.NewReader(body))
+// TeamsChannel sends alerts to a Microsoft Teams Workflows webhook.
+type TeamsChannel struct {
+	url    string
+	client *http.Client
+}
+
+// NewTeamsChannel creates a Teams alert channel with a plain client.
+func NewTeamsChannel(url string) *TeamsChannel {
+	return NewTeamsChannelWithClient(&http.Client{Timeout: ChannelTimeout, CheckRedirect: netguard.RefuseRedirect}, url)
+}
+
+// NewTeamsChannelWithClient creates a Teams channel using client. Organization
+// channels pass the guarded egress client here.
+func NewTeamsChannelWithClient(client *http.Client, url string) *TeamsChannel {
+	return &TeamsChannel{url: url, client: client}
+}
+
+// UseTransport sends the channel's requests through rt.
+func (c *TeamsChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
+
+func (c *TeamsChannel) Send(alert Alert) error {
+	_, err := c.Deliver(alert)
+	return err
+}
+
+// Deliver sends an Adaptive Card in the Teams Workflows message envelope.
+func (c *TeamsChannel) Deliver(alert Alert) (int, error) {
+	if err := validateTeamsURL(c.url); err != nil {
+		return 0, err
+	}
+	body, err := json.Marshal(teamsPayload(alert))
 	if err != nil {
-		return 0, fmt.Errorf("send slack: %w", withoutURL(err))
+		return 0, fmt.Errorf("marshal teams payload: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return resp.StatusCode, &StatusError{Kind: "slack", Status: resp.StatusCode, Body: readSnippet(resp.Body)}
+	return sendJSON(c.client, c.url, "teams", body, nil)
+}
+
+func validateTeamsURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return errors.New("teams webhook URL must use https")
 	}
-	return resp.StatusCode, nil
+	return nil
+}
+
+func teamsPayload(alert Alert) map[string]interface{} {
+	facts := []map[string]string{
+		{"title": "Metric", "value": alert.Metric},
+		{"title": "Value", "value": fmt.Sprintf("%.2f", alert.Value)},
+		{"title": "Condition", "value": alert.Condition},
+		{"title": "Threshold", "value": fmt.Sprintf("%.2f", alert.Threshold)},
+		{"title": "Window", "value": alert.Window},
+		{"title": "Fired", "value": alert.FiredAt.Format(time.RFC3339)},
+		{"title": "Service", "value": alert.Service},
+	}
+	if alert.Severity != "" {
+		facts = append(facts, map[string]string{"title": "Severity", "value": alert.Severity})
+	}
+	return map[string]interface{}{
+		"type": "message",
+		"attachments": []map[string]interface{}{{
+			"contentType": "application/vnd.microsoft.card.adaptive",
+			"content": map[string]interface{}{
+				"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+				"type":    "AdaptiveCard",
+				"version": "1.4",
+				"body": []map[string]interface{}{
+					{"type": "TextBlock", "size": "Medium", "weight": "Bolder", "text": alert.Name},
+					{"type": "FactSet", "facts": facts},
+				},
+			},
+		}},
+	}
 }
 
 // LogChannel writes alerts to structured log output.

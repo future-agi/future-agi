@@ -82,7 +82,7 @@ func TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable(t *testing.T) {
 					started <- err
 					if err == nil {
 						<-release
-						limiter.Release()
+						limiter.Release(ctx)
 					}
 				}()
 				released := false
@@ -130,7 +130,7 @@ func TestCapBusyThenSlotFreeKeepsDailyAndRunAvailable(t *testing.T) {
 				if err := limiter.Acquire(ctx); err != nil {
 					t.Fatalf("provider slot did not recover: %v", err)
 				}
-				limiter.Release()
+				limiter.Release(ctx)
 				capBusySuccess(next)
 				settle(next)
 				stateKey := prefix + "bhold:{org-busy}:" + time.Now().UTC().Format("2006-01-02") + ":state"

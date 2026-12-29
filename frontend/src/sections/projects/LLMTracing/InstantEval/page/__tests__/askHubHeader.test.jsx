@@ -1102,7 +1102,7 @@ describe("the hub composer", () => {
     expect(screen.queryByText(/Jev answers your question/)).toBeNull();
     fireEvent.mouseOver(screen.getByLabelText("About Ask"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Scores each session with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use Reports.",
+      "Scores each session with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use the Insights tab.",
     );
   });
 

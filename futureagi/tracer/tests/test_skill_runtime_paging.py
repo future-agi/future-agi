@@ -379,6 +379,75 @@ def test_observed_files_page_past_one_replay_batch(skill_query_client, runtime_s
     )
 
 
+def test_loaded_version_ids_page_past_one_replay_batch(picker, runtime_session):
+    # 1026 loads: the one-batch SQL overflows and the session pages.
+    rows = read_runtime_statement(
+        runtime_session, picker.build_loaded_version_ids(limit=10), max_rows=10
+    )
+    assert sorted(row["skill_version_id"] for row in rows) == sorted(
+        [evidence.VERSION, evidence.OTHER_VERSION]
+    )
+    assert any("skill_replay_keys" in call for call in runtime_session.service.calls)
+    # Two distinct ids are the sentinel for limit=1.
+    assert (
+        len(
+            read_runtime_statement(
+                runtime_session, picker.build_loaded_version_ids(limit=1), max_rows=2
+            )
+        )
+        == 2
+    )
+
+
+def test_loaded_version_ids_busy_version_stops_early(
+    skill_query_client, runtime_session, monkeypatch
+):
+    from tracer.services.clickhouse.query_builders import filters
+    from tracer.tests.test_skill_runtime_limits import _small_key_pages
+
+    _small_key_pages(monkeypatch, size=1)
+    monkeypatch.setattr(filters, "_SKILL_PAGED_KEY_BUDGET", 2, raising=False)
+    project = str(uuid4())
+    evidence.insert_rows(
+        skill_query_client, [evidence.span_row(project, f"busy-{i}") for i in range(5)]
+    )
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    rows = read_runtime_statement(
+        runtime_session, builder.build_loaded_version_ids(limit=10), max_rows=10
+    )
+    assert [row["skill_version_id"] for row in rows] == [evidence.VERSION]
+    # Later key pages skip the version already found, so five loads stay
+    # within a key budget of two.
+    found = [
+        call["loaded_version_found"]
+        for call in runtime_session.service.calls
+        if "skill_page_size" in call
+    ]
+    assert found[0] == [] and found[-1] == [evidence.VERSION]
+
+
+def test_loaded_version_ids_skip_non_canonical(skill_query_client, runtime_session):
+    project = str(uuid4())
+    upper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+    evidence.insert_rows(
+        skill_query_client,
+        [
+            evidence.span_row(project, "upper", version=upper),
+            evidence.span_row(project, "not-a-uuid", version="version-two"),
+            evidence.span_row(project, "canonical"),
+        ],
+    )
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    rows = read_runtime_statement(
+        runtime_session, builder.build_loaded_version_ids(limit=10), max_rows=10
+    )
+    assert [row["skill_version_id"] for row in rows] == [evidence.VERSION]
+
+
 def _latest_skill_load(project):
     return SkillRuntimeQueryBuilder(
         project_ids=[project], start=evidence.START, end=evidence.END

@@ -69,7 +69,11 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import RolePermissions
 from tfc.ee_gating import is_oss
 from tfc.middleware.workspace_context import bind_membership_memo
-from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.permissions.utils import (
+    VIEWER_READ_ONLY_CODE,
+    is_operator,
+    viewer_denied_message,
+)
 from tfc.routers import force_primary, primary_required
 from tfc.utils.api_errors import (
     ApiErrorCode,
@@ -170,10 +174,11 @@ def workspace_read_only(view_cls):
 class ViewerReadOnly(PermissionDenied):
     default_code = VIEWER_READ_ONLY_CODE
 
-    def __init__(self, action=None, advice=None):
+    def __init__(self, action=None, advice=None, *, operator=False):
         self.action = action
         super().__init__(
-            viewer_denied_message(action, advice), code=VIEWER_READ_ONLY_CODE
+            viewer_denied_message(action, advice, operator=operator),
+            code=VIEWER_READ_ONLY_CODE,
         )
 
 
@@ -274,14 +279,16 @@ def _is_simulation_route(request: HttpRequest) -> bool:
     )
 
 
-def workspace_write_denied(request) -> PermissionDenied:
+def workspace_write_denied(request, user=None, workspace=None) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
-    what a Viewer tried; every other route keeps its original response."""
+    what a Viewer or an Operator tried; every other route keeps its original
+    response. ``user`` is given where the request does not carry its user yet."""
     if _is_simulation_route(request):
         handler = _write_handler(request)
         return ViewerReadOnly(
             _handler_text(handler, "_viewer_denied_action"),
             _handler_text(handler, "_viewer_denied_advice"),
+            operator=is_operator(user, workspace),
         )
     return PermissionDenied(WORKSPACE_WRITE_DENIED)
 
@@ -801,7 +808,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise PermissionDenied(
                     "Ask an admin to add you to a workspace before making changes."
                 )
-            raise workspace_write_denied(request)
+            raise workspace_write_denied(request, user, workspace)
 
         self._bind_request_scope(
             request,
@@ -1027,7 +1034,15 @@ class APIKeyAuthentication(BaseAuthentication):
         return None
 
     def _get_requested_workspace(self, request, user, organization):
-        """Get the requested workspace from headers, query params, or API key."""
+        """The workspace the request selects, or ``None`` to use the default.
+
+        A workspace-bound key always selects its own workspace, whatever a header
+        or query parameter names; a route naming another is refused. Every other
+        caller selects by header or query parameter. With no selection, a system
+        key uses its stored workspace while that is usable. A selected workspace
+        that is not active in ``organization``, or that the user cannot access, is
+        refused, and no other workspace takes its place.
+        """
 
         key = getattr(request, "org_api_key", None)
         bound_id = _bound_workspace_id(key)
@@ -1381,8 +1396,11 @@ class APIKeyAuthentication(BaseAuthentication):
 class MemberWorkspaceAuthentication(APIKeyAuthentication):
     """Resolve a bound key on member endpoints to the key's own workspace.
 
-    The key's user is not given a seat there; MemberWorkspaceScope and the
-    view check the user's access to it.
+    A key whose workspace is missing, deleted, inactive or outside the
+    organization is refused. The key's user is not given a seat there:
+    ``_set_workspace_context`` checks the user's access to the workspace, and
+    MemberWorkspaceScope refuses a request that names another one. Every other
+    caller selects a workspace as in APIKeyAuthentication.
     """
 
     def _get_requested_workspace(self, request, user, organization):

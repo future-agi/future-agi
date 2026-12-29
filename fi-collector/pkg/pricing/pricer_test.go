@@ -358,3 +358,27 @@ func TestTokenCost_CustomOverrideProviderAliasPerMillionOutsideObserve(t *testin
 		t.Errorf("custom-uncatalogued: got %v ok=%v, want 30000.0 (per-thousand)", got, ok)
 	}
 }
+
+func TestTokenCost_CustomScheduledPriceAtSpanTime(t *testing.T) {
+	t0 := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	t1 := t0.Add(2 * time.Hour)
+	db := &fakeDB{rows: map[[3]string]fakeRow{
+		{"org", "acme-scheduled", "workspace"}: {
+			in:    1,
+			out:   2,
+			froms: []time.Time{t0, t1},
+			ins:   []float64{1, 100},
+			outs:  []float64{2, 200},
+		},
+	}}
+	p := newTestPricer(t, db)
+	beforeCtx := WithPricedAt(observePricingContext(), t0.Add(time.Minute))
+	afterCtx := WithPricedAt(observePricingContext(), t1.Add(time.Minute))
+
+	if got, ok := p.TokenCost(beforeCtx, "org", "acme-scheduled", 1_000_000, 0, "project"); !ok || !nearCost(got, 1.0) {
+		t.Fatalf("before effective_from: got %v ok=%v, want 1.0", got, ok)
+	}
+	if got, ok := p.TokenCost(afterCtx, "org", "acme-scheduled", 1_000_000, 0, "project"); !ok || !nearCost(got, 100.0) {
+		t.Fatalf("after effective_from: got %v ok=%v, want 100.0", got, ok)
+	}
+}

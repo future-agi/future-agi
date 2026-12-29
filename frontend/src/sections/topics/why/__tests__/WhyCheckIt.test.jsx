@@ -148,7 +148,7 @@ describe("Check it", () => {
     state.query = loaded(unchecked());
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     const popover = screen.getByTestId("why-chip-popover");
     const button = within(popover).getByRole("button", { name: "Check it" });
@@ -177,7 +177,7 @@ describe("Check it", () => {
     state.query = loaded(unchecked());
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Check it" }));
     await waitFor(() =>
@@ -267,6 +267,40 @@ describe("checkItRequest", () => {
     const release = { ...marked, kind: "agent", id: "agent:marked-1:x" };
     expect(isMarkedChange(release)).toBe(false);
     expect(checkItRequest(topic, release)).not.toBeNull();
+  });
+
+  // The explanation on another metric, with the compare stage's reason.
+  const onMetric = (metric, compareReason) => {
+    const base = explanation();
+    return {
+      ...base,
+      request: { ...base.request, metric },
+      result: { ...base.result, compare_reason: compareReason },
+    };
+  };
+
+  it("runs nothing when the run found the metric not comparable", () => {
+    const latency = onMetric(
+      { type: "system_metric", id: "latency_p95" },
+      "metric_not_supported",
+    );
+    expect(checkItRequest(latency, event())).toBeNull();
+    const errors = onMetric({ type: "system_metric", id: "error_rate" }, null);
+    expect(checkItRequest(errors, event())).toMatchObject({
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      candidate: { kind: "model", value: String(event().ref) },
+    });
+    const topic = onMetric(
+      { type: "topic_measure", id: "resolution_rate" },
+      "metric_not_supported",
+    );
+    expect(checkItRequest(topic, event())).toBeNull();
+    const thumbs = onMetric(
+      { type: "topic_measure", id: "thumbs_down_rate" },
+      "metric_not_supported",
+    );
+    expect(checkItRequest(thumbs, event())).toBeNull();
   });
 
   it("runs nothing for a filtered scope or another lane", () => {
@@ -395,6 +429,26 @@ describe("Check it on a topic's measure", () => {
     const data = topicUnchecked();
     const model = eventById(data.result, MODEL_EVENT);
     expect(checkItRequest(data, model)).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("stays disabled on a metric the run found not comparable, and says why", () => {
+    const base = unchecked();
+    renderChip({
+      ...base,
+      request: {
+        ...base.request,
+        metric: { type: "system_metric", id: "latency_p95" },
+      },
+      result: { ...base.result, compare_reason: "metric_not_supported" },
+    });
+    const button = screen.getByRole("button", { name: "Check it" });
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId("why-check-it")).toHaveAttribute(
+      "aria-label",
+      "This number is not an average of its traces or sessions, so a change can't be compared on the same days.",
+    );
+    fireEvent.click(button);
     expect(post).not.toHaveBeenCalled();
   });
 });

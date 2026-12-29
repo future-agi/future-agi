@@ -44,6 +44,33 @@ def test_any_other_log_stream_keeps_stdout(monkeypatch, tmp_path, value):
     assert console_stream(tmp_path) == "ext://sys.stdout"
 
 
+@pytest.mark.parametrize(
+    ("command", "stream"), [("retention_report", "stderr"), ("migrate", "None")]
+)
+def test_manage_sends_the_log_of_the_retention_report_to_stderr(command, stream):
+    """Before the settings are read: they log on their way."""
+    code = (
+        "import os, sys\n"
+        "from django.core import management\n"
+        "management.execute_from_command_line = (\n"
+        "    lambda _argv: print(os.environ.get('LOG_STREAM'))\n"
+        ")\n"
+        f"sys.argv = ['manage.py', {command!r}]\n"
+        "import manage\n"
+        "manage.main()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT / "futureagi",
+        env={k: v for k, v in os.environ.items() if k != "LOG_STREAM"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[-1] == stream
+
+
 def test_dev_manage_sends_the_command_logs_to_stderr(tmp_path):
     record = tmp_path / "docker.jsonl"
     fake_bin = tmp_path / "bin"
