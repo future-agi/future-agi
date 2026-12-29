@@ -46,6 +46,8 @@ flows/auth/omega-session-exchange.spec.ts	binding actor,probe,request	1	backendR
 flows/auth/omega-session-exchange.spec.ts	send request.post `${E2E.apiUrl}${EXCHANGE}`	1	reviewed first-hop expression
 flows/auth/sos-link-once.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/sos-link-once.spec.ts	factory elsewhere=browser	1	browser; not an API context
+flows/auth/signin-unlock-link.spec.ts	factory req=pwRequest	1	ApiClient
+flows/auth/signin-unlock-link.spec.ts	factory elsewhere=browser	1	browser; not an API context
 flows/auth/saml-tenant-isolation.spec.ts	binding browser,request	1	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	binding page,request	5	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	factory x=browser	1	browser; not an API context
@@ -195,6 +197,7 @@ flows/observe/session-address.spec.ts	factory context=browser	1	browser; not an 
 flows/observe/session-address.spec.ts	factory req=request	1	collector
 flows/observe/session-conversation.spec.ts	factory req=request	1	collector
 flows/observe/span-filter-parity.spec.ts	factory req=request	1	collector
+flows/observe/span-list-auto-refresh-backoff.spec.ts	factory req=request	1	collector
 flows/observe/sql-workbench.spec.ts	factory req=request	1	collector
 flows/observe/trace-attachments.spec.ts	attached page.context().request	1	browser context; attachments HTTPS origin
 flows/observe/trace-attachments.spec.ts	factory anonymous=request	1	raw; attachments HTTPS origin

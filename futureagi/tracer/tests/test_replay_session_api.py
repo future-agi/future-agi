@@ -90,6 +90,7 @@ def test_replay_session_create_list_retrieve_and_eval_configs(
     assert created["current_step"] == ReplaySessionStep.INIT
     assert created["exists"] is False
     assert created["suggestions"]["agent_type"] == "text"
+    assert created["suggestions"]["agent_editable"] is True
 
     list_response = auth_client.get(
         REPLAY_SESSION_PATH,
@@ -544,17 +545,26 @@ RENAMED = {
 }
 
 
-def _linked_agent(project, workspace, owner):
-    """An agent the project's Observe provider links to; ``owner`` is who made it."""
-    provider = ObservabilityProvider.objects.create(
-        project=project,
-        provider=ProviderChoices.OTHERS,
-        organization=project.organization,
-        workspace=workspace,
+def _linked_agent(project, workspace, owner, *, with_provider=True, production=False):
+    """An agent linked to the project; ``owner`` is who made it.
+
+    ``with_provider`` links it through a live Observe provider on the project,
+    ``production`` through ``production_project``.
+    """
+    provider = (
+        ObservabilityProvider.objects.create(
+            project=project,
+            provider=ProviderChoices.OTHERS,
+            organization=project.organization,
+            workspace=workspace,
+        )
+        if with_provider
+        else None
     )
     agent = AgentDefinition.objects.create(
         agent_name="Code Agent",
         description="Agent description",
+        production_project=project if production else None,
         agent_type="text",
         inbound=True,
         organization=project.organization,
@@ -720,6 +730,326 @@ def test_generate_scenario_still_updates_an_agent_no_environment_made(
     assert calls == ["scenario", "workflow"]
     replay_session.refresh_from_db()
     assert replay_session.agent_definition_id == agent.id
+
+
+def _stray_replay_agent(project, workspace):
+    """An agent an earlier replay on the project created and attached."""
+    stray = AgentDefinition.objects.create(
+        agent_name="Stray replay agent",
+        description="Stray",
+        agent_type="text",
+        inbound=True,
+        organization=project.organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    stray.create_version("Initial", "First version", status="active")
+    ReplaySession.no_workspace_objects.create(
+        project=project,
+        replay_type="session",
+        ids=[],
+        select_all=False,
+        current_step=ReplaySessionStep.GENERATING,
+        agent_definition=stray,
+    )
+    return stray
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("owner", "with_provider", "production", "editable"),
+    [
+        (None, False, True, False),
+        (None, True, False, True),
+        (None, True, True, True),
+        ("environment", True, False, False),
+        ("environment", True, True, False),
+    ],
+    ids=[
+        "production-only",
+        "provider-only",
+        "hosted-production",
+        "environment-provider-only",
+        "environment-hosted-production",
+    ],
+)
+def test_replay_session_recognises_linked_agent(
+    auth_client,
+    observe_project,
+    trace_session,
+    workspace,
+    owner,
+    with_provider,
+    production,
+    editable,
+):
+    # An agent an environment manages is never editable here: generate-scenario
+    # refuses it with 409 managed_by_environment.
+    agent = _linked_agent(
+        observe_project,
+        workspace,
+        owner=owner,
+        with_provider=with_provider,
+        production=production,
+    )
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(observe_project.id),
+            "replay_type": "session",
+            "ids": [str(trace_session.id)],
+            "select_all": False,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    created = result(response)
+    assert created["exists"] is True
+    assert created["agent_definition_id"] == str(agent.id)
+    assert created["suggestions"]["agent_name"] == agent.agent_name
+    assert created["suggestions"]["agent_editable"] is editable
+
+
+@pytest.mark.django_db
+def test_replay_create_then_generate_keeps_production_linked_agent(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    agent = _linked_agent(
+        observe_project, workspace, owner=None, with_provider=False, production=True
+    )
+    calls = _stub_generation(monkeypatch, agent)
+    before = _stored(agent)
+    agents_before = AgentDefinition.no_workspace_objects.filter(
+        organization=observe_project.organization
+    ).count()
+
+    created = result(
+        auth_client.post(
+            REPLAY_SESSION_PATH,
+            data={
+                "project_id": str(observe_project.id),
+                "replay_type": "session",
+                "ids": [str(trace_session.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+    )
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{created['id']}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert result(response)["agent_definition_id"] == str(agent.id)
+    assert _stored(agent) == before
+    assert (
+        AgentDefinition.no_workspace_objects.filter(
+            organization=observe_project.organization
+        ).count()
+        == agents_before
+    )
+    assert calls == ["scenario", "workflow"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", [None, "connected", "environment"])
+def test_generate_scenario_reuses_production_linked_agent_unchanged(
+    auth_client, observe_project, trace_session, workspace, monkeypatch, owner
+):
+    agent = _linked_agent(
+        observe_project, workspace, owner=owner, with_provider=False, production=True
+    )
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    before = _stored(agent)
+    agents_before = AgentDefinition.no_workspace_objects.filter(
+        organization=observe_project.organization
+    ).count()
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _stored(agent) == before
+    assert (
+        AgentDefinition.no_workspace_objects.filter(
+            organization=observe_project.organization
+        ).count()
+        == agents_before
+    )
+    assert calls == ["scenario", "workflow"]
+    replay_session.refresh_from_db()
+    assert replay_session.agent_definition_id == agent.id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", [None, "connected", "environment"])
+def test_generate_scenario_production_link_beats_stray_replay_agent(
+    auth_client, observe_project, trace_session, workspace, monkeypatch, owner
+):
+    agent = _linked_agent(observe_project, workspace, owner=owner, production=True)
+    stray = _stray_replay_agent(observe_project, workspace)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    before, stray_before = _stored(agent), _stored(stray)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _stored(agent) == before
+    assert _stored(stray) == stray_before
+    assert calls == ["scenario", "workflow"]
+    replay_session.refresh_from_db()
+    assert replay_session.agent_definition_id == agent.id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", [None, "connected", "environment"])
+def test_generate_scenario_hosted_production_link_keeps_update_rules(
+    auth_client, observe_project, trace_session, workspace, monkeypatch, owner
+):
+    # A hosted agent with a live provider on the project was already resolved
+    # before production links counted; adding the production link keeps its rules.
+    agent = _linked_agent(observe_project, workspace, owner=owner, production=True)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    _stub_generation(monkeypatch, agent)
+    _, versions_before = _stored(agent)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    row, versions = _stored(agent)
+    if owner == "environment":
+        assert response.status_code == status.HTTP_409_CONFLICT, response.content
+        assert response.json()["code"] == "managed_by_environment"
+        assert len(versions) == len(versions_before)
+    else:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert row["agent_name"] == RENAMED["agent_name"]
+        assert len(versions) == len(versions_before) + 1
+
+
+def _create_replay(auth_client, project, ids, replay_type="session"):
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(project.id),
+            "replay_type": replay_type,
+            "ids": ids,
+            "select_all": False,
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    return result(response)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("production", [False, True], ids=["provider-only", "hosted"])
+@pytest.mark.parametrize("owner", [None, "connected", "environment"])
+def test_replay_create_then_generate_keeps_linked_agent_that_displaces_stray(
+    auth_client,
+    observe_project,
+    trace_session,
+    workspace,
+    monkeypatch,
+    owner,
+    production,
+):
+    # Create attaches the linked agent to the new session; generate-scenario must
+    # still reuse it unchanged, as create told the client.
+    stray = _stray_replay_agent(observe_project, workspace)
+    agent = _linked_agent(
+        observe_project, workspace, owner=owner, production=production
+    )
+    calls = _stub_generation(monkeypatch, agent)
+    before, stray_before = _stored(agent), _stored(stray)
+
+    created = _create_replay(auth_client, observe_project, [str(trace_session.id)])
+    assert created["agent_definition_id"] == str(agent.id)
+    assert created["suggestions"]["agent_editable"] is False
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{created['id']}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert result(response)["agent_definition_id"] == str(agent.id)
+    assert _stored(agent) == before
+    assert _stored(stray) == stray_before
+    assert calls == ["scenario", "workflow"]
+
+    again = _create_replay(auth_client, observe_project, [str(trace_session.id)])
+    assert again["suggestions"]["agent_editable"] is False
+
+
+@pytest.mark.django_db
+def test_voice_replay_does_not_copy_a_disabled_provider_agent(
+    auth_client, observe_project, session_trace, workspace, monkeypatch
+):
+    # A disabled provider does not link its agent, so replay makes a new one and
+    # carries neither its description nor its API key.
+    provider = ObservabilityProvider.objects.create(
+        project=observe_project,
+        provider=ProviderChoices.VAPI,
+        organization=observe_project.organization,
+        workspace=workspace,
+        enabled=False,
+    )
+    disabled = AgentDefinition.objects.create(
+        agent_name="Disabled provider agent",
+        description="Disabled provider description",
+        agent_type="voice",
+        provider="vapi",
+        api_key="disabled-provider-test-value",
+        inbound=True,
+        organization=observe_project.organization,
+        workspace=workspace,
+        languages=["en"],
+        observability_provider=provider,
+    )
+    span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
+    reader = MagicMock()
+    reader.__enter__ = lambda s: s
+    reader.list_by_trace_ids.return_value = [span]
+    reader.list_by_trace.return_value = [span]
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    _stub_generation(monkeypatch, disabled)
+
+    created = _create_replay(
+        auth_client, observe_project, [str(session_trace.id)], replay_type="trace"
+    )
+    assert created["exists"] is False
+    assert created["suggestions"]["agent_type"] == "voice"
+    assert created["suggestions"]["agent_description"] == ""
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{created['id']}/generate-scenario/",
+        data={**RENAMED, "agent_type": "voice", "agent_description": ""},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    new_agent = AgentDefinition.objects.get(pk=result(response)["agent_definition_id"])
+    assert new_agent.pk != disabled.pk
+    assert not new_agent.api_key
+    assert new_agent.description == ""
 
 
 @pytest.mark.django_db

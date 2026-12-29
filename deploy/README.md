@@ -53,7 +53,9 @@ production `up` command for both services.
 If an overlap is in progress with `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the
 repository-root `.env`, move it into `deploy/.env.production` before you
 upgrade: the helper's backend env file overrides the root `.env` and sets the
-previous token empty.
+previous token empty. Then delete the `AGENTCC_ADMIN_TOKEN_PREVIOUS` line from
+the root `.env`, also when its overlap has already ended: a production install
+takes the previous token only from `deploy/.env.production`.
 The helper requires a non-empty `AGENTCC_ADMIN_TOKEN` and an env file that
 only its owner can open (mode `600`, as setup writes it). It names the setting
 or the file and stops before Compose runs; the production overlay also stops

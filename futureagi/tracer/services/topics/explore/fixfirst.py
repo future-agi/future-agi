@@ -269,12 +269,16 @@ def answer_for(
 # --------------------------------------------------------------------------
 
 
-def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
+def gather_live(
+    project, config, row_lens, window, compare, unit_ids, filters=None
+) -> dict:
     """TopicRows of the lens (sorting topics and the lens's own Other left
     out), the project's value of the lens measure, and the sessions and the
-    unresolved ones in none of those topics, off the same grouped read."""
+    unresolved ones in none of those topics, off the same grouped read.
+    ``filters`` (the hub filters behind ``unit_ids``) narrow the compare
+    window too; the read is lean, as no row here shows users or a series."""
     m = default_measure(row_lens)
-    context: dict = {}
+    context: dict = {"lean": True}
     rows = analytics.topic_rows(
         project,
         row_lens,
@@ -282,6 +286,7 @@ def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
         compare=compare,
         measure_id=m,
         unit_ids=unit_ids,
+        filters=list(filters or []),
         _context=context,
     )
     rows = [
@@ -441,7 +446,15 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
             return envelope(title=TITLE, state="cannot_draw", note=OFF_NOTE)
         if config.status == "backfilling":
             state = "sorting"
-        data = gather_live(project, config, row_lens, window, compare, unit_ids)
+        data = gather_live(
+            project,
+            config,
+            row_lens,
+            window,
+            compare,
+            unit_ids,
+            params.get("filters") or [],
+        )
 
     items = [
         item_for(

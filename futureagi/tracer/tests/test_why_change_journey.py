@@ -22,6 +22,7 @@ from tracer.services.why import (
     change_points,
     deployment_sample,
     explanations,
+    pairs,
     series,
     topic_series,
 )
@@ -244,6 +245,10 @@ def test_missing_evidence_never_substitutes_a_different_population(
             },
             "movement",
         ),
+        (
+            {"type": series.EVAL_METRIC, "id": "test", "output": "SCORE"},
+            "movement",
+        ),
     ],
 )
 def test_non_failure_metrics_do_not_reinterpret_error_rows(
@@ -261,6 +266,25 @@ def test_non_failure_metrics_do_not_reinterpret_error_rows(
     assert step["kind"] == kind
     assert step["changes"][0]["after"]["misses"] is None
     assert step["changes"][0]["after"]["measured"] == 0
+
+
+@pytest.mark.django_db
+def test_eval_failure_metric_follows_the_matched_pairs_rule(
+    observe_project, monkeypatch
+):
+    metric = {"type": series.EVAL_METRIC, "id": "test", "output": "PASS_FAIL"}
+    assert pairs.flips_on_pass(metric)
+    case = _issue(observe_project, metric, delta=-10)
+    points = [_point(START, 20), _point(ONSET, 10)]
+
+    def read(*args):
+        return _block(START, "m1", 10, 0) + _block(ONSET, "m2", 10, 9)
+
+    monkeypatch.setattr(deployment_sample, "sample_eval", read)
+    [step] = journey.build(case, points)["transitions"]
+    assert step["kind"] == "regression"
+    assert step["changes"][0]["after"]["misses"] == 9
+    assert step["changes"][0]["after"]["measured"] == 10
 
 
 def _row(project, **fields):

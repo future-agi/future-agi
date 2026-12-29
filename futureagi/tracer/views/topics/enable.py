@@ -214,6 +214,10 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
         ).first()
         if stalled is not None:
             settle_stalled_start(stalled)
+        if preview_id and entry and not setup_preview.same_environment(entry, stalled):
+            # Read in another environment: neither its month nor its sample
+            # is this project's scope now.
+            preview_id = None
         # These may ask ClickHouse, the cache or billing: outside the lock
         # too, which a delete and a trace's arrival wait for.
         unit = setup_preview.default_unit(scoped) if stalled is None else None
@@ -381,6 +385,7 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
             bind_request_my_annotations_principal,
         )
         from tracer.services.instant_eval_rows import PopulationUnavailable
+        from tracer.services.topics.sweep import read_scope
 
         data = request.validated_data
         organization = request_organization(request)
@@ -416,8 +421,7 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
             )
         from tracer.services import instant_eval_rows as rows
 
-        scope = list(config.scope_filters or []) if config else []
-        scope = bind_request_my_annotations_principal(request, scope)
+        scope = bind_request_my_annotations_principal(request, read_scope(config))
         unit = setup_preview.unit_for(project)
         try:
             month = rows.count_population(

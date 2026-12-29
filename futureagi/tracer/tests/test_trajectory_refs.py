@@ -636,7 +636,7 @@ def test_instant_eval_facet_sql_keeps_the_dev_sql_while_not_ready():
         with pinned_read_state(TrajectoryReadState.READY):
             ready = instant_eval_rows._facet_sql(row_type)
         assert "payload_envelope" in ready
-        assert ready.count("substring(if(attrs_string['input.value'] != ''") == 1
+        assert ready.count("substringUTF8(if(attrs_string['input.value'] != ''") == 1
 
 
 class _CapturingAnalytics:

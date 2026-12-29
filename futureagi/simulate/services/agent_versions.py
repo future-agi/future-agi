@@ -27,6 +27,7 @@ from simulate.models import (
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, source_entry
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import (
+    chat_transport_of,
     is_chat_endpoint,
     runtime_connection,
 )
@@ -111,7 +112,10 @@ def connected_payload(
     prompt: str = "",
     livekit_url: str = "",
     model: str = "",
+    chat_transport: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """The runtime payload of a connected agent. A chat endpoint's ``chat_transport`` (the
+    checked output of ``chat_transport_config``) is stored in its config beside the url."""
     chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
     if connector in _TARGET_KEYS:
@@ -123,6 +127,7 @@ def connected_payload(
     elif connector in ("http", "chat_endpoint"):
         config["url"] = target
         config["model"] = model
+        config.update(chat_transport or {})
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
@@ -1040,14 +1045,25 @@ def credentials_version(
 def endpoint_version(
     definition: AgentDefinition, *, user: Any = None
 ) -> AgentVersion | None:
-    if not is_chat_endpoint(
-        definition.provider, definition.agent_type, definition.websocket_url
+    if not any(
+        is_chat_endpoint(
+            definition.provider, definition.agent_type, definition.websocket_url, kind
+        )
+        for kind in ("http", "websocket")
     ):
         return None
     parent = _parent(definition)
     runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
+        return None
+    # The URL is checked against the transport the agent was connected with.
+    if not is_chat_endpoint(
+        definition.provider,
+        definition.agent_type,
+        definition.websocket_url,
+        chat_transport_of(payload.get("config") or {}),
+    ):
         return None
     config = {
         **(payload.get("config") or {}),
@@ -1130,6 +1146,12 @@ def manual_version(
     """A version from an edited prompt or settings, or the parent when they are the
     ones it already has (except when a legacy configured agent has no active runtime
     version yet, in which case an unchanged save backfills one draft)."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its version from there",
+            status_code=409,
+        )
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
@@ -1702,7 +1724,7 @@ def discard_version(version: AgentVersion) -> None:
                 " first",
                 status_code=409,
             )
-        discard_agent_version(version)
+        discard_agent_version(version, by_environment=None)
         transaction.on_commit(lambda: cancel_agent_version_workflow(str(version.id)))
 
 
