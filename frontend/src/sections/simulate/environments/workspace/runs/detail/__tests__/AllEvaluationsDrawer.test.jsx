@@ -331,7 +331,7 @@ describe("AllEvaluationsDrawer", () => {
   });
 
   it("removes any eval, including one the harness reports, and leaves the refresh to the remove hook", async () => {
-    removeMutate.mockImplementation((_v, o) => o.onSuccess());
+    removeMutate.mockImplementation((_v, o) => o?.onSuccess?.());
     const { client } = setup();
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
