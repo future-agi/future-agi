@@ -107,6 +107,7 @@ from simulate.selectors.runs import (
 )
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.browser_sites import needs_browser, needs_computer
+from simulate.services.harness_design_contract import column_type, declared_columns
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
@@ -3470,144 +3471,6 @@ def _world_section(
     }
 
 
-_TABLE_SCHEMA_CONTAINER_KEYS = frozenset(
-    {
-        "type",
-        "description",
-        "title",
-        "required",
-        "additionalProperties",
-        "$schema",
-        "items",
-    }
-)
-
-
-def _field_type(kind: Any) -> str:
-    """Normalize a column type descriptor to text without raw container repr strings."""
-    if isinstance(kind, str):
-        return kind.strip()
-    if isinstance(kind, dict):
-        for key in ("type", "native_type", "data_type", "sql_type", "column_type"):
-            value = kind.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-            if isinstance(value, list):
-                parts = [
-                    item.strip()
-                    for item in value
-                    if isinstance(item, str) and item.strip()
-                ]
-                if parts:
-                    return " | ".join(parts)
-        return ""
-    return ""
-
-
-def _fields_from_mapping(
-    mapping: Mapping[Any, Any], *, wrapped: bool
-) -> list[TableField]:
-    result: list[TableField] = []
-    for field_name, kind in mapping.items():
-        name = str(field_name or "").strip()
-        if not name:
-            continue
-        if isinstance(kind, str):
-            result.append({"name": name, "type": kind.strip()})
-        elif isinstance(kind, dict):
-            field_type = _field_type(kind)
-            if wrapped or field_type or not kind:
-                result.append({"name": name, "type": field_type})
-    return result
-
-
-def _fields_from_list(entries: list[Any]) -> list[TableField]:
-    result: list[TableField] = []
-    for entry in entries:
-        if isinstance(entry, str):
-            name = entry.strip()
-            if name:
-                result.append({"name": name, "type": ""})
-        elif isinstance(entry, dict):
-            raw_name = entry.get("name") or entry.get("column") or entry.get("field")
-            name = str(raw_name).strip() if isinstance(raw_name, str) else ""
-            if name:
-                result.append({"name": name, "type": _field_type(entry)})
-    return result
-
-
-def _table_fields(spec: Any) -> list[TableField]:
-    """Extract normalized `{name, type}` columns from a contract `data_schema` table entry."""
-    if isinstance(spec, list):
-        return _fields_from_list(spec)
-    if not isinstance(spec, dict):
-        return []
-    for key in ("fields", "columns"):
-        nested = spec.get(key)
-        if isinstance(nested, dict):
-            return _fields_from_mapping(nested, wrapped=True)
-        if isinstance(nested, list):
-            return _fields_from_list(nested)
-    properties = spec.get("properties")
-    if isinstance(properties, dict):
-        return _fields_from_mapping(properties, wrapped=True)
-    items = spec.get("items")
-    if isinstance(items, dict) and isinstance(items.get("properties"), dict):
-        return _fields_from_mapping(items["properties"], wrapped=True)
-    if (
-        spec.get("type") in ("object", "array")
-        and set(spec) <= _TABLE_SCHEMA_CONTAINER_KEYS
-    ):
-        return []
-    return _fields_from_mapping(spec, wrapped=False)
-
-
-def _lookup_table_in_mapping(mapping: Mapping[Any, Any], name: str) -> Any:
-    if name in mapping:
-        return mapping[name]
-    if "." not in name:
-        matches = [
-            value
-            for identity, value in mapping.items()
-            if isinstance(identity, str) and identity.rsplit(".", 1)[-1] == name
-        ]
-        if len(matches) == 1:
-            return matches[0]
-    return None
-
-
-def _is_table_map_wrapper(value: Any) -> bool:
-    return (
-        isinstance(value, dict)
-        and bool(value)
-        and all(isinstance(entry, dict) for entry in value.values())
-        and not (set(value) & {"fields", "columns", "properties"})
-    )
-
-
-def _schema_entry_for_table(schema: dict[str, Any], name: str) -> Any:
-    direct = _lookup_table_in_mapping(schema, name)
-    if direct is not None and (name != "tables" or not _is_table_map_wrapper(direct)):
-        return direct
-    nested_tables = schema.get("tables")
-    if isinstance(nested_tables, dict):
-        found = _lookup_table_in_mapping(nested_tables, name)
-        if found is not None:
-            return found
-    elif isinstance(nested_tables, list):
-        for entry in nested_tables:
-            if not isinstance(entry, dict):
-                continue
-            entry_name = entry.get("name") or entry.get("table")
-            if not isinstance(entry_name, str):
-                continue
-            if entry_name == name or (
-                "." not in name and entry_name.rsplit(".", 1)[-1] == name
-            ):
-                return entry
-    return None
-
-
 def _world_tables(
     stores: Any, contract: dict[str, Any], rules: ActorRules
 ) -> list[WorldTable]:
@@ -3628,19 +3491,19 @@ def _world_tables(
             name = str(table.get("name") or "") if isinstance(table, dict) else ""
             if not name or harness_table(name, rules):
                 continue
-            fields = _table_fields(_schema_entry_for_table(schema, name))
-            if not fields and isinstance(table.get("columns"), list):
-                fields = _fields_from_list(table["columns"])
+            columns = declared_columns(schema.get(name))
+            if not columns and isinstance(table.get("columns"), list):
+                columns = declared_columns({"columns": table["columns"]})
             rows = table.get("rows")
-            row_count = (
-                rows if isinstance(rows, int) and not isinstance(rows, bool) else 0
-            )
             tables.append(
                 {
                     "name": name,
-                    "rows": row_count,
+                    "rows": rows if isinstance(rows, int) else 0,
                     "note": note or None,
-                    "fields": fields,
+                    "fields": [
+                        {"name": column, "type": column_type(declaration)}
+                        for column, declaration in columns.items()
+                    ],
                 }
             )
     return tables
