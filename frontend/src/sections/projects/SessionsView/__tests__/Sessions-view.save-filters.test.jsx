@@ -3,6 +3,7 @@ import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { combineGraphFilters } from "src/sections/projects/LLMTracing/GraphSection/graphFilterUtils";
 import SessionsView from "../Sessions-view";
 
 // The Sessions page's filter chips save, as the Trace page's do: Save keeps
@@ -198,6 +199,52 @@ describe("the chart over the Sessions list", () => {
     renderView();
     await waitFor(() => expect(lastCompareGraph()).toBeDefined());
     expect(lastCompareGraph().topic).toBeUndefined();
+  });
+
+  it("passes extra and compare filters once without duplicating them into base filters", async () => {
+    const SESSION_FILTER = {
+      column_id: "session_id",
+      property_id: "system_attribute:sessions:session",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "in",
+        filter_value: ["08cf98ec-fee1-5a21-bd18-fd4bc300cf39"],
+        col_type: "SYSTEM_METRIC",
+      },
+    };
+    renderView();
+    await waitFor(() => expect(lastToolbar()).toBeDefined());
+
+    act(() => lastToolbar().onApplyExtraFilters([SESSION_FILTER]));
+    await waitFor(() =>
+      expect(lastCompareGraph().primaryExtraFilters).toEqual([SESSION_FILTER]),
+    );
+    expect(lastCompareGraph().primaryFilters).toEqual([]);
+    const primaryCombined = combineGraphFilters({
+      filters: lastCompareGraph().primaryFilters,
+      extraFilters: lastCompareGraph().primaryExtraFilters,
+      dateFilter: lastCompareGraph().primaryDateFilter,
+    });
+    expect(
+      primaryCombined.filter((item) => item.column_id === "session_id"),
+    ).toEqual([SESSION_FILTER]);
+
+    act(() => lastToolbar().onCompareToggle());
+    act(() => lastCompareGraph().onCompareFilterToggle());
+    await waitFor(() => expect(lastToolbar().isCompareActive).toBe(true));
+    act(() => lastToolbar().onApplyCompareExtraFilters([COST]));
+    await waitFor(() =>
+      expect(lastCompareGraph().compareExtraFilters).toEqual([COST]),
+    );
+    expect(lastCompareGraph().compareFilters).toEqual([]);
+    const compareCombined = combineGraphFilters({
+      filters: lastCompareGraph().compareFilters,
+      extraFilters: lastCompareGraph().compareExtraFilters,
+      dateFilter: lastCompareGraph().compareDateFilter,
+    });
+    expect(
+      compareCombined.filter((item) => item.column_id === "total_cost"),
+    ).toEqual([COST]);
   });
 });
 

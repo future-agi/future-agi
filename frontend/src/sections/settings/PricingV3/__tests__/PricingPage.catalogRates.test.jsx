@@ -42,7 +42,7 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_name: "Sandbox Compute (vCPU-hours)",
         display_unit: "vcpu_hour",
         free_allowance: 10,
-        tiers: [{ up_to: null, price_per_unit: 0.048 }],
+        tiers: [{ up_to: null, price_per_unit: 0.03 }],
       },
     });
 
@@ -61,8 +61,9 @@ describe("Billing & Pricing customer-facing safety", () => {
   });
 
   it("preserves sub-cent precision, shows V2 free_allowance, and deduplicates Sandbox Compute rows", () => {
-    expect(formatCatalogUnitPrice(0.048)).toBe("$0.048");
-    expect(formatCatalogUnitPrice(0.015)).toBe("$0.015");
+    expect(formatCatalogUnitPrice(0.03)).toBe("$0.03");
+    expect(formatCatalogUnitPrice(0.008)).toBe("$0.008");
+    expect(formatCatalogUnitPrice(0.075)).toBe("$0.075");
     expect(formatCatalogUnitPrice(0.0005)).toBe("$0.0005");
     expect(formatCatalogUnitPrice(0.00024)).toBe("$0.00024");
     expect(formatCatalogUnitPrice(0.5)).toBe("$0.50");
@@ -74,13 +75,13 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_unit: "vcpu_hour",
         free_allowance: 10,
         free_pool: "sandbox_and_deployment_vcpu_hours",
-        tiers: [{ up_to: null, price_per_unit: 0.048 }],
+        tiers: [{ up_to: null, price_per_unit: 0.03 }],
       },
       sandbox_ram_gib_hours: {
         display_name: "Sandbox Memory (GiB-hours)",
         display_unit: "gib_hour",
         free_allowance: 20,
-        tiers: [{ up_to: null, price_per_unit: 0.015 }],
+        tiers: [{ up_to: null, price_per_unit: 0.008 }],
       },
       mcp_byo_calls: {
         display_name: "BYO MCP Calls",
@@ -91,11 +92,11 @@ describe("Billing & Pricing customer-facing safety", () => {
     });
 
     const cpuRow = rows.find((r) => r.key === "catalog-sandbox_vcpu_hours");
-    expect(cpuRow.rate).toBe("$0.048 / vcpu_hour");
+    expect(cpuRow.rate).toBe("$0.03 / vcpu_hour");
     expect(cpuRow.allowance).toContain("First 10 vcpu_hour free");
 
     const ramRow = rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours");
-    expect(ramRow.rate).toBe("$0.015 / gib_hour");
+    expect(ramRow.rate).toBe("$0.008 / gib_hour");
     expect(ramRow.allowance).toContain("First 20 gib_hour free");
 
     const mcpRow = rows.find((r) => r.key === "catalog-mcp_byo_calls");
@@ -141,10 +142,11 @@ describe("Billing & Pricing customer-facing safety", () => {
   it("never rounds sub-micro catalog rates to $0.00 or up a digit", () => {
     // billing.yaml per-unit rates: deployment edge requests, memory dreaming,
     // memory extraction and KV commands.
-    expect(formatCatalogUnitPrice(0.0000004)).toBe("$0.0000004");
+    expect(formatCatalogUnitPrice(0.00000025)).toBe("$0.00000025");
     expect(formatCatalogUnitPrice(0.0000005)).toBe("$0.0000005");
+    expect(formatCatalogUnitPrice(0.0000008)).toBe("$0.0000008");
     expect(formatCatalogUnitPrice(0.0000015)).toBe("$0.0000015");
-    expect(formatCatalogUnitPrice(0.00001333)).toBe("$0.00001333");
+    expect(formatCatalogUnitPrice(0.00000833)).toBe("$0.00000833");
     expect(formatCatalogUnitPrice(0.1)).toBe("$0.10");
 
     const rows = buildCatalogUsageRateRows({
@@ -152,7 +154,7 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_name: "Deployment Edge Requests",
         display_unit: "request",
         free_allowance: 100000,
-        tiers: [{ up_to: null, price_per_unit: 0.0000004 }],
+        tiers: [{ up_to: null, price_per_unit: 0.00000025 }],
       },
       memory_extraction_tokens: {
         display_name: "Memory Extraction Tokens",
@@ -167,7 +169,7 @@ describe("Billing & Pricing customer-facing safety", () => {
     });
     const rate = (key) => rows.find((r) => r.key === `catalog-${key}`).rate;
     expect(rate("deployment_edge_requests")).toBe(
-      "$0.0000004 / request ($0.40 per 1M)",
+      "$0.00000025 / request ($0.25 per 1M)",
     );
     expect(rate("memory_extraction_tokens")).toBe(
       "$0.0000015 / token ($1.50 per 1M)",

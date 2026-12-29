@@ -142,7 +142,12 @@ class AgentVersionDiffView(APIView):
                     f"Target agent version '{target_id}' not found."
                 )
 
-            diff_result = compare_agent_versions(base_version, target_version)
+            diff_result = compare_agent_versions(
+                base_version,
+                target_version,
+                workspace=getattr(request, "workspace", None),
+                user=request.user,
+            )
             return self._gm.success_response(diff_result)
 
         except Exception as e:

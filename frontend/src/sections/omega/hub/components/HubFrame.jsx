@@ -9,6 +9,7 @@ import OmegaBackLink from "../../shell/OmegaBackLink";
 import { useIsProductPaused } from "../../shell/pausedProduct";
 
 import HubPausedNotice from "./HubPausedNotice";
+import HubPreviewBadge from "./HubPreviewBadge";
 
 // Every Hub page is a size container, so a part of a page lays itself out by
 // the page's own width (the app's sidebar open or closed), not the window's:
@@ -59,7 +60,12 @@ export default function HubFrame({
       {isPaused && <HubPausedNotice />}
       {(title || back) && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-          {back && <OmegaBackLink href={back.href} label={back.label} />}
+          {back && (
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <OmegaBackLink href={back.href} label={back.label} />
+              {!nav && <HubPreviewBadge />}
+            </Box>
+          )}
           {title && (
             <Box
               sx={{
