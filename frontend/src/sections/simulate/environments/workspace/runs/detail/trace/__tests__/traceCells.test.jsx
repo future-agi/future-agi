@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Table, TableBody, TableRow } from "@mui/material";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -12,7 +12,8 @@ import { callRowOutcome } from "../traceTable.constants";
 
 describe("Field (persona cell attribute)", () => {
   it("wraps a long value instead of cutting it off", () => {
-    const traits = "Detail-oriented, Questioning, Anxious, Impatient, Talks over the agent";
+    const traits =
+      "Detail-oriented, Questioning, Anxious, Impatient, Talks over the agent";
     render(<Field icon="solar:tag-linear" label="Traits" value={traits} />);
     const value = screen.getByText(traits);
     expect(getComputedStyle(value).whiteSpace).not.toBe("nowrap");
@@ -20,24 +21,28 @@ describe("Field (persona cell attribute)", () => {
   });
 
   it("renders nothing for an empty value", () => {
-    const { container } = render(<Field icon="solar:tag-linear" label="Traits" value="" />);
+    const { container } = render(
+      <Field icon="solar:tag-linear" label="Traits" value="" />,
+    );
     expect(container).toBeEmptyDOMElement();
   });
 });
 
 describe("CellSkeleton", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   // Each bar starts its shimmer cycle when it mounts; offsetting it by how far
   // the page clock is into a cycle keeps bars that mount later in step.
   const phaseAt = (now) => {
-    vi.spyOn(performance, "now").mockReturnValue(now);
-    const { container, unmount } = render(<CellSkeleton />);
-    const phase = container
-      .querySelector(".MuiSkeleton-root")
-      .style.getPropertyValue("--skeleton-phase");
-    unmount();
-    return phase;
+    const spy = vi.spyOn(performance, "now").mockReturnValue(now);
+    try {
+      const { container, unmount } = render(<CellSkeleton />);
+      const phase = container
+        .querySelector(".MuiSkeleton-root")
+        .style.getPropertyValue("--skeleton-phase");
+      unmount();
+      return phase;
+    } finally {
+      spy.mockRestore();
+    }
   };
 
   it("starts each bar at the page clock's point in the 2s shimmer cycle", () => {
@@ -74,7 +79,9 @@ describe("Sub-goal cell tooltips (Score & UnscoredEval)", () => {
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("resolves_due_dates");
     expect(tooltip).toHaveTextContent("Passed");
-    expect(tooltip).toHaveTextContent("Confirmed the invoice is due on Tuesday.");
+    expect(tooltip).toHaveTextContent(
+      "Confirmed the invoice is due on Tuesday.",
+    );
     expect(tooltip).toHaveTextContent("Turn 3");
     expect(tooltip).toHaveTextContent("From the transcript");
   });
