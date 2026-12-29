@@ -213,6 +213,8 @@ func TestIsWholeValueKey(t *testing.T) {
 		{"llm.invocation_parameters", true},
 		{"tag.tags", true},
 		{"Tag.Tags", true},
+		{"langfuse.trace.tags", true},
+		{"Langfuse.Trace.Tags", true},
 
 		// Adapter model keys, by prefix, in any letter case.
 		{"langfuse.observation.model.name", true},
@@ -231,6 +233,8 @@ func TestIsWholeValueKey(t *testing.T) {
 		{"user.metadata.plan", false},
 		{"tag.tags.0", false},
 		{"tags", false},
+		{"langfuse.trace.tags.0", false},
+		{"langfuse.trace.tag", false},
 		{"langfuse.observation.modelx", false},
 		{"langfuse.observation.model", false},
 		{"langfuse.trace.model.name", false},
@@ -275,8 +279,8 @@ func TestWholeValueKeysAreNotContentKeys(t *testing.T) {
 }
 
 func TestKeyWholeValueNamesAreLowerCase(t *testing.T) {
-	if len(keyWholeValueExact) != 15 {
-		t.Fatalf("whole-value names = %d, want the 2 metadata and 13 column-source names", len(keyWholeValueExact))
+	if len(keyWholeValueExact) != 16 {
+		t.Fatalf("whole-value names = %d, want the 2 metadata and 14 column-source names", len(keyWholeValueExact))
 	}
 	seen := make(map[string]bool, len(keyWholeValueExact))
 	for _, key := range keyWholeValueExact {
