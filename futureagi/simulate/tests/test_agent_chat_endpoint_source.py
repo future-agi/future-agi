@@ -62,9 +62,9 @@ class TestChatEndpointSourceResolution:
             == "chat_endpoint"
         )
 
-    def test_http_provider_and_code_agents_resolve_distinctly(self):
+    def test_http_provider_is_a_chat_endpoint_and_code_agents_keep_their_source(self):
         http_agent = _stub(provider="http", agent_type="text")
-        assert _configured_connector(http_agent) == "http"
+        assert _configured_connector(http_agent) == "chat_endpoint"
         assert (
             _resolve_agent_source(
                 http_agent,
@@ -72,9 +72,8 @@ class TestChatEndpointSourceResolution:
                 version_source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
                 build_source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
             )
-            == "http"
+            == "chat_endpoint"
         )
-        # Code agents keep github/archive even if AgentDefinition.provider is "http".
         assert (
             _resolve_agent_source(
                 http_agent,
@@ -205,6 +204,12 @@ class TestChatEndpointSourceListAndDetailAPI:
             "Legacy Others",
             websocket_url="",
         )
+        build_http = self._create_agent(
+            organization,
+            workspace,
+            "Build HTTP",
+            provider="http",
+        )
         vapi = self._create_agent(
             organization,
             workspace,
@@ -214,32 +219,31 @@ class TestChatEndpointSourceListAndDetailAPI:
             assistant_id="asst-1",
         )
 
-        # List payload reports canonical source values.
         listed = auth_client.get(AGENTS, {"limit": 50})
         assert listed.status_code == status.HTTP_200_OK, listed.content
         by_name = {row["agent_name"]: row for row in listed.json()["results"]}
         assert by_name["HTTP Chat"]["source"] == "chat_endpoint"
         assert by_name["WS Chat"]["source"] == "chat_endpoint"
+        assert by_name["Build HTTP"]["source"] == "chat_endpoint"
         assert by_name["Phone Line"]["source"] == "phone"
         assert by_name["Legacy Others"]["source"] == "others"
         assert by_name["Vapi Line"]["source"] == "vapi"
 
-        # Detail payload reports the exact same source.
         detail = auth_client.get(f"{AGENTS}{http_chat.id}/")
         assert detail.status_code == status.HTTP_200_OK, detail.content
         assert detail.json()["source"] == "chat_endpoint"
 
-        # Source filter matches chat_endpoint cleanly and matches annotate_agent_rows.
         filtered = auth_client.get(AGENTS, {"limit": 50, "source": "chat_endpoint"})
         assert filtered.status_code == status.HTTP_200_OK, filtered.content
         filtered_names = sorted(row["agent_name"] for row in filtered.json()["results"])
-        assert filtered_names == ["HTTP Chat", "WS Chat"]
+        assert filtered_names == ["Build HTTP", "HTTP Chat", "WS Chat"]
 
         combined = auth_client.get(
             AGENTS, {"limit": 50, "source": ["chat_endpoint", "phone"]}
         )
         assert combined.status_code == status.HTTP_200_OK, combined.content
         assert sorted(row["agent_name"] for row in combined.json()["results"]) == [
+            "Build HTTP",
             "HTTP Chat",
             "Phone Line",
             "WS Chat",
@@ -249,7 +253,14 @@ class TestChatEndpointSourceListAndDetailAPI:
             agent.agent_name: agent._source
             for agent in annotate_agent_rows(
                 AgentDefinition.objects.filter(
-                    id__in=[http_chat.id, ws_chat.id, phone.id, bare_others.id, vapi.id]
+                    id__in=[
+                        http_chat.id,
+                        ws_chat.id,
+                        build_http.id,
+                        phone.id,
+                        bare_others.id,
+                        vapi.id,
+                    ]
                 ),
                 workspace=workspace,
             )
@@ -257,6 +268,7 @@ class TestChatEndpointSourceListAndDetailAPI:
         assert oracle == {
             "HTTP Chat": "chat_endpoint",
             "WS Chat": "chat_endpoint",
+            "Build HTTP": "chat_endpoint",
             "Phone Line": "phone",
             "Legacy Others": "others",
             "Vapi Line": "vapi",

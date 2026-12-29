@@ -110,6 +110,16 @@ describe("sourceRows", () => {
     expect(rows["Lives in"].value).toBe("Chat endpoint");
   });
 
+  it("shows a build-made http agent as living in Chat endpoint", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf({ source: "chat_endpoint" }, { config: { provider: "http" } }),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("Chat endpoint");
+  });
+
   it("reads where a hosted agent lives and what we read it with", () => {
     const rows = byLabel(
       sourceRows(factsOf(agent, version), { isCode: false }),

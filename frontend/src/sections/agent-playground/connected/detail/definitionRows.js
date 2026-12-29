@@ -3,6 +3,7 @@ import { isLiveKitProvider } from "src/api/agents/agentConstants";
 import { TOOL_SHAPES_DOCS_HREF } from "src/sections/simulate/environments/workspace/workspace.constants";
 import {
   humanize,
+  isEnteredSource,
   sourceLabel,
 } from "src/sections/common/agents/connectedAgentLabels";
 import { FLOW_NOT_DESCRIBED } from "./agentFlow";
@@ -37,8 +38,7 @@ const pick = (...values) => values.find((v) => v != null && v !== "") ?? null;
  * exception: the agent's source when the snapshot doesn't say.
  */
 const livesIn = (agent, version, config) =>
-  config.provider === "others" &&
-  (agent.source === "phone" || agent.source === "chat_endpoint")
+  ["others", "http"].includes(config.provider) && isEnteredSource(agent.source)
     ? agent.source
     : pick(config.provider, version.source?.kind, agent.source);
 

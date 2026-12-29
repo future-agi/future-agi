@@ -78,7 +78,7 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 # The provider a connector reads its agent from, when the two names differ.
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
-_CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_CONNECTOR_ALIASES = {"livekit_bridge": "livekit", "http": "chat_endpoint"}
 _FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, "http": SourceKind.PROVIDER}
 _TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
@@ -234,7 +234,7 @@ def _configured_connector(definition: AgentDefinition) -> str:
 
 
 def _first_version_connector(definition: AgentDefinition) -> str:
-    if is_chat_endpoint(
+    if definition.provider == "http" or is_chat_endpoint(
         definition.provider, definition.agent_type, definition.websocket_url
     ):
         return "http"
