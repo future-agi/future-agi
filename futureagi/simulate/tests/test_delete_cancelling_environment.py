@@ -1,0 +1,249 @@
+"""Tests for deleting cancelling environments and Cancelling vs Finalizing row stage parity."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+from django.utils import timezone
+
+from simulate.constants.harness_environment import STAGE_CANCELLING
+from simulate.constants.hosted_harness import DELETE_CANCEL_REASON, USER_CANCELED
+from simulate.models import AgentDefinition, HostedHarnessJob, RunTest
+from simulate.selectors.agent_environments import (
+    environment_jobs,
+    listed_environment_jobs,
+)
+from simulate.services.harness_environment import environment_row, row_stage_for
+from simulate.services.hosted_harness import (
+    delete_environment,
+    finish_deferred_delete,
+    record_cleanup,
+    register_attempt,
+    request_cancellation,
+)
+
+CANCEL_WORKFLOW = "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
+ENVIRONMENTS_URL = "/simulate/api/harness-environments/"
+
+
+def _fake_row_job(
+    *,
+    state: str,
+    current_stage: str,
+    cancel_requested_at: datetime | None = None,
+    payload: dict | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid4(),
+        state=state,
+        current_stage=current_stage,
+        cancel_requested_at=cancel_requested_at,
+        payload=payload or {},
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "current_stage"),
+    [
+        (HostedHarnessJob.State.CLEANING_UP, "cleaning_up"),
+        (HostedHarnessJob.State.RUNNING, "running"),
+        (HostedHarnessJob.State.PROVISIONING, "generating_scenarios"),
+        (HostedHarnessJob.State.PARKED, "awaiting_user_input"),
+    ],
+)
+def test_row_stage_for_reports_cancelling_when_non_terminal_cancel_requested(
+    state: str, current_stage: str
+) -> None:
+    job = _fake_row_job(
+        state=state,
+        current_stage=current_stage,
+        cancel_requested_at=datetime(2026, 12, 29, 8, 0, 0, tzinfo=UTC),
+        payload={"metadata": {"design_review": {"status": "reading"}}},
+    )
+
+    assert row_stage_for(job, source_review=None) == STAGE_CANCELLING
+
+
+def test_row_stage_for_keeps_cleaning_up_for_normal_post_manifest_finalization() -> (
+    None
+):
+    job = _fake_row_job(
+        state=HostedHarnessJob.State.CLEANING_UP,
+        current_stage="cleaning_up",
+        cancel_requested_at=None,
+    )
+
+    assert row_stage_for(job, source_review=None) == "cleaning_up"
+
+
+@pytest.mark.parametrize(
+    ("state", "current_stage"),
+    [
+        (HostedHarnessJob.State.CANCELED, "canceled"),
+        (HostedHarnessJob.State.COMPLETED, "completed"),
+        (HostedHarnessJob.State.FAILED, "failed"),
+    ],
+)
+def test_row_stage_for_preserves_terminal_stage_even_with_cancel_requested_at(
+    state: str, current_stage: str
+) -> None:
+    job = _fake_row_job(
+        state=state,
+        current_stage=current_stage,
+        cancel_requested_at=datetime(2026, 12, 29, 8, 0, 0, tzinfo=UTC),
+    )
+
+    assert row_stage_for(job, source_review=None) == current_stage
+
+
+def test_environment_jobs_queryset_excludes_deferred_delete_reason() -> None:
+    where = environment_jobs().query.where
+    negated_children = [
+        child for child in where.children if getattr(child, "negated", False)
+    ]
+    excluded_reasons = [
+        getattr(leaf, "rhs", None)
+        for node in negated_children
+        for leaf in getattr(node, "children", ())
+        if getattr(getattr(leaf, "lhs", None), "target", None) is not None
+        and leaf.lhs.target.name == "cancel_reason"
+    ]
+
+    assert DELETE_CANCEL_REASON in excluded_reasons
+
+
+def _create_env_job(
+    organization, workspace, *, run_test=None, state=None, current_stage=None, **fields
+):
+    resolved_state = state or HostedHarnessJob.State.RUNNING
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=f"cancel-delete-{uuid4()}",
+        request_digest=f"sha256:{'0' * 64}",
+        schema_version="1.4",
+        payload={},
+        state=resolved_state,
+        current_stage=current_stage or resolved_state,
+        seed=1,
+        scenario_count=1,
+        artifact_level="standard",
+        max_artifact_bytes=1,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        run_test=run_test,
+        **fields,
+    )
+
+
+@pytest.mark.django_db
+def test_deleting_cancelling_environment_hides_immediately_and_soft_deletes_on_cleanup(
+    auth_client, organization, workspace
+) -> None:
+    agent = AgentDefinition.objects.create(
+        agent_name="Cancel Delete Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    run_test = RunTest.objects.create(
+        name="Cancel Delete Run Test",
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent,
+    )
+    env_job = _create_env_job(
+        organization,
+        workspace,
+        run_test=run_test,
+        state=HostedHarnessJob.State.RUNNING,
+    )
+    attempt = register_attempt(
+        env_job.id,
+        endpoint_base_url="https://example.test",
+        provider_ref="sbx-cancel-delete",
+    ).attempt
+
+    # Step 1: User stops the active build -> enters CLEANING_UP with user_canceled.
+    env_job = request_cancellation(env_job, USER_CANCELED)
+    assert env_job.state == HostedHarnessJob.State.CLEANING_UP
+    assert env_job.cancel_reason == USER_CANCELED
+    assert environment_row(env_job)["stage"] == STAGE_CANCELLING
+    assert listed_environment_jobs().filter(id=env_job.id).exists()
+
+    # Step 2: While still cancelling, user deletes the environment -> HTTP 204,
+    # cancel_reason upgrades to DELETE_CANCEL_REASON, and listings drop it immediately.
+    with patch(CANCEL_WORKFLOW):
+        response = auth_client.delete(
+            f"{ENVIRONMENTS_URL}{env_job.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 204
+    env_job.refresh_from_db()
+    assert env_job.cancel_reason == DELETE_CANCEL_REASON
+    assert env_job.deleted is False
+    assert not environment_jobs().filter(id=env_job.id).exists()
+    assert not listed_environment_jobs().filter(id=env_job.id).exists()
+
+    listed_response = auth_client.get(
+        ENVIRONMENTS_URL, HTTP_X_WORKSPACE_ID=str(workspace.id)
+    )
+    assert listed_response.status_code == 200
+    assert str(env_job.id) not in {
+        row["id"] for row in listed_response.json()["results"]
+    }
+    assert (
+        auth_client.get(
+            f"{ENVIRONMENTS_URL}{env_job.id}/", HTTP_X_WORKSPACE_ID=str(workspace.id)
+        ).status_code
+        == 404
+    )
+
+    # Step 3: Sandbox cleanup completes -> deferred delete soft-deletes env and hides RunTest.
+    record_cleanup(
+        attempt.id,
+        provider_ref="sbx-cancel-delete",
+        verified_absent=True,
+    )
+    settled = HostedHarnessJob._base_manager.get(id=env_job.id)
+    assert settled.state == HostedHarnessJob.State.CANCELED
+    assert settled.deleted is True
+    assert settled.deleted_at is not None
+    assert RunTest.all_objects.get(id=run_test.id).deleted is True
+
+
+@pytest.mark.django_db
+def test_deleting_environment_upgrades_cancelling_child_run_reason(
+    organization, workspace
+) -> None:
+    env_job = _create_env_job(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.COMPLETED,
+    )
+    child_run = _create_env_job(
+        organization,
+        workspace,
+        environment=env_job,
+        state=HostedHarnessJob.State.RUNNING,
+    )
+    child_run = request_cancellation(child_run, USER_CANCELED)
+    assert child_run.state == HostedHarnessJob.State.CLEANING_UP
+    assert child_run.cancel_reason == USER_CANCELED
+
+    with patch(CANCEL_WORKFLOW):
+        delete_environment(env_job)
+
+    child_run.refresh_from_db()
+    assert child_run.cancel_reason == DELETE_CANCEL_REASON
+    child_run.state = HostedHarnessJob.State.CANCELED
+    fields = finish_deferred_delete(child_run)
+    assert fields == ["deleted", "deleted_at"]
+    assert child_run.deleted is True
