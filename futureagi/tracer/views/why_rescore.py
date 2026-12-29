@@ -289,6 +289,7 @@ class WhyRescoreView(InsightsLicenseRequired, APIView):
                 status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY, "rate_limited"
             )
         try:
+            rescore.check_startable(explanation)
             old, new = rescore.versions_for(explanation)
             found = rescore.plan(explanation, old, new)
             if confirmed is None:

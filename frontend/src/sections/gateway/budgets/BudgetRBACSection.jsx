@@ -675,11 +675,15 @@ export default function BudgetRBACSection() {
   const [removedLevels, setRemovedLevels] = useState(() => new Set());
 
   const storedBudgets = config?.budgets;
+  const effectiveOrgBudget = config?.effective_org_budget;
   const waitingTags = config?.waiting_tag_budgets;
   const keyMatches = config?.budget_key_matches;
   const rows = useMemo(
-    () => budgetRows(storedBudgets).filter((r) => !removedLevels.has(r.level)),
-    [storedBudgets, removedLevels],
+    () =>
+      budgetRows(storedBudgets, { effectiveOrgBudget }).filter(
+        (r) => !removedLevels.has(r.level),
+      ),
+    [storedBudgets, effectiveOrgBudget, removedLevels],
   );
   const periods = useMemo(
     () => spendPeriods(rows, { withTags: canEdit }),
