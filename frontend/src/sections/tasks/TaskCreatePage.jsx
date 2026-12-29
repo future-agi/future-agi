@@ -25,6 +25,11 @@ import { z } from "zod";
 import { NewTaskValidationSchema } from "./schema";
 import { useTaskDraft } from "./hooks/useTaskDraft";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
+import { executionPayload } from "src/sections/common/EvalsTasks/TaskExecutionFields";
+import {
+  webhookErrors,
+  webhookPayload,
+} from "src/sections/common/EvalsTasks/task_webhook";
 import {
   EVAL_TASK_DATASET_SOURCE_URL,
   parseDatasetSourceParams,
@@ -281,9 +286,15 @@ const TaskCreatePage = () => {
       return;
     }
 
-    const samplingError = samplingContextError(getValues());
+    const rawValues = getValues();
+    const samplingError = samplingContextError(rawValues);
     if (samplingError) {
       enqueueSnackbar(samplingError, { variant: "error" });
+      return;
+    }
+    const firstWebhookError = Object.values(webhookErrors(rawValues))[0];
+    if (firstWebhookError) {
+      enqueueSnackbar(firstWebhookError, { variant: "error" });
       return;
     }
     const {
@@ -315,6 +326,8 @@ const TaskCreatePage = () => {
       evals_details: evalsDetails,
       start_date: startDate,
       end_date: endDate,
+      ...executionPayload(rawValues),
+      ...webhookPayload(rawValues),
     };
     createTask({
       endpoint: endpoints.project.createEvalTask(),

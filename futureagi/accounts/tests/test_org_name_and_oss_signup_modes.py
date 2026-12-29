@@ -73,6 +73,179 @@ def test_oss_signup_closed_by_default_and_open_mode_responses_match(api_client, 
     assert User.objects.filter(email="fresh-open-mode@futureagi.test").exists()
 
 
+def _post_signup_as(api_client, email, *, oss, environment, values):
+    payload = {
+        "email": email,
+        "full_name": "Sample Person",
+        "company_name": "",
+        "recaptcha_response": "",
+        **values,
+    }
+    # ENV_TYPE=local keeps the daily sign-up caps out of these comparisons.
+    with (
+        patch("accounts.views.signup.is_oss", return_value=oss),
+        patch("accounts.views.signup.verify_recaptcha", return_value=True),
+        patch.dict(
+            "os.environ",
+            {"ENV_TYPE": "local", "SIGNUP_MODE": "open", **environment},
+            clear=False,
+        ),
+    ):
+        return api_client.post("/accounts/signup/", payload, format="json")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("oss", "allow_any_email", "domain", "values", "field"),
+    [
+        (True, "true", "acme-corp.example", {"password": "12345678"}, "password"),
+        (True, "true", "acme-corp.example", {"password": "Qz7!" * 40}, "password"),
+        (True, "true", "acme-corp.example", {"full_name": "N" * 256}, "full_name"),
+        (False, "true", "acme-corp.example", {"full_name": "N" * 256}, "full_name"),
+        (False, "false", "gmail.com", {}, "email"),
+        (False, "true", "blocked-signup.example", {}, "email"),
+    ],
+)
+def test_refused_values_get_the_same_answer_for_every_address(
+    api_client, oss, allow_any_email, domain, values, field
+):
+    from accounts.models import BlockedEmailDomain
+
+    BlockedEmailDomain.objects.create(domain="blocked-signup.example")
+    User.objects.create_user(email=f"taken@{domain}", name="Taken Person")
+    account_count = User.objects.count()
+
+    known, unknown = (
+        _post_signup_as(
+            api_client,
+            f"{name}@{domain}",
+            oss=oss,
+            environment={"ALLOW_ANY_EMAIL": allow_any_email},
+            values=values,
+        )
+        for name in ("taken", "fresh")
+    )
+
+    assert known.status_code == status.HTTP_400_BAD_REQUEST, known.content
+    assert unknown.status_code == status.HTTP_400_BAD_REQUEST, unknown.content
+    assert known.json() == unknown.json()
+    assert field in known.json()["result"]["field_errors"]
+    assert User.objects.count() == account_count
+
+
+@pytest.mark.django_db
+def test_domain_spelling_that_folds_to_ascii_gets_the_same_answer(api_client):
+    User.objects.create_user(email="taken@sample-corp.example", name="Taken Person")
+    account_count = User.objects.count()
+
+    known, unknown = (
+        _post_signup_as(
+            api_client,
+            f"{name}@\N{LATIN SMALL LETTER LONG S}ample-corp.example",
+            oss=True,
+            environment={"ALLOW_ANY_EMAIL": "true"},
+            values={"password": "StrongPassword!2026"},
+        )
+        for name in ("taken", "fresh")
+    )
+
+    assert known.status_code == status.HTTP_400_BAD_REQUEST, known.content
+    assert unknown.status_code == status.HTTP_400_BAD_REQUEST, unknown.content
+    assert known.json() == unknown.json()
+    assert User.objects.count() == account_count
+
+
+@pytest.mark.django_db
+def test_both_spellings_of_an_internationalized_domain_get_the_same_answer(api_client):
+    User.objects.create_user(email="taken@bücher.example", name="Taken Person")
+    assert User.objects.filter(email="taken@xn--bcher-kva.example").exists()
+
+    known, unknown = (
+        _post_signup_as(
+            api_client,
+            f"{name}@bücher.example",
+            oss=True,
+            environment={"ALLOW_ANY_EMAIL": "true"},
+            values={"password": "StrongPassword!2026"},
+        )
+        for name in ("taken", "fresh")
+    )
+
+    assert known.status_code == status.HTTP_200_OK, known.content
+    assert unknown.status_code == status.HTTP_200_OK, unknown.content
+    assert known.json() == unknown.json()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("allow_any_email", "domain", "expected_status"),
+    [
+        ("false", "sample-corp.example", status.HTTP_200_OK),
+        ("false", "gmail.com", status.HTTP_400_BAD_REQUEST),
+        ("true", "gmail.com", status.HTTP_200_OK),
+    ],
+)
+def test_saml_member_and_unused_address_get_the_same_answer(
+    api_client, allow_any_email, domain, expected_status
+):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.utils import is_work_email
+    from saml2_auth.models import SAMLMetadataModel
+    from tfc.constants.roles import OrganizationRoles
+
+    organization = Organization.objects.create(name="Sample SAML Organization")
+    member = User.objects.create_user(
+        email=f"taken@{domain}", name="Taken Person", organization=organization
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member,
+        organization=organization,
+        defaults={"role": OrganizationRoles.MEMBER, "is_active": True},
+    )
+    SAMLMetadataModel.objects.create(
+        organization=organization,
+        identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+        relay_state="signup-values-relay",
+        is_enabled=True,
+    )
+    # This member is one whom the SAML requirement applies to.
+    with pytest.raises(Exception, match="SAML authentication is required"):
+        is_work_email(member.email)
+
+    known, unknown = (
+        _post_signup_as(
+            api_client,
+            f"{name}@{domain}",
+            oss=True,
+            environment={"ALLOW_ANY_EMAIL": allow_any_email},
+            values={"password": "StrongPassword!2026"},
+        )
+        for name in ("taken", "fresh")
+    )
+
+    assert known.status_code == expected_status, known.content
+    assert unknown.status_code == expected_status, unknown.content
+    assert known.json() == unknown.json()
+
+
+@pytest.mark.django_db
+def test_taken_address_hashes_the_password_once(api_client):
+    User.objects.create_user(email="taken@sample-corp.example", name="Taken Person")
+
+    with patch("accounts.views.signup.make_password") as hashed:
+        response = _post_signup_as(
+            api_client,
+            "taken@sample-corp.example",
+            oss=True,
+            environment={"ALLOW_ANY_EMAIL": "true"},
+            values={"password": "StrongPassword!2026"},
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    hashed.assert_called_once_with("StrongPassword!2026")
+
+
 @pytest.mark.django_db
 def test_deployment_info_exposes_public_signup_open_for_oss_modes(api_client):
     """GET /api/deployment-info/ exposes public_signup_open so login/register UI

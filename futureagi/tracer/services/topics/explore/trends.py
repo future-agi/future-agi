@@ -214,9 +214,12 @@ def topic_index(project, lens: str) -> dict[str, dict]:
     return index
 
 
-def live_id(index: dict[str, dict], topic_id: Any) -> str | None:
+def live_id(
+    index: dict[str, dict], topic_id: Any, *, to_top: bool = True
+) -> str | None:
     """Where a topic's units count: a merged topic's live target, and a
-    sub-topic's top-level topic. None for Other or an unknown id."""
+    sub-topic's top-level topic (with ``to_top`` False, the sub-topic
+    itself). None for Other or an unknown id."""
     current = str(topic_id) if topic_id else None
     seen: set[str] = set()
     for _ in range(LINK_HOPS):
@@ -227,7 +230,7 @@ def live_id(index: dict[str, dict], topic_id: Any) -> str | None:
         if row["status"] == "merged" and row["merged_into_id"]:
             current = row["merged_into_id"]
             continue
-        if row["parent_id"]:
+        if row["parent_id"] and to_top:
             current = row["parent_id"]
             continue
         return current

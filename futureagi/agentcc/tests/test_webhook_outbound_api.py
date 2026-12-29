@@ -5,7 +5,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.services.url_safety import WEBHOOK_PRIVATE_URL_ERROR
+from agentcc.services.url_safety import (
+    WEBHOOK_PRIVATE_URL_ERROR,
+    WEBHOOK_UNRESOLVABLE_URL_ERROR,
+)
 from agentcc.services.webhook_delivery import (
     WEBHOOK_FAILED,
     WEBHOOK_REDIRECTED,
@@ -167,6 +170,10 @@ class TestAgentccWebhookTest:
             (ConnectionError("synthetic-secret"), WEBHOOK_UNREACHABLE),
             (ValueError("synthetic-secret"), WEBHOOK_FAILED),
             (ValueError(WEBHOOK_PRIVATE_URL_ERROR), WEBHOOK_PRIVATE_URL_ERROR),
+            (
+                ValueError(WEBHOOK_UNRESOLVABLE_URL_ERROR),
+                WEBHOOK_UNRESOLVABLE_URL_ERROR,
+            ),
             (RuntimeError("synthetic-secret"), WEBHOOK_FAILED),
         ],
     )

@@ -12,7 +12,6 @@ import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
@@ -239,6 +238,13 @@ ChannelTestResult.propTypes = {
   alertingEnabled: PropTypes.bool,
 };
 
+// What deleting a channel does to the rules that notify it: the save takes
+// its name out of each of them.
+function channelDeleteMessage(used) {
+  if (!used) return "No rule notifies this channel. This cannot be undone.";
+  const rules = used === 1 ? "1 rule" : `${used} rules`;
+  return `It is removed from the ${rules} that notify it, which keep sending to their other channels. This cannot be undone.`;
+}
 export default function AlertsSection({ tab = "rules" }) {
   const navigate = useNavigate();
   const stacked = useCardLayout();
@@ -429,14 +435,12 @@ export default function AlertsSection({ tab = "rules" }) {
     [alertingEnabled, sectionsEnforced, savingRule, unconfirmedRules],
   );
 
+  // useUpdateConfig toasts a failed save with the server's reason.
   const save = useCallback(
-    (alerting, successMessage, failureMessage) =>
+    (alerting, successMessage) =>
       updateConfig.mutate(
         { gatewayId, config: { alerting } },
-        {
-          onSuccess: (result) => reportAlertingSaved(result, successMessage),
-          onError: () => enqueueSnackbar(failureMessage, { variant: "error" }),
-        },
+        { onSuccess: (result) => reportAlertingSaved(result, successMessage) },
       ),
     [gatewayId, updateConfig],
   );
@@ -449,22 +453,27 @@ export default function AlertsSection({ tab = "rules" }) {
       save(
         { rules: rules.filter((_, i) => i !== index) },
         `Alert rule "${rule?.name || index + 1}" deleted`,
-        "The alert rule could not be deleted",
       );
     },
     [rules, save],
   );
 
+  // The server takes the deleted channel out of every rule that notifies it
+  // in the same write (agentcc without_removed_channels), as a rename does.
+  // Rules are not sent from here: a cached copy could undo a newer rule edit.
   const deleteChannel = useCallback(
     (index) => {
       const channel = channels[index];
+      const name = channel?.name || index + 1;
+      const used = usedByCount(channel?.name);
       save(
         { channels: channels.filter((_, i) => i !== index) },
-        `Channel "${channel?.name || index + 1}" deleted`,
-        "The channel could not be deleted",
+        used
+          ? `Channel "${name}" deleted and removed from ${used} ${used === 1 ? "rule" : "rules"}`
+          : `Channel "${name}" deleted`,
       );
     },
-    [channels, save],
+    [channels, save, usedByCount],
   );
 
   // Each minimum holds its header: the label, 32 px of padding, the 24 px
@@ -962,7 +971,7 @@ export default function AlertsSection({ tab = "rules" }) {
         }
         message={
           deleteTarget?.kind === "channel"
-            ? "Rules that notify this channel no longer send to it. This cannot be undone."
+            ? channelDeleteMessage(usedByCount(deleteTarget.name))
             : "The gateway no longer checks this rule or sends its notifications. This cannot be undone."
         }
         confirmLabel={
