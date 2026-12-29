@@ -922,6 +922,9 @@ err_dict = {
         "Unable to retrieve evaluation results. Please try again."
     ],
     "USER_ALREADY_EXISTS": ["User already exists in the other organization."],
+    "FAILED_TO_CREATE_EVALUATION_RUN": [
+        "Unable to create evaluation run. Please try again."
+    ],
     "FAILED_TO_GET_EVALUATION_RUN_SUMMARY": [
         "Unable to retrieve evaluation run summary. Please try again."
     ],
