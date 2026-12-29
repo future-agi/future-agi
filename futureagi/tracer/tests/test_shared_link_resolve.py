@@ -1570,6 +1570,16 @@ def _make_error_issue(project, cluster_id="E-SHARE01", **extra):
     return group
 
 
+def _seed_member_roots(group):
+    """A ClickHouse root span per member trace, so each gets a Traces tab row."""
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    for trace_id in ErrorClusterTraces.objects.filter(cluster=group).values_list(
+        "trace_id", flat=True
+    ):
+        _seed_collector_span(group.project, str(trace_id))
+
+
 @pytest.fixture
 def error_issue(error_issue_project):
     return _make_error_issue(error_issue_project)
@@ -1590,6 +1600,7 @@ def _share_error_issue(client, cluster_id, access_type="public", emails=None):
 def test_error_issue_shared_link_resolves_issue_payload(
     api_client, auth_client, error_issue, error_feed_licensed
 ):
+    _seed_member_roots(error_issue)
     response = _share_error_issue(auth_client, error_issue.cluster_id)
     assert response.status_code == status.HTTP_201_CREATED, response.json()
     link = response.json()["result"]
@@ -1783,6 +1794,7 @@ def test_error_issue_link_still_resolves_when_a_tab_fails(
 ):
     from unittest.mock import patch
 
+    _seed_member_roots(error_issue)
     token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
     with patch(
         "tracer.utils.feed.get_overview_tab", side_effect=RuntimeError("ch down")
