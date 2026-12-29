@@ -77,10 +77,11 @@ def test_detail_reads_members_once_for_both_counts(issue, django_assert_num_quer
     reader.trace_session_ids_by_trace_ids.assert_called_once_with([trace], [project])
 
 
-def _search_2500_members(issue, *, offset, prefilter_hits):
-    """Search ``refund`` across 2,500 members whose roots all say "a refund
+def _search_2500_members(issue, *, offset, prefilter_hits, search="refund", tab=False):
+    """Search ``search`` across 2,500 members whose roots all say "a refund
     request"; the ClickHouse prefilter keeps the members ``prefilter_hits``
-    picks. Returns the result, the reader, the gate and the project."""
+    picks. With ``tab``, through the whole Traces tab (``get_traces_tab``).
+    Returns the result, the reader, the gate and the project."""
     trace_ids = [str(uuid4()) for _ in range(2_500)]
     ErrorClusterTraces.objects.bulk_create(
         [ErrorClusterTraces(cluster=issue, trace_id=tid) for tid in trace_ids]
@@ -115,9 +116,22 @@ def _search_2500_members(issue, *, offset, prefilter_hits):
             tid for tid in ids if tid in kept
         ]
         reader.roots_by_trace_ids.side_effect = roots
-        result = feed._fetch_trace_rows(
-            issue.cluster_id, project, limit=50, offset=offset, search="refund"
-        )
+        reader.root_ids_by_trace_ids.side_effect = lambda ids, project_ids: {
+            tid: (f"root-{tid}", project_ids[0]) for tid in ids
+        }
+        if tab:
+            with patch.object(feed, "_issue_avg_eval_score", return_value=None):
+                result = feed.get_traces_tab(
+                    issue.cluster_id,
+                    [project],
+                    limit=50,
+                    offset=offset,
+                    search=search,
+                )
+        else:
+            result = feed._fetch_trace_rows(
+                issue.cluster_id, project, limit=50, offset=offset, search=search
+            )
     return result, reader, gate, project
 
 
@@ -164,6 +178,38 @@ def test_traces_search_with_few_matches_counts_them_exactly(issue):
     prefilter = reader.root_trace_ids_matching.call_args_list
     assert [len(call.args[0]) for call in prefilter] == [1000, 1000, 500]
     assert reader.roots_by_trace_ids.call_count == 1 + 2
+    gate.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("search", "content_reads", "total"),
+    [
+        # Unsearched: only the page's own two root reads.
+        ("", 2, 2_500),
+        # Searched: one 200-candidate confirmation read, then the page's two.
+        ("refund", 1 + 2, 200),
+    ],
+)
+def test_traces_tab_lists_every_member_by_root_id_only(
+    issue, search, content_reads, total
+):
+    """The whole Traces tab of a 2,500-member issue lists its traces with one
+    ids-only root read per 1,000 members, searched or not; root content is
+    read only for the page and a search's confirmation batches."""
+    tab, reader, gate, project = _search_2500_members(
+        issue,
+        offset=0,
+        prefilter_hits=lambda _index: True,
+        search=search,
+        tab=True,
+    )
+
+    assert tab.aggregates.total_traces == 2_500
+    assert (tab.total, len(tab.traces)) == (total, 50)
+    id_reads = reader.root_ids_by_trace_ids.call_args_list
+    assert [len(call.args[0]) for call in id_reads] == [1000, 1000, 500]
+    assert {tuple(call.args[1]) for call in id_reads} == {(project,)}
+    assert reader.roots_by_trace_ids.call_count == content_reads
     gate.assert_called_once()
 
 

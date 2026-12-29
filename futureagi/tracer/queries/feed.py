@@ -1675,6 +1675,7 @@ def _resolve_member_traces(
     project_id: str | None = None,
     *,
     include_unavailable: bool = False,
+    ids_only: bool = False,
 ) -> dict:
     """``{trace_id: trace-like}`` for cluster members, hydrated from the CH
     root span. Post-cutover traces are CH-only (no PG ``Trace`` row), so the
@@ -1685,7 +1686,18 @@ def _resolve_member_traces(
 
     ``project_id`` (optional) is forwarded so the underlying root read prunes
     by primary-key prefix — see ``_get_root_spans_batch``.
+
+    With ``ids_only`` (``project_id`` required) only the keys hold and every
+    value is ``None``: the read takes root ids, not root content
+    (``_get_root_ids_batch``), for a caller that needs only which members
+    get a row.
     """
+    if ids_only:
+        if project_id is None:
+            raise ValueError("an ids-only member read needs the project")
+        ids = [str(t) for t in trace_ids if t]
+        rooted = _get_root_ids_batch(ids, project_id)
+        return {tid: None for tid in ids if include_unavailable or tid in rooted}
     return _member_traces_and_roots(
         trace_ids, project_id, include_unavailable=include_unavailable
     )[0]
@@ -2682,6 +2694,18 @@ def _get_root_spans_batch(
     for span in spans:
         out[str(span.trace_id)] = span
     return out
+
+
+def _get_root_ids_batch(trace_ids: list[str], project_id: str) -> set[str]:
+    """The traces of ``trace_ids`` with a root span in ``project_id``, read as
+    ids only (``root_ids_by_trace_ids``): the roots ``_get_root_spans_batch``
+    finds, without their content."""
+    if not trace_ids:
+        return set()
+    with get_reader() as reader:
+        return set(
+            reader.root_ids_by_trace_ids([str(t) for t in trace_ids], [str(project_id)])
+        )
 
 
 def _get_trace_totals(
@@ -3885,7 +3909,7 @@ def _fetch_traces_aggregates(
     )
 
 
-# Trace search: ids per ClickHouse prefilter statement (about 40 KB of SQL),
+# Traces tab: ids per ClickHouse prefilter or root-id statement (about 40 KB),
 # and candidate roots per confirmation read (the size of a page read).
 _TRACE_SEARCH_PREFILTER_CHUNK = 1000
 _TRACE_SEARCH_CONFIRM_BATCH = 200
@@ -3953,20 +3977,20 @@ def _search_member_traces(
     search: str,
     *,
     project_id: str,
-    omega: bool,
     need: int,
 ) -> tuple[list[str], bool]:
-    """``(matches, exact)``: the traces of ``trace_ids``, in order, whose row
-    matches ``search``, and whether that is every match.
+    """``(matches, exact)``: the traces of ``trace_ids`` (the traces that get
+    a row, ``_member_traces_listed``), in order, whose row matches
+    ``search``, and whether that is every match.
 
     A match is a case-insensitive substring of the trace id, or of the
     strict-mode text (``strict_mode_value``) of the row's input
     (``_row_input_text``), so text a withheld row leaves out never matches.
     ClickHouse narrows the candidates (``root_trace_ids_matching``, a
-    superset); each is confirmed here. Only a trace that gets a row
-    (``_member_traces_and_roots``) can match. Members are walked in order
-    and the walk stops once ``need`` matches are found (``exact`` is then
-    ``False``), so a broad search reads no more than the page it serves.
+    superset); each text candidate's root is read here to confirm it.
+    Members are walked in order and the walk stops once ``need`` matches are
+    found (``exact`` is then ``False``), so the search reads the content of
+    no more roots than the page it serves needs.
     """
     from tracer.services.simulation_recordings import strict_mode_value
 
@@ -3977,16 +4001,15 @@ def _search_member_traces(
 
     def confirm(batch: list[str]) -> None:
         traces, roots = _member_traces_and_roots(
-            batch, project_id, include_unavailable=omega
+            [tid for tid in batch if tid not in by_id],
+            project_id,
+            include_unavailable=True,
         )
         for tid in batch:
-            trace = traces.get(tid)
-            if trace is None:
-                continue
             if tid in by_id:
                 matched.append(tid)
                 continue
-            text = _row_input_text(roots.get(tid), trace)
+            text = _row_input_text(roots.get(tid), traces[tid])
             served = strict_mode_value(text) if text else None
             if served and needle in str(served).lower():
                 matched.append(tid)
@@ -4020,11 +4043,11 @@ def _search_member_traces(
 
 def _member_traces_with_rows(trace_ids: list[str], project_id: str) -> list[str]:
     """The legacy/eval traces of ``trace_ids``, in order, that get a row
-    (``_resolve_member_traces``), read in batches."""
+    (``_resolve_member_traces``), read as root ids only, in batches."""
     kept: list[str] = []
-    for start in range(0, len(trace_ids), _TRACE_SEARCH_CONFIRM_BATCH):
-        batch = trace_ids[start : start + _TRACE_SEARCH_CONFIRM_BATCH]
-        traces = _resolve_member_traces(batch, project_id)
+    for start in range(0, len(trace_ids), _TRACE_SEARCH_PREFILTER_CHUNK):
+        batch = trace_ids[start : start + _TRACE_SEARCH_PREFILTER_CHUNK]
+        traces = _resolve_member_traces(batch, project_id, ids_only=True)
         kept.extend(tid for tid in batch if tid in traces)
     return kept
 
@@ -4082,9 +4105,9 @@ def _fetch_trace_rows(
     in ``organization`` (``_feed_recording_gate``): in strict mode, with no
     URL at all, where its trace is withheld or ``organization`` is ``None``.
     The page and ``total`` cover only members that get a row
-    (``_member_traces_and_roots``), with or without a search.
+    (``_member_traces_listed``), with or without a search.
     With ``search``, the page and ``total`` are those of the matching traces
-    (``_search_member_traces``) across every member; the search stops one
+    (``_search_member_traces``) among the listed ones; the search stops one
     match past the page, and ``total`` is then a lower bound
     (``total_exact`` is ``False``).
     """
@@ -4100,20 +4123,10 @@ def _fetch_trace_rows(
             units=slice(offset, offset + limit),
         )
     else:
+        matches, all_sessions = listed or _member_traces_listed(cluster_id, project_id)
         if search:
-            trace_ids, all_sessions, _ = _member_page_traces(
-                base, omega=omega, project_id=project_id, units=slice(None)
-            )
             matches, total_exact = _search_member_traces(
-                trace_ids,
-                search,
-                project_id=project_id,
-                omega=omega,
-                need=offset + limit + 1,
-            )
-        else:
-            matches, all_sessions = listed or _member_traces_listed(
-                cluster_id, project_id
+                matches, search, project_id=project_id, need=offset + limit + 1
             )
         total = len(matches)
         page_trace_ids = matches[offset : offset + limit]
@@ -4218,7 +4231,7 @@ def get_traces_tab(
     project_id = str(cluster.project_id)
     score_q = _cluster_eval_score_q(cluster)
     rows_q = eval_issue_rows_q(cluster)
-    # One read of the listed traces for the stat bar and the unsearched page.
+    # One ids-only read of the listed traces for the stat bar and the page.
     listed = _member_traces_listed(cluster_id, project_id)
     aggregates = _fetch_traces_aggregates(
         cluster_id, project_id, score_q=score_q, session_q=rows_q, listed=listed

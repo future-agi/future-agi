@@ -697,6 +697,9 @@ class _SearchStore:
             )
         ]
 
+    def root_ids_by_trace_ids(self, trace_ids, project_ids=None, **_kwargs):
+        return {str(t): (f"root-{t}", None) for t in trace_ids if str(t) in self.roots}
+
     def roots_batch(self, trace_ids, project_id=None, **_kwargs):
         return {str(t): self.roots[str(t)] for t in trace_ids if str(t) in self.roots}
 

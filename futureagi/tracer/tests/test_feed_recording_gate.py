@@ -233,6 +233,14 @@ class _TraceStore:
             return found
         return [SimpleNamespace(**{**vars(root), **LEAN_COLUMNS}) for root in found]
 
+    def root_ids_by_trace_ids(self, trace_ids, project_ids=None, **_):
+        """The root of each trace in ``project_ids``, as ids only."""
+        return {
+            root.trace_id: (root.id, root.project_id)
+            for root in self.roots
+            if root.trace_id in trace_ids and root.project_id in (project_ids or ())
+        }
+
     def root_trace_ids_matching(self, trace_ids, needle, *, project_id=None):
         """The traces whose stored root text holds ``needle`` (any case), as
         the trace store's prefilter matches it: before any recording rule."""
