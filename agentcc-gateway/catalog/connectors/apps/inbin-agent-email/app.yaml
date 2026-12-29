@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: inbin-agent-email
+version: 1.0.0
+name: Inbin agent email and meetings
+description: 'Email and meetings for AI agents you can trust: checked mail, held sends, Meet calls you approve.'
+vendor:
+  name: Inbin agent email and meetings
+  domains:
+  - inbin.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://inbin.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://inbin.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

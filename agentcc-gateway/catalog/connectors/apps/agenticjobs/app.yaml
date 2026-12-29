@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agenticjobs
+version: 1.0.0
+name: AgenticJobs
+description: Search remote AI engineering jobs that use Claude Code, Cursor and other agentic coding tools.
+vendor:
+  name: AgenticJobs
+  domains:
+  - agenticjobs.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://agenticjobs.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agenticjobs.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

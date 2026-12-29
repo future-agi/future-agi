@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pozeidon
+version: 1.0.0
+name: Pozeidon
+description: Analyse ads and manage creatives across Meta, Google Ads, AppLovin, Unity, Mintegral and TikTok.
+vendor:
+  name: Pozeidon
+  domains:
+  - pozeidon.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.pozeidon.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.pozeidon.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

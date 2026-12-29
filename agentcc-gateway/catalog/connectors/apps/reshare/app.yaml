@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: reshare
+version: 1.0.0
+name: ReShare AI
+description: Post your videos to your socials now or on a schedule, read analytics, and swap AI characters in.
+vendor:
+  name: ReShare AI
+  domains:
+  - reshare.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.reshare.ai/docs/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.reshare.ai/docs/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

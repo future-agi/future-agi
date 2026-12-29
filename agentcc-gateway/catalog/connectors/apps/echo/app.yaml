@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: echo
+version: 1.0.0
+name: Nimbly Echo
+description: 'Ask about Echo store conversations: coverage, sales metrics, promos, scripts and lost sales.'
+vendor:
+  name: Nimbly Echo
+  domains:
+  - gonimbly.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://gonimbly.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gonimbly.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

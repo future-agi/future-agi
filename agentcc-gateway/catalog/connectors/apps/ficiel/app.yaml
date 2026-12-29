@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ficiel
+version: 1.0.0
+name: Ficiel MCP
+description: Read and search your Instagram, WhatsApp, LinkedIn and Messenger DMs and send follow-ups.
+vendor:
+  name: Ficiel MCP
+  domains:
+  - ficiel.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://ficiel.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ficiel.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

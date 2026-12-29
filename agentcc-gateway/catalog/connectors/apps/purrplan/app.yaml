@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: purrplan
+version: 1.0.0
+name: Purrplan
+description: 'Social media scheduler your AI agent can drive: plan, publish, inbox, analytics on 12+ networks.'
+vendor:
+  name: Purrplan
+  domains:
+  - purrplan.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://purrplan.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://purrplan.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fortwatch
+version: 1.0.0
+name: FortWatch.ai
+description: 'External attack surface management: your AI reads what you expose online and what to fix first.'
+vendor:
+  name: FortWatch.ai
+  domains:
+  - fortwatch.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://fortwatch.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fortwatch.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

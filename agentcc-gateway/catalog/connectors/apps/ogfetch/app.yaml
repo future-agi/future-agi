@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ogfetch
+version: 1.0.0
+name: ogfetch
+description: 'URL to JSON metadata: title, Open Graph, favicon, tech stack. Agents self-signup and pay in USDC.'
+vendor:
+  name: ogfetch
+  domains:
+  - ogfetch.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://ogfetch.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ogfetch.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

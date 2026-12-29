@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: knowstash
+version: 1.0.0
+name: KnowStash
+description: YouTube videos as notes and wikis your AI assistant can search, read and cite to the moment.
+vendor:
+  name: KnowStash
+  domains:
+  - knowstash.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://knowstash.ai/mcp.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://knowstash.ai/mcp.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

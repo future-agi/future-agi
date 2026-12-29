@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: easyreserv-booking
+version: 1.0.0
+name: EasyReserv
+description: Find and book restaurants, salons, clinics, sports courts and hotels; guest booking works.
+vendor:
+  name: EasyReserv
+  domains:
+  - easyreserv.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://easyreserv.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://easyreserv.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

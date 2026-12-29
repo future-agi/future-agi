@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pixelengine
+version: 1.0.0
+name: Pixel Engine
+description: 'Game-ready pixel art: generate sprites, animate them, pixelate images, remove backgrounds.'
+vendor:
+  name: Pixel Engine
+  domains:
+  - pixelengine.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://pixelengine.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pixelengine.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

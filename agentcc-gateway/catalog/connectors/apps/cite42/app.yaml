@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cite42
+version: 1.0.0
+name: Cite42
+description: 'AI visibility and SEO data for AI agents: citations, keywords, trends, and scheduled trackers.'
+vendor:
+  name: Cite42
+  domains:
+  - cite42.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.cite42.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.cite42.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

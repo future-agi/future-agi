@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: weatherwithattitude-weather
+version: 1.0.0
+name: Weather With Attitude
+description: Funny weather for any city, roasted by a sarcastic one-liner, clean to sweary. Plus a word game.
+vendor:
+  name: Weather With Attitude
+  domains:
+  - weatherwithattitude.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.weatherwithattitude.com/connectors/claude
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.weatherwithattitude.com/connectors/claude
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

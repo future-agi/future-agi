@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: collabfeed
+version: 1.0.0
+name: CollabFeed
+description: 'Paid brand partnership data for creators: active brands, creator sizes and rate benchmarks.'
+vendor:
+  name: CollabFeed
+  domains:
+  - collabfeed.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://collabfeed.io/docs/collabfeed-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://collabfeed.io/docs/collabfeed-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

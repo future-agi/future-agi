@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: engramic
+version: 1.0.0
+name: Engramic
+description: Your organisation's decisions, goals and constraints, with the reasoning, for every agent.
+vendor:
+  name: Engramic
+  domains:
+  - engramic.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.engramic.ai/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.engramic.ai/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

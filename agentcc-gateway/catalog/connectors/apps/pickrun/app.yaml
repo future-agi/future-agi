@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pickrun
+version: 1.0.0
+name: Pickrun
+description: 'One key for 4,000+ tools: web search, scraping, people and company data, SEO, calls and email.'
+vendor:
+  name: Pickrun
+  domains:
+  - pickrun.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://pickrun.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pickrun.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

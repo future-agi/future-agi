@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sendafax
+version: 1.0.0
+name: SendaFax
+description: Send a fax in Australia (+61). Pay only if it delivers. No SMS verification, no card at send.
+vendor:
+  name: SendaFax
+  domains:
+  - sendafax.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://sendafax.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sendafax.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

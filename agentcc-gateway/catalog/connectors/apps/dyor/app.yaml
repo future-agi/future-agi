@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dyor
+version: 1.0.0
+name: 'DYOR: crypto token grades'
+description: Grade any crypto token A to D on fundamentals and market evidence, with red flags. Is it legit?
+vendor:
+  name: 'DYOR: crypto token grades'
+  domains:
+  - cryptoopsec.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://dyor.cryptoopsec.com/api-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dyor.cryptoopsec.com/api-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

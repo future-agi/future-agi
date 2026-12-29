@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: motiblog
+version: 1.0.0
+name: MotiBlog
+description: 'Run a whole blog from your agent: plan, draft, fact-check, approve at a gate, publish or export.'
+vendor:
+  name: MotiBlog
+  domains:
+  - motiblog.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://motiblog.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://motiblog.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

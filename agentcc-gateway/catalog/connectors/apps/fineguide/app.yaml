@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fineguide
+version: 1.0.0
+name: FineGuide
+description: Work in your FineGuide CRM, AI assistants, inbox, workflows and Voice QA from any AI app.
+vendor:
+  name: FineGuide
+  domains:
+  - fineguide.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://fineguide.ai/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fineguide.ai/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
