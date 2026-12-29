@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { myEnvironmentsListKey } from "./environments";
 import { harnessEnvironmentKey } from "./environment";
 import { sourceReviewKey } from "./sourceImports";
@@ -56,12 +57,12 @@ export const isDesignClosed = (error) =>
 const readAgainOnConflict = (queryClient, envId, error) => {
   if (error?.statusCode !== 409) return;
   queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
-  queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+  queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
   queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
 };
 
-export const getDesignReview = async (envId) =>
-  (await axios.get(reviewPath(envId))).data;
+export const getDesignReview = async (envId, { signal } = {}) =>
+  (await axios.get(reviewPath(envId), { signal })).data;
 
 export const getDesignImpact = async (envId, kind, id) =>
   (await axios.get(impactPath(envId), { params: { kind, id } })).data;
@@ -69,7 +70,7 @@ export const getDesignImpact = async (envId, kind, id) =>
 export function useDesignReview(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: designReviewKey(envId),
-    queryFn: () => getDesignReview(envId),
+    queryFn: ({ signal }) => getDesignReview(envId, { signal }),
     enabled: Boolean(envId) && enabled,
   });
 }
@@ -115,7 +116,7 @@ export function useApproveDesign(envId) {
     },
     onSuccess: (review, approval) => {
       queryClient.setQueryData(designReviewKey(envId), review);
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       const reviewId = approval?.sources?.review_id;
@@ -131,7 +132,9 @@ function useSourcesMutation(envId, mutationFn) {
     meta: { errorHandled: true },
     mutationFn,
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      await queryClient.invalidateQueries({
+        queryKey: harnessJobKeys.detail(envId),
+      });
       queryClient.invalidateQueries({ queryKey: ["harness-source-review"] });
       queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });

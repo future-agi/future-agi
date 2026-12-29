@@ -4,18 +4,10 @@ import {
   isTerminalLiveRunStatus,
 } from "src/api/simulate-environments/liveRun.constants";
 import {
+  RUN_STOP_STATUS,
   stopChipOf,
-  stopLiveLineOf,
-  stopNoteOf,
-  stopTipOf,
-} from "../../runStop";
-
-export const RUN_STOP_STATUS = Object.freeze({
-  REQUESTED: "requested",
-  CONFIRMED: "confirmed",
-  UNCONFIRMED: "unconfirmed",
-  CLEANUP_FAILED: "cleanup_failed",
-});
+} from "src/api/simulate-environments/runLifecycle";
+import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../../runStop";
 
 export const RUN_STOP_KIND = Object.freeze({
   SANDBOX: "sandbox",
@@ -62,8 +54,6 @@ const NON_STOP_LIVE_RUN_STATUSES = new Set([
   LIVE_RUN_STATUS.COMPLETED,
   LIVE_RUN_STATUS.FAILED,
 ]);
-
-
 
 export const LIVE_STOP_COPY = Object.freeze({
   stopButtonAriaLabel: "Stop simulation",
@@ -166,6 +156,10 @@ export function resolveStopBannerVariant(runStatus, stop, variant) {
     : LIVE_STOP_BANNER_VARIANT.LIVE;
 }
 
+/**
+ * @param {import("src/generated/api-contracts/api.schemas").RunStopApi | null | undefined} stop
+ * @param {{ runStatus?: string | null, voice?: boolean, variant?: string | null }} [context]
+ */
 export function resolveStopBannerModel(
   stop,
   { runStatus = null, voice = false, variant = null } = {},

@@ -304,6 +304,38 @@ class TestSessionEvalLogsShape:
         assert item["reason"] == "boom"
         assert item["detail"]["error_message"] == "boom"
 
+    def test_a_choice_stored_only_in_its_list_is_the_result(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        """An eval whose choices have no scores writes its answer nowhere else."""
+        from tracer.utils.eval import _dual_write_eval_value
+
+        session = _make_session(observe_project, name="Choices")
+        answers = {}
+        for value in (["No"], ["Late", "Rude"]):
+            stored = {}
+            _dual_write_eval_value(value, "choices", stored)
+            assert stored == {"output_str_list": value}
+            row = _make_session_eval(
+                session, custom_eval_config, output_bool=None, **stored
+            )
+            answers[str(row.id)] = row
+        failed = _make_session_eval(
+            session,
+            custom_eval_config,
+            output_bool=None,
+            output_str_list=["No"],
+            error=True,
+        )
+
+        _seed(*answers.values(), failed)
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        items = {item["id"]: item for item in _result(response)["items"]}
+        assert sorted(items[one]["result"] for one in answers) == ["Late, Rude", "No"]
+        assert all(items[one]["score"] is None for one in answers)
+        assert all(items[one]["status"] == "success" for one in answers)
+        assert items[str(failed.id)]["result"] == "Error"
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -506,6 +538,48 @@ class TestSessionEvalLogsLifecycle:
         assert item["eval_status"] is None
         assert item["skipped_reason"] is None
         assert item["created_at"].endswith("Z")
+
+    def test_answer_stored_as_a_plain_list_is_read(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        """Some choices evals store their answer in ``output_str_list`` alone."""
+        session = _make_session(observe_project)
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=None,
+                output_str_list=["Refund", "Billing"],
+            )
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        [item] = _result(response)["items"]
+        assert (item["result"], item["score"]) == ("Refund, Billing", None)
+        assert item["asked"] is None
+
+    def test_answer_to_an_instant_eval_question_says_so(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        question = "Did the agent say it was done while the tool said pending?"
+        custom_eval_config.config = {
+            "instant_eval": {"question": question, "problem_answer": "Yes"}
+        }
+        custom_eval_config.save(update_fields=["config"])
+        session = _make_session(observe_project)
+        output = '{"score": 1.0, "choice": "Yes"}'
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=None,
+                output_str=output,
+                output_str_list=["Yes"],
+            )
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        [item] = _result(response)["items"]
+        assert item["asked"] == {"question": question, "problem_answer": "Yes"}
+        assert item["detail"]["output_str"] == output
 
     def test_eval_logs_created_at_is_utc_iso_for_naive_and_aware_datetimes(
         self, auth_client, observe_project, custom_eval_config, monkeypatch

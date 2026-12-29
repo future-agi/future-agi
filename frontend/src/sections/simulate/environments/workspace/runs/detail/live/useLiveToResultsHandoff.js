@@ -14,7 +14,7 @@ import {
   runResultsKey,
 } from "src/api/simulate-environments/runEvals";
 import { kpisQueryOptions } from "src/hooks/useKpis";
-import { stopChipOf } from "../../runStop";
+import { stopChipOf } from "src/api/simulate-environments/runLifecycle";
 import { RUN_STOP_KIND } from "./liveStop.constants";
 import {
   LIVE_RUN_VIEW_MODE,

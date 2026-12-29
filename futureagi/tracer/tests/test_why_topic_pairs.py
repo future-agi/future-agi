@@ -60,7 +60,7 @@ MODELS = 20
 LINKED, TEMPLATE = topic_compare.PROMPT_VERSION_ID, topic_compare.PROMPT_TEMPLATE
 
 
-def _fact(project, topic, at, outcome, attrs, broke_turn=None):
+def _fact(project, topic, at, outcome, attrs, broke_turn=None, sub_topic=None):
     unit_id = str(uuid4())
     fact = TopicSessionFact.no_workspace_objects.create(
         project=project,
@@ -78,6 +78,7 @@ def _fact(project, topic, at, outcome, attrs, broke_turn=None):
         unit_id=unit_id,
         started_at=at,
         topic=topic,
+        sub_topic=sub_topic,
     )
     return unit_id
 
@@ -610,6 +611,53 @@ def test_restoring_reaches_the_other_topics_the_version_ran_in(pairs_story):
     # A mean is not split this way.
     cost = {**pairs_story["metric"], "id": "cost_per_session"}
     assert topic_compare.elsewhere(project, cost, DAY, NEXT, kind, got, other) == []
+
+
+def test_restoring_a_subtopic_leaves_out_its_own_parent_rows(pairs_story):
+    project = pairs_story["project"]
+    billing = Topic.no_workspace_objects.create(
+        project=project, lens="want", name="Billing"
+    )
+    late_fees, refund_fees = (
+        Topic.no_workspace_objects.create(
+            project=project, lens="want", name=name, parent=billing
+        )
+        for name in ("Late fees", "Refund fees")
+    )
+    on_new = {"prompt_version": "v2.4", "model": "m0"}
+    on_old = {"prompt_version": "v2.3", "model": "m0"}
+    for i in range(30):
+        at = DAY + timedelta(hours=3, minutes=i)
+        outcome = "resolved" if i % 2 else "unresolved"
+        _fact(project, billing, at, outcome, on_new, sub_topic=late_fees)
+        _fact(project, billing, at, outcome, on_old, sub_topic=late_fees)
+    metric = topic_series.resolve(
+        project,
+        {
+            "type": topic_series.TYPE,
+            "id": "resolution_rate",
+            "topic_id": str(late_fees.pk),
+            "lens": "want",
+        },
+    )
+    kind, got, other = topic_pairs.lane_values(
+        project, pairs_story["event"], pairs_story["peers"]
+    )
+
+    def listed() -> dict[str, dict]:
+        found = topic_compare.elsewhere(project, metric, DAY, NEXT, kind, got, other)
+        return {row["topic_id"]: row for row in found}
+
+    # The subtopic's own sessions sit under its parent; they are not another
+    # topic the change reached.
+    assert str(billing.pk) not in listed()
+    # The parent's other sessions still count, and only those.
+    for i in range(25):
+        at = DAY + timedelta(hours=4, minutes=i)
+        _fact(project, billing, at, "resolved", on_new, sub_topic=refund_fees)
+        _fact(project, billing, at, "unresolved", on_old, sub_topic=refund_fees)
+    row = listed()[str(billing.pk)]
+    assert (row["n_with"], row["n"]) == (25, 50)
 
 
 def test_a_topics_cost_per_session_splits_into_tokens_and_price(pairs_story):

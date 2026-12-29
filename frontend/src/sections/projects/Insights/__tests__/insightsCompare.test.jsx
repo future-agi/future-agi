@@ -251,11 +251,68 @@ describe("a report split by version", () => {
         detail: CONTRAST.statements[0].detail,
         refsA: ["s0", "s1"],
         refsB: ["s21"],
-        notable: true,
       },
     ]);
     // A split run with no contrast yet shows nothing rather than guess.
     expect(compareModel(splitRun(null))).toBeNull();
+  });
+
+  it("states no difference that a saved report's own test calls chance", () => {
+    const chance = {
+      ...CONTRAST,
+      differences: [{ id: "unresolved:refund", notable: false }],
+    };
+    render(
+      <ThemeProvider theme={theme}>
+        <CompareGroups run={splitRun(chance)} unitPlural="sessions" />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByText(CONTRAST.statements[0].headline)).toBeNull();
+    expect(
+      screen.getByText(
+        "No difference of 5 points or more between the groups is larger than chance.",
+      ),
+    ).toBeInTheDocument();
+    // The shares stay.
+    expect(screen.getByRole("table")).toHaveTextContent("Refund status60%30%");
+  });
+
+  // 30 of 500 against 10 of 500 is larger than chance, but the run states no
+  // gap under 5 points.
+  it("does not call a small gap that was left out chance", () => {
+    const small = {
+      ...CONTRAST,
+      groups: {
+        a: { label: "Prompt v2.4", n: 500 },
+        b: { label: "earlier versions", n: 500 },
+      },
+      rows: [
+        {
+          id: "refund",
+          name: "Refund status",
+          parent_id: null,
+          a: { k: 30, n: 500, value: 0.06 },
+          b: { k: 10, n: 500, value: 0.02 },
+          delta: 0.04,
+        },
+      ],
+      differences: [],
+      statements: [],
+    };
+    render(
+      <ThemeProvider theme={theme}>
+        <CompareGroups run={splitRun(small)} unitPlural="sessions" />
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole("table")).toHaveTextContent("Refund status6%2%");
+    expect(
+      screen.queryByText(
+        "No difference between the groups is larger than chance.",
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByText(/^No difference of 5 points or more/),
+    ).toBeInTheDocument();
   });
 
   it("says what differs with sessions of both groups, then the shares", () => {

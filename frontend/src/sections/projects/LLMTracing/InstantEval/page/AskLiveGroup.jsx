@@ -27,6 +27,7 @@ import {
 } from "../useInstantEval";
 import { SplitBar } from "./AskSplitBar";
 import { topAnswer } from "./askFilter";
+import { hintWhenCut } from "./askFormat";
 
 // "Dec 12": the day a live question started answering.
 const startDay = (value) => {
@@ -95,7 +96,7 @@ function LiveCard({ task, onStop, stopping, canStop, why = null, split }) {
     >
       <Typography
         variant="subtitle2"
-        title={task.question}
+        {...hintWhenCut(task.question)}
         sx={{
           display: "-webkit-box",
           WebkitLineClamp: 2,

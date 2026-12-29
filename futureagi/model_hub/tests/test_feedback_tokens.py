@@ -12,7 +12,9 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from model_hub.models.ai_model import AIModel
+from model_hub.models.annotation_queues import QueueItem
 from model_hub.models.score import Score
+from model_hub.views import scores as score_views
 from tracer.models.project import Project
 
 MINT_URL = "/model-hub/scores/feedback-token/"
@@ -226,6 +228,23 @@ def test_token_is_single_use(auth_client, feedback_source):
     assert second.status_code == 400
     assert Score.no_workspace_objects.count() == 1
     assert Score.no_workspace_objects.get().value == {"value": 1}
+
+
+def test_feedback_is_refused_when_its_item_is_removed_meanwhile(
+    auth_client, feedback_source, monkeypatch
+):
+    token = mint(auth_client, feedback_source)
+    resolve = score_views.resolve_source_object
+
+    def resolve_then_remove(*args, **kwargs):
+        source = resolve(*args, **kwargs)
+        QueueItem.no_workspace_objects.update(deleted=True)
+        return source
+
+    monkeypatch.setattr(score_views, "resolve_source_object", resolve_then_remove)
+    response = APIClient().post(SUBMIT_URL, {"token": token, "score": 1}, format="json")
+    assert response.status_code == 400, response.content
+    assert not Score.no_workspace_objects.exists()
 
 
 def test_public_submission_rejects_nul_in_value(auth_client, feedback_source):

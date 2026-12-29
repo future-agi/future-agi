@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { isBlob, readJsonBlob } from "src/utils/apiError";
 import axios, { endpoints } from "src/utils/axios";
-import { readBlobJson } from "src/utils/readBlob";
 
 /**
  * The reliability payload in the shape the run page reads: the scenario counts
@@ -38,9 +38,9 @@ export function mapReliability(reliability) {
 export function useRunAnalytics(executionId) {
   return useQuery({
     queryKey: ["simulation-run-analytics-v3", executionId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.analytics(executionId))
+        .get(endpoints.runResultsV3.analytics(executionId), { signal })
         .then((response) =>
           response.data?.reliability
             ? {
@@ -59,9 +59,9 @@ export function useRunAnalytics(executionId) {
 export function useRunReliability(executionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["simulation-run-analytics-v3", executionId, "reliability"],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.reliability(executionId))
+        .get(endpoints.runResultsV3.reliability(executionId), { signal })
         .then((response) => mapReliability(response.data)),
     enabled: !!executionId && enabled,
     staleTime: 1000 * 60 * 5,
@@ -111,21 +111,14 @@ export function exportBody({ search = "", filters = {} } = {}, options) {
   return body;
 }
 
-async function readExportErrorPayload(data) {
-  if (typeof Blob !== "undefined" && data instanceof Blob) {
-    return readBlobJson(data);
-  }
-  return data && typeof data === "object" ? data : null;
-}
-
 export async function exportRunResults(executionId, query, options = {}) {
   const format = resolveExportFormat(options?.format);
   const includeUnmeasured = Boolean(
     options?.includeUnmeasured ?? options?.include_unmeasured ?? false,
   );
   const meta = EXPORT_FORMAT_META[format];
-  // Resolve non-auth 4xx Blob responses here so the shared axios error
-  // interceptor does not spread a Blob into `{}` and drop the JSON message.
+  // A 4xx answer resolves, so its message is put on the error thrown below. An
+  // auth refusal still goes through the shared interceptor.
   const response = await axios.post(
     endpoints.runResultsV3.export(executionId),
     exportBody(query ?? {}, { format, includeUnmeasured }),
@@ -137,7 +130,9 @@ export async function exportRunResults(executionId, query, options = {}) {
     },
   );
   if (typeof response?.status === "number" && response.status >= 400) {
-    const parsed = await readExportErrorPayload(response.data);
+    const parsed = isBlob(response.data)
+      ? await readJsonBlob(response.data)
+      : response.data;
     const serverMessage =
       parsed?.detail || parsed?.message || parsed?.error || "";
     const trimmed =

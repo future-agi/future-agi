@@ -18,10 +18,23 @@ import {
 } from "./detail/live/liveStop.constants";
 
 /**
+ * @typedef {object} StopRunControlProps
+ * @property {string} [executionId]
+ * @property {boolean} [stoppable]
+ * @property {string | null} [runStatus]
+ * @property {boolean} [stopRequested]
+ * @property {() => void} [onStopRequested]
+ * @property {boolean} [liveViewEnabled]
+ * @property {string} [label]
+ */
+
+/**
  * Stop a live simulation run, from the runs table or the run-detail header.
  *
  * Keeps the confirm dialog before cancelling, disables immediately once a stop
  * is requested or in flight, and invalidates both v3 and live-run queries.
+ *
+ * @param {StopRunControlProps} props
  */
 export default function StopRunControl({
   executionId,

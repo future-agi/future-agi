@@ -77,9 +77,17 @@ def sample(rows, totals, model="m1"):
 def world(monkeypatch):
     """The topics units are in now, and their text."""
     state = SimpleNamespace(centroids={}, current={}, sample=None)
+
+    def topic(pk, name, status="active"):
+        return SimpleNamespace(id=pk, pk=pk, name=name, status=status, deleted=False)
+
     topics = {
-        "t-orders": SimpleNamespace(id="t-orders", name="Order status"),
-        "t-billing": SimpleNamespace(id="t-billing", name="Billing"),
+        "t-orders": topic("t-orders", "Order status"),
+        "t-billing": topic("t-billing", "Billing"),
+        "t-hidden": topic("t-hidden", "Hidden", status="hidden"),
+        "t-catchall": topic("t-catchall", "Other"),
+        # Merged into a topic that is gone: resolve_topic returns it as is.
+        "t-gone": topic("t-gone", "Gone", status="merged"),
     }
     monkeypatch.setattr(
         add_preview, "lens_centroids", lambda project, lens, model: state.centroids
@@ -88,6 +96,7 @@ def world(monkeypatch):
         add_preview, "lens_sample", lambda *args, **kwargs: state.sample
     )
     monkeypatch.setattr(store, "resolve_topic", lambda topic: topic)
+    monkeypatch.setattr(store, "catch_all_ids", lambda project, lens: ["t-catchall"])
     monkeypatch.setattr(
         store,
         "assignments",
@@ -216,6 +225,27 @@ def test_sorted_today_groups_by_current_topic_with_other(embedder, world):
     assert shown["u1"]["excerpt"] == "quote u1"
     # No quote: the summary stands in.
     assert shown["u2"]["excerpt"] == "summary u2"
+
+
+def test_hidden_gone_and_catch_all_topics_count_as_other(embedder, world):
+    world.sample = sample([(f"u{i}", 0, X) for i in range(1, 6)], {0: 5})
+    world.current = {
+        "u1": "t-orders",
+        "u2": "t-hidden",
+        "u3": "t-catchall",
+        "u4": "t-gone",
+    }
+
+    result = run()
+
+    assert result["sorted_today"] == [
+        {"topic_id": "t-orders", "name": "Order status", "sessions": 1},
+        {"topic_id": None, "name": "Other", "sessions": 4},
+    ]
+    shown = {example["unit_id"]: example for example in result["examples"]}
+    assert shown["u1"]["from_topic"] == {"id": "t-orders", "name": "Order status"}
+    for unit_id in ("u2", "u3", "u4", "u5"):
+        assert shown[unit_id]["from_topic"] is None
 
 
 def test_texts_from_another_model_cannot_be_compared(embedder, world):

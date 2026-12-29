@@ -3,6 +3,7 @@ import {
   fiGetRequest,
   requestSnippets,
 } from "src/sections/common/commands/requestSnippets";
+import { windowDays } from "../exploreModel";
 import { csvCell } from "../topicsCsv";
 import { defaultMeasureId, isTested } from "../measures";
 
@@ -61,16 +62,36 @@ export function shortenedNote(shortened, chosen) {
   return `This view shows ${chosen.label} at most. ${shortened.label} stays chosen for the other views.`;
 }
 
-/** The preset whose window is exactly `start` to `end`, else null. */
-export function periodOfWindow(start, end) {
-  const from = Date.parse(start);
-  const to = Date.parse(end);
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
-  const match = PERIODS.find((period) => {
-    const window = reportWindow(period.id, to);
-    return Date.parse(window.start) === from && Date.parse(window.end) === to;
-  });
-  return match?.id ?? null;
+// The longest window the server reads, and the longest a short view draws.
+const LONGEST_MS = 92 * DAY_MS;
+const SHORT_VIEW_MS = 14 * DAY_MS;
+/**
+ * The period an address names by its own dates (`start` and `end`, no
+ * `days`), as the time range shows it: `{id, label, disabled, days, window,
+ * note}`. Its window is the last two weeks of them on a view that draws no
+ * more, which `note` says. Null without two dates the server can read.
+ */
+export function addressedPeriod(params, shortView = false) {
+  if (params.get("days")) return null;
+  const from = Date.parse(params.get("start"));
+  const to = Date.parse(params.get("end"));
+  if (!(from < to) || to - from > LONGEST_MS) return null;
+  const cut = shortView && to - from > SHORT_VIEW_MS;
+  const begins = cut ? to - SHORT_VIEW_MS : from;
+  const [asked, start, end] = [from, begins, to].map((at) =>
+    new Date(at).toISOString(),
+  );
+  const labelOf = (first) => windowDays(first, end);
+  return {
+    id: "custom",
+    label: labelOf(start),
+    disabled: true,
+    days: Math.max(1, Math.round((to - begins) / DAY_MS)),
+    window: { start, end },
+    note: cut
+      ? `This view shows two weeks at most. ${labelOf(asked)} stays chosen for the other views.`
+      : null,
+  };
 }
 
 /** The days a preset spans, for a row's daily bars: a calendar day is 1. */
@@ -266,6 +287,9 @@ export function lensOptions(lenses, config) {
   const countOf = (l) => {
     if (sorting.has(l.id)) return "Sorting";
     if (failed.has(l.id)) return "Couldn't sort";
+    // Its page draws the requests by feeling, not its own few topics: their
+    // number would not be the number of rows.
+    if (l.id === "feel") return null;
     return Number.isFinite(l.count)
       ? `${l.count} ${l.count === 1 ? "topic" : "topics"}`
       : null;
@@ -371,8 +395,9 @@ export function mapReadParams({ projectId, lens, end, days, filters }) {
 export function reportWindow(days, end) {
   if (CALENDAR_DAYS.has(days)) {
     // Today runs from midnight to now (a minute at least); Yesterday is the
-    // whole day before.
-    const midnight = Math.floor(end / DAY_MS) * DAY_MS;
+    // whole day before. `end` is the next whole hour: in the day's last hour
+    // that is the next midnight, which closes today and starts no new day.
+    const midnight = Math.floor((end - 1) / DAY_MS) * DAY_MS;
     const from = days === "today" ? midnight : midnight - DAY_MS;
     const to = days === "today" ? Math.max(end, midnight + 60000) : midnight;
     return {
@@ -578,7 +603,14 @@ export function mayRetry(refusal) {
 
 // Join by server identifiers, never by rank. A filtered table can be
 // reordered independently of its highlights, breakdown and daily series.
-export function liveRows(overview, changes, split, basic = false, days = 14) {
+export function liveRows(
+  overview,
+  changes,
+  split,
+  basic = false,
+  days = 14,
+  period = null,
+) {
   const cards = new Map((changes?.cards ?? []).map((c) => [c.topic_id, c]));
   const splitRows = new Map((split?.rows ?? []).map((r) => [r.topic_id, r]));
   const units = overview?.unit_label?.many ? overview.unit_label : null;
@@ -650,6 +682,9 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       sparkline: (topic.sparkline ?? []).slice(-days),
       // The period's length, for words such as "this week".
       periodDays: days,
+      // The period's name ("Past 30D"), beside a number whose chart spans
+      // other days.
+      periodLabel: period,
       // The server's 14 days whatever the period, so a card's chart spans the
       // same days with a change card or without one.
       trend: topic.sparkline ?? [],
@@ -858,7 +893,7 @@ export const CHIP_LABELS = {
   from_review: "From review",
   from_ask: "From Ask",
   // What to fix first's kinds of fix.
-  always_low: "Always low",
+  always_low: "Below average",
   high_volume: "High volume",
   // A step or row where handing over to a person is by design.
   expected_here: "Expected here",
@@ -882,7 +917,7 @@ export const CHIP_TIPS = {
   grew: "More than in the period before, by 30% or more compared with the other sessions",
   fewer:
     "Fewer than in the period before, by 30% or more compared with the other sessions",
-  always_low: "Below the project average every week: not a new drop",
+  always_low: "Worse than the project average in this period",
   high_volume: "Served about as well as average; it is here because it is big",
   expected_here: "Handing over to a person is expected here",
   overspend: "Its share of spend is 1.5 times its share of sessions or more",

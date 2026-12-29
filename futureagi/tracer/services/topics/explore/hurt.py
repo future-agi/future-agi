@@ -962,12 +962,15 @@ def pick_measure(project, row_lens: str, measure_id: str) -> tuple[dict, bool]:
     """A rate measure; anything else (and the behaviour signals) falls back
     to the grouping's default (explore.js:1058)."""
     fallback = default_measure(row_lens)
-    try:
-        unit = measures.unit_of(measure_id)
-    except (ValueError, LookupError):
-        unit = None
-    usable = unit == "pct" and not str(measure_id).startswith("signal_")
-    m = measure_id if usable else fallback
+    # The catalog's unit: a numeric attribute is a score, not a rate.
+    asked = measure_meta(project, row_lens, measure_id)
+    if (
+        asked is not None
+        and asked["unit"] == "pct"
+        and not str(measure_id).startswith("signal_")
+    ):
+        return asked, False
+    m = fallback
     meta = measure_meta(project, row_lens, m) or {
         "id": m,
         "label": humanise(m),

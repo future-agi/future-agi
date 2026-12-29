@@ -16,7 +16,7 @@ export const ROW_SX = {
   alignItems: "center",
   columnGap: 1.25,
   minHeight: 28,
-  width: "calc(100% + 12px)",
+  width: (theme) => `calc(100% + 2 * ${theme.spacing(0.75)})`,
   px: 0.75,
   mx: -0.75,
   boxSizing: "border-box",

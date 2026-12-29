@@ -34,7 +34,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ee.agenthub.topics import assign, embed
-from ee.agenthub.topics.naming import is_leftover
+from ee.agenthub.topics.naming import is_leftover, is_word_list
 from tracer.services.topics import night, store
 
 logger = structlog.get_logger(__name__)
@@ -511,7 +511,17 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             ),
             None,
         )
+        context = context_for(lens, config, ordered)
         if existing is not None:
+            # One named by its words, when the model could not name it, is
+            # named again on the first night it can.
+            if model_allowed and is_word_list(
+                existing.proposed_name, existing.description
+            ):
+                name, description = _name(inside, outside, context, model_allowed)
+                name = " ".join(str(name or "").split())[:255]
+                if name and not is_leftover(name) and not is_word_list(name):
+                    fields.update(proposed_name=name, description=description or "")
             item = _store_item(
                 project, lens, ordered, cluster["prior"], fields, item_id=existing.id
             )
@@ -519,7 +529,6 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
                 decided[decided.index(existing)] = item
                 written.append(item)
             continue
-        context = context_for(lens, config, ordered)
         name, description = _name(inside, outside, context, model_allowed)
         name = " ".join(str(name or "").split())[:255]
         if not name or is_leftover(name):

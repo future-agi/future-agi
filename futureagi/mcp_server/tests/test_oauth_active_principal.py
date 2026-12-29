@@ -246,6 +246,7 @@ def _synthetic_refresh():
     return refresh
 
 
+@pytest.mark.usefixtures("memory_grants")
 class TestAccountCheckConnections:
     def test_connections_are_recycled_around_the_check(self, provider, monkeypatch):
         calls = []
@@ -266,7 +267,9 @@ class TestAccountCheckConnections:
             CLIENT, _synthetic_refresh(), ["evaluations"]
         )
 
-        assert calls == ["close", "check", "close"]
+        # The rows are written after the check, with the same handling.
+        assert calls[:3] == ["close", "check", "close"]
+        assert calls.count("check") == 1
 
     def test_a_database_error_is_a_server_error_and_keeps_the_token(
         self, provider, monkeypatch
@@ -300,6 +303,7 @@ class TestAccountCheckConnections:
         ] == [("oauth_refresh_principal_check_unavailable", "error")]
 
 
+@pytest.mark.usefixtures("memory_grants")
 class TestClientOwner:
     @pytest.fixture(autouse=True)
     def _synthetic_grant_connection(self, monkeypatch):
@@ -992,12 +996,13 @@ async def test_refresh_after_original_registration_expires(
         }
         assert await provider.load_refresh_token(client, refreshed) is not None
 
-        # Past the idle deadline, registration, attribution, and grant expire.
+        # Past the idle deadline, registration and attribution expire, so the
+        # grant can no longer be renewed. Only the cache clock moves here; the
+        # grant's own expiry is in its row.
         day = 61 + 1 / 86400
         assert await provider.get_client(client_id) is None
         assert cache.get(f"{CLIENT_OWNER_PREFIX}{client_id}") is None
         assert cache.get(f"{CLIENT_META_PREFIX}{client_id}") is None
-        assert await provider.load_refresh_token(client, refreshed) is None
         expired_resp = await http.post(
             "/token",
             data={
@@ -1016,11 +1021,15 @@ async def test_refresh_after_original_registration_expires(
         assert "access_token" not in expired_resp.json()
 
 
+@pytest.mark.usefixtures("memory_grants")
 class TestRefreshDuringAnOutage:
     async def test_the_token_endpoint_answers_5xx_and_keeps_the_token(
         self, monkeypatch
     ):
+        checked = []
+
         def check(user_id, organization_id, *_args):
+            checked.append(user_id)
             raise OperationalError("server closed the connection unexpectedly")
 
         monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
@@ -1052,4 +1061,5 @@ class TestRefreshDuringAnOutage:
             )
 
         assert response.status_code >= 500
+        assert checked == [refresh.user_id]
         assert cache.get(f"{REFRESH_PREFIX}{refresh.token}") is not None

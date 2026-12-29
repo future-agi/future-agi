@@ -1723,7 +1723,7 @@ def alert_url_carries_credential(channel_type, url):
     the rule errs towards secret (a false positive only masks a URL that is
     still delivered):
 
-    - a ``slack`` channel's URL is its incoming-webhook credential;
+    - a ``slack`` or ``teams`` channel's URL is its incoming-webhook credential;
     - so is any URL that does not parse, or that has a user or password, a
       query or a fragment;
     - and any URL with a path segment that is not a plain word (lowercase
@@ -1735,7 +1735,10 @@ def alert_url_carries_credential(channel_type, url):
     """
     if not isinstance(url, str) or not url:
         return False
-    if isinstance(channel_type, str) and channel_type.strip().lower() == "slack":
+    if isinstance(channel_type, str) and channel_type.strip().lower() in (
+        "slack",
+        "teams",
+    ):
         return True
     try:
         parts = urlsplit(url)

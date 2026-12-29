@@ -57,6 +57,7 @@ from typing import NamedTuple
 
 import structlog
 
+from tfc.temporal.common.lookup_threads import give_lookups_own_threads
 from tfc.utils.env import env_int
 
 logger = structlog.get_logger(__name__)
@@ -462,6 +463,7 @@ class EmbeddedTemporalWorker:
                 max_workers=threads, thread_name_prefix="temporal-activity"
             )
         )
+        give_lookups_own_threads(loop)
         self._loop = loop
         try:
             loop.run_until_complete(self._supervise())

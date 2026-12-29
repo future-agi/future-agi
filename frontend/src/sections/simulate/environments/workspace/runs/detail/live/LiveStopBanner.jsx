@@ -7,6 +7,7 @@ import {
   resolveStopBannerModel,
 } from "./liveStop.constants";
 
+/** @param {{ stop?: import("src/generated/api-contracts/api.schemas").RunStopApi | null, runStatus?: string | null, voice?: boolean, variant?: string | null, sx?: import("@mui/material/styles").SxProps<import("@mui/material/styles").Theme> }} props */
 export default function LiveStopBanner({
   stop = null,
   runStatus = null,

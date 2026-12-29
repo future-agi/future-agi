@@ -66,10 +66,12 @@ MAX_SAID_MOST = 6
 # Listed sessions are named by their first trace, found among at most so many.
 MAX_SESSION_TRACES = 5_000
 # When the first scored trace began is looked up for at most so many of them.
-MAX_ITEMS_TO_DATE = 5_000
+MAX_ITEMS_TO_DATE = 10_000
 # The page waits so long for it: only the dates of its links depend on it, and
 # the read looks through the whole history of the project.
 ITEMS_FROM_WITHIN_MS = 3_000
+# Where that says nothing, for the hour in which the project began.
+PROJECT_FROM_WITHIN_MS = 1_000
 # Which other scores share traces with this one is read only where the project
 # has no more scores than this in the window.
 MAX_SCORES_TO_PAIR = 100_000
@@ -1205,8 +1207,7 @@ def first_item_at(
     """When the first of the scored traces, spans and sessions began. A trace
     can be scored long after it ran, so the lists behind the page's numbers
     look from here on. None when there are too many to look up, or the read
-    fails or takes longer than ``within_ms``: the page then lets the lists look
-    far back."""
+    fails or takes longer than ``within_ms``."""
     trace_ids: set[str] = set()
     session_ids: set[str] = set()
     for answer in answers:
@@ -1231,6 +1232,32 @@ def first_item_at(
     except Exception:
         logger.warning(
             "score_first_item_unavailable", project_id=str(project.id), exc_info=True
+        )
+        return None
+
+
+def lists_begin_at(project: Any, answers: Sequence[Answer]) -> datetime | None:
+    """From when on the lists behind the page's numbers look: when the first
+    scored item began or, where that cannot be told in time, when the project's
+    first span did. Without either the page lets them look a year back, which
+    presses the weeks that hold something into the end of their graph."""
+    if not answers:
+        return None
+    began = first_item_at(project, answers, ITEMS_FROM_WITHIN_MS)
+    if began is not None:
+        return began
+    from tracer.services.clickhouse.v2 import get_reader
+
+    try:
+        with get_reader() as reader:
+            project_began: datetime | None = reader.first_hour(
+                project_id=str(project.id),
+                deadline=ReadDeadline.start(PROJECT_FROM_WITHIN_MS),
+            )
+            return project_began
+    except Exception:
+        logger.warning(
+            "score_project_start_unavailable", project_id=str(project.id), exc_info=True
         )
         return None
 
@@ -1455,7 +1482,7 @@ def score_report(
         "compare_with": compare_with(
             label, labels[0], rows, queryset, live(start, end, filters)
         ),
-        "items_from": first_item_at(project, answers, ITEMS_FROM_WITHIN_MS),
+        "items_from": lists_begin_at(project, answers),
         "last_at": None if answers else last_scored_at(scores(None, None), label),
     }
     return report

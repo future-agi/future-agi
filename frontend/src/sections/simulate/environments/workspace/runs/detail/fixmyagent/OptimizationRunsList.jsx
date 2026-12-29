@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { fToNow } from "src/utils/format-time";
@@ -63,18 +63,22 @@ export default function OptimizationRunsList({ runs = [], isLoading, onOpen }) {
         {runs.map((r) => {
           const st = STATUS_TONE[r.status];
           return (
-            <Stack
+            <ButtonBase
               key={r.id}
-              direction="row"
-              alignItems="center"
-              spacing={2}
+              component="div"
+              disableRipple
               onClick={() => onOpen?.(r)}
               sx={{
+                display: "flex",
+                justifyContent: "flex-start",
+                textAlign: "start",
+                gap: 2,
                 px: 2,
                 py: 0.5,
                 minHeight: ROW_HEIGHT.twoLine,
-                cursor: "pointer",
                 "&:hover": { bgcolor: "action.hover" },
+                // The list clips what sits outside its border.
+                "&.Mui-focusVisible": { outlineOffset: -2 },
               }}
             >
               <Box flex={1} minWidth={0}>
@@ -107,7 +111,7 @@ export default function OptimizationRunsList({ runs = [], isLoading, onOpen }) {
                 width={14}
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />
-            </Stack>
+            </ButtonBase>
           );
         })}
       </Stack>
