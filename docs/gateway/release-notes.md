@@ -700,6 +700,16 @@ do:** nothing.
 Proof: `TestALargeEventBoundsTheConnectionOfItsClient`, `TestASlowClientLeavesLittle`,
 `TestEachListenerBoundsWhatASlowClientLeaves`.
 
+### The connector catalog takes less memory
+
+- The gateway uses less memory, most of all when MCP is on. It keeps the records of the
+  connector catalog, and no longer the text that they were read from.
+- The first tool search after a start takes a little longer, because it reads that text again.
+
+**Who notices:** operators of a gateway. **What to do:** nothing.
+
+Proof: `TestTheBundleIsKeptPacked`, `TestOnlyLoadSealedAttestsTheBundle`.
+
 ### The gateway closes an HTTP/2 connection that takes nothing for a minute
 
 - This is for clients that connect to the gateway over HTTP/2. When such a connection takes

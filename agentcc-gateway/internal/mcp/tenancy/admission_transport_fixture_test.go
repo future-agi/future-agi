@@ -56,7 +56,7 @@ func r6Catalog(t *testing.T, app, version string) (*manifest.Catalog, *manifest.
 	var bundle struct {
 		Providers []map[string]any `json:"providers"`
 	}
-	if err := json.Unmarshal(connectors.BundleJSON, &bundle); err != nil {
+	if err := json.Unmarshal(connectors.BundleJSON(), &bundle); err != nil {
 		t.Fatal(err)
 	}
 	for _, rec := range bundle.Providers {

@@ -226,22 +226,28 @@ def resolve_eval_groups(evaluations_config, user_organization, workspace):
     return groups
 
 
+_KEPT_CONFIG_KEYS = ("required", "pass_threshold", "version_pin", "pinned_version_id")
+
+
+def _kept_settings(config: dict[str, Any]) -> dict[str, Any]:
+    return {key: config[key] for key in _KEPT_CONFIG_KEYS if key in config}
+
+
 def _merge_eval_config(
     existing: dict[str, Any] | None, incoming: dict[str, Any]
 ) -> dict[str, Any]:
-    """Merge an edited ``config`` onto the stored one so untouched keys survive.
+    """Replace the stored ``config`` with an edited one, keeping what no edit resets.
 
-    Requirement metadata (``required``) and threshold overrides
-    (``pass_threshold``) live inside ``SimulateEvalConfig.config`` (and
-    optionally ``config["run_config"]``). Replacing ``config`` wholesale drops
-    keys the edit request did not carry. Merging top-level keys and
-    ``run_config`` keeps untouched settings intact while letting explicitly
-    supplied values take effect.
+    The requirement (``required``), the pass threshold and the version pin live in
+    ``config`` or ``config["run_config"]`` and stay when the edit leaves them out.
+    Any other setting the edit leaves out is removed: the editors leave out what a
+    person cleared or what the new judge model does not take. An edit without
+    ``run_config`` keeps the stored one.
     """
     if not isinstance(existing, dict) or not existing:
         return incoming
 
-    merged = {**existing, **incoming}
+    merged = {**_kept_settings(existing), **incoming}
     for protected_key in ("required", "pass_threshold"):
         if (
             protected_key in existing
@@ -252,8 +258,15 @@ def _merge_eval_config(
 
     existing_run_config = existing.get("run_config")
     incoming_run_config = incoming.get("run_config")
-    if isinstance(existing_run_config, dict) and isinstance(incoming_run_config, dict):
-        merged_run_config = {**existing_run_config, **incoming_run_config}
+    if isinstance(existing_run_config, dict) and "run_config" not in incoming:
+        merged["run_config"] = existing_run_config
+    elif isinstance(existing_run_config, dict) and isinstance(
+        incoming_run_config, dict
+    ):
+        merged_run_config = {
+            **_kept_settings(existing_run_config),
+            **incoming_run_config,
+        }
         if (
             "pass_threshold" in existing_run_config
             and "pass_threshold" in incoming_run_config

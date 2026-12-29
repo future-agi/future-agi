@@ -181,16 +181,63 @@ func TestImmutableContractIsHeld(t *testing.T) {
 
 func TestLegacyEventNamesAreNotTruncated(t *testing.T) {
 	span := ptrace.NewSpan()
+	longName := strings.Repeat("x", 5000)
+	longValue := strings.Repeat("y", 5000)
 	for i := 0; i < 70; i++ {
 		ev := span.Events().AppendEmpty()
-		ev.SetName(strings.Repeat("x", 5000))
-		ev.Attributes().PutStr("exception.type", strings.Repeat("x", 5000))
+		ev.SetName(longName)
+		ev.Attributes().PutStr("exception.stacktrace", longValue)
 	}
 	StoreDetails(span)
-	if span.Events().Len() != 70 || span.Events().At(0).Name() != strings.Repeat("x", 5000) {
+	if span.Events().Len() != 70 || span.Events().At(0).Name() != longName {
 		t.Fatal("changed legacy event names")
 	}
-	if span.Events().At(0).Attributes().Len() != 0 {
-		t.Fatal("unbounded newly stored event attribute")
+	if got, ok := span.Events().At(0).Attributes().Get("exception.stacktrace"); !ok || got.Str() != longValue {
+		t.Fatal("dropped or truncated unqualified event attribute")
+	}
+	if span.Events().At(0).DroppedAttributesCount() != 0 || span.DroppedEventsCount() != 0 {
+		t.Fatal("unexpected dropped counts on unqualified span")
+	}
+	if _, ok := span.Attributes().Get("fi.otel.dropped_events_count"); ok {
+		t.Fatal("unexpected dropped_events_count attribute on unqualified span")
+	}
+}
+
+func TestUnqualifiedSpanKeepsAllEventAttributes(t *testing.T) {
+	span := ptrace.NewSpan()
+	stacktrace := "Traceback (most recent call last):\n" + strings.Repeat("  File \"app.py\", line 1\n", 200)
+	exc := span.Events().AppendEmpty()
+	exc.SetName("exception")
+	exc.Attributes().PutStr("exception.type", "RuntimeError")
+	exc.Attributes().PutStr("exception.message", "Inventory DB connection refused")
+	exc.Attributes().PutStr("exception.stacktrace", stacktrace)
+	exc.Attributes().PutStr("exception.escaped", "False")
+
+	custom := span.Events().AppendEmpty()
+	custom.SetName("inventory_query_started")
+	custom.Attributes().PutStr("sku", "SKU-1042")
+	custom.Attributes().PutInt("units", 42)
+	custom.Attributes().PutDouble("latency_ms", 12.5)
+	custom.Attributes().PutBool("in_stock", true)
+	custom.Attributes().PutEmptySlice("tags").AppendEmpty().SetStr("primary")
+	custom.Attributes().PutEmptyMap("meta").PutStr("db", "inventory-primary")
+
+	wantExc := exc.Attributes().AsRaw()
+	wantCustom := custom.Attributes().AsRaw()
+
+	StoreDetails(span)
+	StoreDetails(span)
+
+	if span.Events().Len() != 2 {
+		t.Fatalf("events len = %d, want 2", span.Events().Len())
+	}
+	if !reflect.DeepEqual(span.Events().At(0).Attributes().AsRaw(), wantExc) {
+		t.Fatalf("exception attrs = %#v, want %#v", span.Events().At(0).Attributes().AsRaw(), wantExc)
+	}
+	if !reflect.DeepEqual(span.Events().At(1).Attributes().AsRaw(), wantCustom) {
+		t.Fatalf("custom attrs = %#v, want %#v", span.Events().At(1).Attributes().AsRaw(), wantCustom)
+	}
+	if span.Events().At(0).DroppedAttributesCount() != 0 || span.Events().At(1).DroppedAttributesCount() != 0 {
+		t.Fatalf("dropped attributes = %d/%d, want 0/0", span.Events().At(0).DroppedAttributesCount(), span.Events().At(1).DroppedAttributesCount())
 	}
 }

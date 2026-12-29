@@ -35,6 +35,32 @@ def unwrap_single_key_text_envelope(value: object) -> object:
     return value
 
 
+def _not_already_held(dataset, span_ids, spans, source_context):
+    """``span_ids`` without the root spans whose trace or session the dataset
+    already holds, whichever import wrote that row.
+
+    A receipt only knows the spans this route imported. Add rows writes rows
+    without receipts, so a trace or session import also asks the one rule every
+    import follows (model_hub.services.dataset_imports.held_sources). A span
+    import keeps to its receipts: two spans of one trace are different rows.
+    """
+    kind = source_context.get("kind") if isinstance(source_context, dict) else None
+    if kind not in ("trace", "session") or not span_ids:
+        return span_ids
+    from model_hub.services.dataset_imports import held_sources
+
+    sources = {}
+    for span in spans:
+        session = getattr(span, "trace_session_id", None)
+        sources[str(span.id)] = (str(span.trace_id), str(session) if session else None)
+    held = held_sources(
+        dataset,
+        session_ids=[session for _, session in sources.values()],
+        trace_ids=[trace for trace, _ in sources.values()],
+    )
+    return [sid for sid in span_ids if not held.holds_trace(*sources[sid])]
+
+
 def import_spans_bulk(
     *,
     dataset_id,
@@ -150,6 +176,7 @@ def import_spans_bulk_added_ids(
             ).values_list("span_id", flat=True)
         )
         pending = [sid for sid in unique_ids if sid not in imported]
+        pending = _not_already_held(dataset, pending, spans, source_context)
         if not pending:
             return []
         write_fn = cast(Any, _dataset_tasks).write_spans_to_dataset

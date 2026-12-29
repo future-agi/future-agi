@@ -118,7 +118,9 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # counted spans as traces, and that ended with a bucket after the window. From
 # here on a worker writes its version into the payload (GRAPH_PAYLOAD_VERSION_FIELD),
 # which covers an older worker that takes a current-version job.
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
+# 9 (8 is taken by the eval and annotation versions): retires session snapshots
+# where first/last message in/not_in compiled to 0 = 1.
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 9
 # The same, for observe-eval-graph, which used the system version (7) until
 # now. 8: also retires Pass/Fail snapshots that plotted the pass rate for a
 # "Failed" selection. An older worker stamps 7 into GRAPH_PAYLOAD_VERSION_FIELD,

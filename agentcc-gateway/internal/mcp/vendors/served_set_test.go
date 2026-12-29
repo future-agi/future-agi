@@ -21,7 +21,7 @@ func servedSetCatalog(t *testing.T, sources []string) *manifest.Catalog {
 	var bundle struct {
 		Providers []map[string]any `json:"providers"`
 	}
-	if err := json.Unmarshal(connectors.BundleJSON, &bundle); err != nil {
+	if err := json.Unmarshal(connectors.BundleJSON(), &bundle); err != nil {
 		t.Fatal(err)
 	}
 	cat := &manifest.Catalog{}
