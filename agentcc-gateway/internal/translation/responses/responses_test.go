@@ -204,6 +204,77 @@ func TestRequestToCanonical_PreservesReasoningHistory(t *testing.T) {
 	}
 }
 
+func TestRequestToCanonical_ReasoningTurnBoundariesAndFunctionCalls(t *testing.T) {
+	tr := New()
+
+	t.Run("multi-turn reasoning does not clobber or synthesize trailing assistant", func(t *testing.T) {
+		req, _, err := tr.RequestToCanonical([]byte(`{
+			"model":"m",
+			"input":[
+				{"type":"message","role":"user","content":"Q1"},
+				{"type":"reasoning","summary":[{"type":"summary_text","text":"R1"}]},
+				{"type":"message","role":"assistant","content":"A1"},
+				{"type":"message","role":"user","content":"Q2"},
+				{"type":"reasoning","summary":[{"type":"summary_text","text":"R2"}]}
+			]
+		}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Messages) != 3 {
+			t.Fatalf("messages = %d, want 3: %+v", len(req.Messages), req.Messages)
+		}
+		if req.Messages[1].Role != "assistant" || req.Messages[1].ReasoningContent != "R1" {
+			t.Fatalf("assistant turn = %+v, want R1", req.Messages[1])
+		}
+		if req.Messages[2].Role != "user" || req.Messages[2].ReasoningContent != "" {
+			t.Fatalf("trailing turn = %+v, want user without reasoning", req.Messages[2])
+		}
+	})
+
+	t.Run("reasoning does not leak across user boundary", func(t *testing.T) {
+		req, _, err := tr.RequestToCanonical([]byte(`{
+			"model":"m",
+			"input":[
+				{"type":"message","role":"user","content":"Q1"},
+				{"type":"reasoning","summary":[{"type":"summary_text","text":"R1"}]},
+				{"type":"message","role":"user","content":"Q2"},
+				{"type":"message","role":"assistant","content":"A2"}
+			]
+		}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Messages) != 3 {
+			t.Fatalf("messages = %d, want 3: %+v", len(req.Messages), req.Messages)
+		}
+		if req.Messages[2].Role != "assistant" || req.Messages[2].ReasoningContent != "" {
+			t.Fatalf("assistant turn = %+v, want no leaked reasoning", req.Messages[2])
+		}
+	})
+
+	t.Run("reasoning attaches before coalesced function call", func(t *testing.T) {
+		req, _, err := tr.RequestToCanonical([]byte(`{
+			"model":"m",
+			"input":[
+				{"type":"message","role":"assistant","content":"text"},
+				{"type":"reasoning","summary":[{"type":"summary_text","text":"R"}]},
+				{"type":"function_call","call_id":"c1","name":"lookup","arguments":"{}"}
+			]
+		}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Messages) != 1 {
+			t.Fatalf("messages = %d, want 1: %+v", len(req.Messages), req.Messages)
+		}
+		msg := req.Messages[0]
+		if msg.Role != "assistant" || msg.ReasoningContent != "R" || len(msg.ToolCalls) != 1 {
+			t.Fatalf("assistant turn = %+v, want reasoning and one tool call", msg)
+		}
+	})
+}
+
 func TestRequestToCanonical_FailLoudUnsupportedFeatures(t *testing.T) {
 	tr := New()
 	cases := []struct {

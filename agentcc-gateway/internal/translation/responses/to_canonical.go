@@ -179,15 +179,14 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 		if pendingReasoning.Len() == 0 {
 			return
 		}
-		for i := len(msgs) - 1; i >= 0; i-- {
-			if msgs[i].Role == "assistant" {
-				msgs[i].ReasoningContent = pendingReasoning.String()
-				pendingReasoning.Reset()
-				return
+		// Reasoning belongs only to an adjacent assistant turn. Never scan
+		// backward across a user, tool, or system boundary and never synthesize
+		// an orphan assistant message at the end of the request.
+		if len(msgs) > 0 && msgs[len(msgs)-1].Role == "assistant" {
+			if msgs[len(msgs)-1].ReasoningContent != "" {
+				msgs[len(msgs)-1].ReasoningContent += "\n"
 			}
-		}
-		if pendingReasoning.Len() > 0 {
-			msgs = append(msgs, models.Message{Role: "assistant", ReasoningContent: pendingReasoning.String(), Content: json.RawMessage(`""`)})
+			msgs[len(msgs)-1].ReasoningContent += pendingReasoning.String()
 		}
 		pendingReasoning.Reset()
 	}
@@ -208,6 +207,11 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			content, err := translateMessageContent(item.Content)
 			if err != nil {
 				return nil, err
+			}
+			if role != "assistant" {
+				// A new non-assistant turn ends any pending reasoning from the
+				// preceding turn; discard it instead of leaking it forward.
+				pendingReasoning.Reset()
 			}
 			msg := models.Message{Role: role, Content: content}
 			if role == "assistant" && pendingReasoning.Len() > 0 {
@@ -240,6 +244,13 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			// immediately preceding assistant message) so parallel calls
 			// preserve strict role alternation on Gemini/Anthropic upstreams.
 			if len(msgs) > 0 && msgs[len(msgs)-1].Role == "assistant" {
+				if pendingReasoning.Len() > 0 {
+					if msgs[len(msgs)-1].ReasoningContent != "" {
+						msgs[len(msgs)-1].ReasoningContent += "\n"
+					}
+					msgs[len(msgs)-1].ReasoningContent += pendingReasoning.String()
+					pendingReasoning.Reset()
+				}
 				msgs[len(msgs)-1].ToolCalls = append(msgs[len(msgs)-1].ToolCalls, tc)
 			} else {
 				msg := models.Message{Role: "assistant", ToolCalls: []models.ToolCall{tc}}
@@ -251,6 +262,8 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			}
 
 		case "function_call_output":
+			// Tool output starts a new non-assistant boundary.
+			pendingReasoning.Reset()
 			callID := strings.TrimSpace(item.CallID)
 			if callID == "" {
 				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call_output requires call_id", i))
