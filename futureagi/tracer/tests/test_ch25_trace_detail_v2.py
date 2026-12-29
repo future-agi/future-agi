@@ -27,6 +27,7 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.models.why import NOT_A_RESCORE_COPY
 from tracer.services import simulation_recordings
 from tracer.services.clickhouse.query_builders.trace_detail import TraceDetailHandler
 from tracer.services.clickhouse.v2.query_builders.trace_detail import (
@@ -1995,7 +1996,9 @@ class TestV2EvalScoreRendering:
         span = result["observation_spans"][0]
         assert [score["eval_config_id"] for score in span["eval_scores"]] == ["C1"]
         assert span["observation_span"]["custom_eval_config"] is None
-        config_mgr.filter.assert_called_once_with(project_id="P1", deleted=False)
+        config_mgr.filter.assert_called_once_with(
+            NOT_A_RESCORE_COPY, project_id="P1", deleted=False
+        )
         eval_query, eval_call = next(
             (query, params)
             for query, params in analytics.query_calls
