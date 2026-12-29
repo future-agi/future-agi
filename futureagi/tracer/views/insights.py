@@ -1828,7 +1828,7 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         unsplit = None
         # How many rows were handed over, for a split that keeps a sample.
         handed = None
-        if population and found is not None:
+        if population and split and found is not None:
             # Rows handed over (a topic's sessions) are put in their groups
             # over the split's days, in a uniform order, half from each. They
             # carry no days of their own, so a split sent or carried needs its
