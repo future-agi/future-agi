@@ -829,8 +829,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 and self._annotation_label_set_known
                 and not self.annotation_label_ids
             ):
-                # Completeness across a known empty label set is vacuously
-                # true; there is no positive Score witness for root seeding.
+                # A known empty label set matches no annotated rows; there is
+                # no positive Score witness for root seeding.
                 continue
             wants_relation = value is True or (
                 isinstance(value, str) and value.strip().lower() == "true"

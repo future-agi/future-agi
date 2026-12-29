@@ -6899,7 +6899,7 @@ def test_exact_structured_null_domain_covers_missing_null_and_type_mismatch(
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("wants_complete", "expected_clause"),
-    [(True, "(1 = 1)"), (False, "(0 = 1)")],
+    [(True, "(0 = 1)"), (False, "(1 = 1)")],
 )
 def test_exact_membership_preserves_known_empty_annotation_label_set(
     wants_complete,

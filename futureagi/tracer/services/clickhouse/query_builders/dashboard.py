@@ -1397,19 +1397,17 @@ class DashboardQueryBuilder:
             )
 
         branches: list[str] = []
-        empty_label_projects: list[str] = []
         organization_clause = ""
-        if self.organization_id:
-            params["annotation_presence_organization"] = str(self.organization_id)
-            organization_clause = (
-                "AND annotation_presence.organization_id = "
-                "toUUID(%(annotation_presence_organization)s)"
-            )
         for index, project_id in enumerate(project_ids):
             label_ids = label_map[project_id]
             if not label_ids:
-                empty_label_projects.append(project_id)
                 continue
+            if self.organization_id and not organization_clause:
+                params["annotation_presence_organization"] = str(self.organization_id)
+                organization_clause = (
+                    "AND annotation_presence.organization_id = "
+                    "toUUID(%(annotation_presence_organization)s)"
+                )
 
             project_param = f"annotation_presence_project_{index}"
             project_scope_param = f"annotation_presence_project_scope_{index}"
@@ -1474,30 +1472,6 @@ class DashboardQueryBuilder:
                     %({label_count_param})s
                 """
             )
-
-        if empty_label_projects:
-            empty_projects_param = "annotation_presence_empty_projects"
-            params[empty_projects_param] = tuple(empty_label_projects)
-            if self._direct_trace_project_scope_available:
-                live_traces = latest_live_project_traces_sql(
-                    project_ids_param=empty_projects_param
-                )
-                branches.append(
-                    f"""
-                    SELECT tuple(toString(project_id), toString(trace_id))
-                    FROM ({live_traces}) AS annotation_empty_label_traces
-                    """
-                )
-            else:
-                branches.append(
-                    f"""
-                    SELECT DISTINCT tuple(toString(project_id), trace_id)
-                    FROM spans FINAL
-                    PREWHERE project_id IN %({empty_projects_param})s
-                    WHERE _peerdb_is_deleted = 0
-                      AND trace_id != ''
-                    """
-                )
 
         if not branches:
             return "SELECT tuple('', '') WHERE 0"
