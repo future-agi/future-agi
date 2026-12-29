@@ -484,7 +484,7 @@ func (s *Server) canonicalAccountPools(orgID string, key *auth.APIKey) []any {
 	caller := accountpool.Caller{WorkspaceID: orgID, KeyID: ""}
 	if key != nil {
 		caller.KeyID = key.ID
-		caller.UserID = key.Metadata["user_id"]
+		caller.UserID = key.Owner
 		if caller.UserID == "" {
 			caller.UserID = key.ID
 		}
