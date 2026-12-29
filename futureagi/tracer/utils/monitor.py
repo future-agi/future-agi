@@ -960,7 +960,7 @@ def _check_thresholds_and_alert(
     current_value: float,
     time_window_start: datetime,
     now: datetime,
-    builder: "MonitorMetricsQueryBuilder",
+    builder: Optional["MonitorMetricsQueryBuilder"] = None,
 ) -> None:
     """Checks the metric value against the monitor's thresholds and alerts if needed."""
 
@@ -973,7 +973,13 @@ def _check_thresholds_and_alert(
         )
 
     elif monitor.threshold_type == ThresholdCalculationMethodChoices.ANOMALY_DETECTION:
-        _check_anomaly(monitor, current_value, time_window_start, now, builder)
+        _check_anomaly(
+            monitor,
+            current_value,
+            time_window_start,
+            now,
+            builder or build_monitor_ch_builder(monitor),
+        )
 
 
 def _check_static_threshold(
@@ -1126,10 +1132,18 @@ def _check_anomaly(
     ``no_data``: the window had no value and ``current_value`` stands in for
     it; without a baseline the state stays ``""`` (no data)."""
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        NULL_ON_NO_SPEND_METRICS,
         ZERO_ON_EMPTY_VALUE_METRICS,
     )
 
     metric_type = monitor.metric_type
+    # A drop below a spend baseline counts its periods without spend as 0,
+    # whatever the current value: a full stop and a near stop are judged
+    # against the same baseline.
+    spend_drop = (
+        metric_type in NULL_ON_NO_SPEND_METRICS
+        and monitor.threshold_operator == ComparisonOperatorChoices.LESS_THAN
+    )
     window_seconds = int(_metric_window_duration(monitor).total_seconds())
     # A 30-day total is judged against the daily totals before its window
     # (see ROLLING_BUCKET_SECONDS).
@@ -1155,14 +1169,14 @@ def _check_anomaly(
         start,
         end,
         bucket_seconds,
-        zero_fill=no_data or rolling or metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
+        zero_fill=spend_drop or rolling or metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
     )
-    if no_data:
-        # Judged only against a baseline with spend, whose quiet periods then
-        # count as 0: otherwise every idle window would be a drop.
-        if sum(1 for value in history if value) < MIN_HISTORY_PERIODS:
-            _record_anomaly_state(monitor, "", now)
-            return
+    # No spend now is judged only against a baseline with spend: otherwise
+    # every idle window would be a drop.
+    if no_data and sum(1 for value in history if value) < MIN_HISTORY_PERIODS:
+        _record_anomaly_state(monitor, "", now)
+        return
+    if spend_drop:
         history = [value or 0.0 for value in history]
 
     if rolling:

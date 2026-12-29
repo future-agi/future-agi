@@ -176,6 +176,8 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         read_only_fields = (
             "last_checked_at",
             "last_derived_run_id",
+            "last_evaluation_state",
+            "last_evaluation_at",
             "logs",
             "deleted",
             "deleted_at",

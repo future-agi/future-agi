@@ -91733,11 +91733,11 @@ export interface UserAlertMonitorApi {
   anomaly_history_periods?: number;
   /**
    * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
-   * @maxLength 32
+   * @minLength 1
    */
-  last_evaluation_state?: string;
+  readonly last_evaluation_state?: string;
   /** Anomaly detection: when the last check ran. */
-  last_evaluation_at?: string;
+  readonly last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
@@ -92050,11 +92050,11 @@ export interface UserAlertMonitorPreviewGraphApi {
   anomaly_history_periods?: number;
   /**
    * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
-   * @maxLength 32
+   * @minLength 1
    */
-  last_evaluation_state?: string;
+  readonly last_evaluation_state?: string;
   /** Anomaly detection: when the last check ran. */
-  last_evaluation_at?: string;
+  readonly last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;

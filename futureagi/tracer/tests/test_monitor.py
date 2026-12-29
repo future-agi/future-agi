@@ -182,6 +182,8 @@ class TestUserAlertMonitorCreateAPI:
                 "critical_threshold_value": 1,
                 "alert_frequency": 60,
                 "last_checked_at": timezone.now().isoformat(),
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": timezone.now().isoformat(),
                 "deleted": True,
                 "logs": [{"message": "injected"}],
             },
@@ -190,6 +192,8 @@ class TestUserAlertMonitorCreateAPI:
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Tamper Alert")
         assert monitor.last_checked_at is None
+        assert monitor.last_evaluation_state == ""
+        assert monitor.last_evaluation_at is None
         assert monitor.deleted is False
         assert all(entry.get("message") != "injected" for entry in monitor.logs)
 
@@ -202,12 +206,19 @@ class TestUserAlertMonitorCreateAPI:
         stamp = timezone.now().isoformat()
         response = auth_client.patch(
             f"/tracer/user-alerts/{user_alert_monitor.id}/",
-            {"last_checked_at": stamp, "deleted": True},
+            {
+                "last_checked_at": stamp,
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": stamp,
+                "deleted": True,
+            },
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
         user_alert_monitor.refresh_from_db()
         assert user_alert_monitor.last_checked_at is None
+        assert user_alert_monitor.last_evaluation_state == ""
+        assert user_alert_monitor.last_evaluation_at is None
         assert user_alert_monitor.deleted is False
 
     def test_edit_without_recipients_keeps_an_unsubscribed_address_out(

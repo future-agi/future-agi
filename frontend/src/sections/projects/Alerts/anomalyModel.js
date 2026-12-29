@@ -3,9 +3,6 @@
 // evaluation of the monitor said. Pure.
 
 export const ANOMALY_MAX_HISTORY_DAYS = 90;
-export const ANOMALY_MIN_HISTORY_PERIODS = 3;
-// A monthly total is judged against at least one window of past daily totals.
-export const ANOMALY_MONTHLY_MIN_HISTORY_DAYS = 30;
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
@@ -58,15 +55,9 @@ export function anomalyStateNote(alert) {
   const type = alert?.thresholdType ?? alert?.threshold_type;
   if (type !== "anomaly_detection") return "";
   const state = alert?.lastEvaluationState ?? alert?.last_evaluation_state;
-  if (state === "insufficient_history") {
-    // TODO: render the requirement from the API instead of this copy of the
-    // worker's rule (tracer/utils/monitor_anomaly.py).
-    const needed =
-      alert?.metric_type === "monthly_tokens_spent"
-        ? `${ANOMALY_MONTHLY_MIN_HISTORY_DAYS} past days of data are`
-        : `${ANOMALY_MIN_HISTORY_PERIODS} past evaluation periods with data are`;
-    return `Last check: not enough history yet. At least ${needed} needed, so no alert can be sent.`;
-  }
+  // The history a check needs is the worker's rule; the note does not repeat it.
+  if (state === "insufficient_history")
+    return "Last check: not enough history yet, so no alert can be sent.";
   if (state === "normal") return "Last check: inside the expected range.";
   if (state === "anomaly") return "Last check: outside the expected range.";
   return "";

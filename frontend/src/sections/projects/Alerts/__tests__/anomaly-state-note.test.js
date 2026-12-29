@@ -8,16 +8,12 @@ const insufficient = (metricType) => ({
 });
 
 describe("anomalyStateNote insufficient history", () => {
-  it("asks a monthly monitor for 30 past days of data", () => {
-    const note = anomalyStateNote(insufficient("monthly_tokens_spent"));
-    expect(note).toContain("At least 30 past days of data are needed");
-    expect(note).not.toContain("evaluation periods");
-  });
-
-  it("asks other monitors for 3 past evaluation periods", () => {
-    const note = anomalyStateNote(insufficient("daily_cost"));
-    expect(note).toContain(
-      "At least 3 past evaluation periods with data are needed",
-    );
-  });
+  it.each(["monthly_tokens_spent", "daily_cost"])(
+    "says %s has too little history without restating the worker's rule",
+    (metricType) => {
+      expect(anomalyStateNote(insufficient(metricType))).toBe(
+        "Last check: not enough history yet, so no alert can be sent.",
+      );
+    },
+  );
 });

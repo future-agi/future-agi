@@ -411883,13 +411883,15 @@
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true,
+                    "minLength": 1
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {
@@ -412624,13 +412626,15 @@
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true,
+                    "minLength": 1
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {

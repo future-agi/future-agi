@@ -1339,20 +1339,39 @@ def test_spend_that_stops_without_a_baseline_records_no_data(
     assert user_alert_monitor.last_evaluation_at == ANOMALY_NOW
 
 
-def test_spend_that_stops_after_intermittent_spend_is_normal(
-    user_alert_monitor,
+@pytest.mark.parametrize("current", [None, 1.0, 0.0])
+def test_spend_drop_after_intermittent_spend_uses_one_baseline(
+    user_alert_monitor, current: float | None
 ) -> None:
-    # Spend at 04, 06, 08 and 10, none at 05, 07 and 09: against no spend the
-    # quiet hours count as 0 (mean 400 / 7), so the lower edge is below 0.
+    # Spend at 04, 06, 08 and 10, none at 05, 07 and 09 (NULL buckets). A drop
+    # monitor counts the quiet hours as 0 (mean 400 / 7, lower edge below 0)
+    # whether the window had no spend, a little or a zero value: same verdict.
     _set_anomaly(user_alert_monitor, operator="less_than", metric_type="token_usage")
     rows = _hourly_history(dict.fromkeys((4, 6, 8, 10), 100.0)).data + [
         {"timestamp": datetime(2026, 1, 10, hour, 0), "value": None}
         for hour in (5, 7, 9)
     ]
     rows.sort(key=lambda row: row["timestamp"])
-    _run_anomaly(user_alert_monitor, None, _ch_result(rows))
+    _run_anomaly(user_alert_monitor, current, _ch_result(rows))
     assert UserAlertMonitorLog.objects.count() == 0
     assert user_alert_monitor.last_evaluation_state == "normal"
+
+
+def test_threshold_check_without_a_builder_builds_one_for_anomaly(
+    user_alert_monitor,
+) -> None:
+    # Callers that pass only (monitor, value, start, now) still get a verdict.
+    _set_anomaly(user_alert_monitor)
+    with (
+        mock.patch.object(monitor_mod, "_send_webhook_notification"),
+        _patch_ch([_hourly_history(STEADY_TEN)]),
+    ):
+        monitor_mod._check_thresholds_and_alert(
+            user_alert_monitor, 20.0, ANOMALY_NOW - timedelta(hours=1), ANOMALY_NOW
+        )
+    user_alert_monitor.refresh_from_db()
+    assert user_alert_monitor.last_evaluation_state == "anomaly"
+    assert UserAlertMonitorLog.objects.filter(alert=user_alert_monitor).count() == 1
 
 
 def test_anomaly_history_is_read_once_until_the_monitor_changes(
