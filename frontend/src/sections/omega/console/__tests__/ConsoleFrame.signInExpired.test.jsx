@@ -2,9 +2,9 @@
 // - while connected, shows a non-shrinking warning banner above the frame with
 //   the shared wording and a manual Reload page button while keeping the frame
 //   visible and usable below;
-// - while not connected (connecting, timeout including browser causes,
-//   needs-key, refused), shows no banner and swaps the gate panel's wording
-//   and action to the shared sign-in wording and Reload page button;
+// - while not connected (connecting, checking, timeout including browser
+//   causes, needs-key, refused), shows no banner and swaps the gate panel's
+//   wording and action to the shared sign-in wording and Reload page button;
 // - when the health check returns LIVE, hides the banner or restores the
 //   panel's own words and working button without restarting the frame.
 import React from "react";
@@ -312,6 +312,71 @@ describe("ConsoleFrame sign-in expired UI", () => {
     await triggerResume();
     expect(frame()).toBe(initialFrame);
     expect(pageState()).toBe(EMBED_STATUS.connecting);
+    expect(screen.queryByText(SIGN_IN_EXPIRED_TITLE)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: SIGN_IN_EXPIRED_ACTION }),
+    ).toBeNull();
+    expect(
+      screen.getByText("This is taking longer than usual."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no banner during checking (hello answered, no gate yet), keeps the opening spinner and omits slow wording, and restores normal copy on LIVE without restarting", async () => {
+    const reload = stubReload();
+    healthzResponder = opaqueRedirect;
+
+    renderPage();
+    loadFrame();
+    const initialFrame = frame();
+    vi.spyOn(initialFrame.contentWindow, "postMessage").mockImplementation(
+      () => {},
+    );
+    await pass(0);
+    await say(HELLO);
+    await pass(CONFIRM_DELAY_MS);
+
+    expect(pageState()).toBe(EMBED_STATUS.checking);
+    expect(screen.queryByTestId("omega-console-sign-in-expired")).toBeNull();
+
+    const gate = screen.getByTestId("omega-embed-gate");
+    expect(gate).toHaveAttribute("data-state", EMBED_STATUS.checking);
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
+    expect(screen.getByTestId("omega-embed-gate-note")).toHaveTextContent(
+      SIGN_IN_EXPIRED_TITLE,
+    );
+    expect(screen.queryByText(SIGN_IN_EXPIRED_DESCRIPTION)).toBeNull();
+    const reloadButton = screen.getByRole("button", {
+      name: SIGN_IN_EXPIRED_ACTION,
+    });
+    expect(gate).toContainElement(reloadButton);
+    expectNoStandardFailureCopy();
+
+    // Even past CONSOLE_SLOW_AFTER_MS while still checking the key, slow copy
+    // and Try again stay absent while expired.
+    await pass(CONSOLE_SLOW_AFTER_MS);
+    expect(pageState()).toBe(EMBED_STATUS.checking);
+    expect(screen.queryByTestId("omega-console-sign-in-expired")).toBeNull();
+    expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
+    expect(screen.getByTestId("omega-embed-gate-note")).toHaveTextContent(
+      SIGN_IN_EXPIRED_TITLE,
+    );
+    expect(screen.queryByText(SIGN_IN_EXPIRED_DESCRIPTION)).toBeNull();
+    expectNoStandardFailureCopy();
+
+    expect(reload).not.toHaveBeenCalled();
+    fireEvent.click(reloadButton);
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // Returning to LIVE restores normal waiting copy without restarting.
+    healthzResponder = liveHealthz;
+    await triggerResume();
+    expect(frame()).toBe(initialFrame);
+    expect(pageState()).toBe(EMBED_STATUS.checking);
+    expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
     expect(screen.queryByText(SIGN_IN_EXPIRED_TITLE)).toBeNull();
     expect(
       screen.queryByRole("button", { name: SIGN_IN_EXPIRED_ACTION }),

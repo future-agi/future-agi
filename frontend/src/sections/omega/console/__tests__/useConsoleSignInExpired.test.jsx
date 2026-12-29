@@ -94,13 +94,9 @@ const dispatchVisibility = async (state) => {
   });
 };
 
-async function mountHook({
-  status = EMBED_STATUS.connected,
-  probe,
-  enabled = true,
-} = {}) {
+async function mountHook({ status = EMBED_STATUS.connected, probe } = {}) {
   const view = renderHook((props) => useConsoleSignInExpired(props), {
-    initialProps: { status, probe, enabled },
+    initialProps: { status, probe },
   });
   await flush();
   return view;
@@ -156,7 +152,7 @@ describe("useConsoleSignInExpired answer state machine", () => {
     expect(probe).toHaveBeenCalledTimes(2);
     expect(view.result.current.expired).toBe(false);
 
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
     expect(probe).toHaveBeenCalledTimes(3);
     expect(view.result.current.expired).toBe(false);
@@ -196,7 +192,7 @@ describe("useConsoleSignInExpired answer state machine", () => {
     expect(probe).toHaveBeenCalledTimes(2);
     expect(view.result.current.expired).toBe(true);
 
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
     expect(probe).toHaveBeenCalledTimes(3);
     expect(view.result.current.expired).toBe(true);
@@ -219,13 +215,13 @@ describe("useConsoleSignInExpired answer state machine", () => {
 
     // Status transitions and resume events during the 2s wait are dropped.
     await advance(500);
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
     await advance(200);
-    view.rerender({ status: EMBED_STATUS.needsKey, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.needsKey, probe });
     await flush();
     await advance(200);
-    view.rerender({ status: EMBED_STATUS.refused, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.refused, probe });
     await flush();
     await advance(100);
     await dispatchFocus();
@@ -239,9 +235,9 @@ describe("useConsoleSignInExpired answer state machine", () => {
     expect(probe).toHaveBeenCalledTimes(2);
     expect(view.result.current.expired).toBe(false);
 
-    view.rerender({ status: EMBED_STATUS.connecting, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.connecting, probe });
     await flush();
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
     await dispatchFocus();
     expect(probe).toHaveBeenCalledTimes(2);
@@ -251,6 +247,43 @@ describe("useConsoleSignInExpired answer state machine", () => {
     await flush();
     expect(probe).toHaveBeenCalledTimes(2);
     expect(view.result.current.expired).toBe(true);
+  });
+
+  it("schedules only one 2s confirm when an overlapping needsKey check also settles EXPIRED", async () => {
+    const sharedFirstAsk = createDeferred();
+    const probe = vi
+      .fn()
+      .mockReturnValueOnce(sharedFirstAsk.promise)
+      .mockReturnValueOnce(sharedFirstAsk.promise)
+      .mockResolvedValueOnce(HEALTHZ_PROBE.EXPIRED);
+
+    const view = await mountHook({ status: EMBED_STATUS.connecting, probe });
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    // Frame turns needsKey while the mount ask is still in flight; both
+    // callers share the same in-flight promise.
+    view.rerender({ status: EMBED_STATUS.needsKey, probe });
+    await flush();
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(view.result.current.expired).toBe(false);
+
+    // Both overlapping first asks settle EXPIRED; only the first arms the 2s
+    // confirm timer while the second is dropped.
+    sharedFirstAsk.resolve(HEALTHZ_PROBE.EXPIRED);
+    await flush();
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(view.result.current.expired).toBe(false);
+
+    await advance(CONFIRM_DELAY_MS - 1);
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    await advance(1);
+    expect(probe).toHaveBeenCalledTimes(3);
+    expect(view.result.current.expired).toBe(true);
+
+    // Confirm no second timer fires afterward.
+    await advance(CONFIRM_DELAY_MS);
+    expect(probe).toHaveBeenCalledTimes(3);
   });
 
   it("drops a 60s periodic tick that lands during a pending 2s confirm", async () => {
@@ -264,7 +297,7 @@ describe("useConsoleSignInExpired answer state machine", () => {
     expect(probe).toHaveBeenCalledTimes(1);
 
     await advance(POLL_INTERVAL_MS - 1000);
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
     expect(probe).toHaveBeenCalledTimes(2);
     expect(view.result.current.expired).toBe(false);
@@ -340,11 +373,7 @@ describe("useConsoleSignInExpired answer state machine", () => {
     const pending = createDeferred();
     const lateProbe = vi.fn(() => pending.promise);
     const lateView = renderHook((props) => useConsoleSignInExpired(props), {
-      initialProps: {
-        status: EMBED_STATUS.connected,
-        probe: lateProbe,
-        enabled: true,
-      },
+      initialProps: { status: EMBED_STATUS.connected, probe: lateProbe },
     });
     expect(lateProbe).toHaveBeenCalledTimes(1);
 
@@ -365,7 +394,7 @@ describe("useConsoleSignInExpired answer state machine", () => {
     await advance(CONFIRM_DELAY_MS);
     expect(view.result.current.expired).toBe(true);
 
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
     expect(probe).toHaveBeenCalledTimes(3);
     expect(view.result.current.expired).toBe(false);
@@ -379,11 +408,7 @@ describe("useConsoleSignInExpired answer state machine", () => {
       expect(hiddenProbe).toHaveBeenCalledTimes(1);
       expect(hiddenView.result.current.expired).toBe(false);
 
-      hiddenView.rerender({
-        status: EMBED_STATUS.timeout,
-        probe: hiddenProbe,
-        enabled: true,
-      });
+      hiddenView.rerender({ status: EMBED_STATUS.timeout, probe: hiddenProbe });
       await flush();
       expect(hiddenProbe).toHaveBeenCalledTimes(2);
       expect(hiddenView.result.current.expired).toBe(false);
@@ -402,7 +427,6 @@ describe("useConsoleSignInExpired answer state machine", () => {
       showingView.rerender({
         status: EMBED_STATUS.timeout,
         probe: showingProbe,
-        enabled: true,
       });
       await flush();
       expect(showingProbe).toHaveBeenCalledTimes(3);
@@ -426,7 +450,7 @@ describe("useConsoleSignInExpired answer state machine", () => {
     await advance(CONFIRM_DELAY_MS);
     expect(view.result.current.expired).toBe(true);
 
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
     expect(probe).toHaveBeenCalledTimes(3);
     expect(view.result.current.expired).toBe(true);
@@ -527,12 +551,12 @@ describe("useConsoleSignInExpired mount and status triggers", () => {
       expect(probe).toHaveBeenCalledTimes(1);
 
       await advance(100);
-      view.rerender({ status: triggerStatus, probe, enabled: true });
+      view.rerender({ status: triggerStatus, probe });
       await flush();
       expect(probe).toHaveBeenCalledTimes(2);
 
       // Re-rendering with the same status does not ask again.
-      view.rerender({ status: triggerStatus, probe, enabled: true });
+      view.rerender({ status: triggerStatus, probe });
       await flush();
       expect(probe).toHaveBeenCalledTimes(2);
     },
@@ -550,7 +574,7 @@ describe("useConsoleSignInExpired mount and status triggers", () => {
       EMBED_STATUS.diagnosing,
       EMBED_STATUS.connected,
     ]) {
-      view.rerender({ status: ignored, probe, enabled: true });
+      view.rerender({ status: ignored, probe });
       await flush();
     }
     expect(probe).toHaveBeenCalledTimes(1);
@@ -560,7 +584,7 @@ describe("useConsoleSignInExpired mount and status triggers", () => {
       EMBED_STATUS.needsKey,
       EMBED_STATUS.refused,
     ].entries()) {
-      view.rerender({ status, probe, enabled: true });
+      view.rerender({ status, probe });
       await flush();
       expect(probe).toHaveBeenCalledTimes(index + 2);
     }
@@ -573,11 +597,11 @@ describe("useConsoleSignInExpired mount and status triggers", () => {
     expect(probe).toHaveBeenCalledTimes(1);
 
     await dispatchVisibility("hidden");
-    view.rerender({ status: EMBED_STATUS.timeout, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.timeout, probe });
     await flush();
-    view.rerender({ status: EMBED_STATUS.needsKey, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.needsKey, probe });
     await flush();
-    view.rerender({ status: EMBED_STATUS.refused, probe, enabled: true });
+    view.rerender({ status: EMBED_STATUS.refused, probe });
     await flush();
     expect(probe).toHaveBeenCalledTimes(1);
   });
@@ -599,7 +623,7 @@ describe("useConsoleSignInExpired mount and status triggers", () => {
       await dispatchVisibility("hidden");
 
       await advance(4_000);
-      view.rerender({ status: triggerStatus, probe, enabled: true });
+      view.rerender({ status: triggerStatus, probe });
       await flush();
       expect(probe).toHaveBeenCalledTimes(1);
 
@@ -621,9 +645,9 @@ describe("useConsoleSignInExpired mount and status triggers", () => {
       await advance(1_000);
       await dispatchVisibility("hidden");
       await advance(1_000);
-      view.rerender({ status: EMBED_STATUS.connected, probe, enabled: true });
+      view.rerender({ status: EMBED_STATUS.connected, probe });
       await flush();
-      view.rerender({ status: triggerStatus, probe, enabled: true });
+      view.rerender({ status: triggerStatus, probe });
       await flush();
       expect(probe).toHaveBeenCalledTimes(2);
 
@@ -671,44 +695,6 @@ describe("useConsoleSignInExpired mount and status triggers", () => {
 
     await dispatchVisibility("visible");
     expect(probe).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops probing and clears expired when enabled is false", async () => {
-    const disabledProbe = vi.fn().mockResolvedValue(HEALTHZ_PROBE.EXPIRED);
-    const disabledView = await mountHook({
-      status: EMBED_STATUS.connected,
-      probe: disabledProbe,
-      enabled: false,
-    });
-    disabledView.rerender({
-      status: EMBED_STATUS.timeout,
-      probe: disabledProbe,
-      enabled: false,
-    });
-    await flush();
-    await dispatchFocus();
-    await dispatchVisibility("visible");
-    await advance(POLL_INTERVAL_MS * 2);
-    expect(disabledProbe).toHaveBeenCalledTimes(0);
-    expect(disabledView.result.current.expired).toBe(false);
-    disabledView.unmount();
-
-    const activeProbe = vi.fn().mockResolvedValue(HEALTHZ_PROBE.EXPIRED);
-    const activeView = await mountHook({ probe: activeProbe, enabled: true });
-    await advance(CONFIRM_DELAY_MS);
-    expect(activeView.result.current.expired).toBe(true);
-
-    activeView.rerender({
-      status: EMBED_STATUS.connected,
-      probe: activeProbe,
-      enabled: false,
-    });
-    await flush();
-    expect(activeView.result.current.expired).toBe(false);
-
-    await advance(POLL_INTERVAL_MS * 2);
-    await dispatchFocus();
-    expect(activeProbe).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -812,6 +798,41 @@ describe("useConsoleSignInExpired visibilitychange and focus resume rules", () =
     await advance(1);
     await dispatchFocus();
     expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not start a 30s cooldown after SILENT on return, so focus 3s later checks", async () => {
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce(HEALTHZ_PROBE.LIVE)
+      .mockResolvedValueOnce(HEALTHZ_PROBE.SILENT)
+      .mockResolvedValueOnce(HEALTHZ_PROBE.EXPIRED)
+      .mockResolvedValueOnce(HEALTHZ_PROBE.EXPIRED);
+
+    const view = await mountHook({ probe });
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    await dispatchVisibility("hidden");
+    await advance(RESUME_COOLDOWN_MS + 1_000);
+
+    // Return to view gets SILENT (no answer), which still coalesces within 2s
+    // but must not stamp a 30s cooldown.
+    await dispatchVisibility("visible");
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(view.result.current.expired).toBe(false);
+
+    await advance(1_000);
+    await dispatchFocus();
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    // 3s after return (past 2s coalesce, well within 30s), focus asks at once.
+    await advance(2_000);
+    await dispatchFocus();
+    expect(probe).toHaveBeenCalledTimes(3);
+    expect(view.result.current.expired).toBe(false);
+
+    await advance(CONFIRM_DELAY_MS);
+    expect(probe).toHaveBeenCalledTimes(4);
+    expect(view.result.current.expired).toBe(true);
   });
 
   it("clears immediately on LIVE when returning to view within 30 seconds after expiry", async () => {

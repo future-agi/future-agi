@@ -34,28 +34,20 @@ function isPageVisible() {
  * @param {{
  *   status?: string,
  *   probe?: () => Promise<string>,
- *   enabled?: boolean,
- *   now?: () => number,
  * }} [options]
  * @returns {{ expired: boolean }}
  */
 export function useConsoleSignInExpired({
   status,
   probe = probeSignInHealthz,
-  enabled = true,
-  now = Date.now,
 } = {}) {
   const [expired, setExpired] = useState(false);
 
   const probeRef = useRef(probe);
   probeRef.current = probe;
-  const nowRef = useRef(now);
-  nowRef.current = now;
   const expiredRef = useRef(false);
 
   const generationRef = useRef(0);
-  const probeSeqRef = useRef(0);
-  const latestSettledSeqRef = useRef(0);
 
   const lastAnswerAtRef = useRef(null);
   const lastResumeAtRef = useRef(null);
@@ -65,20 +57,13 @@ export function useConsoleSignInExpired({
   const confirmWaitingForVisibleRef = useRef(false);
   const pendingStatusCheckRef = useRef(false);
 
-  // Shared check entry point so sibling effects (status transitions, periodic
-  // polling, and future frame-hint triggers) reuse one state machine without
-  // tearing down listeners or timers.
+  // Shared check entry point so sibling effects (status transitions and
+  // periodic polling) reuse one state machine without tearing down listeners
+  // or timers.
   const requestCheckRef = useRef(null);
 
-  // Lifecycle, state machine, mount check (reason a), and visibility/focus
-  // checks (reason c).
+  // Lifecycle, state machine, mount check, and visibility/focus checks.
   useEffect(() => {
-    if (!enabled) {
-      expiredRef.current = false;
-      setExpired(false);
-      return undefined;
-    }
-
     const runGeneration = generationRef.current + 1;
     generationRef.current = runGeneration;
 
@@ -90,9 +75,6 @@ export function useConsoleSignInExpired({
     };
 
     const runProbe = async ({ isConfirm }) => {
-      const seq = probeSeqRef.current + 1;
-      probeSeqRef.current = seq;
-
       let outcome;
       try {
         outcome = await probeRef.current();
@@ -102,12 +84,9 @@ export function useConsoleSignInExpired({
 
       if (generationRef.current !== runGeneration) return null;
 
-      // Ignore an older normal check that resolved out of order after a newer
-      // check already settled. While a confirming ask is pending no other check
-      // starts, so the confirming ask's own answer is never dropped.
-      if (!isConfirm && seq < latestSettledSeqRef.current) return null;
-      latestSettledSeqRef.current = seq;
-      lastAnswerAtRef.current = nowRef.current();
+      if (outcome !== HEALTHZ_PROBE.SILENT) {
+        lastAnswerAtRef.current = Date.now();
+      }
 
       if (isConfirm) {
         confirmPendingRef.current = false;
@@ -167,14 +146,14 @@ export function useConsoleSignInExpired({
       if (confirmWaitingForVisibleRef.current) {
         confirmWaitingForVisibleRef.current = false;
         pendingStatusCheckRef.current = false;
-        lastResumeAtRef.current = nowRef.current();
+        lastResumeAtRef.current = Date.now();
         runProbe({ isConfirm: true });
         return;
       }
 
       if (confirmPendingRef.current) return;
 
-      const currentTime = nowRef.current();
+      const currentTime = Date.now();
       if (pendingStatusCheckRef.current) {
         pendingStatusCheckRef.current = false;
         lastResumeAtRef.current = currentTime;
@@ -208,8 +187,8 @@ export function useConsoleSignInExpired({
       window.addEventListener("focus", handleResume);
     }
 
-    // Reason (a): ask on mount when in view. If mounted hidden, lastAnswerAt
-    // stays null so the first return to view asks at once.
+    // Ask on mount when in view. If mounted hidden, lastAnswerAt stays null so
+    // the first return to view asks at once.
     requestCheck();
 
     return () => {
@@ -228,18 +207,14 @@ export function useConsoleSignInExpired({
         window.removeEventListener("focus", handleResume);
       }
     };
-  }, [enabled]);
+  }, []);
 
-  // Reason (a): ask whenever the frame's status transitions to timeout,
-  // needsKey, or refused (no cooldown).
+  // Ask whenever the frame's status transitions to timeout, needsKey, or
+  // refused (no cooldown).
   const prevStatusRef = useRef(status);
-  const prevEnabledRef = useRef(enabled);
   useEffect(() => {
     const previousStatus = prevStatusRef.current;
-    const wasEnabled = prevEnabledRef.current;
     prevStatusRef.current = status;
-    prevEnabledRef.current = enabled;
-    if (!enabled || !wasEnabled) return;
     if (previousStatus === status) return;
     if (TRIGGER_STATUS_SET.has(status)) {
       if (!isPageVisible()) {
@@ -253,13 +228,12 @@ export function useConsoleSignInExpired({
     } else if (status === EMBED_STATUS.connected) {
       pendingStatusCheckRef.current = false;
     }
-  }, [enabled, status]);
+  }, [status]);
 
-  // Reason (d): periodic check every 60 seconds while in view only. Kept in
-  // its own effect so it is easy to remove if periodic checks keep an
-  // inactivity-based sign-in proxy session alive.
+  // Periodic check every 60 seconds while in view only. Kept in its own effect
+  // so it is easy to remove if periodic checks keep an inactivity-based
+  // sign-in proxy session alive.
   useEffect(() => {
-    if (!enabled) return undefined;
     let intervalId = null;
 
     const stop = () => {
@@ -296,7 +270,7 @@ export function useConsoleSignInExpired({
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [enabled]);
+  }, []);
 
-  return { expired: enabled && expired };
+  return { expired };
 }
