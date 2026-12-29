@@ -427,16 +427,15 @@ def test_a_release_failure_session_is_built_from_its_own_reading():
         agent for _, agent in seed._conversation(entry)
     ]
 
-    # The root carries the fact's attributes; the prompt version is a string
-    # under the fact's own key (the adapters keep llm.prompt* keys whole in
-    # the overflow JSON).
+    # The root carries the fact's attributes; the prompt version is a typed
+    # string (the adapters except it from the llm.prompt* overflow prefix).
     for root in roots:
         row = adapt(root)
         for key, value in entry["attrs"].items():
             assert row.attrs_string[key] == value
-        assert demo_spans.PROMPT_TEMPLATE_VERSION not in row.attrs_string
+        assert row.attrs_string[demo_spans.PROMPT_TEMPLATE_VERSION] == "v2.4"
         extra = json.loads(row.attributes_extra)
-        assert extra[demo_spans.PROMPT_TEMPLATE_VERSION] == "v2.4"
+        assert demo_spans.PROMPT_TEMPLATE_VERSION not in extra
         assert row.model == "gpt-5.1-mini" and row.provider == "openai"
         assert row.trace_session_id == entry["unit_id"]
         assert row.end_user_id == str(plan.end_users["customer-000042"].id)

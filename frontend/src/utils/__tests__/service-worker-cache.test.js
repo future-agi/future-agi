@@ -166,10 +166,20 @@ describe("service worker cache", () => {
 
   it("never stores Omega responses", async () => {
     const sw = loadWorker();
-    await sw.get("/omega/api/workspace/deployments");
+    await sw.get("/omega/studio/index.js");
     await sw.get("/omega/console/index.js");
     await sw.get("/omega");
     expect(sw.stored.size).toBe(0);
+  });
+
+  it("leaves GET requests under /omega/api/ to the browser while still handling other same-origin GETs", async () => {
+    const sw = loadWorker();
+    expect(await sw.get("/omega/api")).toBeUndefined();
+    expect(await sw.get("/omega/api/healthz")).toBeUndefined();
+    expect(await sw.get("/omega/api/workspace/deployments")).toBeUndefined();
+    expect(sw.asked()).toBe(0);
+    expect((await sw.get("/dashboard")).body).toBe("network");
+    expect(sw.asked()).toBe(1);
   });
 
   it("respects no-store and private responses", async () => {

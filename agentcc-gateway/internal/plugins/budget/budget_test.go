@@ -940,7 +940,7 @@ func TestPerOrg_LocalSnapshotFloor(t *testing.T) {
 				rc := makeRC("live", "provider", map[string]string{
 					tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice", "auth_key_name": "build-service",
 				})
-				p.recordOrgHierarchicalSpend(budgets, orgID, rc, tc.live)
+				p.recordOrgHierarchicalSpend(budgets, nil, orgID, rc, tc.live)
 				if tc.rollover {
 					start := budgetpkg.PeriodStart("monthly", time.Now().UTC())
 					time.Sleep(time.Until(start.AddDate(0, 1, 0)))

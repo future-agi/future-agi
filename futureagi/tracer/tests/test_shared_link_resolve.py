@@ -544,6 +544,21 @@ def test_project_shared_link_resolves_observe_project_payload(
     auth_client,
     observe_project,
 ):
+    eval_config_id = str(uuid.uuid4())
+    observe_project.config = [
+        {
+            "id": eval_config_id,
+            "name": "Avg. x",
+            "eval_template_id": str(uuid.uuid4()),
+        }
+    ]
+    observe_project.metadata = {"internal": "secret-metadata"}
+    observe_project.session_config = [
+        {"id": "session_input", "name": "Session Input", "is_visible": True},
+    ]
+    observe_project.tags = ["internal-tag"]
+    observe_project.save()
+
     response = auth_client.post(
         "/tracer/shared-links/",
         data={
@@ -569,6 +584,19 @@ def test_project_shared_link_resolves_observe_project_payload(
         payload["data"]["url_path"]
         == f"/dashboard/observe/{observe_project.id}/llm-tracing"
     )
+    assert set(payload["data"]) == {
+        "id",
+        "name",
+        "trace_type",
+        "model_type",
+        "workspace",
+        "created_at",
+        "updated_at",
+        "url_path",
+    }
+    serialized = json.dumps(payload["data"])
+    assert eval_config_id not in serialized
+    assert str(observe_project.organization_id) not in serialized
 
 
 @pytest.mark.django_db
