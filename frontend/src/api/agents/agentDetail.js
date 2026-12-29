@@ -8,15 +8,18 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
-import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import {
+  HARNESS_ENVIRONMENTS_KEY,
+  harnessEnvironmentKey,
+} from "src/api/simulate-environments/environment";
 import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
-import { environmentVersionsKey } from "src/api/simulate-environments/versions";
+import {
+  ENVIRONMENT_VERSIONS_KEY,
+  environmentVersionsKey,
+} from "src/api/simulate-environments/versions";
 import { agentKeys } from "./agentKeys";
 import { refreshAgentLinks } from "./agentLinks";
 import { envStatusFor } from "src/api/simulate-environments/harnessJobToRow";
-
-const HARNESS_ENVIRONMENTS_PREFIX = ["harness-environment"];
-const ENVIRONMENT_VERSIONS_PREFIX = ["harness-env-versions"];
 
 // Agent detail page data (agent pages contract, sections 2-6).
 
@@ -565,12 +568,12 @@ const invalidateVersions = (queryClient, agentId, { environmentId } = {}) =>
     queryClient.invalidateQueries({
       queryKey: environmentId
         ? harnessEnvironmentKey(environmentId)
-        : HARNESS_ENVIRONMENTS_PREFIX,
+        : HARNESS_ENVIRONMENTS_KEY,
     }),
     queryClient.invalidateQueries({
       queryKey: environmentId
         ? environmentVersionsKey(environmentId)
-        : ENVIRONMENT_VERSIONS_PREFIX,
+        : ENVIRONMENT_VERSIONS_KEY,
     }),
     queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
   ]);
@@ -585,7 +588,9 @@ const invalidateVersions = (queryClient, agentId, { environmentId } = {}) =>
 export const refreshAfterAgentEnvironmentBuild = (queryClient, agentId) =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
-    queryClient.invalidateQueries({ queryKey: agentKeys.environments(agentId) }),
+    queryClient.invalidateQueries({
+      queryKey: agentKeys.environments(agentId),
+    }),
     queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
     queryClient.invalidateQueries({ queryKey: agentKeys.versionList(agentId) }),
     queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),

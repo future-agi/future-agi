@@ -584,8 +584,9 @@ export const setFileRole = async (envId, { path, role, revision }) =>
     })
   ).data;
 
+export const ENVIRONMENT_VERSIONS_KEY = ["harness-env-versions"];
 export const environmentVersionsKey = (envId) => [
-  "harness-env-versions",
+  ...ENVIRONMENT_VERSIONS_KEY,
   envId,
 ];
 export const versionDiffKey = (envId, piece, versionId, against) => [

@@ -21,6 +21,7 @@ import {
   useDeleteAgent,
   useDiscardVersion,
   useEditAgentConnection,
+  useEditVoiceCredentials,
   useRestoreVersion,
   useRetryVersion,
   useSetEnvironmentPolicy,
@@ -784,6 +785,12 @@ describe("Agent Tab mutations -> Environment Tab cache invalidation", () => {
       { websocket_url: "https://example.com/chat" },
       "put",
     ],
+    [
+      "useEditVoiceCredentials",
+      (id) => useEditVoiceCredentials(id),
+      { api_key: "test-key" },
+      "put",
+    ],
   ])(
     "%s invalidates Environment Tab detail, versions, and environments list caches",
     async (_name, hookFn, vars, method) => {
@@ -799,6 +806,19 @@ describe("Agent Tab mutations -> Environment Tab cache invalidation", () => {
       );
     },
   );
+
+  it("useSetProduction invalidates the Connected Agents list", async () => {
+    axios.post.mockResolvedValue({ data: { ok: true } });
+    const { client, Wrapper } = makeWrapper();
+    client.setQueryData(agentKeys.connected, { cached: true });
+
+    const { result } = renderHook(() => useSetProduction("a1"), {
+      wrapper: Wrapper,
+    });
+    await act(() => result.current.mutateAsync({ versionId: "v2" }));
+
+    expect(client.getQueryState(agentKeys.connected)?.isInvalidated).toBe(true);
+  });
 
   it("refreshAfterAgentEnvironmentBuild invalidates agent detail, environments, connected, versions, and my environments list", async () => {
     const { client } = makeWrapper();
