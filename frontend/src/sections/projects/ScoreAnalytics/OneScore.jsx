@@ -204,8 +204,14 @@ export default function OneScore({
       openLinks(projectId, label, items, { ...range, ...narrowed }, now),
     [projectId, label, range, now],
   );
-  const linksOfGroup = groupLinksOf(projectId, label, range, now);
   const found = useWhere(projectId, report, given);
+  // A group counts the scores that were sorted, which can be the newest alone.
+  const linksOfGroup = groupLinksOf(
+    projectId,
+    label,
+    { ...range, from: found.where?.counted_from ?? range.from },
+    now,
+  );
   const { opened, open, move, readOn, close } = useOpened();
   const trend = trendSlots(report.trend, {
     step: report.trend_step,

@@ -207,6 +207,7 @@ const preprocessMarkdown = (text) => {
 
 const CellMarkdown = ({
   text,
+  preserveText = false,
   fontSize = 14,
   spacing = 8,
   headingSizes = {
@@ -219,6 +220,8 @@ const CellMarkdown = ({
     code: 12,
   },
 }) => {
+  const storedText = typeof text === "string" ? text : "";
+  const source = preserveText ? storedText : preprocessMarkdown(text);
   return (
     <MarkdownContainer
       fontSize={fontSize}
@@ -229,7 +232,7 @@ const CellMarkdown = ({
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, [rehypeSanitize, customSanitizeSchema]]}
       >
-        {preprocessMarkdown(text)}
+        {source}
       </Markdown>
     </MarkdownContainer>
   );
@@ -237,6 +240,8 @@ const CellMarkdown = ({
 
 CellMarkdown.propTypes = {
   text: PropTypes.string,
+  // Render stored text as written (conversation turns): skip preprocessMarkdown.
+  preserveText: PropTypes.bool,
   fontSize: PropTypes.number,
   spacing: PropTypes.number,
   headingSizes: PropTypes.shape({

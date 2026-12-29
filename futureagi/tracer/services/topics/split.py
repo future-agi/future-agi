@@ -303,9 +303,10 @@ def _attr_measure(fact: dict) -> float | None:
     return None
 
 
-def _meta(measure_id: str) -> tuple[str, bool]:
+def _meta(measure_id: str, project=None, lens: str = "want") -> tuple[str, bool]:
     """The measure's unit and direction, from measures.py when it knows the
-    id, else from the built-in table."""
+    id (the project's catalog when a project is given), else from the
+    built-in table."""
     unit, hib = _LOCAL_META.get(measure_id, (None, None))
     if unit is None and measure_id.startswith("eval:"):
         unit, hib = "pct", True
@@ -315,17 +316,22 @@ def _meta(measure_id: str) -> tuple[str, bool]:
     try:
         from tracer.services.topics import measures as topic_measures
 
-        unit = topic_measures.unit_of(measure_id) or unit
+        if project is not None:
+            unit = topic_measures.describe(project, measure_id, lens)["unit"] or unit
+        else:
+            unit = topic_measures.unit_of(measure_id) or unit
         hib = bool(topic_measures.higher_is_better(measure_id))
     except (ImportError, AttributeError, KeyError, ValueError):
         pass
     return unit or "pct", True if hib is None else bool(hib)
 
 
-def _measure(measure_id: str, source: str) -> _Measure:
+def _measure(
+    measure_id: str, source: str, project=None, lens: str = "want"
+) -> _Measure:
     """The per-unit reading of a measure and how a group of units adds up,
     kept in step with measures.value() (the parity test checks it)."""
-    unit, hib = _meta(measure_id)
+    unit, hib = _meta(measure_id, project, lens)
     bridge = source == BRIDGE
     if measure_id in _RATE_OUTCOMES:
         wanted = _RATE_OUTCOMES[measure_id]
@@ -418,7 +424,7 @@ def _measure(measure_id: str, source: str) -> _Measure:
     return _Measure(measure_id, unit, hib, per_unit=lambda fact: None, fallback=True)
 
 
-def _live_measure(project, measure_id: str, window) -> _Measure:
+def _live_measure(project, measure_id: str, window, lens: str = "want") -> _Measure:
     """The measure of a live split, one the database can count every unit's
     reading of (``_group_plan``). The thumbs-down rate reads the project's
     thumbs-down attribute, found once in the window's facts as the Topics
@@ -426,15 +432,26 @@ def _live_measure(project, measure_id: str, window) -> _Measure:
     reads the same one. Without such an attribute no unit has a reading, nor
     on an id measures.py refuses: every value is null, a settled answer that
     asking again would not change."""
-    from tracer.services.topics import analytics
+    from tracer.services.topics import analytics, measures
 
-    asked = _measure(measure_id, LIVE)
+    asked = _measure(measure_id, LIVE, project, lens)
     try:
         found = analytics.resolved_measure(project, measure_id, window)
     except ValueError:
         return asked
     if found is None:
         return asked
+    # A thumbs annotation's votes are read only from the id found here, so
+    # an asked ``thumbs:`` id stays the fallback (``_measure``).
+    voted = measures.votes_key(found)
+    if voted is not None:
+        return _Measure(
+            found,
+            asked.unit,
+            asked.hib,
+            per_unit=lambda fact: measures.vote_of(fact.get("mraw")),
+            needs=("attrs", voted),
+        )
     return replace(_measure(found, LIVE), unit=asked.unit, hib=asked.hib)
 
 
@@ -1667,6 +1684,15 @@ def _group_plan(measure: _Measure) -> _GroupPlan | None:
                 {"mraw": {"passed": g["m_passed"], "score": x}}
             ),
         )
+    from tracer.services.topics import measures
+
+    voted = measures.votes_key(mid)
+    if voted is not None:
+        return _GroupPlan(
+            {"m_vote": (measures.vote_value(voted, "fact__"), False)},
+            # A raw read may give the number as a Decimal.
+            lambda g: None if g["m_vote"] is None else float(g["m_vote"]),
+        )
     if measure.needs and measure.needs[0] == "attrs":
         key = measure.needs[1]
         entry = KeyTransform(key, "fact__attrs")
@@ -2527,7 +2553,7 @@ def suggest(
     return _suggest(
         project,
         lens=lens,
-        measure=_measure(measure_id, source),
+        measure=_measure(measure_id, source, project, lens),
         window=window,
         unit_ids=unit_ids,
         source=source,
@@ -2628,8 +2654,10 @@ def split(
         assert reason is not None
         return _result(prop_out, read.rule, blocked=_blocked("ineligible", reason))
 
-    asked = _measure(measure_id, source)
-    measure = asked if source == BRIDGE else _live_measure(project, measure_id, window)
+    asked = _measure(measure_id, source, project, lens)
+    measure = (
+        asked if source == BRIDGE else _live_measure(project, measure_id, window, lens)
+    )
     run = _run(project, run_id) if source == BRIDGE else None
     unit = "sessions" if source == BRIDGE else _config_unit(project)
     unit_many = _unit_many(project, unit, source)
@@ -2881,7 +2909,7 @@ def read_batch(
 
     from tracer.services.topics import store
 
-    measure = _live_measure(project, measure_id, window)
+    measure = _live_measure(project, measure_id, window, lens)
     unit = _config_unit(project)
     reads: list[_Read] = []
     seen: set[tuple] = set()

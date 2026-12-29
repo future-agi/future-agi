@@ -234,8 +234,9 @@ def _labels_with_rendered_annotations(project_id, span_ids, label_ids):
         project_id=str(project_id), annotation_label_ids=[str(x) for x in label_ids]
     )
     query, params = builder.build_annotation_query([str(s) for s in span_ids])
-    rows, _types, _ms = get_clickhouse_client().execute_read(query, params)
-    return {str(r[1]) for r in rows if r}
+    rows, columns, _ms = get_clickhouse_client().execute_read(query, params)
+    label_index = [column[0] for column in columns].index("label_id")
+    return {str(r[label_index]) for r in rows if r}
 
 
 @pytest.mark.django_db

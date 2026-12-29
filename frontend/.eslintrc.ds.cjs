@@ -114,7 +114,13 @@ module.exports = {
     "src/assets/**",
   ],
   // The plugins let existing eslint-disable comments resolve.
-  plugins: ["react", "react-hooks", "react-refresh", "@typescript-eslint"],
+  plugins: [
+    "react",
+    "react-hooks",
+    "react-refresh",
+    "@typescript-eslint",
+    "@tanstack/query",
+  ],
   overrides: [
     {
       files: ["**/*.ts", "**/*.tsx"],

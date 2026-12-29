@@ -24,12 +24,14 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { paths } from "src/routes/paths";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { useIsKnownRead } from "src/sections/topics/explore/observe/observeTopicColumn";
 import { copyToClipboard } from "src/utils/utils";
 import { userPageLink } from "../Insights/insightsLinks";
 import { readerSx } from "./reader/readerStyles";
 import { light } from "./reader/useReaderPlace";
 import { grouped } from "./reader/readerText";
 import { cap } from "./reader/words";
+import { isSecondClick } from "./doubleClick";
 import { AnnotationForm } from "./SessionAnnotations";
 import SessionBar from "./SessionBar";
 import SessionBody from "./SessionBody";
@@ -46,7 +48,10 @@ import {
 } from "./screenWords";
 import useAnswers from "./useAnswers";
 import useBackStep, { useStepLeft } from "./useBackStep";
-import useSessionReading, { readingOfRow } from "./useSessionReading";
+import useSessionReading, {
+  readingOfRow,
+  useReadingAhead,
+} from "./useSessionReading";
 import useSessionWords, { useDrawn } from "./useSessionWords";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
 import useUnitWords from "./useUnitWords";
@@ -197,6 +202,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     useScreenChoices();
   const isInsights = fromTopic || width === "narrow" || !isSession;
   const wantsReading = isInsights || choosesReading;
+  // The list it was opened from may know as much as a topic or the map does.
+  const isListed = useIsKnownRead(projectId, isSession ? sessionId : null);
+  const awaits = wantsReading && (awaitsReading || isListed);
   const alone = useSessionReading({
     wanted: wantsReading,
     projectId,
@@ -205,6 +213,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     after: drawn,
     known,
     topic: fromTopic ? topic : null,
+    awaits,
   });
   // Of a run or a call its row says it until the one answer is there.
   const ofRowRead = useMemo(
@@ -416,6 +425,20 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     [],
   );
 
+  // The next one's reading is read ahead like its words, once this one's is
+  // here.
+  useReadingAhead({
+    projectId,
+    id: nextId,
+    lens: topic?.lens,
+    enabled:
+      wantsReading &&
+      drawn &&
+      alone.may &&
+      !alone.waiting &&
+      Boolean(walk || walked.current),
+  });
+
   // ---- Annotations ----
   // The form stays open from session to session; from Observe's Sessions also
   // the next time.
@@ -434,7 +457,11 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     wanted: labelling,
   });
   const { labels } = answers;
+  // When the form was last asked for with a press. The form itself is made
+  // anew in every session.
+  const openedAt = useRef(0);
   const label = (on) => {
+    if (on) openedAt.current = Date.now();
     const change = () => {
       setLabelling(on);
       if (isObserve) setAnnotating(on);
@@ -554,7 +581,12 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             text: "Annotate",
             tip: "Answer this project's labels (A)",
             count: answers.given.filter((one) => one.who === "you").length,
-            onClick: () => label(!labelling),
+            // The button stands there until the project's labels are known. From
+            // the menu there is no event.
+            onClick: (event) => {
+              if (labelling && isSecondClick(event, openedAt)) return;
+              label(!labelling);
+            },
           },
         ]
       : []),
@@ -1002,9 +1034,11 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             words={status === words.status ? words : { ...words, status }}
             session={session}
             fromTopic={fromTopic}
-            awaitsReading={awaitsReading && wantsReading}
+            awaitsReading={awaits}
             drawn={drawn}
-            labels={outcomeLabels}
+            // The opener's words are short ones, made for a legend. A session
+            // is opened from many places, and says the same in all of them.
+            labels={isSession ? undefined : outcomeLabels}
             can={canJudge}
             judges={judges}
             removal={removal}
@@ -1035,6 +1069,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
                       hasNext={Boolean(
                         near?.nextId || near?.waiting || near?.failed,
                       )}
+                      openedAt={openedAt}
                       onNext={() => step(1)}
                       onClose={() => label(false)}
                       onAddLabel={() => setAdding(true)}
@@ -1085,7 +1120,10 @@ const SessionScreen = React.forwardRef(function SessionScreen(
           root.current?.querySelector("[data-action='annotate']") ??
           moreRef.current
         }
-        onClose={closeNoLabels}
+        // What it lies on covers the button, and takes its second click.
+        onClose={(event) => {
+          if (!isSecondClick(event, openedAt)) closeNoLabels();
+        }}
         // Over the button at the foot of the column, or under the menu.
         anchorOrigin={{
           vertical: wide ? "top" : "bottom",

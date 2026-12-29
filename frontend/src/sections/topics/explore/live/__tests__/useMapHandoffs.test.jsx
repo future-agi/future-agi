@@ -39,7 +39,7 @@ const dots = (source, n) =>
     day: "2026-12-12",
   }));
 
-function handoffs(unit = "sessions") {
+function handoffs(unit = "sessions", extra = {}) {
   const onNavigate = vi.fn();
   const { result } = renderHook(() =>
     useMapHandoffs({
@@ -47,9 +47,11 @@ function handoffs(unit = "sessions") {
       lens: "want",
       meta: { unit, unit_label: { one: "session", many: "sessions" } },
       onNavigate,
+      ...extra,
     }),
   );
-  return { open: result.current.sessions, onNavigate };
+  const { sessions, ask } = result.current;
+  return { open: sessions, ask, onNavigate };
 }
 
 const landed = (onNavigate) => new URL(onNavigate.mock.calls[0][0], "http://x");
@@ -80,6 +82,29 @@ describe("Open in Sessions from the map", () => {
     const url = landed(onNavigate);
     expect(url.pathname).toBe("/dashboard/observe/p1/llm-tracing");
     expect(url.searchParams.get("topic")).toBe(`want:${REFUND_ID}`);
+  });
+
+  // The map reads two weeks and counts the one drawn: a list of both held
+  // about twice what the group said.
+  it("lists the days drawn, while Ask reads the whole of the map's window", () => {
+    const end = "2026-12-15T00:00:00.000Z";
+    const range = { start: "2026-12-01T00:00:00.000Z", end, filters: [] };
+    const drawn = { start: "2026-12-08T00:00:00.000Z", end };
+    const listed = (points, topic, picked) => {
+      const { open, onNavigate } = handoffs("sessions", { range, drawn });
+      open(points, topic, picked);
+      const { searchParams } = landed(onNavigate);
+      const dates = JSON.parse(searchParams.get("sessionDateFilter"));
+      return dates.dateFilter.map((at) => new Date(at).toISOString());
+    };
+    const week = [drawn.start, end];
+    expect(listed(dots(REFUNDS, 5), REFUNDS)).toEqual(week);
+    // A selection mostly in one topic opens the same list.
+    expect(listed(dots(REFUNDS, 5), null, true)).toEqual(week);
+    const { ask, onNavigate } = handoffs("sessions", { range, drawn });
+    ask(dots(REFUNDS, 5), REFUNDS);
+    const seed = readHandoff(landed(onNavigate).searchParams.get("seed"));
+    expect(seed.window).toEqual([range.start, end]);
   });
 
   it("opens a selection mostly in one topic as that topic, saying how much", () => {

@@ -513,6 +513,99 @@ def test_historical_stats_token_usage(ch, project_id):
     assert stddev == pytest.approx(200.0**0.5, rel=1e-6)  # sample stddev
 
 
+def _steady_spans(
+    project_id: str, end: datetime, minutes: int, **kw: Any
+) -> list[dict[str, Any]]:
+    """One span per minute, at ``end - j min - 30 s`` for j in 0..minutes-1."""
+    rows = []
+    for j in range(minutes):
+        ts = end - timedelta(minutes=j, seconds=30)
+        rows.append(_span(project_id, start_time=ts, created_at=ts, **kw))
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("metric_type", "span_kw", "per_minute"),
+    [
+        (MonitorMetricTypeChoices.COUNT_OF_ERRORS, {"status": "ERROR"}, 1.0),
+        (MonitorMetricTypeChoices.TOKEN_USAGE, {"total_tokens": 100}, 100.0),
+    ],
+)
+@pytest.mark.parametrize("alert_frequency", [5, 120])
+def test_historical_stats_steady_traffic_is_per_alert_window(
+    ch, project_id, metric_type, span_kw, per_minute, alert_frequency
+):
+    """Steady traffic: the baseline mean is one alert window's total, the
+    same unit as the current value the evaluator compares with it."""
+    _seed_spans(ch, _steady_spans(project_id, NOW, 60 * 26, **span_kw))
+    m = _monitor(project_id, metric_type, alert_frequency=alert_frequency)
+    end = NOW - timedelta(minutes=5)
+    mean, stddev = _get_historical_stats(m, end - timedelta(days=1), end)
+    assert mean == pytest.approx(per_minute * alert_frequency)
+    assert stddev == pytest.approx(0.0, abs=1e-9)
+
+
+def test_historical_stats_drops_a_partial_oldest_window(ch, project_id):
+    # 60-min lookback, 45-min window: one whole window, no 15-min remainder.
+    _seed_spans(ch, _steady_spans(project_id, NOW, 120, status="ERROR"))
+    m = _monitor(
+        project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, alert_frequency=45
+    )
+    mean, stddev = _get_historical_stats(m, NOW - timedelta(minutes=60), NOW)
+    assert mean == pytest.approx(45.0)
+    assert stddev == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("end_offset", "lookback", "alert_frequency"),
+    [
+        # Widened to [h+1:50, h+2:35): starts before the hour of the lookback.
+        (timedelta(hours=2, minutes=35), 30, 45),
+        # Widened to [h+0:30, h+2:30): two hours, starting an hour earlier.
+        (timedelta(hours=2, minutes=30), 60, 120),
+    ],
+)
+def test_historical_stats_widens_a_short_lookback_to_one_window(
+    ch, project_id, end_offset, lookback, alert_frequency
+):
+    base = (NOW - timedelta(days=2)).replace(minute=0, second=0)
+    _seed_spans(
+        ch, _steady_spans(project_id, base + timedelta(hours=3), 180, status="ERROR")
+    )
+    m = _monitor(
+        project_id,
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+        alert_frequency=alert_frequency,
+    )
+    end = base + end_offset
+    mean, _ = _get_historical_stats(m, end - timedelta(minutes=lookback), end)
+    # The scan bounds follow the widened range, so every minute of it counts.
+    assert mean == pytest.approx(float(alert_frequency))
+
+
+def test_historical_stats_window_buckets_end_at_the_range_end(ch, project_id):
+    """A burst in the newest window stays in one bucket: the buckets end at
+    the range end, like the evaluated window ends at the check time."""
+    end = NOW - timedelta(minutes=1)
+    burst = [end - timedelta(seconds=s) for s in range(10, 290, 28)]
+    rows = [
+        _span(project_id, status="ERROR", start_time=ts, created_at=ts) for ts in burst
+    ]
+    rows += _steady_spans(project_id, end - timedelta(minutes=30), 30, status="ERROR")
+    _seed_spans(ch, rows)
+    m = _monitor(
+        project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, alert_frequency=5
+    )
+    mean, stddev = _get_historical_stats(
+        m, end - timedelta(minutes=60), end + timedelta(microseconds=250_000)
+    )
+    # Windows with spans: one burst window of 10 and six steady windows of 5.
+    assert len(burst) == 10
+    assert mean == pytest.approx((10 + 6 * 5) / 7)
+    # Sample stddev of [10, 5, 5, 5, 5, 5, 5].
+    assert stddev == pytest.approx((1050 / 49 / 6) ** 0.5, rel=1e-6)
+
+
 # --- End-to-end: real monitor row -> real alert log ---------------------------
 
 
@@ -637,6 +730,45 @@ def test_end_to_end_percentage_change_fires_from_a_clean_baseline(ch, observe_pr
 
     out = get_percentage_change_metric_graph_data(monitor)
     assert out["alert_bar_data"][-1]["status"] == "critical"
+
+
+@pytest.mark.django_db
+def test_end_to_end_steady_errors_with_a_short_window_stay_healthy(ch, observe_project):
+    """1 error a minute, 5-minute window: 5 now against a previous mean of 5
+    errors per window, so no alert, no critical bar and no preview fire."""
+    from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+    from tracer.utils.monitor import process_monitor_task
+    from tracer.utils.monitor_graphs import get_percentage_change_metric_graph_data
+    from tracer.utils.monitor_preview import get_threshold_preview
+
+    pid = str(observe_project.id)
+    _seed_spans(ch, _steady_spans(pid, NOW, 60 * 25, status="ERROR"))
+    monitor = UserAlertMonitor.objects.create(
+        organization=observe_project.organization,
+        project=observe_project,
+        name="E2E steady errors",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="percentage_change",
+        critical_threshold_value=50,
+        warning_threshold_value=20,
+        alert_frequency=5,
+        auto_threshold_time_window=60 * 24,
+    )
+    process_monitor_task._original_func(
+        str(monitor.id), (NOW + timedelta(seconds=30)).isoformat()
+    )
+    assert UserAlertMonitorLog.objects.filter(alert=monitor).count() == 0
+
+    out = get_percentage_change_metric_graph_data(monitor)
+    statuses = {bar["status"] for bar in out["alert_bar_data"]}
+    assert statuses and statuses <= {"healthy"}
+
+    preview = get_threshold_preview(
+        monitor, now=(NOW + timedelta(seconds=30)).replace(tzinfo=UTC)
+    )
+    assert preview["evaluated_count"] > 0
+    assert preview["fire_count"] == 0
 
 
 @pytest.mark.django_db

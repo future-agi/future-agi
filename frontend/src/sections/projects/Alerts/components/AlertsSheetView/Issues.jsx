@@ -38,6 +38,8 @@ import logger from "src/utils/logger";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 
+const ISSUES_BLOCK_SIZE = 10;
+
 // Below sm the issues panel is about 320 px wide. Shared out by flex, the Issue
 // column fell to 36 px and its header read "I". On a phone every column keeps a
 // width its header and its cells read in, and the grid scrolls sideways inside
@@ -398,6 +400,7 @@ export default function Issues() {
       try {
         const rawParams = {
           page_number: p,
+          page_size: ISSUES_BLOCK_SIZE,
           search_text: debouncedSearchTerm,
           sort_by: sort_by || undefined,
           sort_direction,
@@ -413,7 +416,7 @@ export default function Issues() {
           return;
         }
 
-        const rows = data?.result?.table ?? [];
+        const rows = data?.result?.logs?.results ?? [];
 
         const transaction = {
           update: rows,
@@ -678,11 +681,11 @@ export default function Issues() {
           columnDefs={shownColumnDefs}
           defaultColDef={defaultColDef}
           {...gridOptions}
-          serverSideInitialRowCount={10}
+          serverSideInitialRowCount={ISSUES_BLOCK_SIZE}
           rowModelType="serverSide"
           serverSideStoreType="partial"
           suppressContextMenu={true}
-          cacheBlockSize={10}
+          cacheBlockSize={ISSUES_BLOCK_SIZE}
           serverSideDatasource={dataSource}
           suppressServerSideFullWidthLoadingRow={true}
           onRowSelected={onSelectionChanged}
