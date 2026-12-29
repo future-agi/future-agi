@@ -1,16 +1,15 @@
 import React from "react";
 import Button from "@mui/material/Button";
-import CircularProgress from "@mui/material/CircularProgress";
 import Stack from "@mui/material/Stack";
-import ErrorState from "src/components/error-state";
-import Iconify from "src/components/iconify";
+import ErrorState, { RetryButton } from "src/components/error-state";
 import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 
 export interface VersionLoadErrorProps {
   error: unknown;
   onRetry: () => unknown;
   retrying?: boolean;
-  onOpenActiveVersion?: () => void;
+  recoveryLabel?: string;
+  onRecover?: () => void;
   sx?: Record<string, unknown>;
 }
 
@@ -18,35 +17,20 @@ export default function VersionLoadError({
   error,
   onRetry,
   retrying = false,
-  onOpenActiveVersion,
+  recoveryLabel,
+  onRecover,
   sx,
 }: VersionLoadErrorProps) {
-  const action = onOpenActiveVersion ? (
+  const action = recoveryLabel ? (
     <Stack direction="row" spacing={1}>
-      <Button
-        variant="outlined"
-        color="inherit"
-        size="small"
-        aria-busy={retrying ? "true" : undefined}
-        startIcon={
-          retrying ? (
-            <CircularProgress size={14} color="inherit" />
-          ) : (
-            <Iconify icon="solar:refresh-linear" width={14} />
-          )
-        }
-        onClick={onRetry}
-        disabled={retrying}
-      >
-        {retrying ? "Retrying…" : "Retry"}
-      </Button>
+      <RetryButton onClick={onRetry} retrying={retrying} />
       <Button
         variant="contained"
         color="primary"
         size="small"
-        onClick={onOpenActiveVersion}
+        onClick={onRecover}
       >
-        Open active version
+        {recoveryLabel}
       </Button>
     </Stack>
   ) : undefined;

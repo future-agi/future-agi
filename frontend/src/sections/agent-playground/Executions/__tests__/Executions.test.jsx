@@ -210,4 +210,66 @@ describe("execution history", () => {
       history.close();
     }
   });
+
+  it("keeps loaded rows and offers a retry when the next page fails", async () => {
+    const history = openHistory();
+    try {
+      await screen.findByText("a-latest");
+      history.request.mockRejectedValueOnce({
+        status: false,
+        result: "Internal server error",
+        statusCode: 500,
+      });
+      let el = screen.getByText("Success");
+      while (el && getComputedStyle(el).overflowY !== "auto")
+        el = el.parentElement;
+      fireEvent.scroll(el);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Couldn't load more executions",
+      );
+      expect(screen.getByText("Success")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("Failed")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      history.close();
+    }
+  });
+
+  it("keeps the error up with a busy button while the first load is retried", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const request = vi
+      .spyOn(axios, "get")
+      .mockRejectedValueOnce({
+        status: false,
+        result: "Internal server error",
+        statusCode: 500,
+      })
+      .mockReturnValue(new Promise(() => {}));
+
+    window.history.replaceState({}, "", "/history/a");
+    const view = render(
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route path="/history/:agentId" element={<Executions />} />
+        </Routes>
+      </QueryClientProvider>,
+    );
+
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      expect(
+        await screen.findByRole("button", { name: /Retrying/ }),
+      ).toBeDisabled();
+      expect(screen.getByText("Couldn't load executions")).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+      request.mockRestore();
+    }
+  });
 });

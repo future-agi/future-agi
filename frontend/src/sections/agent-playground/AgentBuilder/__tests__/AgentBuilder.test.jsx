@@ -92,6 +92,10 @@ const versionResponse = (id = VERSION_ID, versionNumber = 1) => ({
   },
 });
 
+const versionsResponse = (versions) => ({
+  data: { result: { versions, metadata: { next_page: null } } },
+});
+
 const SERVER_ERROR = {
   status: false,
   result: "Internal server error",
@@ -132,10 +136,15 @@ describe("AgentBuilder", () => {
       version_name: "Version 1",
     });
 
-    const getSpy = vi
-      .spyOn(axios, "get")
-      .mockRejectedValueOnce(SERVER_ERROR)
-      .mockResolvedValueOnce(versionResponse());
+    let versionCalls = 0;
+    vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(versionsResponse([]));
+      }
+      versionCalls += 1;
+      if (versionCalls === 1) return Promise.reject(SERVER_ERROR);
+      return Promise.resolve(versionResponse());
+    });
 
     const { view, queryClient } = renderBuilder(
       `/dashboard/agents/playground/${GRAPH_ID}/build?version=${VERSION_ID}`,
@@ -158,7 +167,7 @@ describe("AgentBuilder", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
       expect(await screen.findByTestId("graph-view")).toBeInTheDocument();
-      expect(getSpy).toHaveBeenCalledTimes(2);
+      expect(versionCalls).toBe(2);
     } finally {
       view.unmount();
       queryClient.clear();
@@ -174,7 +183,9 @@ describe("AgentBuilder", () => {
     });
 
     const getSpy = vi.spyOn(axios, "get").mockImplementation((url) => {
-      if (url === endpoints.agentPlayground.versionDetail(GRAPH_ID, VERSION_ID)) {
+      if (
+        url === endpoints.agentPlayground.versionDetail(GRAPH_ID, VERSION_ID)
+      ) {
         return Promise.resolve(versionResponse());
       }
       throw new Error(`Unexpected request: ${url}`);
@@ -213,7 +224,9 @@ describe("AgentBuilder", () => {
     );
 
     try {
-      expect(await screen.findByText("No version available")).toBeInTheDocument();
+      expect(
+        await screen.findByText("No version available"),
+      ).toBeInTheDocument();
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
       expect(getSpy).not.toHaveBeenCalled();
 
@@ -235,6 +248,14 @@ describe("AgentBuilder", () => {
 
     const badVersionId = "deleted-version";
     vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(
+          versionsResponse([
+            { id: "v-draft", version_number: 2, status: "draft" },
+            { id: VERSION_ID, version_number: 1, status: "active" },
+          ]),
+        );
+      }
       if (
         url === endpoints.agentPlayground.versionDetail(GRAPH_ID, badVersionId)
       ) {
@@ -244,7 +265,9 @@ describe("AgentBuilder", () => {
           statusCode: 404,
         });
       }
-      if (url === endpoints.agentPlayground.versionDetail(GRAPH_ID, VERSION_ID)) {
+      if (
+        url === endpoints.agentPlayground.versionDetail(GRAPH_ID, VERSION_ID)
+      ) {
         return Promise.resolve(versionResponse());
       }
       throw new Error(`Unexpected request: ${url}`);
@@ -259,7 +282,7 @@ describe("AgentBuilder", () => {
         await screen.findByText("Couldn't load this version"),
       ).toBeInTheDocument();
       fireEvent.click(
-        screen.getByRole("button", { name: "Open active version" }),
+        await screen.findByRole("button", { name: "Open active version" }),
       );
 
       await waitFor(() => {

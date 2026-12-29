@@ -29,10 +29,17 @@ import RunAgentPanel from "./RunAgentPanel/RunAgentPanel";
 import { useGetVersionDetail } from "src/api/agent-playground/agent-playground";
 import { useQueryClient } from "@tanstack/react-query";
 import { VERSION_STATUS } from "../utils/constants";
-import { useParams, useSearchParams, Navigate, useNavigate } from "react-router-dom";
+import {
+  useParams,
+  useSearchParams,
+  Navigate,
+  useNavigate,
+} from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import useExecutionSync from "../hooks/useExecutionSync";
 import useCanEditAgent from "../hooks/useCanEditAgent";
+import useLoadError from "../hooks/useLoadError";
+import useRecoveryVersion from "../hooks/useRecoveryVersion";
 import { PLAYGROUND_AGENTS_PATH } from "../agentsTabs";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
@@ -79,22 +86,19 @@ export default function AgentBuilder() {
   const graphId = agentId;
   const fallbackVersionId = parseUrlVersionId(currentAgent?.version_id);
   const versionId = urlVersionId ?? fallbackVersionId;
-  const {
-    data: versionData,
-    isLoading: isVersionLoading,
-    isError: isVersionError,
-    error: versionError,
-    refetch: refetchVersion,
-    isRefetching: isVersionRefetching,
-  } = useGetVersionDetail(graphId, versionId, {
+  const versionQuery = useGetVersionDetail(graphId, versionId, {
     staleTime: Infinity,
     meta: { errorHandled: true },
   });
-  const hasVersionLoadError = isVersionError && !versionData;
+  const {
+    data: versionData,
+    isLoading: isVersionLoading,
+    refetch: refetchVersion,
+  } = versionQuery;
+  const versionLoad = useLoadError(versionQuery);
+  const hasVersionLoadError = versionLoad.failed;
+  const recovery = useRecoveryVersion(graphId, versionId, hasVersionLoadError);
   const hasMissingVersion = !versionId && Boolean(currentAgent);
-  const canOpenActiveVersion = Boolean(
-    fallbackVersionId && fallbackVersionId !== versionId,
-  );
 
   useEffect(() => {
     if (!versionData) return;
@@ -233,23 +237,22 @@ export default function AgentBuilder() {
     setShowOutput(false);
   }, [setShowOutput]);
 
-  const handleOpenActiveVersion = useCallback(() => {
-    if (!fallbackVersionId) return;
+  const handleRecover = useCallback(() => {
+    if (!recovery?.id) return;
     const nextParams = new URLSearchParams(searchParams);
-    nextParams.set("version", fallbackVersionId);
+    nextParams.set("version", recovery.id);
     setSearchParams(nextParams, { replace: true });
-  }, [fallbackVersionId, searchParams, setSearchParams]);
+  }, [recovery?.id, searchParams, setSearchParams]);
 
   const renderCanvasContent = () => {
     if (hasVersionLoadError) {
       return (
         <VersionLoadError
-          error={versionError}
+          error={versionLoad.error}
           onRetry={() => refetchVersion()}
-          retrying={isVersionRefetching}
-          onOpenActiveVersion={
-            canOpenActiveVersion ? handleOpenActiveVersion : undefined
-          }
+          retrying={versionLoad.retrying}
+          recoveryLabel={recovery?.label}
+          onRecover={handleRecover}
         />
       );
     }

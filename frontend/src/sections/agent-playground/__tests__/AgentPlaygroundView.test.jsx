@@ -9,10 +9,7 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
-import {
-  resetAgentPlaygroundStore,
-  useAgentPlaygroundStore,
-} from "../store";
+import { resetAgentPlaygroundStore, useAgentPlaygroundStore } from "../store";
 import AgentPlaygroundView from "../AgentPlaygroundView";
 
 vi.mock("../components/Header", () => ({
@@ -42,11 +39,13 @@ vi.mock("../hooks/usePrefillRowVariables", () => ({
 const GRAPH_ID = "graph-1";
 const ACTIVE_VERSION_ID = "v-active";
 
-const graphResponse = (activeVersion = {
-  id: ACTIVE_VERSION_ID,
-  version_number: 2,
-  status: "active",
-}) => ({
+const graphResponse = (
+  activeVersion = {
+    id: ACTIVE_VERSION_ID,
+    version_number: 2,
+    status: "active",
+  },
+) => ({
   data: {
     result: {
       id: GRAPH_ID,
@@ -68,6 +67,18 @@ const versionResponse = (id = ACTIVE_VERSION_ID, versionNumber = 2) => ({
     },
   },
 });
+
+const versionsResponse = (versions) => ({
+  data: { result: { versions, metadata: { next_page: null } } },
+});
+
+const ACTIVE_ROW = {
+  id: ACTIVE_VERSION_ID,
+  version_number: 2,
+  status: "active",
+};
+
+const DRAFT_ROW = { id: "v-draft", version_number: 3, status: "draft" };
 
 const SERVER_ERROR = {
   status: false,
@@ -117,9 +128,9 @@ describe("AgentPlaygroundView", () => {
 
     try {
       await waitFor(() => {
-        expect(useAgentPlaygroundStore.getState().currentAgent?.version_id).toBe(
-          ACTIVE_VERSION_ID,
-        );
+        expect(
+          useAgentPlaygroundStore.getState().currentAgent?.version_id,
+        ).toBe(ACTIVE_VERSION_ID);
       });
       expect(window.location.search).toBe(`?version=${ACTIVE_VERSION_ID}`);
       expect(getSpy).not.toHaveBeenCalledWith(
@@ -190,9 +201,14 @@ describe("AgentPlaygroundView", () => {
     const badVersionId = "missing-version";
     vi.spyOn(axios, "get").mockImplementation((url) => {
       if (url === endpoints.agentPlayground.graphDetail(GRAPH_ID)) {
-        return Promise.resolve(graphResponse());
+        return Promise.resolve(graphResponse(DRAFT_ROW));
       }
-      if (url === endpoints.agentPlayground.versionDetail(GRAPH_ID, badVersionId)) {
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(versionsResponse([DRAFT_ROW, ACTIVE_ROW]));
+      }
+      if (
+        url === endpoints.agentPlayground.versionDetail(GRAPH_ID, badVersionId)
+      ) {
         return Promise.reject({
           status: false,
           result: "Version not found",
@@ -237,6 +253,9 @@ describe("AgentPlaygroundView", () => {
       if (url === endpoints.agentPlayground.graphDetail(GRAPH_ID)) {
         return Promise.resolve(graphResponse());
       }
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(versionsResponse([ACTIVE_ROW]));
+      }
       if (
         url ===
         endpoints.agentPlayground.versionDetail(GRAPH_ID, ACTIVE_VERSION_ID)
@@ -264,6 +283,93 @@ describe("AgentPlaygroundView", () => {
 
       expect(await screen.findByTestId("builder-outlet")).toBeInTheDocument();
       expect(versionCalls).toBe(2);
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
+  });
+
+  it("offers the latest version by that name when no version is active", async () => {
+    vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (url === endpoints.agentPlayground.graphDetail(GRAPH_ID)) {
+        return Promise.resolve(graphResponse(DRAFT_ROW));
+      }
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(versionsResponse([DRAFT_ROW]));
+      }
+      return Promise.reject(SERVER_ERROR);
+    });
+
+    const { view, queryClient } = renderPlayground(
+      `/dashboard/agents/playground/${GRAPH_ID}/build?version=missing-version`,
+    );
+
+    try {
+      expect(
+        await screen.findByRole("button", { name: "Open latest version" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Open active version" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
+  });
+
+  it("keeps the agent error screen up with a busy button while the retry runs", async () => {
+    vi.spyOn(axios, "get")
+      .mockRejectedValueOnce(SERVER_ERROR)
+      .mockReturnValue(new Promise(() => {}));
+
+    const { view, queryClient } = renderPlayground(
+      `/dashboard/agents/playground/${GRAPH_ID}/build`,
+    );
+
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+      expect(
+        await screen.findByRole("button", { name: /Retrying/ }),
+      ).toBeDisabled();
+      expect(screen.getByText("Couldn't load this agent")).toBeInTheDocument();
+      expect(screen.queryByTestId("playground-header")).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
+  });
+
+  it("keeps the version error and its message up while the retry runs", async () => {
+    let versionCalls = 0;
+    vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (url === endpoints.agentPlayground.graphDetail(GRAPH_ID)) {
+        return Promise.resolve(graphResponse());
+      }
+      if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+        return Promise.resolve(versionsResponse([ACTIVE_ROW]));
+      }
+      versionCalls += 1;
+      if (versionCalls > 1) return new Promise(() => {});
+      return Promise.reject({
+        status: false,
+        result: "Version not found",
+        statusCode: 404,
+      });
+    });
+
+    const { view, queryClient } = renderPlayground(
+      `/dashboard/agents/playground/${GRAPH_ID}/build?version=missing-version`,
+    );
+
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+      expect(
+        await screen.findByRole("button", { name: /Retrying/ }),
+      ).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Version not found");
+      expect(screen.queryByTestId("playground-header")).not.toBeInTheDocument();
     } finally {
       view.unmount();
       queryClient.clear();
