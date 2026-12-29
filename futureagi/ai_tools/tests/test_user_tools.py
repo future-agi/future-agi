@@ -2660,8 +2660,15 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
 
     membership = _org_membership_of(removed, tool_context.organization)
     if allowed:
+        # Invited again, and back only once the account accepts.
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        assert not _has_active_access(removed, tool_context.organization)
+        invite = OrganizationInvite.objects.get(
+            organization=tool_context.organization, target_email=removed.email
+        )
+        invite.accept(removed)
+        membership.refresh_from_db()
         assert membership.is_active
         return
     assert result.data["results"] == [], result.content
@@ -2705,12 +2712,25 @@ def test_a_removed_member_comes_back_at_the_invites_level(
     assert result.data["errors"] == [], result.content
     [reported] = result.data["results"]
     assert (reported["status"], reported["organization_role"]) == (
-        "existing",
+        "pending",
         "Member",
     )
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=removed.email
+    )
+    assert (invite.status, invite.level) == (InviteStatus.PENDING, Level.MEMBER)
+    # Until the account accepts, the row stays inactive at its last level.
+    membership = _org_membership_of(removed, tool_context.organization)
+    assert (membership.level, membership.is_active) == (
+        Level.STRING_TO_LEVEL[removed_role],
+        False,
+    )
+
+    invite.accept(removed)
+
     # The membership Reactivate would restore is active again at the
     # invite's level, Member, not at the last level it held.
-    membership = _org_membership_of(removed, tool_context.organization)
+    membership.refresh_from_db()
     assert (membership.role, membership.level, membership.is_active) == (
         "Member",
         Level.MEMBER,
@@ -2725,9 +2745,7 @@ def test_a_removed_member_comes_back_at_the_invites_level(
         True,
         membership.id,
     )
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization, target_email=removed.email
-    )
+    invite.refresh_from_db()
     assert (invite.status, invite.level) == (InviteStatus.ACCEPTED, Level.MEMBER)
 
 
@@ -2844,16 +2862,20 @@ def test_an_inactive_row_waits_only_on_an_unexpired_pending_invite(
     membership = _org_membership_of(account, tool_context.organization)
     if not expired:
         # The row waits on the invite: the pending invite path, where the
-        # Admin may change their own Admin invite. The account is active,
-        # so the invite is accepted.
+        # Admin may change their own Admin invite. It names the account and
+        # stays pending until the account accepts it.
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
         assert (pending.status, pending.level, pending.accepted_by_id) == (
-            InviteStatus.ACCEPTED,
+            InviteStatus.PENDING,
             Level.ADMIN,
             account.id,
         )
-        assert (membership.level, membership.is_active) == (Level.ADMIN, True)
+        assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+        assert not _has_active_access(account, tool_context.organization)
+        send.assert_called_once_with(
+            account.email, tool_context.organization, actor.user, offer=pending
+        )
         return
     # An expired invite cannot be accepted, so the row is a removed Admin,
     # which an Admin does not bring back. The invite is left as it was.
@@ -4951,7 +4973,8 @@ def test_an_invite_leaves_an_account_with_only_an_inactive_seat_here_pending(
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email__iexact=email
     )
-    assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, None)
+    # The account has a row here, so the invite names it, as its accept needs.
+    assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, target.id)
     membership = _org_membership_of(target, tool_context.organization)
     assert membership is not None and membership.is_active is False
 
