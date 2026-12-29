@@ -76045,6 +76045,9 @@ export interface EvalTaskLogsResultApi {
   warnings_count: number;
   total_count: number;
   target_count: number;
+  counts_sampled: boolean;
+  /** @minimum 1 */
+  counts_row_limit: number;
   error_groups: EvalTaskLogsErrorGroupApi[];
   warning_groups: EvalTaskLogsWarningGroupApi[];
   error_groups_truncated: boolean;

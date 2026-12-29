@@ -176067,6 +176067,8 @@ export const TracerEvalTaskGetEvalTaskLogsResponse = zod.object({
     warnings_count: zod.number(),
     total_count: zod.number(),
     target_count: zod.number(),
+    counts_sampled: zod.boolean(),
+    counts_row_limit: zod.number().min(1),
     error_groups: zod.array(
       zod.object({
         normalized: zod.string().min(1),

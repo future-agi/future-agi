@@ -372783,6 +372783,8 @@
                 "warnings_count",
                 "total_count",
                 "target_count",
+                "counts_sampled",
+                "counts_row_limit",
                 "error_groups",
                 "warning_groups",
                 "error_groups_truncated",
@@ -372842,6 +372844,15 @@
                 "target_count": {
                     "title": "Target count",
                     "type": "integer"
+                },
+                "counts_sampled": {
+                    "title": "Counts sampled",
+                    "type": "boolean"
+                },
+                "counts_row_limit": {
+                    "title": "Counts row limit",
+                    "type": "integer",
+                    "minimum": 1
                 },
                 "error_groups": {
                     "type": "array",
