@@ -372,6 +372,7 @@ func TestValidateKeyGrantQueryErrorKeepsKeyColumnChecks(t *testing.T) {
 	user, _ := f.orgMember(org, intPtr(3), "Member")
 	f.grant(user, ws, intPtr(3), "workspace_member")
 	api, sec := f.userKey("user", org, &ws, &user)
+	unboundAPI, unboundSec := f.userKey("user", org, nil, &user)
 	scopedAPI, scopedSec := f.userKey("user", org, &ws, &user)
 	f.exec(`UPDATE accounts_orgapikey SET scope = 'observe:read' WHERE api_key = $1`, scopedAPI)
 	retiredAPI, retiredSec := f.userKey("user", org, &ws, &user)
@@ -380,17 +381,25 @@ func TestValidateKeyGrantQueryErrorKeepsKeyColumnChecks(t *testing.T) {
 	r := routingResolver(pool, columnsPresent)
 	r.columns.setScope(columnsPresent)
 	r.columns.setRetiredAt(columnsPresent)
-	if res, err := r.ValidateKey(ctx, api, sec); err != nil || res == nil {
-		t.Fatalf("before the column drop: got res=%+v err=%v", res, err)
+	for name, k := range map[string][2]string{"bound": {api, sec}, "unbound": {unboundAPI, unboundSec}} {
+		if res, err := r.ValidateKey(ctx, k[0], k[1]); err != nil || res == nil {
+			t.Fatalf("%s key before the column drop: got res=%+v err=%v", name, res, err)
+		}
 	}
 
 	f.exec(`ALTER TABLE accounts_workspacemembership DROP COLUMN organization_membership_id`)
-	if res, err := r.ValidateKey(ctx, api, sec); err == nil || res != nil {
-		t.Fatalf("grant query error: got res=%+v err=%v, want an error", res, err)
-	}
-	if r.columns.scopeState() != columnsPresent || r.columns.retiredAtState() != columnsPresent {
-		t.Fatalf("key-column state changed: scope=%v retiredAt=%v",
-			r.columns.scopeState(), r.columns.retiredAtState())
+	// The unbound key goes first so each grant-error wrap is checked on its own.
+	for _, k := range []struct{ name, api, sec string }{
+		{"unbound", unboundAPI, unboundSec},
+		{"bound", api, sec},
+	} {
+		if res, err := r.ValidateKey(ctx, k.api, k.sec); err == nil || res != nil {
+			t.Fatalf("%s key grant query error: got res=%+v err=%v, want an error", k.name, res, err)
+		}
+		if r.columns.scopeState() != columnsPresent || r.columns.retiredAtState() != columnsPresent {
+			t.Fatalf("%s key: key-column state changed: scope=%v retiredAt=%v",
+				k.name, r.columns.scopeState(), r.columns.retiredAtState())
+		}
 	}
 	if res, err := r.ValidateKey(ctx, scopedAPI, scopedSec); err != nil || res != nil {
 		t.Fatalf("scoped key: got res=%+v err=%v, want (nil, nil)", res, err)

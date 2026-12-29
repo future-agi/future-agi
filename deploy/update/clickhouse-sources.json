@@ -399,8 +399,8 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_workspace_grant_test.go",
-      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): testing.T disposable PostgreSQL fixtures, not a shipping entrypoint. The ALTER TABLE statements add scope/retired_at to accounts_orgapikey and drop accounts_workspacemembership.level only in that per-test database through pgx; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
-      "sha256": "d9459322e8a540f6927803ee06c3a18f9e5abc1ca3cc87056aa3b7fb0e62fe1b"
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): testing.T disposable PostgreSQL fixtures, not a shipping entrypoint. The ALTER TABLE statements add scope/retired_at to accounts_orgapikey, and the ALTER TABLE ... DROP COLUMN / DROP TABLE statements drop accounts_workspacemembership.level, accounts_workspacemembership.organization_membership_id and the accounts_workspacemembership table, only in that per-test database through pgx; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
+      "sha256": "c7d6c7ffd6be439de8a22d065f9d6cb10f21ce1efa42966c2e4e3744297b420a"
     },
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
