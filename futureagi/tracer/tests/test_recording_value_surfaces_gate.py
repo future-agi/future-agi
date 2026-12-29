@@ -2475,9 +2475,7 @@ def test_dashboard_url_breakdown_walk_stops_at_its_budget_and_leaves_the_rest(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("path", ["foreground", "worker"])
-def test_dashboard_url_breakdown_12m_small_project_keeps_one_lookup(
-    monkeypatch, path
-):
+def test_dashboard_url_breakdown_12m_small_project_keeps_one_lookup(monkeypatch, path):
     # A small project: the whole 12M lookup fits the read cap, so it stays one
     # statement even when each lookup is slow, and a URL whose only keeping
     # trace is 200 days old is still served with the metric complete.
