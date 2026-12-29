@@ -15,7 +15,7 @@
  * they belong to the workspace-credentials surface, not here. Colours are read
  * from BUILD_TONES.
  */
-import { BUILD_TONES } from "src/sections/simulate/environments/buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 
 export const GAP_STATUS = {
   blocking: { label: "Blocking", color: BUILD_TONES.red, blurb: "A run cannot start until this is answered" },

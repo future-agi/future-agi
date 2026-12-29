@@ -38,7 +38,7 @@ vi.mock("../../connectors/hooks/useConnectorCatalog", () => ({
   useConnectorCatalog: () => ({ data: catalog }),
 }));
 vi.mock("../hooks/useMCPConfig", () => ({
-  useMCPStatus: () => ({}),
+  useMCPStatus: () => ({ data: { features: { tool_call_explorer: true } } }),
   useMCPTools: (...args) => {
     useTools(...args);
     return query;

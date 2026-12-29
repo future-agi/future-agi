@@ -65,7 +65,7 @@ vi.mock("../useAgentRoute", () => ({
   default: () => mocks.route(),
 }));
 
-vi.mock("../usePinnedVersions", () => ({
+vi.mock("src/sections/common/agents/usePinnedVersions", () => ({
   default: () => mocks.pinned(),
 }));
 
@@ -440,7 +440,9 @@ describe("AgentSkillsTab", () => {
     // The card stays and says traces are off; no runtime evidence or read status shows.
     expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
     expect(
-      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+      screen.getByText(
+        /Skill traces are off, so observed status is not shown\./,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Observed · v1")).toBeNull();
     expect(screen.queryByText("Observed")).toBeNull();
@@ -602,7 +604,9 @@ describe("AgentSkillsTab", () => {
     // The card stays, reads no traces and shows no observed status.
     expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
     expect(
-      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+      screen.getByText(
+        /Skill traces are off, so observed status is not shown\./,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Checking traces…")).toBeNull();
     expect(screen.queryByText("Observed")).toBeNull();

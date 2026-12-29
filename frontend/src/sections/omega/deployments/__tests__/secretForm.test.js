@@ -98,9 +98,13 @@ describe("secret form rules (EE credential-vault.ts + deployment injection names
   });
 
   it("labels use and kinds without claiming more than the record says", () => {
-    expect(usageLabel(0)).toBe("Not used yet");
-    expect(usageLabel(1)).toBe("Used in 1 place");
-    expect(usageLabel(3)).toBe("Used in 3 places");
+    const lastUsedAt = "2026-12-27T03:28:00.000Z";
+    expect(usageLabel({ bindingCount: 0 })).toBe("Not used yet");
+    expect(usageLabel({ bindingCount: 0, lastUsedAt })).toBe("Not used now");
+    expect(usageLabel({ bindingCount: 1 })).toBe("Used in 1 place");
+    expect(usageLabel({ bindingCount: 3, lastUsedAt })).toBe(
+      "Used in 3 places",
+    );
     expect(kindLabel("api_key")).toBe("API key");
     expect(kindLabel("generic")).toBe("Other secret");
     expect(kindLabel("oauth_token")).toBe("OAuth token");

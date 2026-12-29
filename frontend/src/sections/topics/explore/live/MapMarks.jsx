@@ -6,8 +6,9 @@ import { OUTCOME_KEYS } from "./mapScale";
 import {
   cardSpot,
   dotLayers,
-  failedShare,
+  failedWords,
   formatDay,
+  groupName,
   percent,
 } from "./mapLayers";
 
@@ -64,6 +65,7 @@ export function MapLabel({
   unitOne,
   onClick,
   onHover,
+  pointer = null,
   selecting,
 }) {
   const { kind, name, count, group, whole, left, top } = label;
@@ -85,10 +87,14 @@ export function MapLabel({
       onMouseLeave={() => onHover(null)}
       onFocus={() => onHover(label)}
       onBlur={() => onHover(null)}
+      {...pointer}
+      // Not in sx: that writes a new CSS rule for every place it is in, some
+      // hundred a second while the map turns.
+      style={{ left, top }}
       sx={{
         position: "absolute",
-        left,
-        top,
+        // A button has the browser's own font, not the page's.
+        fontFamily: "inherit",
         gap: 0.75,
         px: callout ? 0.75 : 0,
         borderRadius: 0.5,
@@ -112,7 +118,7 @@ export function MapLabel({
           color: kind === "emerging" ? "status.discovery.fg" : "text.primary",
         }}
       >
-        {name}
+        {label.said ?? name}
       </Typography>
       {kind === "emerging" && (
         <Typography
@@ -154,13 +160,11 @@ export function MapLabel({
           variant="s3"
           title={
             label.badge.up
-              ? "Grew by half or more against last week"
+              ? `Grew by 30% or more against last week, compared with the other ${unit}`
               : "Smaller because suggested groups were split out of it"
           }
-          sx={{
-            color: label.badge.up ? "status.danger.fg" : "text.secondary",
-            fontWeight: 500,
-          }}
+          // More people asking is no fault: grey, as in the group's panel.
+          sx={{ color: "text.secondary", fontWeight: 500 }}
         >
           {label.badge.text}
         </Typography>
@@ -188,6 +192,8 @@ MapLabel.propTypes = {
   unitOne: PropTypes.string,
   onClick: PropTypes.func.isRequired,
   onHover: PropTypes.func.isRequired,
+  // What a press and a move on it do to the map under it.
+  pointer: PropTypes.object,
   selecting: PropTypes.bool,
 };
 
@@ -237,36 +243,39 @@ const CARD = {
   boxShadow: (t) => t.customShadows?.dropdown,
 };
 
-/** The card over a dot: its group, how it ended, its day and the value
- * being coloured, its summary, and what one dot stands for. */
+/** The card over a dot: its group, then how it ended, its day and the value
+ * being coloured (never cut), its summary, and what it stands for. */
 export function PointCard({ hover, frame, avoid, describe, meta, color }) {
   const { point, group, at } = hover;
   const labels = meta.outcome_labels ?? {};
   const unit = meta.unit_label?.many ?? "sessions";
   const one = meta.unit_label?.one ?? "session";
-  const spp = meta.sessions_per_point;
+  // What this very dot stands for: not every dot stands for as many.
+  const stands = Math.round(point.sessions ?? meta.sessions_per_point ?? 1);
   const ended = labels[point.outcome] ?? point.outcome;
   const bits = [
-    group.topic.name,
     point.outcome === "unclear" ? null : ended,
     formatDay(point.date ?? point.day),
     describe ? describe(point) : null,
   ];
-  const spot = cardSpot(at, [280, 120], frame, avoid);
+  const spot = cardSpot(at, [280, 160], frame, avoid);
   return (
-    <Box sx={{ ...CARD, ...spot }}>
+    <Box sx={CARD} style={spot}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
         <Dot color={color} />
         <Typography variant="s3" color="text.secondary" noWrap>
-          {bits.filter(Boolean).join(" · ")}
+          {groupName(group.topic)}
         </Typography>
       </Box>
+      <Typography variant="s3" color="text.secondary" component="div">
+        {bits.filter(Boolean).join(" · ")}
+      </Typography>
       <Typography
         variant="s1"
         sx={{
           mt: 0.5,
           display: "-webkit-box",
-          WebkitLineClamp: 4,
+          WebkitLineClamp: 6,
           WebkitBoxOrient: "vertical",
           overflow: "hidden",
         }}
@@ -274,7 +283,9 @@ export function PointCard({ hover, frame, avoid, describe, meta, color }) {
         {point.label}
       </Typography>
       <Typography variant="s3" color="text.disabled" sx={{ mt: 0.75 }}>
-        {spp ? `Each dot ≈ ${formatCount(spp)} ${unit} like this. ` : ""}
+        {stands > 1
+          ? `This dot ≈ ${formatCount(stands)} ${unit} like this. `
+          : ""}
         Click to read the {one}.
       </Typography>
     </Box>
@@ -298,20 +309,29 @@ export function GroupCard({ hover, frame, avoid, meta, color, colors }) {
   const labels = meta.outcome_labels ?? {};
   const size = lobe ? lobe.size : group.topic.size;
   const mix = lobe ? lobe.outcome_mix : group.topic.outcomeMix;
-  const failed = failedShare(mix, size);
+  const failed = failedWords(
+    lobe ? { outcomeMix: mix, size } : group.topic,
+    labels,
+  );
+  const words = lobe ? null : group.topic.words;
   const spot = cardSpot(at, [280, 104], frame, avoid);
   return (
-    <Box sx={{ ...CARD, ...spot }}>
+    <Box sx={CARD} style={spot}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
         <Dot color={lobe ? "status.danger.solid" : color} />
         <Typography variant="s1" sx={{ fontWeight: 500 }} noWrap>
-          {lobe ? lobe.name : group.topic.name}
+          {lobe ? lobe.name : groupName(group.topic)}
         </Typography>
       </Box>
+      {words && (
+        <Typography variant="s3" color="text.secondary" component="div">
+          Common words: {words}
+        </Typography>
+      )}
       {Number.isFinite(size) && (
         <Typography variant="s1" sx={{ mt: 0.5 }}>
           {formatCount(size)} {unit}
-          {failed != null ? ` · ${percent(failed)} failed` : ""}
+          {failed && ` · ${failed}`}
         </Typography>
       )}
       {mix && <MixBar mix={mix} labels={labels} colors={colors} />}

@@ -30,6 +30,7 @@ logger = structlog.get_logger(__name__)
 
 ORG = "org"
 PLATFORM = "platform"
+DCR = "dcr"
 CONFIDENTIAL = (ORG, PLATFORM)
 PUBLIC = "public"
 UNRESOLVED = "unresolved"
@@ -135,7 +136,7 @@ class Client:
 
     @property
     def confidential(self) -> bool:
-        return self.kind in CONFIDENTIAL
+        return self.kind in CONFIDENTIAL or self.auth != NONE
 
 
 def _server_client(
@@ -271,8 +272,12 @@ def issuing(
     *,
     auth_methods: object = None,
     org_only: bool = False,
+    issuer: str | None = None,
 ) -> tuple[Client, ClientRef | None]:
-    """Resolve the client that issued a token with ``client_id`` for refresh/revoke."""
+    """Resolve the client that a token was issued to, by its ``client_id``, for
+    the code exchange, a refresh and a revocation. ``issuer`` finds the one its
+    authorization server registered for us with a secret; the secret of one
+    vendor's client is never sent to another."""
     microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
     restricted = not microsoft.platform_allowed(entry, server_id=server_id)
     microsoft.require_org_client_identity(client_id, entry, server_id=server_id)
@@ -297,7 +302,32 @@ def issuing(
     if ref is not None and ref.client_id == client_id:
         auth = auth_method(None, auth_methods) or BASIC
         return Client(client_id, ref.source, auth), ref
+    registered = None if org_only else _registered_with_secret(issuer, client_id)
+    if registered is not None:
+        return registered
     return Client(client_id, UNRESOLVED if unresolved else PUBLIC), None
+
+
+def _registered_with_secret(
+    issuer: str | None, client_id: str
+) -> tuple[Client, ClientRef] | None:
+    """The client ``issuer`` registered for us as ``client_id``, when it came
+    with a secret. None for a public one, and for one replaced since."""
+    if not issuer:
+        return None
+    from agentcc.models.mcp_upstream_oauth import AgentccMCPUpstreamClient
+
+    row = AgentccMCPUpstreamClient.objects.filter(
+        issuer=issuer, client_id=client_id, encrypted_secret__isnull=False
+    ).first()
+    if row is None or not row.encrypted_secret:
+        return None
+    return (
+        Client(client_id, DCR, row.client_auth),
+        ClientRef(
+            client_id=client_id, source=DCR, _encrypted_secret=row.encrypted_secret
+        ),
+    )
 
 
 def post(

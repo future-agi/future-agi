@@ -83,6 +83,31 @@ def filtered_unit_ids(request, project, unit, filters, window):
         raise TopicFilterError(str(exc)) from exc
 
 
+def ids_unread(project, config, filters, window) -> bool:
+    """Whether the units ``filters`` keep in ``window`` have yet to be read
+    from ClickHouse: a page then starts what it reads next beside that
+    read (``read_beside``)."""
+    if not filters:
+        return False
+    try:
+        from tracer.services.topics.scope import is_kept
+    except ImportError:
+        return False
+    unit = getattr(config, "unit", None) or "sessions"
+    return not is_kept(str(project.id), unit, filters, window)
+
+
+def read_beside(read, beside):
+    """``read()``, run once and here, with ``beside()`` in a reader of its own
+    while it runs, where one is free (``analytics.beside``): its answer, or
+    its error as it was raised, at once. What ``beside`` reads ahead is a copy
+    ``read`` finds, waits for while it is being read, or reads itself."""
+    from tracer.services.topics import analytics
+
+    with analytics.beside(beside):
+        return read()
+
+
 def lens_ids(config: TopicConfig | None) -> list[str]:
     """The ids of the lenses a project sorts by: its saved ones, else the
     built-in three."""
@@ -90,11 +115,27 @@ def lens_ids(config: TopicConfig | None) -> list[str]:
     return [str(lens.get("id") if isinstance(lens, dict) else lens) for lens in lenses]
 
 
-def topics_off(gm, config: TopicConfig | None, *, read_only: bool = False):
-    """A 409 while Topics is not live for the project, else None."""
+def first_sorting(config: TopicConfig | None) -> bool:
+    """Whether the project's first sort runs: its topics exist and hold what
+    was sorted so far, this week before the older days, so nothing about them
+    can be set against an earlier period yet."""
+    return config is not None and config.status == TopicConfigStatus.BACKFILLING
+
+
+def topics_off(
+    gm,
+    config: TopicConfig | None,
+    *,
+    read_only: bool = False,
+    sorting: bool = False,
+):
+    """A 409 while Topics is not live for the project, else None. A read may
+    go on while the project is paused (``read_only``); one that shows counts
+    so far may during the first sort too (``sorting``)."""
     if config is not None and (
         config.status == TopicConfigStatus.LIVE
         or (read_only and config.status == TopicConfigStatus.PAUSED_CREDITS)
+        or (sorting and first_sorting(config))
     ):
         return None
     return gm.custom_error_response(
@@ -136,13 +177,33 @@ def rate_limited(gm, message: str):
     )
 
 
-def credits_refused(gm, organization, project):
-    """Billing's refusal of a step that reads a few sessions, as Insights
-    refuses a preview; None when it may run or nothing is billed here."""
+def credits_refused(gm, organization, project, *, sample_size: int):
+    """Billing's refusal of a step that reads ``sample_size`` sessions, as
+    Insights refuses a preview; None when it may run or nothing is billed
+    here. Every caller says its own size: a default would refuse small steps
+    for the price of a large one."""
     from tracer.views import insights as insight_views
 
+    project_cap = None
+    project_used = 0.0
+    if insight_views._billing() is not None:
+        config = TopicConfig._base_manager.filter(
+            project_id=project.id, deleted=False
+        ).first()
+        project_cap = getattr(config, "credit_cap", None)
+        if project_cap is not None:
+            from ee.agenthub.topics.billing import month_to_date
+
+            project_used = month_to_date(project)
     return insight_views._credits_refused(
-        gm, organization, "preview", unit="sessions", project=project
+        gm,
+        organization,
+        "preview",
+        sample_size=sample_size,
+        unit="sessions",
+        project=project,
+        project_cap=project_cap,
+        project_used=project_used,
     )
 
 

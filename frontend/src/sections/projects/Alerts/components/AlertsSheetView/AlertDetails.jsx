@@ -12,6 +12,7 @@ import {
   transformAlertToConditions,
 } from "../../common";
 import { useAlertSheetView } from "../../store/useAlertSheetView";
+import { topicAlert } from "../../topicAlert";
 
 // Rows that hold a time, printed in the browser's own zone.
 const TIME_KEYS = ["created_at", "last_triggered", "last_checked"];
@@ -248,6 +249,8 @@ export default function AlertDetails() {
     () => transformAlertToConditions(alertRuleDetails),
     [alertRuleDetails],
   );
+  // A condition on an Insights topic is said in the alert's own words.
+  const onTopic = topicAlert(alertRuleDetails);
   const earlierNote = earlierRuleNote(alertRuleDetails);
   const cannotFireNote = shareCannotFireNote(alertRuleDetails);
   const anomalyNote = anomalyStateNote(alertRuleDetails);
@@ -274,7 +277,13 @@ export default function AlertDetails() {
           borderColor: "divider",
         }}
       />
-      <AlertConditions conditions={conditions} />
+      {onTopic ? (
+        <Typography variant="s1" color="text.primary">
+          {onTopic.condition}
+        </Typography>
+      ) : (
+        <AlertConditions conditions={conditions} />
+      )}
       {earlierNote && (
         <Typography
           variant="s1"
@@ -305,12 +314,16 @@ export default function AlertDetails() {
           {cannotFireNote}
         </Typography>
       )}
-      <Divider
-        sx={{
-          borderColor: "divider",
-        }}
-      />
-      <AlertEmails emails={alertRuleDetails?.notificationEmails} />
+      {alertRuleDetails?.notificationEmails?.length > 0 && (
+        <>
+          <Divider
+            sx={{
+              borderColor: "divider",
+            }}
+          />
+          <AlertEmails emails={alertRuleDetails.notificationEmails} />
+        </>
+      )}
     </Stack>
   );
 }

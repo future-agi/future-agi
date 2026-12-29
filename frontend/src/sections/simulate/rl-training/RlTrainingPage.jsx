@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Box, Button, Link, Stack, Typography } from "@mui/material";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import ErrorState from "src/components/error-state/ErrorState";
@@ -14,17 +14,44 @@ import {
   useWorkspaceRuns,
 } from "src/api/rl-training/trainingRuns";
 import EmptyState from "src/sections/simulate/environments/components/EmptyState";
+import { BUILD_DRAWER_TAB } from "src/sections/simulate/environments/environmentOptions";
 import RlTrainingView from "src/sections/simulate/environments/workspace/rl/RlTrainingView";
+import { workspaceRunsPollMs } from "src/sections/simulate/environments/workspace/rl/rlPolling";
+import { oldestFirst } from "src/sections/simulate/environments/workspace/rl/rl.constants";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import RlDeleteRunDialog from "./RlDeleteRunDialog";
+import RlReadySetupDrawer from "./RlReadySetupDrawer";
+import RlRunFilters from "./RlRunFilters";
+import RlSelectionBar from "./RlSelectionBar";
 import RlTrainingTable, { RlTrainingTableSkeleton } from "./RlTrainingTable";
 import {
+  EMPTY_RL_FILTERS,
   RL_TRAINING_COPY,
   RL_TRAINING_PAGE_SIZE,
+  comparePath,
+  filtersFromQuery,
+  groupPath,
+  isFiltering,
+  navigationOf,
+  nextSort,
+  orderingOf,
+  sortFromQuery,
 } from "./rlTraining.constants";
+import {
+  NO_PICKS,
+  canDelete,
+  compareBlock,
+  deletePicksBlock,
+  isPicked,
+  pagePicksOf,
+  setPicked,
+} from "./runPicks";
 
 // The skeleton's height, so an error or empty state lands in the same frame.
 const FRAME_MIN_HEIGHT = 340;
 // The pager's rows-per-page options; any other ?pageSize= falls back to the default.
 const PAGE_SIZES = [10, 25, 50];
+const PAGE_MIN_HEIGHT = 480;
 
 function ReadyTrainingView({ readyId, stateName }) {
   const [rlActions, setRlActions] = useState(null);
@@ -81,10 +108,74 @@ export default function RlTrainingPage() {
   const pageSize = PAGE_SIZES.includes(sizeParam)
     ? sizeParam
     : RL_TRAINING_PAGE_SIZE;
-  const runs = useWorkspaceRuns(
-    readyId ? { page, pageSize, enabled: false } : { page, pageSize },
-  );
+  const filters = filtersFromQuery(params);
+  const sort = sortFromQuery(params);
+  const runs = useWorkspaceRuns({
+    page,
+    pageSize,
+    sort: orderingOf(sort),
+    filters,
+    enabled: !readyId,
+    refetchInterval: ({ state }) => workspaceRunsPollMs(state.data),
+  });
   const { data } = runs;
+  const navigate = useNavigate();
+  const { canEdit } = useSimulationAccess();
+  const [selection, setSelection] = useState(NO_PICKS);
+  const [deleting, setDeleting] = useState({ open: false });
+  const [settingUp, setSettingUp] = useState({ open: false });
+  const searchRef = useRef(null);
+  const rowsRef = useRef(null);
+  const managed = Boolean(data?.statusCounts);
+  const filtering = managed && isFiltering(filters);
+
+  const setQuery = (changes) =>
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        Object.entries(changes).forEach(([name, value]) => {
+          if (value) next.set(name, String(value));
+          else next.delete(name);
+        });
+        return next;
+      },
+      { replace: true },
+    );
+  const setPage = (next, size = pageSize) =>
+    setQuery({
+      page: next > 1 && next,
+      pageSize: size !== RL_TRAINING_PAGE_SIZE && size,
+    });
+  const setFilters = (next) => setQuery({ ...next, page: null });
+  const sortBy = (sortKey) =>
+    setQuery({ sort: orderingOf(nextSort(sort, sortKey)), page: null });
+
+  const filterKey = Object.values(filters).join("\n");
+  useEffect(
+    () => setSelection((current) => (current.all ? NO_PICKS : current)),
+    [filterKey],
+  );
+  useEffect(() => {
+    if (rowsRef.current) rowsRef.current.scrollTop = 0;
+  }, [page, pageSize, sort, filterKey]);
+
+  const lastPage = Math.max(1, Math.ceil((data?.count ?? 0) / pageSize));
+  const beyondLastPage = Boolean(data?.count) && page > lastPage;
+  useEffect(() => {
+    if (!beyondLastPage) return;
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set("page", String(lastPage));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [beyondLastPage, lastPage, setParams]);
+  const leavingNoMatch =
+    managed && !data.count && !filtering && runs.isPlaceholderData;
+  const loadingRows =
+    !data || leavingNoMatch || (data.count > 0 && !data.groups.length);
 
   if (readyId) {
     return (
@@ -95,21 +186,100 @@ export default function RlTrainingPage() {
     );
   }
 
-  // One write for both, since a second setParams in the same handler reads stale params.
-  const setPage = (next, size = pageSize) =>
-    setParams(
-      (previous) => {
-        const nextParams = new URLSearchParams(previous);
-        if (next > 1) nextParams.set("page", String(next));
-        else nextParams.delete("page");
-        if (size !== RL_TRAINING_PAGE_SIZE)
-          nextParams.set("pageSize", String(size));
-        else nextParams.delete("pageSize");
-        return nextParams;
-      },
-      { replace: true },
+  const onPage = pagePicksOf(data?.groups ?? []);
+  const freshest = new Map(onPage.map((one) => [one.id, one]));
+  const { all } = selection;
+  const picks = selection.picks.map((one) => freshest.get(one.id) ?? one);
+  const matchingDeletable = data?.deletableCount ?? 0;
+  const deletablePicks = picks.filter(canDelete);
+  const allLeft = Math.max(0, matchingDeletable - picks.length);
+  const selectedCount = all ? allLeft : picks.length;
+  const deletableCount = all ? allLeft : deletablePicks.length;
+  const pageIsPicked =
+    onPage.length > 0 && onPage.every((one) => isPicked(selection, one));
+  const offersAll =
+    managed &&
+    canEdit &&
+    !all &&
+    pageIsPicked &&
+    !runs.isPlaceholderData &&
+    matchingDeletable > onPage.filter(canDelete).length;
+
+  const pick = (chosen, wanted) =>
+    setSelection((current) => {
+      const next = setPicked(current, chosen, wanted);
+      const noneLeft = next.all && next.picks.length >= matchingDeletable;
+      return noneLeft ? NO_PICKS : next;
+    });
+  const comparePicked = () => {
+    const [{ group, lockId }] = picks;
+    const runIds = oldestFirst(picks).map((one) => one.id);
+    navigate(
+      comparePath(group, runIds, managed ? lockId : undefined),
+      navigationOf(group),
+    );
+  };
+  const askToDelete = () => {
+    const [first] = deletablePicks;
+    const staying = selectedCount - deletableCount;
+    const offPage = all
+      ? 0
+      : deletablePicks.filter((one) => !freshest.has(one.id)).length;
+    if (!all && deletablePicks.length === 1)
+      setDeleting({
+        open: true,
+        run: first,
+        group: first.group,
+        staying,
+        offPage,
+      });
+    else
+      setDeleting({
+        open: true,
+        staying,
+        offPage,
+        many: {
+          count: deletableCount,
+          chosen: all
+            ? {
+                exceptRunIds: picks.map((one) => one.id),
+                expectedCount: deletableCount,
+                filters,
+              }
+            : { runIds: deletablePicks.map((one) => one.id) },
+        },
+      });
+  };
+  const forgetDeleted = (run) =>
+    setSelection((current) =>
+      run && !deleting.staying
+        ? {
+            ...current,
+            picks: current.picks.filter((one) => one.id !== run.id),
+          }
+        : NO_PICKS,
     );
 
+  const showFilters =
+    !data || (managed && (data.count > 0 || filtering || leavingNoMatch));
+  const tableOf = (groups, paged) => (
+    <RlTrainingTable
+      frameRef={rowsRef}
+      groups={groups}
+      paged={paged}
+      selection={selection}
+      onPick={pick}
+      sort={sort}
+      onSort={sortBy}
+      onSetup={(group) =>
+        group.isReady
+          ? setSettingUp({ open: true, group })
+          : navigate(groupPath(group.environmentId, false))
+      }
+      managed={managed}
+      onDelete={(run, group) => setDeleting({ open: true, run, group })}
+    />
+  );
   let body;
   if (runs.isError && !data) {
     body = (
@@ -129,8 +299,33 @@ export default function RlTrainingPage() {
         }
       />
     );
-  } else if (!data) {
-    body = <RlTrainingTableSkeleton />;
+  } else if (loadingRows) {
+    body = <RlTrainingTableSkeleton sort={sort} />;
+  } else if (!data.count && filtering) {
+    body = (
+      <>
+        {tableOf([])}
+        <Box sx={{ height: FRAME_MIN_HEIGHT, display: "grid" }}>
+          <EmptyState
+            icon="solar:magnifer-linear"
+            title={RL_TRAINING_COPY.noMatch}
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  setFilters(EMPTY_RL_FILTERS);
+                  searchRef.current?.focus();
+                }}
+              >
+                {RL_TRAINING_COPY.clearFilters}
+              </Button>
+            }
+          />
+        </Box>
+      </>
+    );
   } else if (!data.count) {
     body = (
       <Box sx={{ height: FRAME_MIN_HEIGHT, display: "grid" }}>
@@ -138,15 +333,26 @@ export default function RlTrainingPage() {
           icon="solar:tuning-2-linear"
           title={RL_TRAINING_COPY.empty}
           body={RL_TRAINING_COPY.emptyBody}
+          action={
+            <Button
+              component={RouterLink}
+              href={`${paths.dashboard.simulate.environments.root}?tab=${BUILD_DRAWER_TAB}`}
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+            >
+              {RL_TRAINING_COPY.build}
+            </Button>
+          }
         />
       </Box>
     );
   } else {
-    // 10 is the smallest rows-per-page option: a list no longer fits one page at any size.
-    const paged = data.count > RL_TRAINING_PAGE_SIZE;
+    const paged = data.count > Math.min(...PAGE_SIZES);
     body = (
       <>
-        <RlTrainingTable groups={data.groups} paged={paged} />
+        {tableOf(data.groups, paged)}
         {paged && (
           <DataTablePagination
             page={page - 1}
@@ -167,12 +373,47 @@ export default function RlTrainingPage() {
       data-testid="rl-training-page"
       sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 3 }}
     >
-      <PageHeader
-        sx={{ mb: 1.5 }}
-        title={RL_TRAINING_COPY.title}
-        description={RL_TRAINING_COPY.subtitle}
+      <Stack sx={{ height: "100%", minHeight: PAGE_MIN_HEIGHT }}>
+        <PageHeader
+          sx={{ mb: showFilters ? 0 : 1.5 }}
+          title={RL_TRAINING_COPY.title}
+          description={RL_TRAINING_COPY.subtitle}
+        />
+        {showFilters && (
+          <RlRunFilters
+            value={filters}
+            environments={data?.environments ?? []}
+            statusCounts={data?.statusCounts}
+            shown={data?.namedCount}
+            onChange={setFilters}
+            searchRef={searchRef}
+          />
+        )}
+        <RlSelectionBar
+          count={selectedCount}
+          deletableCount={deletableCount}
+          selectableCount={offersAll ? matchingDeletable : 0}
+          canDelete={managed}
+          whyNoCompare={compareBlock({ all, picks }, { anyLock: managed })}
+          whyNoDelete={all ? "" : deletePicksBlock(picks, canEdit)}
+          onCompare={comparePicked}
+          onDelete={askToDelete}
+          onSelectAll={() => setSelection({ all: true, picks: [] })}
+          onClear={() => setSelection(NO_PICKS)}
+        />
+        {body}
+      </Stack>
+      <RlDeleteRunDialog
+        {...deleting}
+        onClose={() => setDeleting((current) => ({ ...current, open: false }))}
+        onDeleted={forgetDeleted}
+        onRunsChanged={() => setSelection(NO_PICKS)}
+        onFocusLost={() => searchRef.current?.focus()}
       />
-      {body}
+      <RlReadySetupDrawer
+        {...settingUp}
+        onClose={() => setSettingUp((current) => ({ ...current, open: false }))}
+      />
     </Box>
   );
 }

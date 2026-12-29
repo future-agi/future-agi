@@ -169,14 +169,14 @@ func TestManagedEligibilityDryRunFixesFallbackRouteBeforeStopping(t *testing.T) 
 			rc.Model = "openrouter/vendor/allowed"
 			rc.Request = &models.ChatCompletionRequest{Model: "vendor/allowed"}
 			rc.Flags.AdmissionDryRun = &models.AdmissionDryRun{}
-			if routed {
-				fixFallbackRoute(rc)
-				rc.Model = "later-model"
-				rc.Request.Model = "later-upstream"
-			}
 			// No engine, registry, failover or provider: a dry run must stop before
 			// it could touch any of them, but after fixing the request-local route.
 			h := &Handlers{}
+			if routed {
+				h.fixFallbackRoute(rc)
+				rc.Model = "later-model"
+				rc.Request.Model = "later-upstream"
+			}
 			served, err := h.runNonStream(context.Background(), rc, nil, nil)
 			if err != nil || served != nil || rc.Response != nil {
 				t.Fatalf("dry run attempted execution: served=%v err=%v", served, err)

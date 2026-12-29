@@ -7,12 +7,12 @@ import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 // frontend/src/utils/axios.js endpoints.project.traceSessionQuery: the session
-// drawer's paged read (TracesDrawer.jsx queryFn, through readQuery).
+// screen's paged read (useSessionWords.ts, through readQuery).
 const SESSION_QUERY = (id: string) => `/tracer/trace-session/${id}/query/`;
 // frontend/src/utils/axios.js endpoints.project.getTrace: useGetTraceDetail
-// (src/api/project/trace-detail.js), read by SessionToolCalls and TraceDetailDrawerV2.
+// (src/api/project/trace-detail.js), read by SessionConversation and TraceDetailDrawerV2.
 const TRACE = (id: string) => `/tracer/trace/${id}/`;
-// TracesDrawer.jsx queryFn: page_size 10; tracer/views/trace_session.py sets
+// useSessionWords.ts: page_size 10; tracer/views/trace_session.py sets
 // `next` when one more row than the page exists.
 const PAGE_SIZE = 10;
 const TRACE_COUNT = 2 * PAGE_SIZE;
@@ -32,7 +32,7 @@ type ProjectRow = { id: string };
 type SessionRow = { external_session_id: string; sid: string };
 type SpanRow = { id: string; trace_id: string; observation_type: string; sid: string };
 type SessionTraceRow = {
-  trace_id: string; input: string; output: string;
+  trace_id: string; input: string; output: string; tool_count: number;
   system_metrics: { total_latency_ms: number; start_time: string };
 };
 type SessionPage = { result: { response: SessionTraceRow[]; next: boolean; session_metadata: { total_traces: number } } };
@@ -66,12 +66,13 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
       'scroll the conversation to load the second page',
       'search a minted phrase and step through its matches',
       'jump to the tool trace from the timeline',
-      'expand its tool calls, and those of a trace without any',
+      'open its tool calls, which no other trace has',
       'open another trace from its header',
     ],
     backendChecks: [
       'all 41 source spans keep the one session, and only the tool span has observation_type tool',
       'the two session-query pages return the 20 traces in start order, 10 then 10, with next true then false, and 500 ms latency',
+      'the words are asked for alone, and the pages say of each trace how many tools it called',
       'tool calls are read from the trace detail only after the section is expanded, and match the stored tool span',
       'Open trace reads the exact trace and shows its root span',
     ],
@@ -170,8 +171,14 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
     });
     const sections = drawer.getByTestId('session-trace');
     const sectionOf = (traceId: string) => drawer.locator(`[data-testid="session-trace"][data-trace-id="${traceId}"]`);
-    // SessionToolCalls carries its trace's id on its own wrapper.
-    const toolsOf = (traceId: string) => drawer.locator(`[data-testid="session-tool-calls"][data-trace-id="${traceId}"]`);
+    const toolsOf = (traceId: string) => sectionOf(traceId).getByTestId('session-tool-calls');
+    // One turn is the one that is being read, in the words and on the timeline.
+    const readingIs = async (index: number) => {
+      await expect.poll(() => attrsOf(sections, 'data-selected'), { timeout: UI_READY })
+        .toEqual(traceIds.map((_, i) => String(i === index)));
+      expect(await attrsOf(drawer.getByTestId('session-timeline-bar'), 'aria-pressed'))
+        .toEqual(traceIds.map((_, i) => String(i === index)));
+    };
     const attrsOf = (locator: typeof sections, name: string) => locator.evaluateAll(
       (els, attr) => els.map(el => el.getAttribute(attr)), name);
     const turnKeys = (ids: string[]) => ids.flatMap(id => [`${id}:user`, `${id}:agent`]);
@@ -180,6 +187,7 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
       expect(body.result.response.map(r => [r.input, r.output])).toEqual(expected.map(s => [s.input, s.output]));
       expect(body.result.next).toBe(next);
       expect(body.result.response.map(r => Number(r.system_metrics.total_latency_ms))).toEqual(expected.map(() => LATENCY_MS));
+      expect(body.result.response.map(r => r.tool_count)).toEqual(expected.map(s => (s.toolSpanId ? 1 : 0)));
       // Spacing, not absolute instants: the ISO rendering's zone is not pinned here.
       const starts = body.result.response.map(r => Date.parse(r.system_metrics.start_time));
       expect(starts.slice(1).map((t, k) => t - starts[k])).toEqual(expected.slice(1).map(() => Number(GAP_NS / 1_000_000n)));
@@ -196,10 +204,13 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
       await page.locator(`.ag-row[row-id="${sid}"] [col-id="session_id"]:visible`).click();
       const response = await first;
       expect(response.status()).toBe(200);
+      // The words come alone: the sessions before and after are asked for later.
+      expect(response.request().postDataJSON()).toEqual({ page_number: 0, page_size: PAGE_SIZE, navigation: 'none' });
       const body: SessionPage = await response.json();
       assertPage(body, seeds.slice(0, PAGE_SIZE), true);
       expect(body.result.session_metadata.total_traces).toBe(TRACE_COUNT);
-      await expect(drawer.getByRole('tab', { name: 'Session History', exact: true })).toBeVisible({ timeout: UI_READY });
+      expect(body.result.session_metadata).not.toHaveProperty('next_session_id');
+      await expect(drawer.getByRole('tab', { name: 'Conversation', exact: true })).toBeVisible({ timeout: UI_READY });
       const firstIds = traceIds.slice(0, PAGE_SIZE);
       await expect.poll(() => attrsOf(sections, 'data-trace-id'), { timeout: UI_READY }).toEqual(firstIds);
       expect(await attrsOf(sections, 'data-trace-index')).toEqual(firstIds.map((_, i) => String(i)));
@@ -235,6 +246,8 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
       await expect(marks.nth(index)).toBeInViewport({ timeout: UI_READY });
     };
     await test.step('UI: a case-insensitive search marks the needle in exactly two loaded turns', async () => {
+      await drawer.getByRole('button', { name: 'Search messages', exact: true }).click();
+      await expect(searchBox).toBeFocused({ timeout: UI_READY });
       await searchBox.fill(needle);
       await expect(count).toHaveText('3 matches', { timeout: UI_READY });
       await expect(marks).toHaveText([needle, needle.toUpperCase(), needle], { timeout: UI_READY });
@@ -276,26 +289,24 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
       expect(await attrsOf(bars, 'data-lane')).toEqual(traceIds.map(() => '0'));
       const labels = await attrsOf(bars, 'aria-label');
       labels.forEach((label, i) => {
-        expect(label?.startsWith(`Trace ${i + 1}, `)).toBe(true);
+        expect(label?.startsWith(`Turn ${i + 1}, `)).toBe(true);
         expect(traceIds.filter(id => label?.includes(id))).toEqual([]);
       });
-      // Stepping through matches never selects a trace; only the bar click below does.
-      await expect.poll(() => attrsOf(sections, 'data-selected'), { timeout: UI_READY })
-        .toEqual(traceIds.map(() => 'false'));
-      expect(await attrsOf(bars, 'aria-pressed')).toEqual(traceIds.map(() => 'false'));
+      // Before the click the turn of the match one stands on is being read.
+      await readingIs(NEEDLE_TURNS[0]);
       await expect(sectionOf(toolSeed.traceId)).not.toBeInViewport({ timeout: UI_READY });
       await drawer.locator(`[data-testid="session-timeline-bar"][data-trace-id="${toolSeed.traceId}"]`).click();
-      await expect.poll(() => attrsOf(bars, 'aria-pressed'), { timeout: UI_READY })
-        .toEqual(traceIds.map((_, i) => String(i === TOOL)));
-      expect(await attrsOf(sections, 'data-selected')).toEqual(traceIds.map((_, i) => String(i === TOOL)));
+      await readingIs(TOOL);
       await expect(sectionOf(toolSeed.traceId)).toBeInViewport({ timeout: UI_READY });
       // Reading the session never read any trace's detail.
       expect(fetchedOnce()).toEqual([]);
     }, { timeout: UI_READY });
 
-    await test.step('UI/API: expanding the tool trace reads its detail and shows the stored tool call', async () => {
+    await test.step('UI/API: opening the tool calls reads the detail of their trace and shows the stored one', async () => {
+      // Only this trace called one, and that is known before anybody opens it.
+      await expect(drawer.getByTestId('session-tool-calls')).toHaveCount(1, { timeout: UI_READY });
       const tools = toolsOf(toolSeed.traceId);
-      const toggle = tools.getByRole('button', { name: 'Tool calls', exact: true });
+      const toggle = tools.getByRole('button', { name: '1 tool call', exact: true });
       await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: UI_READY });
       expect(fetchedOnce()).toEqual([]);
       const pending = traceDetail(toolSeed.traceId);
@@ -309,33 +320,15 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
       expect(detailSpans.map(s => s.id).sort()).toEqual([...toolSeed.spanIds].sort());
       expect(detailSpans.filter(s => s.observation_type === 'tool').map(s => ({ id: s.id, name: s.name, input: s.input, output: s.output })))
         .toEqual([{ id: toolSeed.toolSpanId, name: toolName, input: toolArgs, output: toolResult }]);
-      const cards = tools.getByTestId('session-tool-calls-list').getByRole('button');
-      await expect(cards).toHaveText([toolName, 'Tool result'], { timeout: UI_READY });
-      const expanded: [string, string][] = [[toolName, JSON.stringify(toolArgs, null, 2)], ['Tool result', toolResult]];
-      for (const [label, text] of expanded) {
-        const header = tools.getByRole('button', { name: label, exact: true });
-        await header.click();
-        await expect(header).toHaveAttribute('aria-expanded', 'true', { timeout: UI_READY });
-        // ToolCallCard's header controls its body; useId ids contain colons.
-        const pre = tools.locator(`[id="${await header.getAttribute('aria-controls')}"] pre`);
-        await expect(pre).toBeVisible({ timeout: UI_READY });
-        await expect(pre).toHaveText(text, { timeout: UI_READY });
-      }
+      const calls = tools.getByRole('group', { name: '1 tool call', exact: true });
+      const row = calls.getByRole('button');
+      await expect(row).toHaveCount(1, { timeout: UI_READY });
+      await expect(row).toContainText(toolName, { timeout: UI_READY });
+      await row.click();
+      await expect(row).toHaveAttribute('aria-expanded', 'true', { timeout: UI_READY });
+      // Its input, then its result.
+      await expect(calls.locator('pre')).toHaveText([JSON.stringify(toolArgs, null, 2), toolResult], { timeout: UI_READY });
       expect(fetchedOnce()).toEqual([toolSeed.traceId]);
-    }, { timeout: UI_READY });
-
-    await test.step('UI/API: a trace without tool spans says so after its detail is read', async () => {
-      const empty = seeds[0];
-      const tools = toolsOf(empty.traceId);
-      const pending = traceDetail(empty.traceId);
-      await tools.getByRole('button', { name: 'Tool calls', exact: true }).click();
-      const response = await pending;
-      expect(response.status()).toBe(200);
-      const body: TraceDetail = await response.json();
-      expect(walk(body.result.observation_spans).filter(s => s.observation_type === 'tool')).toEqual([]);
-      await expect(tools.getByTestId('session-tool-calls-empty')).toHaveText('No tool calls in this trace', { timeout: UI_READY });
-      await expect(tools.getByTestId('session-tool-calls-list')).toHaveCount(0, { timeout: UI_READY });
-      expect(fetchedOnce()).toEqual([toolSeed.traceId, empty.traceId]);
     }, { timeout: UI_READY });
 
     await test.step('UI/API: Open trace opens that exact trace and shows its root span', async () => {
@@ -351,7 +344,7 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
       expect(walk(body.result.observation_spans).map(s => s.id).sort()).toEqual([...target.spanIds].sort());
       await expect(page.getByText(target.spanIds[0], { exact: true }).filter({ visible: true }).first())
         .toBeVisible({ timeout: UI_READY });
-      expect(fetchedOnce()).toEqual([toolSeed.traceId, seeds[0].traceId, target.traceId]);
+      expect(fetchedOnce()).toEqual([toolSeed.traceId, target.traceId]);
     }, { timeout: UI_READY });
   } finally {
     await req.dispose();

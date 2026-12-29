@@ -28,7 +28,7 @@ export const ENGINE_SETTINGS = [
 ];
 
 export const MEMBER_HINT =
-  "Ask a workspace owner or admin to turn Deployments on.";
+  "Ask an owner or admin of the organization to turn Deployments on.";
 /** The Agents tab's hosted-source line when Deployments are off. */
 export const DEPLOYMENTS_OFF_TEXT =
   "Deployments aren't turned on here, so hosted agents can't be listed.";

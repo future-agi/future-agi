@@ -25,6 +25,7 @@ describe("webhook events", () => {
       "error.occurred": true,
       "guardrail.triggered": true,
       "budget.exceeded": true,
+      "budget.warning": true,
       "batch.completed": true,
     });
   });
@@ -36,14 +37,16 @@ describe("webhook events", () => {
         "error.occurred",
         "guardrail.triggered",
         "budget.exceeded",
+        "budget.warning",
         "batch.completed",
       ]),
     ).toEqual([]);
     expect(unproducedNotes(undefined)).toEqual([]);
   });
 
-  it("calls a webhook on budget.exceeded or batch.completed alone", () => {
+  it("calls a webhook on budget.exceeded, budget.warning, or batch.completed alone", () => {
     expect(onlyUnproduced(["budget.exceeded"])).toBe(false);
+    expect(onlyUnproduced(["budget.warning"])).toBe(false);
     expect(onlyUnproduced(["budget.exceeded", "batch.completed"])).toBe(false);
     expect(onlyUnproduced(["batch.completed"])).toBe(false);
     expect(onlyUnproduced([])).toBe(false);

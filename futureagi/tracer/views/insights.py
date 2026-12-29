@@ -25,6 +25,7 @@ from itertools import islice
 import structlog
 from django.core.cache import cache
 from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.functions import Length
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_yasg import openapi
@@ -441,6 +442,7 @@ class InsightConfigItemSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     latest_run = InsightRunSummarySerializer(allow_null=True)
     runs = InsightRunSummarySerializer(many=True, required=False)
+    run_count = serializers.IntegerField(required=False)
 
 
 class InsightConfigListResultSerializer(serializers.Serializer):
@@ -484,6 +486,8 @@ class InsightRunDetailSerializer(serializers.Serializer):
     finished_at = serializers.DateTimeField(allow_null=True)
     previous_run_id = serializers.UUIDField(allow_null=True)
     next_run_id = serializers.UUIDField(allow_null=True)
+    run_number = serializers.IntegerField()
+    run_count = serializers.IntegerField()
 
 
 class InsightRunResponseSerializer(serializers.Serializer):
@@ -804,25 +808,28 @@ def _config_list(project, configs=None) -> list[dict]:
     return items
 
 
+def _report_runs(config):
+    return config.runs.filter(
+        project_id=config.project_id,
+        organization_id=config.organization_id,
+        deleted=False,
+    )
+
+
 def _config_item(config, *, with_runs=False, runs=None, runs_of=None) -> dict:
     """A saved report as the list shows it. ``runs_of``: the reports that may
     be shown for it (a simulation run leaves out those that read a deleted
     call); Observe shows all of the config's."""
+    run_count = None
     if runs is None:
-        base = (
-            config.runs.filter(
-                project_id=config.project_id,
-                organization_id=config.organization_id,
-                deleted=False,
-            )
-            if runs_of is None
-            else runs_of
-        )
+        base = _report_runs(config) if runs_of is None else runs_of
         history = base.order_by("-created_at", "-pk")
         # Slicing after the unit join aggregates the entire history first.
         limit = REPORT_HISTORY_LIMIT if with_runs else 1
         ids = history.values("pk")[:limit]
         runs = list(_summary_runs(history.filter(pk__in=Subquery(ids))))
+        if with_runs:
+            run_count = base.count()
     summaries = [_run_summary(run) for run in runs]
     item = {
         "id": config.id,
@@ -842,6 +849,8 @@ def _config_item(config, *, with_runs=False, runs=None, runs_of=None) -> dict:
     }
     if with_runs:
         item["runs"] = summaries
+        if run_count is not None:
+            item["run_count"] = run_count
     return item
 
 
@@ -992,18 +1001,27 @@ def _credit_verdict(
     what: str,
     unit: str | None = None,
     sizing: dict | None = None,
+    cap: float | None = None,
+    used: float = 0.0,
 ):
     """The organization's credit cap against a step costing about
     ``cost_usd``: None when it may run, else why not, what is left and, for a
     report, the largest sample that fits."""
-    refused = billing.check(org, cost_usd)
+    if cap is None:
+        refused = billing.check(org, cost_usd)
+    else:
+        refused = billing.check(org, cost_usd, cap=cap, used=used)
     if refused is None:
         return None
     needed = billing.credits(cost_usd)
     left = fits = None
     # The free tier's credits, or a pause budget the step would cross: what
     # is left, and the largest report sample it pays for.
-    if refused.error_code in ("FREE_TIER_LIMIT", "BUDGET_LIMIT"):
+    if refused.error_code in (
+        "FREE_TIER_LIMIT",
+        "DEVELOPER_CREDITS_EXHAUSTED",
+        "BUDGET_LIMIT",
+    ):
         budget = refused.error_code == "BUDGET_LIMIT"
         left = max(0.0, float(refused.limit or 0) - float(refused.current_usage or 0))
         # A report on a run's calls reads every call: no smaller sample fits.
@@ -1018,7 +1036,13 @@ def _credit_verdict(
         else:
             have = f"you have {_credit_amount(left) if some else 'none'} left"
         message = f"{what} needs about {_credit_count(needed)}; {have} this month."
-        if fits:
+        if refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
+            # Sign-up and added credits: none of them come back next month.
+            message = (
+                f"{what} needs about {_credit_count(needed)}; your credits are used "
+                "up. Add credits or upgrade your plan in billing to run it."
+            )
+        elif fits:
             message += f" A sample of up to {fits:,} {unit} fits."
         elif budget:
             message += " Raise or remove it in billing to run this."
@@ -1046,35 +1070,43 @@ _STEPS = {
 }
 
 
-def _typical_unit_chars(project, unit: str) -> int | None:
-    """How large a unit of this project reads, in rendered characters: the
-    mean the agent measured on the units of its last completed reports on
-    the same kind of unit (insights-agent/v2 runs record it), or None."""
+def _typical_unit_chars(project, unit: str | None, *, text=False) -> int | None:
+    """How large a unit of this project reads, in characters: the mean over
+    the units of its last completed reports on the same kind of unit, or None.
+    An insights-agent/v2 run records what it rendered of each; the other
+    engines are given the text that is kept with the unit (``text``)."""
     if project is None:
         return None
-    rows = (
-        InsightUnit.objects.filter(
-            run__project=project,
-            run__unit=unit,
-            run__status="completed",
-            run__deleted=False,
-            status="done",
-        )
-        .order_by("-run__created_at", "-id")
-        .values_list("metrics", flat=True)[:TYPICAL_UNITS]
-    )
+    last = InsightUnit.objects.filter(
+        run__project=project,
+        run__unit=unit,
+        run__status="completed",
+        run__deleted=False,
+        status="done",
+    ).order_by("-run__created_at", "-id")
     sizes = []
-    for metrics in rows:
-        chars = ((metrics or {}).get("coverage") or {}).get("chars_total")
-        if isinstance(chars, int) and not isinstance(chars, bool) and chars > 0:
-            sizes.append(chars)
+    if text:
+        # Chosen first, so that no other unit's text is read to be measured.
+        chosen = list(last.values_list("pk", flat=True)[:TYPICAL_UNITS])
+        kept = InsightUnit.objects.filter(pk__in=chosen).annotate(n=Length("content"))
+        sizes = [chars for chars in kept.values_list("n", flat=True) if chars]
+    else:
+        for metrics in last.values_list("metrics", flat=True)[:TYPICAL_UNITS]:
+            chars = ((metrics or {}).get("coverage") or {}).get("chars_total")
+            if isinstance(chars, int) and not isinstance(chars, bool) and chars > 0:
+                sizes.append(chars)
     return sum(sizes) // len(sizes) if sizes else None
 
 
-def _sizing(unit: str | None, project=None, engine: dict | None = None) -> dict:
+def _sizing(
+    unit: str | None, project=None, engine: dict | None = None, *, step="run"
+) -> dict:
     """What a step's cost depends on: the engine the run is pinned to
     (``engine``), else the one it would likely start on, the models that
-    engine runs on, the kind of unit and how large one typically reads."""
+    engine runs on, the kind of unit and how large one typically reads. The
+    texts of the last reports are measured for a report only: no other step's
+    price depends on them. A report made while at most 9,000 characters of a
+    conversation were read says no more than that of a long one."""
     try:
         from ee.agenthub.insights.agent import (
             CONTRACT_V2,
@@ -1090,11 +1122,13 @@ def _sizing(unit: str | None, project=None, engine: dict | None = None) -> dict:
     else:
         contract = engine.get("contract") if is_omega(engine) else None
         models = (engine.get("models") or expected_models()) if contract else None
-    sizing = {"contract": contract, "unit": unit}
+    sizing: dict = {"contract": contract, "unit": unit}
     if models:
         sizing["models"] = models
     if contract == CONTRACT_V2:
         sizing["unit_chars"] = _typical_unit_chars(project, unit)
+    elif step == "run" and (chars := _typical_unit_chars(project, unit, text=True)):
+        sizing["unit_chars"] = chars
     return sizing
 
 
@@ -1105,7 +1139,9 @@ def _step_cost(
     if step == "run":
         return billing.run_cost(sample_size or DEFAULT_SAMPLE, **sizing)
     if step == "preview":
-        return billing.preview_cost(sizing.get("models"))
+        return billing.preview_cost(
+            sizing.get("models"), units=sample_size if sample_size else None
+        )
     if step == "ask":
         return billing.ask_cost(
             agent=bool(sizing.get("contract")), models=sizing.get("models")
@@ -1141,7 +1177,7 @@ def _credit_estimate(
         return out
     # A draft is the built-in engine's; the other steps run on the agent's
     # models when there is one.
-    sizing = _sizing(unit, project, engine) if step != "draft" else {}
+    sizing = _sizing(unit, project, engine, step=step) if step != "draft" else {}
     cost = _step_cost(billing, step, sample_size, sizing)
     out["credits_estimate"] = billing.credits(cost)
     try:
@@ -1185,6 +1221,8 @@ def _credits_refused(
     project=None,
     engine=None,
     saved_categories=False,
+    project_cap: float | None = None,
+    project_used: float = 0.0,
 ):
     """A 402/403 when billing refuses a step: why, what it needs, what is
     left and, for a report, the largest sample that fits on ``engine`` (into
@@ -1192,7 +1230,7 @@ def _credits_refused(
     billing = _billing()
     if billing is None:
         return None
-    sizing = _sizing(unit, project, engine) if step != "draft" else {}
+    sizing = _sizing(unit, project, engine, step=step) if step != "draft" else {}
     if saved_categories:
         sizing["saved_categories"] = True
     try:
@@ -1203,6 +1241,8 @@ def _credits_refused(
             what=_STEPS[step],
             unit=unit,
             sizing=sizing,
+            cap=project_cap,
+            used=project_used,
         )
     except billing.CreditCheckUnavailable:
         # Fail closed: reports run on Future AGI's model keys, so an outage
@@ -1215,7 +1255,7 @@ def _credits_refused(
         return None
     refused = verdict["refused"]
     return gm.custom_error_response(
-        402 if refused.error_code == "PAYMENT_REQUIRED" else 403,
+        402 if refused.error_code in ("PAYMENT_REQUIRED", "PROJECT_CAP") else 403,
         {
             "message": verdict["message"],
             "error_code": refused.error_code or "INSIGHTS_CREDITS",
@@ -1574,7 +1614,13 @@ def preview_report(
     if not _spend("draft", org.id, DRAFTS_PER_HOUR):
         return _rate_limited(gm, "Too many previews this hour. Try again later.")
     refused = _credits_refused(
-        gm, org, "preview", unit=unit, project=project, engine=engine
+        gm,
+        org,
+        "preview",
+        sample_size=len(unit_ids),
+        unit=unit,
+        project=project,
+        engine=engine,
     )
     if refused:
         return refused
@@ -1952,19 +1998,21 @@ class InsightRunDetailView(InsightsLicenseRequired, APIView):
         run = observe_report(request, run_id, related=("config",))
         if run is None:
             return self._gm.not_found("Report run not found")
-        siblings = InsightRun.objects.filter(config_id=run.config_id, deleted=False)
+        siblings = _report_runs(run.config)
         return self._gm.success_response(report_detail(run, siblings))
 
 
 def report_detail(run, siblings) -> dict:
     """A report as its page reads it. ``siblings``: the reports of its config
     that may be shown, for the links to the one before and the one after."""
-    previous = (
-        siblings.filter(created_at__lt=run.created_at).order_by("-created_at").first()
+    earlier = siblings.filter(
+        Q(created_at__lt=run.created_at) | Q(created_at=run.created_at, pk__lt=run.pk)
     )
-    following = (
-        siblings.filter(created_at__gt=run.created_at).order_by("created_at").first()
+    later = siblings.filter(
+        Q(created_at__gt=run.created_at) | Q(created_at=run.created_at, pk__gt=run.pk)
     )
+    previous = earlier.order_by("-created_at", "-pk").first()
+    following = later.order_by("created_at", "pk").first()
     return {
         "id": run.id,
         "config_id": run.config_id,
@@ -1996,6 +2044,8 @@ def report_detail(run, siblings) -> dict:
         "finished_at": run.finished_at,
         "previous_run_id": previous.id if previous else None,
         "next_run_id": following.id if following else None,
+        "run_number": earlier.count() + 1,
+        "run_count": siblings.count(),
     }
 
 

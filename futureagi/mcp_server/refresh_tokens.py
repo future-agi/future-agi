@@ -21,12 +21,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, IntegrityError, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from mcp_server.models.connection import MCPConnection
@@ -39,6 +41,7 @@ from mcp_server.oauth_revocation import (
     connection_generation_matches,
     ensure_connection_generation,
     resolve_accessible_workspace,
+    sync_grant_revocation_cache,
 )
 from mcp_server.oauth_utils import (
     generate_oauth_token,
@@ -46,6 +49,13 @@ from mcp_server.oauth_utils import (
     hash_refresh_token,
     refresh_token_expiry,
     session_hash_matches,
+)
+from mcp_server.provider_refresh_grants import (
+    complete_scope,
+    family_id_for,
+    marker_grant_id,
+    scope_to_store,
+    tool_groups,
 )
 
 logger = structlog.get_logger(__name__)
@@ -70,7 +80,8 @@ def refresh_family_revocation_reason(payload: dict[str, Any]) -> str | None:
 
     Reads from ``DEFAULT_DB_ALIAS`` (primary) so replica lag cannot re-admit
     an access token whose family was just revoked on replay. Tokens minted
-    without ``refresh_family_id`` (pre-family or SDK grants) return None.
+    without ``refresh_family_id`` (those of earlier releases, and SDK grants
+    without a refresh token) return None.
     """
     family_id = payload.get("refresh_family_id")
     if not family_id:
@@ -166,9 +177,36 @@ def revoke_family(
     family_id: UUID | str = (
         family.pk if isinstance(family, MCPOAuthRefreshFamily) else family
     )
-    MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
-        pk=family_id, revoked_at__isnull=True
-    ).update(revoked_at=now or timezone.now(), revoked_reason=reason)
+    families = MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
+        pk=family_id
+    )
+    ended = families.filter(revoked_at__isnull=True).update(
+        revoked_at=now or timezone.now(), revoked_reason=reason
+    )
+    if ended:
+        mark_ended_grants(families)
+
+
+def mark_ended_grants(families: QuerySet[MCPOAuthRefreshFamily]) -> None:
+    """Write the cached markers of the grants that ended with ``families``.
+
+    At ``/token``, pods of an earlier release renew a grant from its cached entry and
+    never read the rows, so they learn only from the marker that it ended. The access
+    tokens they issued there name no family and need it too. The marker is written
+    after the commit, so a change that is rolled back ends nothing. It also ends
+    access tokens, so a superseded family gets none.
+    """
+    grant_ids = [
+        marker_grant_id(family_id, scope)
+        for family_id, scope, reason in families.values_list(
+            "pk", "scope", "revoked_reason"
+        )
+        if family_revocation_ends_access_tokens(reason)
+    ]
+    if grant_ids:
+        transaction.on_commit(
+            partial(sync_grant_revocation_cache, grant_ids), using=DEFAULT_DB_ALIAS
+        )
 
 
 def revoke_connection_refresh_families(
@@ -181,11 +219,16 @@ def revoke_connection_refresh_families(
     ids = [cid for cid in connection_ids if cid is not None]
     if not ids:
         return 0
-    return (
-        MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS)
-        .filter(connection_id__in=ids, revoked_at__isnull=True)
-        .update(revoked_at=now or timezone.now(), revoked_reason=reason)
+    now = now or timezone.now()
+    families = MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
+        connection_id__in=ids
     )
+    ended = families.filter(revoked_at__isnull=True).update(
+        revoked_at=now, revoked_reason=reason
+    )
+    if ended:
+        mark_ended_grants(families.filter(revoked_at=now))
+    return ended
 
 
 def issue_refresh_token(
@@ -208,6 +251,7 @@ def issue_refresh_token(
     replayed.
     """
     now = timezone.now()
+    scope = tool_groups(scope)
     with transaction.atomic():
         MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
             connection=connection, client_id=client_id, revoked_at__isnull=True
@@ -240,38 +284,54 @@ def _adopt_legacy_token(
     org_id: Any,
     scope: list[str],
     expires_at: datetime | None = None,
+    grant_id: str | None = None,
 ) -> MCPOAuthRefreshToken | None:
     """Give a refresh token issued before families existed a durable record.
 
     Only the active connection's currently stored refresh token qualifies. If
     another concurrent request already adopted and rotated it, return that
     existing record so the caller treats this duplicate presentation as reuse.
+
+    A token that belongs to a grant of ``/token`` is recorded in the family that
+    ``provider_refresh_grants`` would use, together with the grant id. Tokens of
+    an earlier release do not name it, only their cached entry does.
     """
-    connection = (
-        MCPConnection.no_workspace_objects.using(DEFAULT_DB_ALIAS)
-        .filter(
-            user_id=user_id,
-            organization_id=org_id,
-            oauth_refresh_token_encrypted=token,
-            is_active=True,
-            deleted=False,
-        )
-        .first()
-    )
-    if connection is None:
-        return (
-            MCPOAuthRefreshToken.objects.using(DEFAULT_DB_ALIAS)
-            .select_related("family")
-            .filter(token_hash=token_hash)
-            .first()
-        )
+    from mcp_server.oauth_provider import cached_grant_id
+
     record_expiry = _normalize_utc(expires_at) or refresh_token_expiry()
+    grant_id = grant_id or cached_grant_id(token)
+    family_id = family_id_for(grant_id)
     try:
         with transaction.atomic():
-            family = MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).create(
-                connection=connection,
-                client_id=client_id,
-                scope=list(scope),
+            connection = (
+                MCPConnection.no_workspace_objects.using(DEFAULT_DB_ALIAS)
+                .select_for_update(of=("self",))
+                .filter(
+                    user_id=user_id,
+                    organization_id=org_id,
+                    oauth_refresh_token_encrypted=token,
+                    is_active=True,
+                    deleted=False,
+                )
+                .first()
+            )
+            if connection is None:
+                return (
+                    MCPOAuthRefreshToken.objects.using(DEFAULT_DB_ALIAS)
+                    .select_related("family")
+                    .filter(token_hash=token_hash)
+                    .first()
+                )
+            families = MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS)
+            family, _ = families.get_or_create(
+                id=family_id,
+                defaults={
+                    "connection": connection,
+                    "client_id": client_id,
+                    "scope": scope_to_store(
+                        scope, family_id=family_id, grant_id=grant_id
+                    ),
+                },
             )
             MCPOAuthRefreshToken.objects.using(DEFAULT_DB_ALIAS).create(
                 family=family,
@@ -301,10 +361,12 @@ def rotate_refresh_token(
     expected_generation: Any = None,
     expected_api_key_id: Any = None,
     token_expires_at: datetime | None = None,
+    grant_id: str | None = None,
     mint_access_token: Callable[..., tuple[str, datetime]] | None = None,
     mint_refresh_token: Callable[..., str] | None = None,
 ) -> RefreshRotation:
     """Serialize, validate, and rotate ``token`` within its DB-backed family."""
+    scope = tool_groups(scope)
     token_hash = hash_refresh_token(token)
     record = (
         MCPOAuthRefreshToken.objects.using(DEFAULT_DB_ALIAS)
@@ -321,6 +383,7 @@ def rotate_refresh_token(
             org_id=org_id,
             scope=scope,
             expires_at=token_expires_at,
+            grant_id=grant_id,
         )
         if record is None:
             return RefreshRotation(error_reason="refresh_connection_not_found")
@@ -387,7 +450,7 @@ def rotate_refresh_token(
                 )
             ):
                 pre_scope = (
-                    list(preflight_family.scope)
+                    tool_groups(preflight_family.scope)
                     if preflight_family.scope is not None
                     else list(scope)
                 )
@@ -449,9 +512,11 @@ def rotate_refresh_token(
                 # A rotated token of a superseded family is still a replay:
                 # someone else rotated it. Escalate so the family's access
                 # tokens end immediately as well.
-                MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
+                ended = MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
                     pk=family.pk
-                ).update(revoked_reason=REUSE)
+                )
+                ended.update(revoked_reason=REUSE)
+                mark_ended_grants(ended)
                 logger.warning(
                     "oauth_refresh_token_reuse_detected",
                     client_id=client_id,
@@ -532,10 +597,10 @@ def rotate_refresh_token(
                 count_invalid_attempt=False,
             )
 
-        if family.scope is None:
-            family.scope = list(scope)
-            family.save(update_fields=["scope"])
-        consented_scope = list(family.scope)
+        complete_scope(family, scope=scope, grant_id=grant_id)
+        consented_scope = (
+            tool_groups(family.scope) if family.scope is not None else list(scope)
+        )
 
         active_generation = (
             str(expected_generation)

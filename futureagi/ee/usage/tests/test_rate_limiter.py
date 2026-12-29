@@ -26,7 +26,7 @@ class TestRateLimiter:
     def test_under_limit_allowed(self):
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
         ):
             mock_ent.get_limit.return_value = 100
             mock_r = MagicMock()
@@ -39,7 +39,7 @@ class TestRateLimiter:
     def test_over_limit_denied(self):
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
         ):
             mock_ent.get_limit.return_value = 100
             mock_r = MagicMock()
@@ -54,7 +54,7 @@ class TestRateLimiter:
     def test_denied_has_retry_after(self):
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
         ):
             mock_ent.get_limit.return_value = 100
             mock_r = MagicMock()
@@ -71,6 +71,20 @@ class TestRateLimiter:
     def test_redis_failure_fails_open(self):
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
+        ):
+            mock_ent.get_limit.return_value = 100
+            mock_r = MagicMock()
+            mock_redis.return_value = mock_r
+            mock_r.incr.side_effect = ConnectionError("Redis down")
+            result = RateLimiter.check("org-1", "api")
+            assert result.allowed is True  # fail open
+            mock_redis.assert_called_once()
+            mock_r.incr.assert_called_once()
+
+    def test_redis_failure_fails_open_when_overlay_patches_get_redis(self):
+        with (
+            patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
             patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
         ):
             mock_ent.get_limit.return_value = 100
@@ -79,11 +93,13 @@ class TestRateLimiter:
             mock_r.incr.side_effect = ConnectionError("Redis down")
             result = RateLimiter.check("org-1", "api")
             assert result.allowed is True  # fail open
+            mock_redis.assert_called_once()
+            mock_r.incr.assert_called_once()
 
     def test_ingestion_rate_limit(self):
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
         ):
             mock_ent.get_limit.return_value = 5000
             mock_r = MagicMock()
@@ -96,7 +112,7 @@ class TestRateLimiter:
     def test_sets_ttl_on_first_request(self):
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
         ):
             mock_ent.get_limit.return_value = 100
             mock_r = MagicMock()
@@ -111,7 +127,7 @@ class TestRateLimiter:
         fixed_now = datetime(2026, 12, 10, 14, 45, 0, tzinfo=UTC)
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
             patch("ee.usage.services.rate_limiter.datetime") as mock_dt,
         ):
             mock_dt.now.return_value = fixed_now
@@ -139,7 +155,7 @@ class TestRateLimiter:
         fixed_now = datetime(2026, 12, 10, 14, 50, 0, tzinfo=UTC)
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
             patch("ee.usage.services.rate_limiter.datetime") as mock_dt,
         ):
             mock_dt.now.return_value = fixed_now
@@ -162,7 +178,7 @@ class TestRateLimiter:
     def test_epoch_start_zero_limit_denies_without_redis(self):
         with (
             patch("ee.usage.services.rate_limiter.Entitlements") as mock_ent,
-            patch("ee.usage.services.rate_limiter.get_redis") as mock_redis,
+            patch("ee.usage.services.rate_limiter.get_request_redis") as mock_redis,
         ):
             mock_ent.get_entitlement.return_value = 0
             res = RateLimiter.check(

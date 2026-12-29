@@ -71,6 +71,9 @@ func MergeUsage(previous, next *Usage) *Usage {
 	if merged.ServerToolUse == nil {
 		merged.ServerToolUse = previous.ServerToolUse
 	}
+	if merged.ServiceTier == "" {
+		merged.ServiceTier = previous.ServiceTier
+	}
 	merged.Media = MergeMediaEvidence(previous.Media, next.Media)
 	merged.Estimated = merged.Estimated || previous.Estimated
 	return &merged

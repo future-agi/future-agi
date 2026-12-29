@@ -39,6 +39,7 @@ import {
   RemoveButton,
 } from "./budgets-config/BudgetGrid";
 import ModelAddRow from "./budgets-config/ModelAddRow";
+import { useTyped } from "./typedEntries";
 
 export { matchBudgetKeyEntry } from "./budgets-config/matchBudgetKeyEntry";
 
@@ -73,7 +74,7 @@ const SCOPES = [
   {
     levelKey: "tags",
     title: "Tag budgets",
-    note: "A spend limit for each request tag.",
+    note: 'A spend limit for each request tag, such as project:alpha. A request carries it in the header x-agentcc-tags, or in its metadata as {"project": "alpha"}. In a batch, each call needs it in its own metadata.',
     addLabel: "Tag",
     placeholder: "e.g. project:alpha",
   },
@@ -94,8 +95,8 @@ const SectionHeading = ({ children, id }) => (
 // ---------------------------------------------------------------------------
 // The org budget saved from Budgets > Set budget (read here, edited there)
 // ---------------------------------------------------------------------------
-const DialogOrgBudgets = ({ budgets }) => {
-  const rows = budgetRows(budgets).filter((r) =>
+const DialogOrgBudgets = ({ budgets, effectiveOrgBudget = undefined }) => {
+  const rows = budgetRows(budgets, { effectiveOrgBudget }).filter((r) =>
     ORG_DIALOG_KEYS.includes(r.level),
   );
   return (
@@ -151,11 +152,26 @@ const BudgetsConfigTab = ({
   admissionActive: loadedAdmissionActive = false,
   apiKeys: apiKeysProp,
   gatewayId,
+  budgetKeyMatches = undefined,
+  budgetKeyMatchesLoading = false,
+  budgetKeyMatchesError = false,
+  effectiveOrgBudget = undefined,
+  // The config read's waiting_tag_budgets.
+  waitingTags = undefined,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
-  const { data: fetchedApiKeys = [] } = useApiKeys(gatewayId);
+  const {
+    data: fetchedApiKeys = [],
+    isLoading: fetchedApiKeysLoading = false,
+    isError: fetchedApiKeysError = false,
+  } = useApiKeys(gatewayId);
   const apiKeys = apiKeysProp ?? fetchedApiKeys;
+  const apiKeysLoading = apiKeysProp === undefined && fetchedApiKeysLoading;
+  const apiKeysError = apiKeysProp === undefined && fetchedApiKeysError;
   const budgetConfig = budgets || {};
   // Active admission caps keep budgets on. Org Config also says whether the
   // config loaded now has them, for a draft taken before it arrived.
@@ -165,7 +181,8 @@ const BudgetsConfigTab = ({
   const costConfig = costTracking || {};
   const customPricing =
     costConfig.custom_pricing || costConfig.customPricing || {};
-  const [newModel, setNewModel] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newModel = typed.pricedModel ?? "";
   const [localAlertEntry, setLocalAlertEntry] = useState(null);
   const alertEntry = onAlertEntryChange
     ? controlledAlertEntry
@@ -207,13 +224,15 @@ const BudgetsConfigTab = ({
   };
 
   const handleAddPricing = () => {
-    if (!newModel.trim()) return;
-    const updated = {
-      ...customPricing,
-      [newModel.trim()]: { input_per_mtok: 0, output_per_mtok: 0 },
-    };
-    updateCost("custom_pricing", updated);
-    setNewModel("");
+    const model = newModel.trim();
+    if (!model) return;
+    // The prices of a model that is listed already stay.
+    if (!Object.prototype.hasOwnProperty.call(customPricing, model))
+      updateCost("custom_pricing", {
+        ...customPricing,
+        [model]: { input_per_mtok: 0, output_per_mtok: 0 },
+      });
+    type({ pricedModel: "" });
   };
 
   const handlePricingChange = (model, field, value) => {
@@ -311,7 +330,12 @@ const BudgetsConfigTab = ({
                 Open Budgets page
               </Button>
             </Stack>
-            {dialogOrgBudget && <DialogOrgBudgets budgets={budgetConfig} />}
+            {dialogOrgBudget && (
+              <DialogOrgBudgets
+                budgets={budgetConfig}
+                effectiveOrgBudget={effectiveOrgBudget}
+              />
+            )}
             <Stack
               direction="row"
               spacing={2}
@@ -421,6 +445,22 @@ const BudgetsConfigTab = ({
                 entries={budgetConfig[scope.levelKey]}
                 onUpdate={(v) => updateBudget(scope.levelKey, v)}
                 apiKeys={scope.levelKey === "keys" ? apiKeys : undefined}
+                apiKeysLoading={
+                  scope.levelKey === "keys" ? apiKeysLoading : false
+                }
+                apiKeysError={scope.levelKey === "keys" ? apiKeysError : false}
+                budgetKeyMatches={
+                  scope.levelKey === "keys" ? budgetKeyMatches : undefined
+                }
+                budgetKeyMatchesLoading={
+                  scope.levelKey === "keys" ? budgetKeyMatchesLoading : false
+                }
+                budgetKeyMatchesError={
+                  scope.levelKey === "keys" ? budgetKeyMatchesError : false
+                }
+                waiting={scope.levelKey === "tags" ? waitingTags : undefined}
+                typed={typed}
+                onType={type}
               />
             </React.Fragment>
           ))}
@@ -518,7 +558,7 @@ const BudgetsConfigTab = ({
           <ModelAddRow
             options={availableModels}
             value={newModel}
-            onChange={setNewModel}
+            onChange={(pricedModel) => type({ pricedModel })}
             onAdd={handleAddPricing}
             sx={{ mt: 1.5 }}
           />

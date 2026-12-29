@@ -18,15 +18,19 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.key_metadata import (
+    KEY_LIMITS_ENFORCED,
     PLATFORM_ALLOWED_IPS,
     PLATFORM_BYOK_RELAY,
     PLATFORM_SPEECH_RELAY,
+    edited_limits,
+    held_limits,
     key_allowed_ips,
     platform_byok_marker,
     platform_byok_relay,
     platform_key_metadata,
     platform_speech_relay,
     validate_allowed_ips,
+    with_held_limits,
 )
 
 if TYPE_CHECKING:
@@ -145,6 +149,24 @@ def _compensating_disable_gateway_key(
     return False
 
 
+def discard_new_key(api_key: AgentccAPIKey) -> bool:
+    """End a key that was just made and whose secret nobody was given.
+
+    The row is revoked first, whatever the gateway answers: a revoked key is in
+    no list that gateways load, so each of them drops it at its next key sync,
+    after the short grace for new keys. Returns whether the gateway confirmed
+    the revoke. If not, the ID stays in orphan-key tracking.
+    """
+    try:
+        _mark_revoked(api_key)
+    finally:
+        # Also when the row could not be written: one of the two must end it.
+        confirmed = _compensating_disable_gateway_key(
+            get_gateway_client(), api_key.gateway_key_id
+        )
+    return confirmed
+
+
 def _is_platform_byok_key(key) -> bool:
     """Whether ``key`` is an org-bound platform BYOK relay key."""
     return bool(getattr(key, "is_platform_key", False)) and platform_byok_relay(
@@ -199,6 +221,7 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
             providers=key.allowed_providers or [],
             allowed_ips=key_allowed_ips(key.metadata),
             metadata=gw_metadata,
+            expires_at=key.expires_at,
         )
         return True
     except GatewayClientError as exc:
@@ -257,6 +280,7 @@ BULK_KEY_VALUE_FIELDS = (
     "created_at",
     "expires_at",
     "organization_id",
+    "workspace_id",
     "user_id",
     "previous_key_hash",
     "previous_key_expires_at",
@@ -326,6 +350,7 @@ def gateway_key_payload(key, *, server_metadata=None):
                 key.metadata or {},
                 key.organization_id,
                 user_id=key.user_id,
+                workspace_id=getattr(key, "workspace_id", None),
                 speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
                 byok_relay=_is_platform_byok_key(key),
             ),
@@ -425,11 +450,20 @@ def provision_key(
         get_or_create_org_config(org)
     gw_metadata = platform_key_metadata(metadata, org.id if org else None)
 
-    # The gateway binds a key to the person it acts for when the key is
-    # created, from user_id in its metadata. That is the user this key is
-    # provisioned for, set here by the server; a user_id in the caller's
-    # metadata is dropped with the other reserved names. The row keeps the
-    # person in its user field, not in its metadata.
+    from tfc.middleware.workspace_context import get_current_workspace
+
+    current_workspace = get_current_workspace()
+    key_workspace_id = (
+        current_workspace.pk
+        if current_workspace is not None
+        and (org is None or current_workspace.organization_id == org.id)
+        else None
+    )
+
+    # The gateway binds a key to the person and workspace it acts for when the
+    # key is created, from user_id and workspace_id in its metadata. Those are
+    # set here by the server; caller-supplied values in metadata are dropped
+    # with the other reserved names. The row keeps them in its FK fields.
     client = get_gateway_client()
     create_kwargs = {
         "name": name,
@@ -442,6 +476,7 @@ def provision_key(
                 metadata,
                 org.id if org else None,
                 user_id=user.pk if user else None,
+                workspace_id=key_workspace_id,
                 byok_relay=byok_relay,
             ),
         },
@@ -575,17 +610,36 @@ def provision_key(
     return api_key, raw_key
 
 
+def _metadata_after_edit(stored, edited, *, metadata_edited, addresses_edited, limits):
+    """The metadata to store when only one part of ``edited`` was changed.
+
+    The address list and the limits that hold are entries of the metadata, and
+    each can be edited alone: ``limits`` are the changed ones. ``edited`` was
+    made before the gateway was asked. ``stored`` is the row now: it can hold
+    an edit of another part that was saved meanwhile.
+    """
+    metadata = dict(edited if metadata_edited else stored)
+    addresses = (edited if addresses_edited else stored).get(PLATFORM_ALLOWED_IPS)
+    if addresses:
+        metadata[PLATFORM_ALLOWED_IPS] = addresses
+    else:
+        metadata.pop(PLATFORM_ALLOWED_IPS, None)
+    return with_held_limits(metadata, stored, limits) if metadata_edited else metadata
+
+
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
     Accepted kwargs: name, owner, allowed_models, allowed_providers, metadata,
     metadata_enforcement, expires_at.
 
-    The gateway's update call takes no expiry: every replica reads a changed
-    ``expires_at`` from the key list on its next successful key sync, normally
-    within about a minute.
+    The gateway that takes the call has a changed ``expires_at`` at once; every
+    other one reads it from the key list on its next successful key sync,
+    normally within about a minute. An edit of the expiry alone does not fail
+    when the gateway cannot be told: the list brings it.
     """
     metadata_passed = "metadata" in kwargs
+    limits = {}
     if "allowed_ips" in kwargs:
         kwargs["allowed_ips"] = validate_allowed_ips(kwargs["allowed_ips"])
     if metadata_passed:
@@ -598,8 +652,21 @@ def update_key(api_key, **kwargs):
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
         byok_marked = _is_platform_byok_key(api_key)
         existing_allowed_ips = key_allowed_ips(api_key.metadata)
+        limits = edited_limits(kwargs["metadata"], api_key.metadata)
+        kwargs["metadata"] = with_held_limits(
+            kwargs["metadata"], api_key.metadata, limits
+        )
+        # A limit that this edit leaves as it is may be changed by another one
+        # right now, so the gateway is not sent it, and keeps the one it has.
+        unsent = held_limits(api_key.metadata).keys() - limits.keys()
+        if not limits:
+            unsent |= {KEY_LIMITS_ENFORCED}
         gw_metadata = platform_key_metadata(
-            kwargs["metadata"],
+            {
+                name: value
+                for name, value in kwargs["metadata"].items()
+                if name not in unsent
+            },
             api_key.organization_id,
             speech_relay=marked,
             byok_relay=byok_marked,
@@ -650,8 +717,14 @@ def update_key(api_key, **kwargs):
 
         get_or_create_org_config(api_key.organization)
 
+    expiry = {"expires_at": kwargs["expires_at"]} if "expires_at" in kwargs else {}
     if gw_kwargs:
-        client.update_key(api_key.gateway_key_id, **gw_kwargs)
+        client.update_key(api_key.gateway_key_id, **gw_kwargs, **expiry)
+    elif expiry:
+        try:
+            client.update_key(api_key.gateway_key_id, **expiry)
+        except GatewayClientError:
+            logger.warning("gateway_key_expiry_not_sent", key_id=api_key.gateway_key_id)
 
     # Update local DB fields
     update_fields = ["updated_at"]
@@ -668,16 +741,33 @@ def update_key(api_key, **kwargs):
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
 
-    if "expires_at" not in kwargs:
-        api_key.save(update_fields=update_fields)
-        return api_key
-
     from agentcc.services import deployment_grants
 
+    new_expiry = "expires_at" in kwargs
     with transaction.atomic():
-        deployment_grants.lock_grant_of(api_key)
+        if new_expiry:
+            deployment_grants.lock_grant_of(api_key)
+        row = (
+            AgentccAPIKey.no_workspace_objects.select_for_update()
+            .filter(pk=api_key.pk, deleted=False)
+            .values("status", "metadata")
+            .first()
+        )
+        # A key that was replaced while the gateway was asked has handed its
+        # settings on without this change, so the change is not made.
+        if row and row["status"] == AgentccAPIKey.REVOKED:
+            raise ValueError("Cannot update a revoked key")
+        if row and "metadata" in kwargs:
+            api_key.metadata = _metadata_after_edit(
+                row["metadata"] or {},
+                kwargs["metadata"],
+                metadata_edited=metadata_passed,
+                addresses_edited="allowed_ips" in kwargs,
+                limits=limits,
+            )
         api_key.save(update_fields=update_fields)
-        deployment_grants.key_expiry_changed(api_key)
+        if new_expiry:
+            deployment_grants.key_expiry_changed(api_key)
     return api_key
 
 
@@ -1414,9 +1504,9 @@ def sync_keys(org=None):
                                 if gk.get("status") != "revoked"
                                 else AgentccAPIKey.REVOKED
                             ),
-                            "allowed_models": gk.get("models") or [],
-                            "allowed_providers": gk.get("providers") or [],
-                            "metadata": gk.get("metadata") or {},
+                            "allowed_models": gk.get("allowed_models") or [],
+                            "allowed_providers": gk.get("allowed_providers") or [],
+                            "metadata": _adopted_key_metadata(gk),
                             "metadata_enforcement": gk.get("metadata_enforcement")
                             or "off",
                             # The row records the key's expiry as the gateway holds it.
@@ -1433,6 +1523,17 @@ def sync_keys(org=None):
                 continue
 
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _adopted_key_metadata(gateway_key):
+    """The metadata to store for a key only the gateway holds, with the IP
+    addresses it is limited to: the row is what the gateway is sent later."""
+    metadata = dict(gateway_key.get("metadata") or {})
+    metadata.pop(PLATFORM_ALLOWED_IPS, None)
+    allowed_ips = gateway_key.get("allowed_ips")
+    if allowed_ips:
+        metadata[PLATFORM_ALLOWED_IPS] = list(allowed_ips)
+    return metadata
 
 
 def _gateway_expires_at(gateway_key):

@@ -93,10 +93,12 @@ async function postForResult(url, body) {
 
 export function useUpdateMCPServer() {
   return useGatewayConfigWrite(
-    ({ gatewayId, serverId, config }) =>
+    ({ gatewayId, serverId, config, addOnly = false }) =>
       postForResult(endpoints.gateway.updateMcpServer(gatewayId), {
         server_id: serverId,
         config,
+        // A new server: Django refuses it when the ID is in use.
+        ...(addOnly ? { add_only: true } : {}),
       }),
     refreshMCPServers,
   );
@@ -109,6 +111,7 @@ export function useRemoveMCPServer() {
         server_id: serverId,
       }),
     refreshMCPServers,
+    { errorToast: "Could not remove the server. Try again." },
   );
 }
 

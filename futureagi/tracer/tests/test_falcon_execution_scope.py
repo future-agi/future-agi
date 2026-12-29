@@ -394,7 +394,7 @@ def test_interactive_tools_keep_creation_and_latest_selection(
     root_args, root_kwargs = reader.root_ids_by_trace_ids.call_args
     assert root_args == ([tid],)
     assert str(project.pk) in root_kwargs["project_ids"]
-    scoring_followups[0].assert_called_once_with(tid)
+    scoring_followups[0].assert_called_once_with(tid, project_id=str(project.pk))
     scoring_followups[1].assert_called_once_with(tid, project_id=str(project.pk))
     scoring_followups[2].assert_called_once_with(str(project.pk))
     first.refresh_from_db()
@@ -426,8 +426,8 @@ def falcon_plan_grant(assignment, monkeypatch):
     monkeypatch.setattr(
         entitlements.BillingConfig, "_instance", entitlements.BillingConfig._empty()
     )
-    monkeypatch.setattr(entitlements, "get_redis", lambda: cache)
-    monkeypatch.setattr(metering, "get_redis", lambda: cache)
+    monkeypatch.setattr(entitlements, "get_request_redis", lambda: cache)
+    monkeypatch.setattr(metering, "get_request_redis", lambda: cache)
     return PlanEntitlement.objects.create(
         feature="has_falcon_ai",
         organization=ctx.organization,
@@ -600,7 +600,8 @@ def test_child_only_trace_does_not_enable_foreground_score(
 
         delete_ch_spans([sid], project_ids=[project.pk])
         clear_owned_falcon_redis_state(
-            org_ids=[project.organization_id], trace_ids=[tid]
+            org_ids=[project.organization_id],
+            project_trace_pairs=[(project.pk, tid)],
         )
 
 

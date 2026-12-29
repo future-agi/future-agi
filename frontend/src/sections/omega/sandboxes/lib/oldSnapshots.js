@@ -1,4 +1,5 @@
 import { tookTooLong } from "../api/makeOnce";
+import { wasNotSent } from "./notSent";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const madeAt = (snapshot) => Date.parse(snapshot?.createdAt || "");
@@ -7,6 +8,8 @@ const madeAt = (snapshot) => Date.parse(snapshot?.createdAt || "");
  * The snapshots "Delete old snapshots" would delete, newest first: those older
  * than `olderThanDays`, but never one of the newest `keepNewest`. With only one
  * of the two filled in, that one alone decides; with none, nothing is old.
+ * A snapshot of one folder gives back only that folder, so it never counts in
+ * the place of one of everything: the newest are kept for each folder.
  */
 export function selectOldSnapshots(
   snapshots,
@@ -19,14 +22,19 @@ export function selectOldSnapshots(
   const keep = Number(keepNewest);
   const byCount = Number.isInteger(keep) && keep > 0;
   if (!byAge && !byCount) return [];
+  const newer = new Map();
   return [...snapshots]
     .sort((a, b) => (madeAt(b) || 0) - (madeAt(a) || 0))
-    .filter(
-      (snapshot, index) =>
+    .filter((snapshot) => {
+      const folder = snapshot.subpath || "";
+      const index = newer.get(folder) ?? 0;
+      newer.set(folder, index + 1);
+      return (
         (!byCount || index >= keep) &&
         // A snapshot without a date is never old enough.
-        (!byAge || madeAt(snapshot) < nowMs - days * DAY_MS),
-    );
+        (!byAge || madeAt(snapshot) < nowMs - days * DAY_MS)
+      );
+    });
 }
 
 /**
@@ -132,7 +140,8 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
   for (const { snapshot, error } of failures) {
     // A refusal says that this request deleted nothing. Any other failure
     // doesn't, and without an answer it was most likely this one.
-    const refused = error?.status >= 400 && error.status < 500;
+    const refused =
+      wasNotSent(error) || (error?.status >= 400 && error.status < 500);
     if (tookTooLong(error) && (!now || has(now, snapshot)))
       late.push({ snapshot, error });
     else if (now ? has(now, snapshot) : refused)

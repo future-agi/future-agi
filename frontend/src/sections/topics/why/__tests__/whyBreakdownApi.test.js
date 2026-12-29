@@ -10,11 +10,13 @@ import {
   changeWindows,
   compactNames,
   countWords,
+  eventById,
   explainedTopic,
   formatLevel,
   formatPart,
   formatPartSize,
   formatSpan,
+  groupNameOf,
   httpLink,
   keptWhereModel,
   landedAt,
@@ -41,6 +43,9 @@ import {
   waterfallModel,
   whereModel,
   wholePoints,
+  changeChip,
+  changePair,
+  writtenPoints,
   windowLabel,
 } from "../whyApi";
 import {
@@ -49,6 +54,7 @@ import {
   AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   ALSO_MOVED,
+  EVEN_SPLIT,
   MODEL_EVENT,
   PROMPT_EVENT,
   PROMPT_WATERFALL,
@@ -181,9 +187,9 @@ describe("the headline's rounding", () => {
 });
 
 describe("one string for the cause's points", () => {
-  const modelFor = (after, d, rest) =>
+  const modelFor = (after, d, rest, make = scoreWith) =>
     waterfallModel(
-      resultWith({
+      make({
         waterfall: waterfall(
           92,
           after,
@@ -214,11 +220,11 @@ describe("one string for the cause's points", () => {
     // A cause of −10.4 beside +0.65: padded to "10.40".
     [82.25, -10.4, 0.65, "Prompt v2.4 · 10.4 of 9.75 points", "10.40"],
     // A rate that moved 31 points: whole points, as the title writes it.
-    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30"],
+    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30", resultWith],
   ])(
     "writes the headline's cause as the bar does (after %s, cause %s)",
-    (after, d, rest, saved, points) => {
-      const model = modelFor(after, d, rest);
+    (after, d, rest, saved, points, make) => {
+      const model = modelFor(after, d, rest, make);
       expect(partText(model)).toBe(`−${points}`);
       const shown = causeHeadline(saved, model);
       expect(shown).toBe(saved.replace(/ · [\d.]+ of /, ` · ${points} of `));
@@ -290,7 +296,7 @@ describe("waterfallModel", () => {
     expect(parts.map((c) => c.shown)).toEqual([-30, -1]);
     expect(model.total).toBe(-31);
     expect(model.digits).toBe(0);
-    expect(model.whole).toBe(true);
+    expect(model.written).toBe(true);
     const ends = model.columns.filter((c) => c.kind === "anchor");
     expect(ends.map((c) => c.shown)).toEqual([92, 61]);
     expect(model.columns[1]).toMatchObject({
@@ -338,7 +344,7 @@ describe("waterfallModel", () => {
     expect(wholePoints(25, 4, "%")).toBeNull();
     expect(wholePoints(1200, 880, "ms")).toBeNull();
     expect(wholePoints(null, 61, "%")).toBeNull();
-    expect(waterfallModel(scoreWith({})).whole).toBe(false);
+    expect(waterfallModel(scoreWith({})).written).toBe(false);
   });
 
   it("gives no rollout without a cause, or to a cause with neither ramp nor share", () => {
@@ -420,7 +426,7 @@ describe("waterfallModel", () => {
     // The change needs two decimals (9.80), the cause one (10.4): both
     // are written with two, not "−10.45" beside "−9.8".
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           82.2,
@@ -472,10 +478,89 @@ describe("waterfallModel", () => {
     expect(model.total).toBe(-5.1);
   });
 
+  it("takes a small move of a rate from its two levels as they are written", () => {
+    // 5.128 points between them, but "75.2%" and "70.0%" are 5.2 apart.
+    expect(writtenPoints(75.158, 70.03, "%")).toBe(-5.2);
+    expect(writtenPoints(92.1, 60.6, "%")).toBe(-31);
+    expect(writtenPoints(75.158, 75.161, "%")).toBeNull();
+    expect(writtenPoints(1200, 880, "ms")).toBeNull();
+    // Whatever is printed, the two levels are the change apart.
+    for (const [before, after, written] of [
+      [75.158, 70.03, ["75.2%", "70.0%", "↓5.2"]],
+      [92, 85, ["92%", "85%", "↓7"]],
+      [92.1, 60.6, ["92%", "61%", "↓31"]],
+      [25.4, 4.3, ["25.4%", "4.3%", "↓21.1"]],
+      [1.234, 1.301, ["1.2%", "1.3%", "↑0.1"]],
+    ]) {
+      const change = { before, after, delta: after - before };
+      expect([
+        ...changePair(before, after, "%"),
+        changeChip(change, "%"),
+      ]).toEqual(written);
+    }
+    // A level a tenth can't show, or two that meet there, keep more decimals.
+    expect(changePair(0.04, 0.31, "%")).toEqual(["0.04%", "0.31%"]);
+    expect(changePair(75.158, 75.161, "%")).toEqual(["75.158%", "75.161%"]);
+    const model = waterfallModel(
+      resultWith({
+        verdict: { kind: "mix" },
+        cause_event_id: "traffic:cancel",
+        waterfall: waterfall(
+          75.158,
+          70.03,
+          [step("Cancel subscription", -2.98, "traffic:cancel", "traffic")],
+          -2.148,
+        ),
+      }),
+    );
+    const shown = model.columns.map((column) => column.shown);
+    expect(shown).toEqual([75.2, -3, -2.2, 70]);
+    // The two levels are written alike: "75.2%" and "70.0%".
+    expect(model.fixedLevels).toBe(true);
+    expect(formatLevel(70, "%", model.digits, true)).toBe("70.0%");
+  });
+
+  it("writes a small move of a rate with a cause as its title does", () => {
+    const modelOf = (before, after, d, rest) =>
+      waterfallModel(
+        resultWith({
+          waterfall: waterfall(
+            before,
+            after,
+            [step("Prompt v2.4", d, PROMPT_EVENT, "prompt")],
+            rest,
+          ),
+        }),
+      );
+    const shownOf = (model) => model.columns.map((column) => column.shown);
+    // The title reads "70.0% ↓5.2": 5.13 points nowhere on its page.
+    const model = modelOf(75.158, 70.03, -4, -1.128);
+    expect(shownOf(model)).toEqual([75.2, -4, -1.2, 70]);
+    expect(model.total).toBe(-5.2);
+    expect(model.fixedLevels).toBe(true);
+    expect(causeHeadline("Prompt v2.4 · 4 of 5.13 points", model)).toBe(
+      "Prompt v2.4 · 4.0 of 5.2 points",
+    );
+    // A cause of all of it leaves nothing not explained.
+    const all = modelOf(75.158, 70.03, -5.128, 0);
+    expect(shownOf(all)).toEqual([75.2, -5.2, 70]);
+    // Two whole levels have no tenth, as in the title: "92%" and "85%".
+    const whole = modelOf(92, 85, -6, -1);
+    expect(shownOf(whole)).toEqual([92, -6, -1, 85]);
+    expect(whole.fixedLevels).toBe(false);
+    // A tenth would write 0.04% as 0: all of the page keeps more decimals.
+    expect(writtenPoints(0.04, 0.351, "%")).toBeNull();
+    const low = { before: 0.04, after: 0.351, delta: 0.311 };
+    expect(changeChip(low, "%")).toBe("↑0.3");
+    expect(shownOf(modelOf(0.04, 0.31, 0.2, 0.07))).toEqual([
+      0.04, 0.2, 0.07, 0.31,
+    ]);
+  });
+
   it("pads a part to the decimals another part needs", () => {
     // −10.4 beside +0.65: "−10.40", not "−10.4".
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           82.25,
@@ -1507,6 +1592,18 @@ describe("ruledOutRows", () => {
     expect(countWords(row.reason)).toBeLessThanOrEqual(10);
   });
 
+  it("says that both of two compared stretches ran a change, not that it shows no drop", () => {
+    const base = explanation().result;
+    const reason = "Ran in 80% of sessions in both periods";
+    const [row] = ruledOutRows({
+      ...base,
+      sources: base.sources.map((source) =>
+        source.source === "model" ? { ...source, reason } : source,
+      ),
+    });
+    expect(row).toMatchObject({ lane: "model", state: "not_it", reason });
+  });
+
   it("lists a change that came after with no change saved, by its lane", () => {
     // The fixture's Evals lane came after, with no event id.
     const base = explanation().result;
@@ -1701,7 +1798,92 @@ describe("whereModel", () => {
       ["refunds", "−28", false],
       ["orders", "−27", false],
       ["Not set", "−20", false],
+      // The rest together, so the rows account for the whole change.
+      ["Other", "−22", false],
     ]);
+  });
+
+  it("calls a split even only when its rows moved alike", () => {
+    // A few sessions each, −30 beside +6: no row stands out by more than
+    // chance, which is not the same as even.
+    const row = (key, n0, n1, r0, r1, extra = {}) => ({
+      key,
+      kind: "value",
+      n0,
+      n1,
+      w1: n1 / 90,
+      r0,
+      r1,
+      change: r1 - r0,
+      range: 30,
+      worst: false,
+      ...extra,
+    });
+    const countries = [
+      row("Russia", 17, 24, 47, 17),
+      row("China", 14, 13, 36, 15),
+      row("Egypt", 8, 1, 0, 0),
+      row(null, 40, 52, 17, 23, { kind: "other" }),
+    ];
+    const split = (segments, rest = {}) =>
+      whereModel(
+        resultWith({
+          decompose: serviceSplit(
+            { even: true, worst: null, segments, ...rest },
+            { segment_key: "attr:country" },
+          ),
+        }),
+      );
+    const where = split(countries);
+    expect(where.answer).toBe("No clear gap between countries · −31 overall");
+    expect(where.rows.map((r) => [r.label, r.changeText])).toEqual([
+      ["Russia", "−30"],
+      ["China", "−21"],
+      // One session after: its 0 points say nothing.
+      ["Egypt", "Too few"],
+      ["Other", "+6"],
+    ]);
+    const alike = [
+      row("Russia", 40, 50, 47, 17),
+      row("China", 40, 40, 46, 15),
+      row("Egypt", 8, 1, 0, 0),
+    ];
+    expect(split(alike).answer).toBe("Even across countries · −31 overall");
+    // Two rows to compare at least.
+    expect(split(alike.slice(1)).answer).toMatch(/^No clear gap between/);
+  });
+
+  it("names the days an older split left out of the change", () => {
+    const side = (n, start, end, mean) => ({ n, start, end, mean });
+    const stretch = (n1) =>
+      whereModel(
+        resultWith({
+          series: { unit: "%", points: [], as_of: "2026-12-24T00:00:00+00:00" },
+          change: {
+            onset: { t: "2026-12-17T23:00:00+00:00", delta: -11 },
+            segments: [
+              side(79, "2026-12-10T23:00:00Z", "2026-12-17T22:59:59Z", 27),
+              side(90, "2026-12-17T23:00:00Z", "2026-12-24T22:59:59Z", 16),
+            ],
+          },
+          decompose: serviceSplit(
+            {
+              ...EVEN_SPLIT,
+              delta: -9.1,
+              delta_display: -9,
+              segments: EVEN_SPLIT.segments
+                .slice(0, 2)
+                .map((row) => ({ ...row, n0: 40, n1 })),
+            },
+            { segment_key: "attr:country" },
+          ),
+        }),
+      ).answer;
+    expect(stretch(40)).toBe(
+      "Even across countries · −9 overall, without Dec 24",
+    );
+    // A split over both stretches whole leaves none out.
+    expect(stretch(45)).toBe("Even across countries · −9 overall");
   });
 
   it("says overall the change the title names, in its whole points", () => {
@@ -1774,7 +1956,7 @@ describe("whereModel", () => {
 
   it("says an even split is even, and marks no row", () => {
     const where = whereModel(
-      resultWith({ decompose: serviceSplit({ even: true, worst: null }) }),
+      resultWith({ decompose: serviceSplit(EVEN_SPLIT) }),
     );
     expect(where.answer).toBe("Even across services · −31 overall");
     expect(where.rows.some((row) => row.worst)).toBe(false);
@@ -1886,10 +2068,7 @@ describe("whereModel", () => {
   it("names an attribute's values when the split is even", () => {
     const where = whereModel(
       resultWith({
-        decompose: serviceSplit(
-          { even: true, worst: null },
-          { segment_key: "attr:channel" },
-        ),
+        decompose: serviceSplit(EVEN_SPLIT, { segment_key: "attr:channel" }),
       }),
     );
     expect(where.answer).toBe("Even across channels · −31 overall");
@@ -1917,7 +2096,7 @@ describe("whereModel", () => {
 
   it("offers the splits the run kept, and counts those that were even", () => {
     const base = serviceSplit({}, { segment_key: "attr:channel" });
-    const plan = serviceSplit({ even: true, worst: null });
+    const plan = serviceSplit(EVEN_SPLIT);
     const decompose = {
       ...base,
       scored: [
@@ -1933,6 +2112,10 @@ describe("whereModel", () => {
     expect(where.moreEven).toBe(2);
     // Named in words, as the opened line lists them.
     expect(where.evenSplits).toEqual(["plan", "language"]);
+    // The language split was not kept, so whether it was even is not known.
+    expect(where.evenWord).toBe("no clear gap");
+    const known = { ...decompose, scored: decompose.scored.slice(0, 2) };
+    expect(whereModel(resultWith({ decompose: known })).evenWord).toBe("even");
     const picked = keptWhereModel(result, "attr:plan");
     expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
     expect(picked.answer).toBe("Even across plans · −31 overall");
@@ -2142,6 +2325,33 @@ describe("the hand-off seeds", () => {
     });
   });
 
+  // The change is named by both models; the sessions that had it ran on one.
+  it("calls the sessions after a switch by the new model alone", () => {
+    const events = explanation().result.events.map((event) =>
+      event.id === MODEL_EVENT
+        ? {
+            ...event,
+            label: "gpt-4o → gpt-5.1",
+            ref: "openai/gpt-5.1",
+            diff: { replaces: "openai/gpt-4o", model: "openai/gpt-5.1" },
+          }
+        : event,
+    );
+    const switched = explanation({
+      result: { cause_event_id: MODEL_EVENT, events },
+    });
+    expect(groupNameOf(eventById(switched.result, MODEL_EVENT))).toBe(
+      "openai/gpt-5.1",
+    );
+    expect(reportQuestion(switched)).toBe(
+      "What do traces with openai/gpt-5.1 do differently from other models?",
+    );
+    expect(groupNameOf({ kind: "prompt", label: " Prompt v2.4 " })).toBe(
+      "Prompt v2.4",
+    );
+    expect(groupNameOf(null)).toBe("");
+  });
+
   it("splits by the model when a model leads, and not by other lanes", () => {
     const modelLeads = explanation({ result: { cause_event_id: MODEL_EVENT } });
     expect(versionSplit(modelLeads.result)).toEqual({
@@ -2232,6 +2442,11 @@ describe("the hand-off seeds", () => {
       false,
     );
     expect(asked({ ...topic, topic_id: "refund" }, { filter_count: 2 })).toBe(
+      false,
+    );
+    // Nor one that is no longer in the project.
+    const metric = { ...topic, topic_id: "refund" };
+    expect(asksAboutChange({ request: { metric }, topic_gone: true })).toBe(
       false,
     );
   });

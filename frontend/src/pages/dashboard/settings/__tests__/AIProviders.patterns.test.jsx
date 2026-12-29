@@ -371,7 +371,7 @@ it("discards a cancelled draft and prefills saved prices on reopen", async () =>
   expect(mocks.patch).not.toHaveBeenCalled();
 });
 
-it.each(["acme-?", "acme-[ab]", "a".repeat(201)])(
+it.each(["acme-?", "acme-[ab]", "a".repeat(201), "*", "*-mini"])(
   "rejects invalid pattern %s",
   async (pattern) => {
     renderPage();

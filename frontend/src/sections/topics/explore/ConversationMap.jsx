@@ -1,12 +1,13 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   Box,
   Button,
@@ -81,6 +82,7 @@ import {
   ShowMe,
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
+import MapBack from "./live/MapBack";
 import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
@@ -89,7 +91,8 @@ import {
   WEEK,
   lateDouble,
   nextWindow,
-  windowLabel,
+  windowDates,
+  windowRange,
   withAdded,
   withoutIslands,
 } from "./live/mapLayers";
@@ -131,6 +134,33 @@ function useFlight(camera, setCamera) {
     },
     [setCamera],
   );
+}
+
+// How much of the page's right a session opened from the map covers
+// (TracesDrawer's narrow width).
+const SCREEN_WIDTH = 480;
+// A session opened from the map lies over the right of the page: how much of
+// the map's row it covers. Where too little would be left for the map to be
+// drawn whole (it lists its groups under it then), the map stays as it is.
+const MAP_NEEDS = 700;
+function useCovered(stage, open) {
+  const [covered, setCovered] = useState(0);
+  useLayoutEffect(() => {
+    if (!open) {
+      setCovered(0);
+      return undefined;
+    }
+    const look = () => {
+      const box = stage.current?.getBoundingClientRect();
+      if (!box) return;
+      const over = Math.round(box.right - (window.innerWidth - SCREEN_WIDTH));
+      setCovered(over > 0 && box.width - over >= MAP_NEEDS ? over : 0);
+    };
+    look();
+    window.addEventListener("resize", look);
+    return () => window.removeEventListener("resize", look);
+  }, [stage, open]);
+  return covered;
 }
 
 // ⋯ › Slow spin turns the 3D map slowly; never with reduced motion.
@@ -841,17 +871,29 @@ export function MapView({
   const [through, setThrough] = useState(null);
   const [isolated, setIsolated] = useState(null);
   const [showOther, setShowOther] = useState(true);
+  const [showSuggested, setShowSuggested] = useState(true);
   const [spin, setSpin] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const [focus, setFocus] = useState(null);
   const [focusLobe, setFocusLobe] = useState(null);
   const [reading, setReading] = useState(null);
+  const readId = reading ? String(reading.point.id) : null;
+  const stage = useRef(null);
+  const covered = useCovered(stage, spatial && Boolean(reading));
+  const plot = useRef(null);
+  const focusMap = () => plot.current?.focus({ preventScroll: true });
   const [moves, setMoves] = useState([]);
   // Whether the person moved the camera (drag, zoom, keys) since the map
   // last framed itself.
   const userCam = useRef(false);
+  // The view a group's panel was opened from, to go back to when it closes;
+  // dropped once the person moves the camera themselves.
+  const cameFrom = useRef(null);
   const steer = (next) => {
     userCam.current = true;
+    cameFrom.current = null;
+    // The group flown to is let go: the map no longer frames it again.
+    setFocus(null);
     setCamera(next);
   };
   // The live map's lasso selection (ids), the failing part being read in
@@ -988,11 +1030,13 @@ export function MapView({
   useEffect(() => {
     if (seenLens.current === lens) return;
     seenLens.current = lens;
+    cameFrom.current = null;
     setSelection({});
     setPicked(null);
     setPanelLobe(null);
     setPin(null);
     setIsolated(null);
+    setFocus(null);
     setFocusLobe(null);
     setReading(null);
     setMode((m) => (m === "sentiment" && lens !== "feel" ? "topic" : m));
@@ -1020,7 +1064,15 @@ export function MapView({
     if (!focusId) return all;
     const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
     const keep = new Set([focusId, ...(near ?? []).slice(0, 3)]);
-    return all.filter((g) => keep.has(g.topic.id));
+    // A nearby topic is only there for where it sits: its failing part's red
+    // rings would read as this topic's failures.
+    return all
+      .filter((g) => keep.has(g.topic.id))
+      .map((g) =>
+        g.topic.id === focusId || !g.topic.lobes?.length
+          ? g
+          : { ...g, topic: { ...g.topic, lobes: [] } },
+      );
   }, [model.groups, shown, focusId, names]);
   const fields = useMemo(() => mapFields(sources), [sources]);
   const versions = useMemo(
@@ -1141,6 +1193,14 @@ export function MapView({
         : null,
     [spatial, colorId, lens, sources, theme, meta, focusId],
   );
+  // ⋯ › Show Other hides the loose dots that fit no group, and Show suggested
+  // the groups that are only suggestions.
+  const hidden = useCallback(
+    (topic) =>
+      (!showOther && topic.kind === "other") ||
+      (!showSuggested && topic.kind === "emerging"),
+    [showOther, showSuggested],
+  );
   const visible = useMemo(() => {
     const result = new Map();
     // The live map draws its window; the report map every day through the
@@ -1150,22 +1210,21 @@ export function MapView({
         ? winDays.has(point.day)
         : index === days.length - 1 || (point.day && point.day <= days[index]);
     groups.forEach(({ topic, points }) => {
-      // ⋯ › Show Other hides the loose dots that fit no group.
-      if (!showOther && topic.kind === "other") return;
+      if (hidden(topic)) return;
       const included = points.filter(
         (point) => (!chosen || chosen.has(point.id)) && shownDay(point),
       );
       if (included.length) result.set(topic.id, included);
     });
     return result;
-  }, [groups, index, days, chosen, showOther, spatial, winDays]);
+  }, [groups, index, days, chosen, hidden, spatial, winDays]);
   // What the live map draws besides its dots: those the hub's filters leave
   // out, faded where they sit, and with Compare on last week's as rings.
   const extras = useMemo(() => {
     const out = new Map();
     if (!spatial) return out;
     for (const { topic, points } of groups) {
-      if (!showOther && topic.kind === "other") continue;
+      if (hidden(topic)) continue;
       const list = (model.faded?.get(topic.id) ?? [])
         .filter((p) => winDays.has(p.day))
         .map((p) => ({ ...p, look: "faded" }));
@@ -1175,7 +1234,7 @@ export function MapView({
       if (list.length) out.set(topic.id, list);
     }
     return out;
-  }, [spatial, groups, showOther, model.faded, winDays, ghostDays]);
+  }, [spatial, groups, hidden, model.faded, winDays, ghostDays]);
   const active = groups.filter(({ topic }) => visible.has(topic.id));
   const count = [...visible.values()].reduce(
     (sum, points) => sum + points.length,
@@ -1183,14 +1242,35 @@ export function MapView({
   );
   const selectedGroup = active.find((g) => g.topic.id === selection.id);
   const selected = selectedGroup?.topic;
+  // With the panel closed the map goes back to the view it was opened from.
+  const comeBack = () => {
+    if (cameFrom.current) fly(cameFrom.current);
+    cameFrom.current = null;
+  };
   const pick = (id, pinned) => {
+    if (!id) comeBack();
     setSelection({ id, pinned });
     setPanelLobe(null);
+    setFocus(null);
     if (id) setPicked(null);
   };
   const clear = () => {
     setSelection({});
     setPanelLobe(null);
+    setFocus(null);
+  };
+  // The panel of a group beside the map.
+  const section = useRef(null);
+  const panelOf = () => section.current?.querySelector("aside");
+  // Closed, it takes the focus with it: the map has it again.
+  const closePanel = () => {
+    if (spatial && panelOf()?.contains(document.activeElement)) focusMap();
+    comeBack();
+    clear();
+  };
+  const enterGroup = (id) => {
+    if (selection.id !== id) flushSync(() => flyTo(id));
+    panelOf()?.focus();
   };
   const finishSelection = (ids) => {
     setChosen(ids);
@@ -1207,6 +1287,8 @@ export function MapView({
     setPickedPart(null);
     setSelection({});
     setPanelLobe(null);
+    // Chosen in this view, they stay in it.
+    cameFrom.current = null;
   };
   // `part` is the failing part a Select it picks whole: this week, the map
   // counts it exactly, as its box does.
@@ -1308,16 +1390,18 @@ export function MapView({
   );
   const marks = scale
     ? legendMarks({
-        groups: sources,
+        groups: sources.filter((g) => !hidden(g.topic)),
         lens,
         scale,
         showOther,
         theme,
         unit: meta.unit_label?.many,
         compare: Boolean(ghostDays),
+        // Said of this week against last, so not beside other rings.
+        allChange: thisWeek && !release ? meta.all_change : null,
       })
     : [];
-  // A topic page's legend keeps the one word its map needs.
+  // A topic page's legend names its faded neighbours after the subtopics.
   if (focusId)
     marks.unshift({
       id: "nearby",
@@ -1328,6 +1412,8 @@ export function MapView({
   const home = is3d ? HOME : FLAT;
   const fit = () => {
     userCam.current = false;
+    cameFrom.current = null;
+    setFocus(null);
     setFocusLobe(null);
     fly(home);
   };
@@ -1351,10 +1437,16 @@ export function MapView({
   // Opening a group from its label, Show me, the list or Tab flies to it;
   // a topic page's map keeps its view.
   const flyTo = (id, lobeId = null, explainPart = false) => {
+    if (size !== "topic") cameFrom.current ??= camera;
+    // A link to a suggestion shows it, hidden or not.
+    if (sources.some((g) => g.topic.id === id && g.topic.kind === "emerging"))
+      setShowSuggested(true);
     setSelection({ id });
     setFocusLobe(lobeId);
     setPanelLobe(explainPart ? lobeId : null);
     setPicked(null);
+    // An open session lies where the group's panel comes.
+    setReading(null);
     if (size !== "topic") setFocus({ id, lobeId, nonce: Date.now() });
   };
   const flyRef = useRef(flyTo);
@@ -1401,7 +1493,13 @@ export function MapView({
       return;
     }
     if (!next) setSpin(false);
-    fly({ ...camera, tilt: next ? TILT_3D : 0, yaw: next ? camera.yaw : 0 });
+    const seen = (from) => ({
+      ...from,
+      tilt: next ? TILT_3D : 0,
+      yaw: next ? from.yaw : 0,
+    });
+    fly(seen(camera));
+    if (cameFrom.current) cameFrom.current = seen(cameFrom.current);
   };
   const unitMany = meta.unit_label?.many ?? "sessions";
   // The map's name for a screen reader: the server's answer line, else
@@ -1426,6 +1524,7 @@ export function MapView({
     lens,
     meta,
     range,
+    drawn: windowRange(days.length, win.start, win.len, range?.end),
     canWrite,
     onNavigate,
     onOpenTopic,
@@ -1545,6 +1644,28 @@ export function MapView({
       </ToggleButton>
     </ToggleButtonGroup>
   );
+  const zoomButton = (label, factor, sign, off) => (
+    <IconButton
+      size="small"
+      aria-label={label}
+      disabled={off}
+      onClick={() => steer(zoomCamera(camera, factor))}
+    >
+      <Box
+        component="span"
+        aria-hidden="true"
+        sx={{ fontSize: 14, lineHeight: "16px", width: 18 }}
+      >
+        {sign}
+      </Box>
+    </IconButton>
+  );
+  const zoomButtons = (
+    <>
+      {zoomButton("Zoom out", 0.8, "−", camera.zoom <= ZOOM_MIN)}
+      {zoomButton("Zoom in", 1.25, "+", camera.zoom >= ZOOM_MAX)}
+    </>
+  );
   const offerReleases =
     size === "full" && onBaseline && compare && compareReleases.length > 0;
   const lead = spatial && (
@@ -1612,6 +1733,8 @@ export function MapView({
           }}
         />
       )}
+      {/* On a map in a page the wheel scrolls the page. */}
+      {!full && zoomButtons}
       <Tooltip title="Fit the view (F)" arrow>
         <Button color="inherit" size="small" onClick={fit}>
           Fit
@@ -1624,10 +1747,14 @@ export function MapView({
   // The day the window ends on, while Play runs or the week is moved.
   const moved =
     playing || win.start + win.len !== days.length || win.len !== firstLen;
+  const [windowFrom, windowTo] = windowDates(
+    days,
+    win.start,
+    win.len,
+    meta.starts_at,
+  );
   const dayText =
-    win.len >= days.length
-      ? windowLabel(days, 0, days.length)
-      : formatDay(days[Math.min(days.length - 1, win.start + win.len - 1)]);
+    win.len >= days.length ? `${windowFrom} – ${windowTo}` : windowTo;
   const end = spatial && (
     <>
       {moved && !playing && days.length > 0 && (
@@ -1653,6 +1780,11 @@ export function MapView({
       <MapMore
         showOther={showOther}
         onShowOther={setShowOther}
+        suggested={
+          sources.some((g) => g.topic.kind === "emerging")
+            ? { on: showSuggested, set: setShowSuggested }
+            : null
+        }
         spin={reducedMotion() ? null : { on: spin, allowed: is3d }}
         onSpin={setSpin}
         list={listOpen}
@@ -1665,12 +1797,13 @@ export function MapView({
     <Box
       component="section"
       aria-label="Conversation map"
+      ref={section}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (selecting) setSelecting(false);
         else if (spatial && picked) setPicked(null);
         else if (spatial && chosen) setChosen(null);
-        else if (selected) clear();
+        else if (selected) closePanel();
         else if (spatial && listOpen) setListOpen(false);
         else setChosen(null);
       }}
@@ -1771,34 +1904,7 @@ export function MapView({
           </Select>
           {dimToggle}
           {selectButton}
-          <IconButton
-            size="small"
-            aria-label="Zoom out"
-            disabled={camera.zoom <= ZOOM_MIN}
-            onClick={() => steer(zoomCamera(camera, 0.8))}
-          >
-            <Box
-              component="span"
-              aria-hidden="true"
-              sx={{ fontSize: 14, lineHeight: "16px", width: 18 }}
-            >
-              −
-            </Box>
-          </IconButton>
-          <IconButton
-            size="small"
-            aria-label="Zoom in"
-            disabled={camera.zoom >= ZOOM_MAX}
-            onClick={() => steer(zoomCamera(camera, 1.25))}
-          >
-            <Box
-              component="span"
-              aria-hidden="true"
-              sx={{ fontSize: 14, lineHeight: "16px", width: 18 }}
-            >
-              +
-            </Box>
-          </IconButton>
+          {zoomButtons}
           <Button color="inherit" size="small" onClick={() => setCamera(HOME)}>
             Fit
           </Button>
@@ -1876,10 +1982,20 @@ export function MapView({
             </Stack>
           )}
           <Stack
+            ref={stage}
             direction={{ xs: "column", md: "row" }}
-            sx={{ position: "relative" }}
+            sx={{
+              position: "relative",
+              // Beside an open session the map keeps clear of it; the panel,
+              // which lies wholly under it, waits.
+              ...(covered > 0 && {
+                pr: `${covered}px`,
+                "& > aside": { display: "none" },
+              }),
+            }}
           >
             <ConversationPlot
+              surfaceRef={plot}
               selecting={selecting}
               onSelect={spatial ? selectDots : finishSelection}
               spread={spread}
@@ -1891,7 +2007,8 @@ export function MapView({
               pointColors={bins?.byPoint}
               is3d={is3d}
               selected={selected?.id}
-              pinned={pin ?? selection.pinned}
+              pinned={pin ?? readId ?? selection.pinned}
+              read={readId}
               bright={bright}
               extras={extras}
               fade={fading}
@@ -1909,6 +2026,7 @@ export function MapView({
               onFly={fly}
               onFit={fit}
               onOpenGroup={(id, lobeId) => flyTo(id, lobeId)}
+              onEnterGroup={enterGroup}
               labelMemo={saved?.memo}
               mapName={spatial ? plotLabel : undefined}
               size={size}
@@ -1977,7 +2095,7 @@ export function MapView({
                 days={meta.days ?? days}
                 meta={meta}
                 canWrite={canWrite}
-                onClose={clear}
+                onClose={closePanel}
                 onOpenTopic={onOpenTopic}
                 onDecided={decideIsland}
                 onAdded={addIsland}
@@ -2009,7 +2127,7 @@ export function MapView({
                 layoutVersion={model.layoutVersion}
                 week={explainWeek}
                 reading={thisWeek ? readingOf(selected) : null}
-                onClose={clear}
+                onClose={closePanel}
                 onOpen={(id) => flyTo(id)}
                 onExplainLobe={(lobeId) => flyTo(selected.id, lobeId, true)}
                 onSelect={selectLive}
@@ -2118,6 +2236,7 @@ export function MapView({
       {spatial ? (
         <MapScrubber
           days={days}
+          startsAt={meta.starts_at}
           start={win.start}
           length={win.len}
           onWindow={moveWindow}
@@ -2152,6 +2271,14 @@ export function MapView({
       {spatial && (
         <HowMapIsMade meta={meta} popover={how} onSettings={onSettings} />
       )}
+      {spatial && projectId && (
+        <MapBack
+          map={size}
+          id={readId}
+          onOpen={readDot}
+          onClose={() => setReading(null)}
+        />
+      )}
       {reading && (
         <MapTranscript
           projectId={projectId}
@@ -2160,6 +2287,7 @@ export function MapView({
           group={reading.group}
           meta={meta}
           onClose={() => setReading(null)}
+          focusMap={focusMap}
           onOpenTopic={onOpenExample}
         />
       )}

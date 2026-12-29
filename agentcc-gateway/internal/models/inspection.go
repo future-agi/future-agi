@@ -3,7 +3,9 @@ package models
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
+	"hash"
 	"sync"
 )
 
@@ -32,9 +34,12 @@ type InspectionContract struct {
 	Reason    string
 }
 
+// InspectionDigest names the content that a receipt was made for.
+type InspectionDigest [sha256.Size]byte
+
 type inspectionReceipt struct {
 	payload  any
-	digest   [sha256.Size]byte
+	digest   InspectionDigest
 	complete bool
 	decided  bool
 	required bool
@@ -109,22 +114,59 @@ func (s *InspectionState) support(stage InspectionStage) InspectionSupport {
 	}
 }
 
+type fingerprintWriter struct {
+	h      hash.Hash
+	n      int
+	prefix [5]byte
+}
+
+func (w *fingerprintWriter) Write(p []byte) (int, error) {
+	if w.n < len(w.prefix) {
+		copy(w.prefix[w.n:], p)
+	}
+	w.n += len(p)
+	return w.h.Write(p)
+}
+
 func (s *InspectionState) fingerprint(stage InspectionStage, payload any) ([sha256.Size]byte, bool) {
-	// JSON null includes typed nil pointers. Neither a nil projection nor an
+	// Hash operation, stage, and the JSON encoding of payload, without re-encoding
+	// it inside a wrapper struct.
+	h := sha256.New()
+	var hdr [8]byte
+	binary.BigEndian.PutUint64(hdr[:], uint64(len(s.contract.Operation)))
+	h.Write(hdr[:])
+	h.Write([]byte(s.contract.Operation))
+	h.Write([]byte{byte(stage)})
+
+	// The messages are most of a request, and its MarshalJSON would have them
+	// encoded twice. So the rest is hashed with an empty list, then each message
+	// on its own line. Encoded JSON has no line break, so different requests stay
+	// different.
+	var messages []Message
+	if req, ok := payload.(*ChatCompletionRequest); ok && req != nil && !req.extraMessages() {
+		rest := *req
+		messages, rest.Messages = req.Messages, req.Messages[:0]
+		payload = &rest
+	}
+	w := fingerprintWriter{h: h}
+	enc := json.NewEncoder(&w)
+	if err := enc.Encode(payload); err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	// json.Encoder.Encode appends '\n', so JSON null (including typed nil
+	// pointers) is always exactly "null\n". Neither a nil projection nor an
 	// unencodable payload is evidence of complete content.
-	body, err := json.Marshal(payload)
-	if err != nil || string(body) == "null" {
+	if w.n == len(w.prefix) && string(w.prefix[:]) == "null\n" {
 		return [sha256.Size]byte{}, false
 	}
-	b, err := json.Marshal(struct {
-		Operation string
-		Stage     InspectionStage
-		Payload   json.RawMessage
-	}{s.contract.Operation, stage, body})
-	if err != nil {
-		return [sha256.Size]byte{}, false
+	for i := range messages {
+		if err := enc.Encode(&messages[i]); err != nil {
+			return [sha256.Size]byte{}, false
+		}
 	}
-	return sha256.Sum256(b), true
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum, true
 }
 
 // Complete attests only shape completeness. Any new projection invalidates the
@@ -143,6 +185,33 @@ func (s *InspectionState) Complete(stage InspectionStage, payload any) {
 		return
 	}
 	r.digest, r.complete = s.fingerprint(stage, payload)
+}
+
+// RefreshComplete re-attests shape completeness in a single fingerprint pass.
+// When the payload still matches the current complete receipt, any existing
+// decision is preserved; otherwise the receipt is updated and the decision is
+// cleared so the rewritten payload must be decided again.
+func (s *InspectionState) RefreshComplete(stage InspectionStage, payload any) {
+	if s == nil || stage > InspectionOutput {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := &s.receipts[stage]
+	if s.support(stage) != InspectionSupported {
+		r.decided = false
+		r.complete = false
+		r.payload = payload
+		return
+	}
+	digest, ok := s.fingerprint(stage, payload)
+	if r.complete && ok && digest == r.digest {
+		return
+	}
+	r.decided = false
+	r.payload = payload
+	r.digest = digest
+	r.complete = ok
 }
 
 func (s *InspectionState) complete(stage InspectionStage, payload any) bool {
@@ -204,6 +273,29 @@ func (s *InspectionState) Decide(stage InspectionStage, payload any) {
 	s.receipts[stage].decided = s.bound && s.complete(stage, payload)
 }
 
+// Amend runs change, by which the gateway puts something of its own into the
+// inspected payload: an output limit, or what a call on its own account carries.
+// A payload that was still the inspected one is the inspected one afterwards, with
+// its decision. A change that anything else made before stays one.
+func (s *InspectionState) Amend(stage InspectionStage, change func()) {
+	if s == nil || stage > InspectionOutput {
+		change()
+		return
+	}
+	s.mu.Lock()
+	r := &s.receipts[stage]
+	payload := r.payload
+	unchanged := r.required && s.complete(stage, payload)
+	s.mu.Unlock()
+	change()
+	if !unchanged {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.digest, r.complete = s.fingerprint(stage, payload)
+}
+
 func (s *InspectionState) Require(stage InspectionStage) {
 	if s == nil || stage > InspectionOutput {
 		return
@@ -228,29 +320,83 @@ func (s *InspectionState) Required(stage InspectionStage) bool {
 // complete and the retained payload still matches what was inspected. Exact N/A
 // requires a named operation and an explicit reason; unknown is never N/A.
 func (s *InspectionState) ReleaseError() *APIError {
+	_, err := s.ReleaseErrorAfter(InspectionDigest{})
+	return err
+}
+
+// ReleaseErrorAfter is ReleaseError for a caller that may have compared the request
+// before. compared is the digest that the call before returned, and only a receipt for
+// that content is not compared again. No complete receipt has the empty digest, so the
+// empty one always compares. Whether the receipt is complete and decided is read each
+// time, and so is all of the answer's. inspectionWriter.permit says why that is enough.
+func (s *InspectionState) ReleaseErrorAfter(compared InspectionDigest) (InspectionDigest, *APIError) {
 	if s == nil {
-		return nil // no selected policy has required a decision
+		return InspectionDigest{}, nil // no selected policy has required a decision
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for stage := InspectionInput; stage <= InspectionOutput; stage++ {
-		r := &s.receipts[stage]
-		if !r.required {
-			continue
+	r := &s.receipts[InspectionInput]
+	attested := r.required && r.decided && r.complete // all that releaseError wants but the content
+	if !attested || r.digest != compared {
+		if err := s.releaseError(InspectionInput); err != nil {
+			return InspectionDigest{}, err
 		}
-		if s.bound && s.support(stage) == InspectionNotApplicable && s.contract.Reason != "" {
-			continue
-		}
-		if s.bound && r.decided && s.complete(stage, r.payload) {
-			continue
-		}
-		code := "input_guardrail_unsupported"
-		if stage == InspectionOutput {
-			code = "output_guardrail_unsupported"
-		}
-		return ErrGuardrailBlocked(code, code+": complete selected-policy inspection decision required")
 	}
-	return nil
+	if err := s.releaseError(InspectionOutput); err != nil || !attested {
+		return InspectionDigest{}, err
+	}
+	return r.digest, nil
+}
+
+// InputReleaseError is ReleaseError for the request alone. It is known as soon as
+// the provider has answered, before the answer is charged.
+func (s *InspectionState) InputReleaseError() *APIError {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.releaseError(InspectionInput)
+}
+
+func (s *InspectionState) releaseError(stage InspectionStage) *APIError {
+	r := &s.receipts[stage]
+	switch {
+	case !r.required,
+		s.bound && s.support(stage) == InspectionNotApplicable && s.contract.Reason != "",
+		s.bound && r.decided && s.complete(stage, r.payload):
+		return nil
+	case stage == InspectionOutput:
+		return InspectionRefusal("output_guardrail_unsupported", "the key's guardrail policy did not check the whole answer, so it is held back")
+	case r.decided:
+		return RequestChangedAfterCheck()
+	default:
+		return InspectionRefusal("input_guardrail_unsupported", "the key's guardrail policy did not check the whole request, so its answer is held back")
+	}
+}
+
+// RequestChangedAfterCheck holds back the answer to a request that is not the one that
+// was checked.
+func RequestChangedAfterCheck() *APIError {
+	return InspectionRefusal("input_guardrail_unsupported", "the request changed after the key's guardrail policy had checked it, so its answer is held back")
+}
+
+// InspectionRefusal refuses a request that a selected blocking policy did not check
+// as it is sent. reason is a fixed text of the gateway that holds nothing of the
+// request or the answer, so a release boundary shows it (InspectedRefusal).
+func InspectionRefusal(code, reason string) *APIError {
+	err := ErrGuardrailBlocked(code, code+": "+reason)
+	err.inspectionRefusal = true
+	return err
+}
+
+// InspectedRefusal is e as a release boundary may show it when InspectionRefusal
+// made it, and nil otherwise.
+func (e *APIError) InspectedRefusal() *APIError {
+	if e == nil || !e.inspectionRefusal {
+		return nil
+	}
+	return ErrGuardrailBlocked(e.Code, e.Message)
 }
 
 // GuardrailSnapshot returns the guardrail snapshot pinned to this request's

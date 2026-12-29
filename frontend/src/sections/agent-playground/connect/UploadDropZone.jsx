@@ -15,7 +15,7 @@ import {
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
 import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
-import { DraftRow } from "./DraftStrip";
+import { DraftRow } from "src/sections/common/agents/DraftStrip";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   FOLDER_KIND,
@@ -23,7 +23,7 @@ import {
   kindOf,
   uploadDetailsOf,
   uploadIconOf,
-} from "./uploadKind";
+} from "src/sections/common/agents/uploadKind";
 
 /**
  * Drop or browse a folder or ZIP right on the New agent page. It is uploaded

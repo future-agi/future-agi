@@ -305,6 +305,13 @@ export const getDefaultTaskValues = (data, observeId) => {
       evalsDetails: data?.evals_applied,
       runType: data?.run_type,
       rowType: data?.row_type ?? "spans",
+      weekly_spend_limit_usd:
+        data?.weekly_spend_limit_usd == null
+          ? null
+          : Number(data.weekly_spend_limit_usd),
+      run_condition: data?.run_condition ?? null,
+      webhook_saved: Boolean(data?.webhook_configured),
+      webhook_condition: data?.webhook_condition ?? null,
       startDate: formatDate(
         sub(new Date(), {
           months: 6,
@@ -314,6 +321,11 @@ export const getDefaultTaskValues = (data, observeId) => {
     };
 
     if (data?.run_type != "continuous") {
+      const savedRange = data?.filters_applied?.date_range;
+      if (Array.isArray(savedRange) && savedRange.length === 2) {
+        values.savedHistoricalWindow = [...savedRange];
+        values.savedDatePreset = data?.filters_applied?.date_preset;
+      }
       const startDateValue =
         data?.filters_applied?.start_date ||
         data?.filters_applied?.date_range?.[0];

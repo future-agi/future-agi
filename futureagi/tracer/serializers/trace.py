@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from rest_framework import serializers
 
+from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
 from tracer.models.custom_eval_config import EvalOutputType
 from tracer.models.project import Project
@@ -37,12 +38,44 @@ from tracer.services.simulation_visibility import (
 from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.filter_operators import load_filter_contract
 from tracer.utils.request_authority import project_queryset_for_request
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_keys,
     reserved_value_key,
 )
+
+_ATTRIBUTE_KEY_LIMITS = load_filter_contract()["limits"]["attributeKeys"]
+MAX_ATTRIBUTE_KEYS = int(_ATTRIBUTE_KEY_LIMITS["maxKeys"])
+MAX_ATTRIBUTE_KEY_CHARS = int(_ATTRIBUTE_KEY_LIMITS["maxKeyChars"])
+MAX_ATTRIBUTE_KEY_BYTES = int(_ATTRIBUTE_KEY_LIMITS["totalMaxUtf8Bytes"])
+
+
+def _refuse_attribute_keys_over_budget(keys: tuple[str, ...]) -> None:
+    """Reject attribute_keys exceeding the shared list-query contract budget."""
+    if len(keys) > MAX_ATTRIBUTE_KEYS or any(
+        len(key) > MAX_ATTRIBUTE_KEY_CHARS for key in keys
+    ):
+        raise serializers.ValidationError(
+            {
+                "attribute_keys": (
+                    f"Request at most {MAX_ATTRIBUTE_KEYS} attribute keys "
+                    f"({MAX_ATTRIBUTE_KEY_CHARS} chars each)."
+                )
+            },
+            code=ApiErrorCode.ATTRIBUTE_KEYS_OVER_BUDGET.value,
+        )
+    if sum(len(key.encode("utf-8")) for key in keys) > MAX_ATTRIBUTE_KEY_BYTES:
+        raise serializers.ValidationError(
+            {
+                "attribute_keys": (
+                    "Combined attribute keys must be at most "
+                    f"{MAX_ATTRIBUTE_KEY_BYTES} UTF-8 bytes."
+                )
+            },
+            code=ApiErrorCode.ATTRIBUTE_KEYS_OVER_BUDGET.value,
+        )
 
 
 def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
@@ -255,20 +288,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        if len(attribute_keys) > 100 or any(len(key) > 512 for key in attribute_keys):
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": "Request at most 100 attribute keys (512 chars each)."
-                }
-            )
-        if sum(len(key.encode("utf-8")) for key in attribute_keys) > 2_048:
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Combined attribute keys must be at most 2048 UTF-8 bytes."
-                    )
-                }
-            )
+        _refuse_attribute_keys_over_budget(attribute_keys)
         _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         if attrs.get("sort_params"):
@@ -406,6 +426,7 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_id = serializers.CharField(required=False, allow_null=True)
     property_kind = serializers.CharField(required=False, allow_null=True)
     property_source = serializers.CharField(required=False, allow_null=True)
+    sortable = serializers.BooleanField(required=False)
 
 
 class TraceBookmarkUpdateSerializer(serializers.Serializer):
@@ -499,6 +520,9 @@ class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serialize
     model = _optional_char()
     provider = _optional_char()
     user_id = _optional_char()
+    # The session's id; the customer's own name for the session is the
+    # ``session.id`` attribute cell.
+    trace_session_id = _optional_char()
     cost = serializers.FloatField(required=False, allow_null=True)
     total_tokens = serializers.IntegerField(required=False, allow_null=True)
     prompt_tokens = serializers.IntegerField(required=False, allow_null=True)
@@ -569,6 +593,10 @@ class TracePropertiesResponseSerializer(serializers.Serializer):
 class TraceEvalNamesQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     eval_id = serializers.UUIDField(required=False)
+    eval_ref = serializers.UUIDField(
+        required=False,
+        help_text="A CustomEvalConfig id or an EvalTemplate id.",
+    )
     name = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=False
     )
@@ -678,32 +706,27 @@ class TraceExportQuerySerializer(StrictInputSerializer):
             "columns. Comma-separated simple keys remain supported."
         ),
     )
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
         attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        if len(attribute_keys) > 100 or any(len(key) > 512 for key in attribute_keys):
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Request at most 100 attribute keys (512 chars each)."
-                    )
-                }
-            )
-        if sum(len(key.encode("utf-8")) for key in attribute_keys) > 2_048:
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Combined attribute keys must be at most 2048 UTF-8 bytes."
-                    )
-                }
-            )
+        _refuse_attribute_keys_over_budget(attribute_keys)
         _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         return attrs
 
 
 class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
+    bookmarked = None  # type: ignore[assignment]  # DRF: None drops the inherited field
     page = serializers.IntegerField(
         required=False,
         default=1,
@@ -1127,6 +1150,17 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
             "remove_simulation_calls when set."
         ),
     )
+    # The trace and voice call lists' own ``topic``
+    # (serializers/topics_assignments.py).
+    topic = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "A topic from Insights › Topics as <lens>:<topic id>: the chart is of "
+            "every trace of that topic in the window, however many the list shows."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -1172,6 +1206,37 @@ class TraceAgentGraphQuerySerializer(StrictInputSerializer):
         default=False,
         help_text="Recompute and atomically replace the last exact graph snapshot.",
     )
+    topic = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "A topic from Insights › Topics as <lens>:<topic id>: the graph is of "
+            "every trace of that topic in the window."
+        ),
+    )
+    observe_type = serializers.ChoiceField(
+        choices=["trace", "span"],
+        required=False,
+        default="trace",
+        help_text=(
+            "Grain of the grid the filters come from: trace (Traces tab) or "
+            "span (Spans tab)"
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A topic unit can be a session id only the root carries, so it is
+        # never conjoined per span.
+        if (
+            attrs.get("observe_type") == "span"
+            and str(attrs.get("topic") or "").strip()
+        ):
+            raise serializers.ValidationError(
+                {"topic": "Requires observe_type 'trace'."}
+            )
+        return attrs
 
 
 class TraceAgentGraphNodeSerializer(serializers.Serializer):
@@ -1296,22 +1361,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
-        if len(attribute_keys) > 100 or any(len(key) > 512 for key in attribute_keys):
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Request at most 100 attribute keys (512 chars each)."
-                    )
-                }
-            )
-        if sum(len(key.encode("utf-8")) for key in attribute_keys) > 2_048:
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Combined attribute keys must be at most 2048 UTF-8 bytes."
-                    )
-                }
-            )
+        _refuse_attribute_keys_over_budget(attribute_keys)
         _refuse_reserved_attribute_keys(attribute_keys)
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:

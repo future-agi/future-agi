@@ -227,7 +227,11 @@ def test_admin_save_imports_missing_active_key_on_gateway_404(
     synced = sync_body["keys"][0]
     assert synced["id"] == "gw-admin-new"
     assert synced["key_hash"] == key_hash
-    assert synced["metadata"] == {"env": "prod", "org_id": str(organization.id)}
+    assert synced["metadata"] == {
+        "env": "prod",
+        "org_id": str(organization.id),
+        "workspace_id": str(workspace.id),
+    }
     assert "key" not in synced
 
 

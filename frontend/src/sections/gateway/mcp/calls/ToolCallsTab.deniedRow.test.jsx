@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 
 import { renderMcp, DEMO_MCP, demoToolCall } from "../testing/renderMcp";
 import { MCP_API } from "../api";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import ToolCallsTab from "./ToolCallsTab";
 
 // A denied call on the desktop table: its row says who refused it, its
@@ -86,6 +87,15 @@ describe("denied tool call row on the desktop table", () => {
     const outcome = row.querySelector('[data-col="outcome"]');
     expect(within(outcome).getByText("Denied")).toBeInTheDocument();
     expect(outcome).toHaveTextContent("Refused by Run guard");
+  });
+
+  it("the rows are high enough for the second line of the outcome", async () => {
+    renderMcp(<ToolCallsTab gatewayId="gw-1" />);
+    await screen.findByRole("row");
+    expect(screen.getByTestId("ag-grid")).toHaveAttribute(
+      "data-row-height",
+      String(ROW_HEIGHT.twoLine),
+    );
   });
 
   it("latency reads with a space before ms, as in Logs", async () => {

@@ -5753,7 +5753,7 @@ def test_page_500_slow_candidate_admits_every_exact_enrichment_wave():
         ),
         mock.patch(
             "tracer.views.trace.update_span_column_config_based_on_annotations",
-            side_effect=lambda config, _labels: config,
+            side_effect=lambda config, _labels, **_kwargs: config,
         ),
         mock.patch(
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
@@ -16478,6 +16478,62 @@ def test_absent_identity_filter_can_use_the_full_query_budget() -> None:
     assert page.error_code is None
     assert page.query_count == 2
     assert [query for query, _ in executor.calls] == ["seed", "match_identity"]
+
+
+# A page that can be continued keeps a part of the time for its content, so its
+# traces are checked before that part begins.
+@pytest.mark.parametrize(
+    ("bounded_continuation", "checking_ms"), [(False, 250), (True, 190)]
+)
+def test_a_page_found_late_is_filled_in_what_is_left_of_the_request(
+    bounded_continuation, checking_ms
+) -> None:
+    """Its traces are found and checked, so the page is not thrown away for the
+    one small read of their content that is still missing."""
+    rows = [
+        {
+            "id": f"trace-{index}",
+            "root_span_id": f"root-{index}",
+            "start_time": END - timedelta(seconds=index + 1),
+        }
+        for index in range(3)
+    ]
+    builder = _IdentityHydrationFakeBuilder(
+        rows,
+        start=END - timedelta(minutes=5),
+        end=END,
+        recommended_batch_size=3,
+        recommended_seed_batch_size=3,
+    )
+    clock = _ManualMonotonic()
+    executor = _IdentityHydrationFakeExecutor(
+        builder,
+        clock=clock,
+        durations_ms={"seed": 500, "match_identity": checking_ms, "hydrate": 400},
+    )
+
+    with mock.patch("tracer.selectors.trace_filter_reads.monotonic", new=clock):
+        page = read_bounded_filter_page(
+            builder=builder,
+            analytics=executor,
+            filters=[_time_filter(start=builder.start, end=builder.end)],
+            key_field="id",
+            page_number=0,
+            page_size=2,
+            deadline_ms=1_000,
+            hydration_deadline_ms=30_000,
+            include_incomplete_rows=bounded_continuation,
+            bounded_continuation=bounded_continuation,
+            max_query_count=3,
+        )
+
+    assert page.complete is True
+    assert [row["id"] for row in page.rows] == ["trace-0", "trace-1"]
+    assert [query for query, _ in executor.calls] == [
+        "seed",
+        "match_identity",
+        "hydrate",
+    ]
 
 
 def test_late_first_identity_match_fails_closed_before_hydration() -> None:

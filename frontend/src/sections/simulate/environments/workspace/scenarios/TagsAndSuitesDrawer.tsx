@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Box,
   Button,
@@ -38,7 +38,10 @@ export interface TagsAndSuitesDrawerProps {
   readonly defaultTab?: TagsAndSuitesTab;
   readonly suites: readonly NamedSuite[];
   readonly tags: readonly ManagedTag[];
-  readonly onCreateSuite?: (input: CreateSuiteFormInput) => void;
+  // Resolves to false when the suite was not created, so the form keeps what was typed.
+  readonly onCreateSuite?: (
+    input: CreateSuiteFormInput,
+  ) => Promise<boolean> | void;
   readonly onRenameSuite?: (suiteId: string, name: string) => void;
   readonly onDeleteSuite?: (suiteId: string) => void;
   readonly onPinLatestSuite?: (suiteId: string, behindKeys: string[]) => void;
@@ -85,16 +88,18 @@ export default function TagsAndSuitesDrawer({
   const [pendingDelete, setPendingDelete] =
     useState<PendingDeleteTarget | null>(null);
 
-  useEffect(() => {
-    if (open) {
-      setActiveTab(defaultTab);
-      setCreateFormOpen(false);
-      setNewSuiteName("");
-      setNewSuiteDescription("");
-      setRenamingSuiteId(null);
-      setRenameDraft("");
-    }
-  }, [open, defaultTab]);
+  const closeCreateForm = () => {
+    setCreateFormOpen(false);
+    setNewSuiteName("");
+    setNewSuiteDescription("");
+  };
+
+  const resetForNextOpen = () => {
+    setActiveTab(defaultTab);
+    closeCreateForm();
+    setRenamingSuiteId(null);
+    setRenameDraft("");
+  };
 
   const toggleSuiteExpanded = (suiteId: string) => {
     setExpandedSuiteIds((previous) => {
@@ -108,16 +113,14 @@ export default function TagsAndSuitesDrawer({
     });
   };
 
-  const handleCreateSuiteSubmit = () => {
+  const handleCreateSuiteSubmit = async () => {
     const trimmedName = newSuiteName.trim();
     if (!trimmedName || !onCreateSuite || busy) return;
-    onCreateSuite({
+    const created = await onCreateSuite({
       name: trimmedName,
       description: newSuiteDescription.trim(),
     });
-    setNewSuiteName("");
-    setNewSuiteDescription("");
-    setCreateFormOpen(false);
+    if (created !== false) closeCreateForm();
   };
 
   const handleStartRenameSuite = (suite: NamedSuite) => {
@@ -164,6 +167,7 @@ export default function TagsAndSuitesDrawer({
       <ClosableDialog
         open={open}
         onClose={onClose}
+        TransitionProps={{ onExited: resetForNextOpen }}
         fullWidth
         maxWidth={false}
         PaperProps={{
@@ -252,7 +256,7 @@ export default function TagsAndSuitesDrawer({
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
                         event.preventDefault();
-                        handleCreateSuiteSubmit();
+                        void handleCreateSuiteSubmit();
                       }
                     }}
                     sx={{ flex: "1 1 180px" }}
@@ -272,7 +276,7 @@ export default function TagsAndSuitesDrawer({
                     variant="contained"
                     color="primary"
                     disabled={!newSuiteName.trim() || busy}
-                    onClick={handleCreateSuiteSubmit}
+                    onClick={() => void handleCreateSuiteSubmit()}
                     sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                   >
                     Create suite

@@ -36,7 +36,7 @@ export const statusStyles = Object.fromEntries(
   ]),
 );
 
-export const STOPPABLE_STATUSES = ["Evaluating", "Running", "Pending"];
+export { STOPPABLE_STATUSES } from "src/api/simulate-environments/runLifecycle";
 
 export const TERMINAL_STATUSES = ["Completed", "Failed", "Cancelled"];
 

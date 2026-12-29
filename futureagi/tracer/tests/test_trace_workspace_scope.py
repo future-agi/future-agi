@@ -16,6 +16,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.ai_model import AIModel
+from model_hub.models.evals_metric import EvalTemplate
 from tfc.constants.levels import Level
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -335,6 +336,71 @@ class TestTraceWorkspaceScopeAPI:
             candidate_config_ids=[str(own.pk)],
             window_days=None,
         )
+
+    def test_eval_names_eval_ref_matches_config_or_template_id(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        eval_template,
+        monkeypatch,
+    ):
+        """eval_ref takes a config id or a template id; only configs with
+        data come back and ClickHouse is asked about the matching ones only."""
+        eval_template.config = {"output": "Pass/Fail"}
+        eval_template.choices = ["Passed", "Failed"]
+        eval_template.save(update_fields=["config", "choices"])
+        other_template = EvalTemplate.objects.create(
+            name="Other Eval Template",
+            description="Another test evaluation template",
+            organization=organization,
+            workspace=workspace,
+            config={"output": "Pass/Fail"},
+            choices=["Passed", "Failed"],
+        )
+        c1, c2, no_data = [
+            CustomEvalConfig.objects.create(
+                name=name, project=observe_project, eval_template=eval_template
+            )
+            for name in ("toxicity_23_Dec_2026", "toxicity_24_Dec_2026", "No data")
+        ]
+        other = CustomEvalConfig.objects.create(
+            name="Other", project=observe_project, eval_template=other_template
+        )
+        catalog = Mock()
+        lookup = catalog.return_value.get_eval_config_ids_with_data_ch
+        lookup.return_value = [str(c1.pk), str(c2.pk), str(other.pk)]
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+
+        def eval_names(eval_ref):
+            return auth_client.get(
+                "/tracer/trace/get_eval_names/",
+                {"project_id": str(observe_project.pk), "eval_ref": eval_ref},
+            )
+
+        by_template = eval_names(str(eval_template.pk))
+        by_config = eval_names(str(c1.pk))
+        unknown = eval_names(str(uuid.uuid4()))
+        invalid = eval_names("not-a-uuid")
+
+        assert by_template.status_code == status.HTTP_200_OK, by_template.content
+        assert {row["id"] for row in by_template.json()["result"]} == {
+            str(c1.pk),
+            str(c2.pk),
+        }
+        assert by_config.status_code == status.HTTP_200_OK, by_config.content
+        assert [row["id"] for row in by_config.json()["result"]] == [str(c1.pk)]
+        assert unknown.status_code == status.HTTP_200_OK, unknown.content
+        assert unknown.json()["result"] == []
+        assert invalid.status_code == status.HTTP_400_BAD_REQUEST
+        asked = [
+            set(call.kwargs["candidate_config_ids"]) for call in lookup.call_args_list
+        ]
+        assert asked == [
+            {str(c1.pk), str(c2.pk), str(no_data.pk)},
+            {str(c1.pk)},
+        ]
 
     def test_get_properties_returns_graph_property_catalog(self, auth_client):
         response = auth_client.get("/tracer/trace/get_properties/")

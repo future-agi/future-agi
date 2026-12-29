@@ -103,6 +103,30 @@ describe("ExamplePanel", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps the example in the panel while it closes", () => {
+    const data = unit();
+    useRunUnit.mockImplementation((runId, unitId) => ({
+      data: unitId === data.unit_id ? data : undefined,
+      isLoading: false,
+      isError: false,
+    }));
+    const panel = (props) => (
+      <ThemeProvider theme={theme}>
+        <ReportProvider value={report}>
+          <ExamplePanel onClose={() => {}} {...props} />
+        </ReportProvider>
+      </ThemeProvider>
+    );
+    const { rerender } = render(panel({ open: true, unitId: data.unit_id }));
+    const title = () =>
+      screen.queryByRole("heading", { hidden: true, level: 2 });
+    expect(title()).toHaveTextContent(data.summary);
+    // The page drops the id as it closes the panel, which then slides out.
+    rerender(panel({ open: false, unitId: null }));
+    expect(screen.queryByText(/no longer part of the report/)).toBeNull();
+    expect(title()).toHaveTextContent(data.summary);
+  });
+
   it("shows a v2 session's conversation, opened at the turn where it broke", () => {
     renderPanel(
       unit({
@@ -147,6 +171,40 @@ describe("ExamplePanel", () => {
     );
     // The conversation box (not the panel) is scrolled to turn 23.
     expect(box.scrollTop).toBe(23 * 100 - 48);
+  });
+
+  // Only what a finding or a highlight says of an example is checked against
+  // its whole text.
+  it("says that the answer for one example is a single reading", () => {
+    const said = "One AI reading, not checked again: read the session before";
+    const answered = unit({
+      lens_answer: "Agent said the export was running.",
+    });
+    const readOnce = { ...report, readOnce: true };
+    const once = renderPanel(answered, readOnce);
+    expect(screen.getByText(answered.lens_answer)).toBeInTheDocument();
+    expect(screen.getByText(said, { exact: false })).toBeInTheDocument();
+    once.unmount();
+    // With no answer to stand under, and by an engine that can verify it.
+    const none = renderPanel(unit(), readOnce);
+    expect(screen.queryByText(said, { exact: false })).toBeNull();
+    none.unmount();
+    renderPanel(answered);
+    expect(screen.getByText(answered.lens_answer)).toBeInTheDocument();
+    expect(screen.queryByText(said, { exact: false })).toBeNull();
+  });
+
+  it("says that messages lost their line breaks and indentation", () => {
+    const said =
+      "Each message is shown on one line, without its line breaks and indentation.";
+    const code = "[Turn 1] User: Fix it.\nAssistant: for i in x: print(i)";
+    const shown = renderPanel(unit({ content: code }));
+    expect(screen.getByText(said)).toBeInTheDocument();
+    shown.unmount();
+    // With no conversation kept there is nothing it is said of.
+    renderPanel(unit({ content: "", excerpt: "Fix it." }));
+    expect(screen.getByText("Fix it.")).toBeInTheDocument();
+    expect(screen.queryByText(said)).toBeNull();
   });
 
   it("says nothing is highlighted when no quote is found in the content", () => {
@@ -395,8 +453,9 @@ describe("ExamplePanel", () => {
       ]),
     });
 
-    const renderInHub = (data, context) => {
+    const renderInHub = (data, context, read) => {
       useRunUnit.mockReturnValue({ data, isLoading: false, isError: false });
+      if (read) useRunUnit.mockImplementation(read);
       return render(
         <ThemeProvider theme={theme}>
           <InsightsHubContext.Provider
@@ -440,6 +499,28 @@ describe("ExamplePanel", () => {
       ]);
       fireEvent.click(links[0]);
       expect(context.openExample).toHaveBeenCalledWith("sess_b");
+    });
+
+    it("names a cited example the report says nothing of by its user's words", () => {
+      const label = "Can I still change the date?";
+      const read = [];
+      renderInHub(categorised(), cited(), (_runId, unitId, options) => {
+        if (options.content) return { data: categorised() };
+        if (options.enabled) read.push(unitId);
+        return {
+          data: options.enabled ? { unit_id: unitId, label } : undefined,
+        };
+      });
+      const more = screen.getByRole("navigation", {
+        name: "More from this category",
+      });
+      const links = within(more).getAllByRole("button");
+      expect(links.map((link) => link.textContent)).toEqual([
+        "#4Refund claimed, tool declined",
+        `#6${label}`,
+      ]);
+      // One the report has words for is not read.
+      expect(new Set(read)).toEqual(new Set(["sess_d"]));
     });
 
     it("shows the example's id under a label named for the unit", () => {

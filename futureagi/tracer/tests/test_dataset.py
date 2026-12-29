@@ -262,9 +262,18 @@ def observe_spans(db, observe_project, session_trace):
 class TestDatasetRootCrudAPI:
     """Tests for generated /tracer/dataset/ root CRUD aliases."""
 
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_root_create_uses_request_scope_and_defaults_observe_source(
-        self, auth_client, organization, workspace, user, other_organization, other_user
+        self,
+        mock_check_allowed,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        other_organization,
+        other_user,
     ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         response = auth_client.post(
             "/tracer/dataset/",
             {
@@ -290,6 +299,134 @@ class TestDatasetRootCrudAPI:
             name="Root CRUD Observe Dataset",
             organization=other_organization,
         ).exists()
+
+    @pytest.mark.requires_ee
+    def test_root_create_refuses_when_dataset_limit_reached(
+        self, auth_client, organization
+    ):
+        with (
+            patch(
+                "tracer.views.dataset.check_if_dataset_creation_is_allowed"
+            ) as mock_check,
+            patch("ee.usage.utils.usage_entries.call_websocket") as websocket,
+        ):
+            mock_check.return_value = DatasetLimitCheck(
+                DatasetLimitOutcome.LIMIT_REACHED, limit=3
+            )
+            response = auth_client.post(
+                "/tracer/dataset/",
+                {"name": "Over Limit Root Dataset"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert response.json()["message"] == get_error_message(
+            "DATASET_CREATE_LIMIT_REACHED"
+        )
+        websocket.assert_called_once()
+        assert websocket.call_args.args[0] == str(organization.id)
+        assert not Dataset.no_workspace_objects.filter(
+            name="Over Limit Root Dataset", organization=organization
+        ).exists()
+
+    @pytest.mark.requires_ee
+    def test_root_create_answers_503_when_limit_unverified(
+        self, auth_client, organization
+    ):
+        with patch(
+            "tracer.views.dataset.check_if_dataset_creation_is_allowed"
+        ) as mock_check:
+            mock_check.return_value = DatasetLimitCheck(DatasetLimitOutcome.UNVERIFIED)
+            response = auth_client.post(
+                "/tracer/dataset/",
+                {"name": "Unverified Limit Root Dataset"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json().get("code") == "dataset_limit_check_failed"
+        assert not Dataset.no_workspace_objects.filter(
+            name="Unverified Limit Root Dataset", organization=organization
+        ).exists()
+
+    def test_root_create_without_workspace_is_refused(self, auth_client, organization):
+        with (
+            patch("tracer.views.dataset._request_workspace", return_value=None),
+            patch(
+                "tracer.views.dataset.DatasetView._no_workspace_read_allowed",
+                return_value=False,
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/dataset/",
+                {"name": "No Workspace Root Dataset"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert get_error_message("PROJECT_NOT_FOUND") in str(response.json())
+        assert not Dataset.no_workspace_objects.filter(
+            name="No Workspace Root Dataset", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_root_create_rejects_duplicate_name_in_workspace(
+        self, mock_check_allowed, auth_client, organization, workspace
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        first = auth_client.post(
+            "/tracer/dataset/", {"name": "Duplicate Root Name"}, format="json"
+        )
+        assert first.status_code == status.HTTP_201_CREATED
+
+        second = auth_client.post(
+            "/tracer/dataset/", {"name": "Duplicate Root Name"}, format="json"
+        )
+        assert second.status_code == status.HTTP_400_BAD_REQUEST
+        assert (
+            Dataset.no_workspace_objects.filter(
+                name="Duplicate Root Name",
+                organization=organization,
+                workspace=workspace,
+            ).count()
+            == 1
+        )
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_root_create_ignores_client_source_and_model_type(
+        self, mock_check_allowed, auth_client
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        response = auth_client.post(
+            "/tracer/dataset/",
+            {
+                "name": "Server Owned Fields Dataset",
+                "source": DatasetSourceChoices.SDK.value,
+                "model_type": ModelTypes.BINARY_CF.value,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        data = get_result(response)
+        stored = Dataset.no_workspace_objects.get(id=data["id"])
+        assert stored.source == DatasetSourceChoices.OBSERVE.value
+        assert stored.model_type == ModelTypes.GENERATIVE_LLM.value
+
+    def test_root_patch_cannot_change_source_or_model_type(self, auth_client, dataset):
+        response = auth_client.patch(
+            f"/tracer/dataset/{dataset.id}/",
+            {
+                "source": DatasetSourceChoices.SDK.value,
+                "model_type": ModelTypes.BINARY_CF.value,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        dataset.refresh_from_db()
+        assert dataset.source == DatasetSourceChoices.OBSERVE.value
+        assert dataset.model_type == ModelTypes.GENERATIVE_LLM.value
 
     def test_root_list_detail_update_and_delete_are_request_scoped(
         self,
@@ -560,6 +697,49 @@ class TestAddToNewDatasetAPI:
         assert response.status_code == status.HTTP_200_OK
         mock_task.delay.assert_called_once()
         assert mock_task.delay.call_args.args[0] == [span_id]
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_traces_from_two_projects_without_project_are_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project trace selections without project fail with 400."""
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        trace_a = uuid.uuid4()
+        trace_b = uuid.uuid4()
+        span_a = f"root_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"root_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_a, span_a),
+                ch_only_span_row(sibling_project, trace_b, span_b),
+            ]
+        )
+        dataset_name = f"Mixed Project Dataset {uuid.uuid4().hex[:8]}"
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": dataset_name,
+                "source_kind": "trace",
+                "trace_ids": [str(trace_a), str(trace_b)],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(name=dataset_name).exists()
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
@@ -1059,11 +1239,21 @@ class TestAddToExistingDatasetAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @pytest.mark.parametrize(
-        "selection_payload",
+        "selection_payload,expected_error",
         [
-            {"trace_ids": ["00000000-0000-4000-8000-000000000001"]},
-            {"span_ids": ["00000000-0000-4000-8000-000000000002"]},
-            {"select_all": True, "project": None},
+            (
+                {"trace_ids": ["00000000-0000-4000-8000-000000000001"]},
+                "No rows match the selection.",
+            ),
+            (
+                {"span_ids": ["00000000-0000-4000-8000-000000000002"]},
+                "No rows match the selection.",
+            ),
+            # The user page sends select-all with no project.
+            (
+                {"select_all": True, "project": None, "filters": [], "trace_ids": []},
+                "Send the project with select all.",
+            ),
         ],
     )
     def test_empty_resolved_selection_adds_no_columns(
@@ -1073,6 +1263,7 @@ class TestAddToExistingDatasetAPI:
         dataset_columns,
         observe_project,
         selection_payload,
+        expected_error,
     ):
         before_count = Column.no_workspace_objects.filter(
             dataset=dataset, deleted=False
@@ -1098,7 +1289,7 @@ class TestAddToExistingDatasetAPI:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "No rows match the selection." in str(response.json())
+        assert expected_error in str(response.json())
         assert (
             Column.no_workspace_objects.filter(dataset=dataset, deleted=False).count()
             == before_count
@@ -1144,6 +1335,34 @@ class TestAddToExistingDatasetAPI:
             organization=organization,
             name="Empty Selection Orphan Check",
             deleted=False,
+        ).exists()
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_add_to_new_dataset_select_all_without_project_is_refused(
+        self, mock_check_allowed, auth_client, organization
+    ):
+        # The user page sends select-all with no project.
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": "Select All Without Project",
+                "select_all": True,
+                "filters": [],
+                "trace_ids": [],
+                "source_kind": "trace",
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"}
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Send the project with select all." in str(response.json())
+        assert not Dataset.no_workspace_objects.filter(
+            organization=organization,
+            name="Select All Without Project",
         ).exists()
 
     def test_column_not_found(self, auth_client, dataset, observe_spans):
@@ -1260,6 +1479,94 @@ class TestAddToExistingDatasetAPI:
         assert response.status_code == status.HTTP_200_OK
         mock_task.delay.assert_called_once()
         assert mock_task.delay.call_args.args[0] == [span_id]
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_traces_from_two_projects_without_project_are_refused(
+        self,
+        mock_task,
+        reverse_order,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project trace selections without project fail in either order."""
+        trace_a = uuid.uuid4()
+        trace_b = uuid.uuid4()
+        span_a = f"root_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"root_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_a, span_a),
+                ch_only_span_row(sibling_project, trace_b, span_b),
+            ]
+        )
+        trace_ids = (
+            [str(trace_b), str(trace_a)]
+            if reverse_order
+            else [str(trace_a), str(trace_b)]
+        )
+        cols_before = Column.objects.filter(dataset=dataset).count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                "dataset_id": str(dataset.id),
+                "source_kind": "trace",
+                "trace_ids": trace_ids,
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert Column.objects.filter(dataset=dataset).count() == cols_before
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_span_ids_from_two_projects_without_project_are_refused(
+        self,
+        mock_task,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project span_ids selections without project fail with 400."""
+        span_a = f"span_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"span_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, uuid.uuid4(), span_a),
+                ch_only_span_row(sibling_project, uuid.uuid4(), span_b),
+            ]
+        )
+        cols_before = Column.objects.filter(dataset=dataset).count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                "dataset_id": str(dataset.id),
+                "span_ids": [span_a, span_b],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert Column.objects.filter(dataset=dataset).count() == cols_before
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_success_with_traceIds(
@@ -1563,6 +1870,97 @@ class TestProcessSpansChunkTask:
         }
         assert "Input 0" in values[str(dataset_columns[0].id)]
         assert "Output 0" in values[str(dataset_columns[1].id)]
+
+    def test_unkeyed_chunk_emits_dataset_storage_usage(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from model_hub.models.develop_dataset import Cell, Row
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+            {
+                "column_id": str(dataset_columns[1].id),
+                "column_name": "output",
+                "span_field": "output",
+            },
+        ]
+
+        with patch("ee.usage.services.emitter.emit") as mock_emit:
+            result = process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+            )
+
+        assert result == {"rows_created": 1, "cells_created": 2}
+        row = Row.objects.get(dataset=dataset)
+        cells = list(Cell.objects.filter(dataset=dataset, row=row))
+        expected_bytes = sum(len(str(c.value or "").encode()) for c in cells)
+
+        mock_emit.assert_called_once()
+        event = mock_emit.call_args.args[0]
+        assert event.event_type == "dataset_row_from_spans"
+        assert event.org_id == str(organization.id)
+        assert event.amount == expected_bytes
+        assert event.properties["source_id"] == str(dataset.id)
+        assert event.properties["rows_created"] == 1
+
+    def test_keyed_chunk_does_not_emit_inline(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+        ]
+
+        with (
+            patch("ee.usage.services.emitter.emit") as mock_emit,
+            patch("tracer.tasks.dataset._publish_import_chunk_receipt"),
+        ):
+            process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+                import_chunk=(str(uuid.uuid4()), 0),
+            )
+
+        mock_emit.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

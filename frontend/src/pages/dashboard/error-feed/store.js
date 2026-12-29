@@ -83,12 +83,19 @@ export const useErrorFeedStore = create((set, get) => ({
   setSortBy: (col) => {
     const { sortBy, sortDir } = get();
     if (sortBy === col) {
-      set({ sortDir: sortDir === "asc" ? "desc" : "asc" });
+      set({ sortDir: sortDir === "asc" ? "desc" : "asc", page: 0 });
     } else {
-      set({ sortBy: col, sortDir: "desc" });
+      set({ sortBy: col, sortDir: "desc", page: 0 });
     }
   },
   setPage: (p) => set({ page: p }),
+  // Moves page back to the last page that exists when the list shrank under it
+  // (e.g. issues on the last page were resolved). Never moves it forward.
+  clampPageToTotal: (total) =>
+    set((s) => {
+      const lastPage = Math.max(0, Math.ceil(total / s.pageSize) - 1);
+      return s.page > lastPage ? { page: lastPage } : {};
+    }),
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   toggleClusterAnalysisCollapsed: () =>
@@ -146,6 +153,27 @@ const SORT_KEY_MAP = {
   traceCount: "unique_traces",
 };
 
+// Project and time-window scope shared by the list and its stats counts.
+const buildScopeParams = (selectedProject, timeRange) => {
+  const params = {};
+  if (selectedProject) params.project_id = selectedProject;
+  if (timeRange) params.time_range_days = Number(timeRange);
+  return params;
+};
+
+/**
+ * Params for the status-tab counts: the same project and time window as the
+ * list, so the counts match the rows under them.
+ */
+export const useErrorFeedStatsParams = () => {
+  const selectedProject = useErrorFeedStore((s) => s.selectedProject);
+  const timeRange = useErrorFeedStore((s) => s.timeRange);
+  return useMemo(
+    () => buildScopeParams(selectedProject, timeRange),
+    [selectedProject, timeRange],
+  );
+};
+
 /**
  * Build backend API params from the current store state.
  * Each primitive is selected individually (stable subscriptions),
@@ -166,15 +194,13 @@ export const useErrorFeedApiParams = () => {
   const pageSize = useErrorFeedStore((s) => s.pageSize);
 
   return useMemo(() => {
-    const params = {};
-    if (selectedProject) params.project_id = selectedProject;
+    const params = buildScopeParams(selectedProject, timeRange);
     if (searchQuery?.trim()) params.search = searchQuery.trim();
     if (selectedStatus) params.status = selectedStatus;
     if (selectedSeverity) params.severity = selectedSeverity;
     if (selectedFixLayer) params.fix_layer = selectedFixLayer;
     if (selectedSource) params.source = selectedSource;
     if (selectedErrorType) params.issue_group = selectedErrorType;
-    if (timeRange) params.time_range_days = Number(timeRange);
 
     params.sort_by = SORT_KEY_MAP[sortBy] || "last_seen";
     params.sort_dir = sortDir || "desc";

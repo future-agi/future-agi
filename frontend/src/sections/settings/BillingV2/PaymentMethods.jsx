@@ -1,7 +1,5 @@
 /**
- * Payment Methods — list, add, set-default, delete cards via Stripe,
- * plus optional Billing Profile details & editor (when rendered inside the
- * Stripe-grade top row of BillingPage).
+ * Payment Methods — list, add, set-default, delete cards via Stripe.
  *
  * Card collection uses Stripe Checkout in `setup` mode: POST returns a
  * checkout_url; we redirect the browser to it. Stripe attaches the card
@@ -11,7 +9,6 @@
 
 import EmptyState from "src/components/empty-state";
 import React, { useState, useCallback, useEffect, useRef, useId } from "react";
-import PropTypes from "prop-types";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -19,27 +16,20 @@ import {
   Stack,
   Button,
   Chip,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
   IconButton,
   Skeleton,
   Alert,
-  TextField,
 } from "@mui/material";
 import Section from "src/components/section";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import Iconify from "src/components/iconify";
 import LoadFailedState from "src/components/load-failed-state";
-import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
-import { useUpdateBillingSettings } from "src/hooks/use-billing-settings";
-import { hasBillingV2DetailsWriteSupport } from "./retentionConstants";
-import BillingCard from "./BillingCard";
 import { creditKeys } from "./gateway-credits/api";
-import { useRawBillingSettings } from "./useRawBillingSettings";
+import { RELOAD_SETTINGS_KEY } from "./reloadSettings";
 
 const BRAND_ICONS = {
   visa: "logos:visa",
@@ -72,19 +62,14 @@ function formatExpiry(month, year) {
 
 // Every member sees the card controls; changing a payment method needs an
 // organization Owner or Admin, so below that they show disabled with this.
-// The billing profile as the server sent it; nothing here is a placeholder
-// shown as if it were the org's own details.
-const EMPTY_PROFILE = Object.freeze({});
-
 const CARD_EDIT_REASON =
   "Only an organization Owner or Admin can change payment methods.";
 
-export default function PaymentMethods({ showBillingProfile = false }) {
+export default function PaymentMethods() {
   const { canEdit } = useGatewayAdmin();
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
   const [addDialogOpen, setAddDialogOpen] = useState(false);
-  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   // The Remove dialog keeps naming its card while it fades out; the card is
   // let go only once the dialog has gone (see its onExited).
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -96,47 +81,6 @@ export default function PaymentMethods({ showBillingProfile = false }) {
   const confirmationSession = useRef(null);
   const returnHandled = useRef(false);
   const queryClient = useQueryClient();
-
-  const profileSupported =
-    showBillingProfile && hasBillingV2DetailsWriteSupport();
-  const hasProfileEndpoint =
-    profileSupported && Boolean(endpoints?.stripe?.getBillingDetails);
-  const { data: rawProfile } = useRawBillingSettings({
-    enabled: hasProfileEndpoint,
-  });
-  const billingSettings = rawProfile || EMPTY_PROFILE;
-  const headingId = useId();
-
-  const [profileForm, setProfileForm] = useState({
-    billing_email: billingSettings.billing_email || "",
-    company_name: billingSettings.company_name || "",
-    tax_id: billingSettings.tax_id || "",
-    address: billingSettings.address || "",
-  });
-
-  useEffect(() => {
-    if (!profileDialogOpen) {
-      setProfileForm({
-        billing_email: billingSettings.billing_email || "",
-        company_name: billingSettings.company_name || "",
-        tax_id: billingSettings.tax_id || "",
-        address: billingSettings.address || "",
-      });
-    }
-  }, [billingSettings, profileDialogOpen]);
-
-  const updateProfileMutation = useUpdateBillingSettings({
-    onSuccess: () => {
-      setProfileDialogOpen(false);
-      enqueueSnackbar("Billing details updated", { variant: "success" });
-    },
-    onError: (err) => {
-      enqueueSnackbar(
-        err?.result || err?.message || "Could not save billing details",
-        { variant: "error" },
-      );
-    },
-  });
 
   const {
     data: methods,
@@ -155,7 +99,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
   const refreshCards = useCallback(() => {
     for (const queryKey of [
       ["v2-payment-methods"],
-      ["v2-auto-reload"],
+      RELOAD_SETTINGS_KEY,
       creditKeys.all,
     ]) {
       queryClient.invalidateQueries({ queryKey });
@@ -272,59 +216,19 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     }
   }, [canEdit, clearReturnParams, confirmCard]);
 
-  const cardHeading = (
-    <Typography
-      id={headingId}
-      component="h2"
-      variant="subtitle1"
-      fontWeight={600}
-      mb={2.5}
-    >
-      Payment method &amp; billing details
-    </Typography>
-  );
-
-  // On Billing the loading and failed states sit inside the section's own
-  // card, under its heading, never as a bare block in the page.
   if (isLoading) {
-    const skeleton = <Skeleton variant="rounded" height={profileSupported ? 96 : 180} />;
-    return profileSupported ? (
-      <BillingCard aria-labelledby={headingId} aria-busy="true">
-        {cardHeading}
-        {skeleton}
-      </BillingCard>
-    ) : (
-      skeleton
-    );
+    return <Skeleton variant="rounded" height={180} />;
   }
 
   if (isError && !methods) {
-    const failed = (
+    return (
       <LoadFailedState
         title="Payment methods couldn't be loaded"
         onRetry={refetch}
         retrying={isRefetching}
       />
     );
-    return profileSupported ? (
-      <BillingCard aria-labelledby={headingId}>
-        {cardHeading}
-        {failed}
-      </BillingCard>
-    ) : (
-      failed
-    );
   }
-
-  const handleSaveProfile = () => {
-    if (!canEdit || !hasBillingV2DetailsWriteSupport()) return;
-    updateProfileMutation.mutate({
-      billing_email: profileForm.billing_email.trim(),
-      company_name: profileForm.company_name.trim(),
-      tax_id: profileForm.tax_id.trim(),
-      address: profileForm.address.trim(),
-    });
-  };
 
   const methodsBlock = (
     <Box minWidth={0}>
@@ -335,10 +239,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
         spacing={1}
         mb={2}
       >
-        <Typography
-          variant={profileSupported ? "subtitle2" : "subtitle1"}
-          fontWeight={600}
-        >
+        <Typography variant="subtitle1" fontWeight={600}>
           Payment methods
         </Typography>
         <Stack direction="row" alignItems="center" spacing={1.5}>
@@ -510,170 +411,8 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     </Box>
   );
 
-  const profileRow = (label, value, muted = false) => (
-    <Stack
-      direction="row"
-      justifyContent="space-between"
-      alignItems="baseline"
-      spacing={2}
-    >
-      <Typography variant="caption" color="text.secondary" flexShrink={0}>
-        {label}
-      </Typography>
-      <Typography
-        variant="body2"
-        fontWeight={500}
-        color={muted ? "text.secondary" : "text.primary"}
-        noWrap
-        title={muted ? undefined : value}
-      >
-        {value}
-      </Typography>
-    </Stack>
-  );
-
-  const profileBlock = profileSupported ? (
-    <Box data-testid="billing-profile-summary" minWidth={0}>
-      <Stack
-        direction="row"
-        justifyContent="space-between"
-        alignItems="center"
-        spacing={1}
-        mb={2}
-      >
-        <Typography variant="subtitle2" fontWeight={600}>
-          Billing details
-        </Typography>
-        <Button
-          variant="outlined"
-          size="small"
-          onClick={() => setProfileDialogOpen(true)}
-          disabled={!canEdit}
-          aria-describedby={describedBy}
-          data-testid="edit-billing-details-btn"
-          sx={{ flexShrink: 0 }}
-        >
-          Edit billing details
-        </Button>
-      </Stack>
-      <Stack spacing={1}>
-        {profileRow(
-          "Billing email",
-          billingSettings.billing_email || "Not set",
-          !billingSettings.billing_email,
-        )}
-        {profileRow(
-          "Company",
-          billingSettings.company_name || "Not set",
-          !billingSettings.company_name,
-        )}
-        {profileRow(
-          "Tax ID",
-          billingSettings.tax_id || "Not set",
-          !billingSettings.tax_id,
-        )}
-        {profileRow(
-          "Address",
-          billingSettings.address || "Not set",
-          !billingSettings.address,
-        )}
-      </Stack>
-    </Box>
-  ) : null;
-
   const dialogs = (
     <>
-      {/* Edit Billing Profile Dialog */}
-      {profileSupported && (
-        <ClosableDialog
-          open={canEdit && profileDialogOpen}
-          onClose={() => {
-            if (updateProfileMutation.isPending) return;
-            setProfileDialogOpen(false);
-          }}
-          maxWidth="xs"
-          fullWidth
-        >
-          <DialogTitle>Edit billing details</DialogTitle>
-          <DialogContent>
-            <Stack spacing={2} mt={1}>
-              <TextField
-                label="Billing email"
-                type="email"
-                size="small"
-                fullWidth
-                value={profileForm.billing_email}
-                onChange={(e) =>
-                  setProfileForm((prev) => ({
-                    ...prev,
-                    billing_email: e.target.value,
-                  }))
-                }
-                placeholder="billing@company.com"
-              />
-              <TextField
-                label="Company name"
-                size="small"
-                fullWidth
-                value={profileForm.company_name}
-                onChange={(e) =>
-                  setProfileForm((prev) => ({
-                    ...prev,
-                    company_name: e.target.value,
-                  }))
-                }
-                placeholder="Acme, Inc."
-              />
-              <TextField
-                label="Tax ID (VAT / EIN)"
-                size="small"
-                fullWidth
-                value={profileForm.tax_id}
-                onChange={(e) =>
-                  setProfileForm((prev) => ({
-                    ...prev,
-                    tax_id: e.target.value,
-                  }))
-                }
-                placeholder="Optional"
-              />
-              <TextField
-                label="Billing address"
-                size="small"
-                fullWidth
-                multiline
-                minRows={2}
-                value={profileForm.address}
-                onChange={(e) =>
-                  setProfileForm((prev) => ({
-                    ...prev,
-                    address: e.target.value,
-                  }))
-                }
-                placeholder="Optional"
-              />
-            </Stack>
-          </DialogContent>
-          <DialogActions>
-            <Button
-              onClick={() => setProfileDialogOpen(false)}
-              disabled={updateProfileMutation.isPending}
-            >
-              Cancel
-            </Button>
-            <LoadingButton
-              variant="contained"
-              size="small"
-              loading={updateProfileMutation.isPending}
-              onClick={handleSaveProfile}
-              data-testid="save-billing-details-btn"
-            >
-              Save details
-            </LoadingButton>
-          </DialogActions>
-        </ClosableDialog>
-      )}
-
       {/* Add Card Dialog */}
       <ConfirmDialog
         open={canEdit && addDialogOpen}
@@ -749,32 +488,6 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     </>
   );
 
-  if (profileSupported) {
-    return (
-      <BillingCard
-        aria-labelledby={headingId}
-        data-testid="payment-and-billing-card"
-      >
-        {cardHeading}
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr",
-              md: "minmax(0, 1fr) minmax(0, 1fr)",
-            },
-            gap: { xs: 3, md: 4 },
-            alignItems: "start",
-          }}
-        >
-          {methodsBlock}
-          {profileBlock}
-        </Box>
-        {dialogs}
-      </BillingCard>
-    );
-  }
-
   return (
     <Box>
       {methodsBlock}
@@ -782,7 +495,3 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     </Box>
   );
 }
-
-PaymentMethods.propTypes = {
-  showBillingProfile: PropTypes.bool,
-};

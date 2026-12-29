@@ -55,6 +55,11 @@ def alert_regression(entry: SuiteScheduleRun) -> None:
                     f"{settings.APP_BASE_URL}/dashboard/simulate/environments/"
                     f"{schedule.environment_id}"
                 ),
+                "alert_action": "Open environment",
+                "alert_hint": (
+                    "Open the environment to see the scheduled run and compare it "
+                    "with earlier runs."
+                ),
             },
             to_email_list=recipients,
             notification_category=SUITE_SCHEDULE_ALERTS,

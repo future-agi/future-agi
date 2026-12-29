@@ -17,7 +17,7 @@ from itertools import chain
 
 import structlog
 from django.db import transaction
-from django.db.models import Case, CharField, Value, When
+from django.db.models import Case, CharField, QuerySet, Value, When
 from django.utils import timezone
 
 from tfc.routers import primary_required
@@ -200,7 +200,14 @@ def _apply_resolved(
     if before == 0:
         result = ReconcileResult(created=created, skipped=tally.skipped)
     else:
-        requeued, dropped = _requeue_and_drop(task, resolved=resolved)
+        delta = not resolved.full_state
+        dropped_removed = (
+            drop_pending_entries(removed_eval_pending(task)) if delta else 0
+        )
+        requeued, dropped = _requeue_and_drop(
+            task, resolved=resolved, scope_to_candidates=delta
+        )
+        dropped += dropped_removed
         requeued += _requeue_spend_skipped(task, resolved=resolved)
         result = ReconcileResult(
             created=created,
@@ -271,20 +278,14 @@ def _requeue_spend_skipped(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
     Entries skipped for any other reason stay skipped, and so do entries of an
     eval no longer on the task or of a row this pass proved out of scope:
     requeueing those would pay for work the task no longer wants."""
-    from tracer.services.eval_tasks.gates import SPEND_SKIP_REASONS, spend_gate
+    from tracer.services.eval_tasks.gates import spend_gate
 
     if spend_gate(task) is not None:
         return 0
     desired = set(resolved.matched_ids)
     candidates = set(resolved.candidate_ids)
-    entries = EvalLogger.objects.using("default").filter(
-        eval_task_id=str(task.id),
-        status=EvalEntryStatus.SKIPPED,
-        skipped_reason__in=SPEND_SKIP_REASONS,
-        custom_eval_config_id__in=[cfg.id for cfg in task.evals.all()],
-    )
     ids = []
-    for entry in entries.iterator():
+    for entry in spend_skipped_entries(task).iterator():
         identity = _entry_identity(entry, task.row_type)
         in_scope = (
             identity in desired
@@ -293,6 +294,25 @@ def _requeue_spend_skipped(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
         )
         if in_scope:
             ids.append(entry.id)
+    return _flip_spend_skipped(ids)
+
+
+def spend_skipped_entries(task: EvalTask) -> QuerySet[EvalLogger]:
+    """The task's entries the weekly spend limit skipped, of its current evals."""
+    from tracer.services.eval_tasks.gates import SPEND_SKIP_REASONS
+
+    return EvalLogger.objects.using("default").filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.SKIPPED,
+        skipped_reason__in=SPEND_SKIP_REASONS,
+        custom_eval_config_id__in=[cfg.id for cfg in task.evals.all()],
+    )
+
+
+def _flip_spend_skipped(ids: list) -> int:
+    """Put spend-skipped entries back to pending; others are left as they are."""
+    from tracer.services.eval_tasks.gates import SPEND_SKIP_REASONS
+
     requeued = 0
     for chunk_start in range(0, len(ids), _REQUEUE_CHUNK):
         requeued += EvalLogger.objects.filter(
@@ -315,6 +335,12 @@ def _live_count(task: EvalTask) -> int:
     # lagging replica has not applied, or ``created`` and the requeue branch
     # are decided from a stale zero.
     return EvalLogger.objects.using("default").filter(eval_task_id=str(task.id)).count()
+
+
+def removed_eval_pending(task: EvalTask) -> QuerySet[EvalLogger]:
+    return EvalLogger.objects.filter(
+        eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+    ).exclude(custom_eval_config_id__in=task.evals.values_list("id", flat=True))
 
 
 def _requeue_and_drop(
@@ -345,6 +371,7 @@ def _requeue_and_drop(
             RowType.SPANS: "observation_span_id",
             RowType.TRACES: "trace_id",
             RowType.SESSIONS: "trace_session_id",
+            RowType.VOICE_CALLS: "observation_span_id",
         }[RowType(task.row_type)]
         entries = entries.filter(**{f"{field}__in": candidates})
     for entry in entries.iterator():
