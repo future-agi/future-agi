@@ -429,11 +429,11 @@ async function assertNoMobileHorizontalOverflow(
 }
 
 test(
-  'SIM-E2E-139: Submission status page polls S1-S10 and C1-C8 from waiting to Certified and displays rejected submission reason, fix, plain text, and zero releases',
+  'SIM-E2E-189: Submission status page polls S1-S10 and C1-C8 from waiting to Certified and displays rejected submission reason, fix, plain text, and zero releases',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-139',
+      id: 'SIM-E2E-189',
       area: 'simulate',
       userGoal:
         'A publisher admin submits private environment packages through POST /simulate/api/hub/submissions/, sees static-check rejection create zero rows, watches live polling transition a pending submission to Certified with org-owned releases and digests written by complete_env_hub_job, and inspects a rejected submission with failure reason, fix hint, plain-text rendering, unmeasured labels, and zero created release rows',
