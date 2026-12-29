@@ -21,13 +21,18 @@ import (
 // total in-flight body byte count past the configured limit.
 var ErrInFlightBodyBudgetExceeded = errors.New("in-flight request body byte budget exceeded")
 
-// bodyBudgetWait is how long a body may wait for others to finish before it is
-// refused, so that a burst is served in turn. A variable for the tests.
+// bodyBudgetWait is how long a body waits for others to finish at the least before it
+// is refused, so that a burst is served in turn. After it, a body waits on only behind
+// all others; see WaitForHalfOfTheTime and goLast. A variable for the tests.
 var bodyBudgetWait = 30 * time.Second
 
 // bodyBudgetPriorityAfter is how long a body waits before newly freed room is held
 // for it so smaller bodies cannot starve it; see olderBodies. A variable for the tests.
 var bodyBudgetPriorityAfter = 10 * time.Second
+
+// passFront says which part of the total bodies in progress may have that passed an
+// older one that waits for the total: an eighth; see holdBack.
+const passFront = 8
 
 // maxWaitingBodies is the most bodies that wait at once.
 const maxWaitingBodies = 128
@@ -35,13 +40,13 @@ const maxWaitingBodies = 128
 // MaxInFlightBodyBytes returns middleware that bounds the total request body
 // bytes currently in progress across all data-plane requests (totalLimit).
 // Past it, an org still gets perOrgLimit, from a quarter more than totalLimit,
-// so one org cannot shut the others out; see tryAdd. Other requests wait up to
-// bodyBudgetWait, with their body unread, and are then refused with HTTP 503
-// Service Unavailable and Retry-After: 1. A request that waited gets readTimeout
-// again for its body, because the server's own started when the request came. A
-// chunked body waits only with its first counted piece and gets no new
-// readTimeout: that piece can be its last. A body that was read before does not
-// wait; see WithBodyAlreadyRead. At most a quarter of maxInFlight waits.
+// so one org cannot shut the others out; see tryAdd. Other requests wait as long as
+// WaitForHalfOfTheTime allows, with their body unread, and are then refused with
+// HTTP 503 Service Unavailable and Retry-After: 1. A request that waited gets
+// readTimeout again for its body, because the server's own started when the request
+// came. A chunked body waits only with its first counted piece. A body that was read
+// before does not wait; see WithBodyAlreadyRead. At most a quarter of maxInFlight
+// waits.
 //
 // orgMax is the most one org holds at any time, 0 for no maximum, and the only
 // limit without a totalLimit. Calls without a gateway key, so without
@@ -115,7 +120,7 @@ func (l *BodyLoan) Lend(n int64) bool {
 	b, n := l.tracker, bodyBytes(n)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.waiting) > 0 || l.lent+n > l.most || b.lent+n > l.all || b.planned()+n > b.totalLimit {
+	if b.bodyWaits() || l.lent+n > l.most || b.lent+n > l.all || b.planned()+n > b.totalLimit {
 		b.refusedLoan = true
 		return false
 	}
@@ -155,7 +160,7 @@ func (l *BodyLoan) Notify(changed func()) {
 }
 
 func (b *bodyBudgetTracker) wantsLoan() bool {
-	return b.lent > 0 && (len(b.waiting) > 0 || b.held() > b.totalLimit)
+	return b.lent > 0 && (b.bodyWaits() || b.held() > b.totalLimit)
 }
 
 // held is all that is taken of the budget, the part that the results of batches borrow
@@ -172,7 +177,7 @@ func (b *bodyBudgetTracker) planned() int64 {
 func (b *bodyBudgetTracker) tellBorrowers() {
 	b.mu.Lock()
 	var tell []func()
-	if b.wantsLoan() || b.refusedLoan && len(b.waiting) == 0 && b.planned() < b.totalLimit {
+	if b.wantsLoan() || b.refusedLoan && !b.bodyWaits() && b.planned() < b.totalLimit {
 		b.refusedLoan = false
 		tell = b.borrowers
 	}
@@ -201,22 +206,24 @@ func (b *BodyBudget) Limit(readTimeout time.Duration, exempt ...func(*http.Reque
 				return
 			}
 			org := bodyTenantOf(r)
-			room := &bodyRoom{tracker: tracker, org: org, small: small, ofBatch: r.Context().Value(roomOfBatchKey{}) != nil}
-			defer func() { tracker.release(org, room.charged.Load()) }()
+			room := &bodyRoom{tracker: tracker, org: org, small: small, ofBatch: r.Context().Value(roomOfBatchKey{}) != nil, submit: r.URL.Path == batchRoute}
+			defer room.release()
+			// The time for reading a body stops while it waits. Over HTTP/2, a body whose
+			// time is over cannot be read any more, so the deadline moves before the wait.
+			readIn := func(wait time.Duration) {
+				if readTimeout > 0 { // an item of a batch has no connection, so no deadline
+					_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(wait + readTimeout))
+				}
+			}
 			if r.ContentLength > small && !room.ofBatch {
 				charge := tracker.charge(r.ContentLength, 0)
-				waited, ok := tracker.add(r.Context(), org, charge, 0)
-				if !ok {
+				if _, ok := room.add(r.Context(), charge, 0, readIn); !ok {
 					writeInFlightBodyExceeded(w, r)
 					return
 				}
 				room.charged.Store(charge)
-				if waited && readTimeout > 0 {
-					// A batch item has no connection, so no deadline to set.
-					_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(readTimeout))
-				}
 			} else if r.ContentLength < 0 && r.Body != nil {
-				r.Body = &inFlightBodyReader{bodyRoom: room, rc: r.Body, ctx: r.Context()}
+				r.Body = &inFlightBodyReader{bodyRoom: room, rc: r.Body, ctx: r.Context(), readIn: readIn}
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), bodyRoomKey{}, room)))
 		})
@@ -229,10 +236,29 @@ type bodyRoom struct {
 	org     bodyTenant
 	small   int64 // a body up to this size is not counted
 	ofBatch bool  // an item of a batch that holds its room, see BatchRoom
+	submit  bool  // the submit of a batch, which can keep the room for hours
 	charged atomic.Int64
+	passed  atomic.Int64 // of charged, see olderBodies
 }
 
 type bodyRoomKey struct{}
+
+// add is bodyBudgetTracker.add for a body of a known length, which may pass an older one
+// that waits, see holdBack.
+func (r *bodyRoom) add(ctx context.Context, n, own int64, readIn func(time.Duration)) (waited, ok bool) {
+	passed := &r.passed
+	if r.submit {
+		passed = nil
+	}
+	return r.tracker.addFor(ctx, r.org, n, own, passed, readIn)
+}
+
+func (r *bodyRoom) release() {
+	r.tracker.mu.Lock()
+	r.tracker.passed -= r.passed.Load()
+	r.tracker.mu.Unlock()
+	r.tracker.release(r.org, r.charged.Load())
+}
 
 // RoomForEntries gets the room that the list entries of body need, which r carried
 // and which is in memory: a list of many short entries is a multiple of its text once
@@ -275,7 +301,7 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 	if room.ofBatch {
 		return true
 	}
-	if _, ok := room.tracker.add(r.Context(), room.org, more, held); !ok {
+	if _, ok := room.add(r.Context(), more, held, nil); !ok {
 		writeInFlightBodyExceeded(w, r)
 		return false
 	}
@@ -351,7 +377,8 @@ type bodyBudgetTracker struct {
 	perOrgLimit int64
 	orgMax      int64
 	places      int            // how many bodies may wait
-	waiting     []*waitingBody // the oldest first
+	passed      int64          // of total: bodies in progress that passed an older one
+	waiting     []*waitingBody // the oldest first, and those that are late at the end
 
 	// What open batches hold, which is a part of total and of byOrg too.
 	batches      int64
@@ -379,7 +406,12 @@ type waitingBody struct {
 	patient bool          // see BodyWaitsForRoom
 	loans   bool          // the loans count for it: it waits until they come back
 	since   time.Time     // when it started waiting
-	fits    chan struct{} // closed when release has charged it
+	front   bool          // it is olderBodies.front, or would be
+	passes  bool          // it goes before front when it gets in now
+	passed  *atomic.Int64 // what its request holds of bodyBudgetTracker.passed, nil: it may not pass
+	late    bool          // it has waited for bodyBudgetWait, see goLast
+	refused bool          // it lost its place to a new one
+	fits    chan struct{} // closed when release has charged it, or when it was refused
 }
 
 // mostOfOneRequest is the most that a request can hold when no other is in progress.
@@ -401,20 +433,26 @@ func (b *bodyBudgetTracker) charge(n, own int64) int64 {
 }
 
 // add charges n bytes to org for a request that already holds own, and reports
-// whether it waited and whether they fit. It waits up to bodyBudgetWait for other
-// bodies to finish. A waiting body holds a MaxInFlight slot and, over
-// HTTP/1, up to 128 KiB in its socket, so only one for each MiB of the limit may
-// wait: an eighth of the limit at most. One org gets half of these places, so that
-// others can wait too.
+// whether it waited and whether they fit. It waits for other bodies to finish, as long as
+// WaitForHalfOfTheTime allows. A waiting body holds a MaxInFlight slot and, over HTTP/1, up to 128 KiB in
+// its socket, so only one for each MiB of the limit may wait: an eighth of the limit at
+// most. One org gets half of these places, so that others can wait too.
 func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int64) (waited, ok bool) {
+	return b.addFor(ctx, org, n, own, nil, nil)
+}
+
+// addFor is add for a body that may pass an older one when passed is not nil, which counts
+// what it holds then. When it waits, it calls readIn, if there is one, with the longest
+// time that this takes, and with 0 afterwards.
+func (b *bodyBudgetTracker) addFor(ctx context.Context, org bodyTenant, n, own int64, passed *atomic.Int64, readIn func(time.Duration)) (waited, ok bool) {
 	patient := ctx.Value(bodyWaitKey{}) == bodyWaitsUntilDeadline
 	now := time.Now()
 	waits := ctx.Value(bodyWaitKey{}) != bodyNeverWaits
-	w := &waitingBody{org: org, n: n, own: own, patient: patient, loans: waits, since: now, fits: make(chan struct{})}
+	w := &waitingBody{org: org, n: n, own: own, patient: patient, loans: waits, since: now, passed: passed, fits: make(chan struct{})}
 	defer b.tellBorrowers() // the budget can be over its limit now
 	b.mu.Lock()
 	older := b.olderThan(len(b.waiting), now)
-	if !older.holdBack(w) && b.tryAdd(w) {
+	if !b.holdBack(&older, w) && b.tryAdd(w) {
 		b.mu.Unlock()
 		return false, true
 	}
@@ -432,28 +470,46 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 			ofOrg++
 		}
 	}
-	if !patient && (taken >= b.places || ofOrg >= (b.places+1)/2) {
+	half := ofOrg >= (b.places+1)/2
+	if !patient && (taken >= b.places || half) && !b.refuseLate(org, half) {
 		b.mu.Unlock()
 		return false, false
 	}
-	b.waiting = append(b.waiting, w)
+	first := slices.IndexFunc(b.waiting, func(o *waitingBody) bool { return o.late })
+	if first < 0 {
+		first = len(b.waiting)
+	}
+	b.waiting = slices.Insert(b.waiting, first, w)
 	b.mu.Unlock()
 	b.tellBorrowers()
 
-	var over <-chan time.Time
+	var late, over <-chan time.Time
 	if !patient {
-		timeout := time.NewTimer(bodyBudgetWait)
+		longest := bodyBudgetWait
+		if own <= 0 { // what a body holds is missing for the others: two could wait for each other
+			longest = longestWait(ctx, bodyBudgetWait)
+		}
+		if readIn != nil {
+			readIn(longest)
+			defer readIn(0)
+		}
+		timeout := time.NewTimer(longest)
 		defer timeout.Stop()
 		over = timeout.C
+		last := time.NewTimer(bodyBudgetWait)
+		defer last.Stop()
+		late = last.C
 	}
 	loans := time.NewTimer(bodyBudgetPriorityAfter)
 	defer loans.Stop()
 	for waits {
 		select {
 		case <-w.fits:
-			return true, true
+			return true, !w.refused
 		case <-loans.C:
 			b.countNoLoans(w)
+		case <-late:
+			b.goLast(w)
 		case <-over:
 			waits = false
 		case <-ctx.Done():
@@ -464,7 +520,7 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 	defer b.mu.Unlock()
 	i := slices.Index(b.waiting, w)
 	if i < 0 {
-		return true, true // release charged it just now
+		return true, !w.refused // just now
 	}
 	b.waiting = slices.Delete(b.waiting, i, i+1)
 	b.wakeWaiters(time.Now())
@@ -481,31 +537,96 @@ func (b *bodyBudgetTracker) countNoLoans(w *waitingBody) {
 	b.wakeWaiters(time.Now())
 }
 
-// olderBodies are bodies that have waited at least bodyBudgetPriorityAfter. They hold
-// back those that came later: the ones of their own org, and all when one of them waits
-// for the total. One that waits for the limit of its own org cannot use the room that
-// another org leaves, and nor can the later ones of that org, which are held back by it.
+// goLast lets w wait on, but at nobody's cost: from now on it holds no body back, those
+// that came later go first, answers may borrow beside it, and a new body gets its place
+// when all are taken. Without this, the others would wait longer because w does.
+func (b *bodyBudgetTracker) goLast(w *waitingBody) {
+	defer b.tellBorrowers()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	i := slices.Index(b.waiting, w)
+	if i < 0 {
+		return
+	}
+	w.late = true
+	b.waiting = append(slices.Delete(b.waiting, i, i+1), w)
+	b.wakeWaiters(time.Now())
+}
+
+// refuseLate refuses the body that was late last, of org if ofOrg, and reports whether
+// there was one. b.mu is held.
+func (b *bodyBudgetTracker) refuseLate(org bodyTenant, ofOrg bool) bool {
+	for i, w := range slices.Backward(b.waiting) {
+		if !w.late {
+			break
+		}
+		if !ofOrg || w.org.key == org.key {
+			b.waiting = slices.Delete(b.waiting, i, i+1)
+			w.refused = true
+			close(w.fits)
+			return true
+		}
+	}
+	return false
+}
+
+// bodyWaits reports whether a body waits that is not late. b.mu is held.
+func (b *bodyBudgetTracker) bodyWaits() bool {
+	return len(b.waiting) > 0 && !b.waiting[0].late
+}
+
+// olderBodies are bodies that have waited at least bodyBudgetPriorityAfter, and are not
+// late. They hold back those that came later: the ones of their own org, and all when
+// one of them waits for the total; front is the first of these. One that waits for the
+// limit of its own org cannot use the room that another org leaves, and nor can the later
+// ones of that org, which are held back by it.
 type olderBodies struct {
-	orgs     map[string]bool
-	forTotal bool
+	orgs    map[string]bool
+	front   *waitingBody
+	inShare bool // one that waits for the total stays inside the share of its org
 }
 
 // holdBack reports whether w has to leave the room to them. A body that holds a part of
-// the budget already does not: it gives that part back when it is done.
-func (o *olderBodies) holdBack(w *waitingBody) bool {
-	return w.own <= 0 && (o.forTotal || o.orgs[w.org.key])
+// the budget already does not: it gives that part back when it is done. And when those
+// that wait for the total take their orgs over their shares, a small part of it is for
+// bodies of others that stay inside theirs. Only one of a known length may use this part:
+// a chunked one could take any amount after its first piece. b.mu is held.
+func (b *bodyBudgetTracker) holdBack(o *olderBodies, w *waitingBody) bool {
+	w.passes = false
+	switch {
+	case w.own > 0:
+		w.passes = w.passed != nil && w.passed.Load() > 0
+		return false
+	case o.orgs[w.org.key]:
+		return true
+	case o.front == nil:
+		return false
+	case o.inShare || w.passed == nil:
+		return true
+	}
+	w.passes = b.byOrg[w.org.key]+w.n <= b.share(w.org) && b.passed+w.n <= b.totalLimit/passFront
+	return !w.passes
 }
 
 // note adds w, the next one of the line, if it has waited long enough. b.mu is held.
 func (b *bodyBudgetTracker) note(o *olderBodies, w *waitingBody, now time.Time) {
-	if bodyBudgetPriorityAfter <= 0 || now.Sub(w.since) < bodyBudgetPriorityAfter {
+	if !w.old(now) {
 		return
 	}
 	if o.orgs == nil {
 		o.orgs = make(map[string]bool)
 	}
-	o.forTotal = o.forTotal || !(w.own <= 0 && o.orgs[w.org.key]) && b.orgHasRoom(w)
+	if !(w.own <= 0 && o.orgs[w.org.key]) && b.orgHasRoom(w) {
+		if o.front == nil {
+			o.front = w
+		}
+		o.inShare = o.inShare || b.byOrg[w.org.key]+w.n <= b.share(w.org)
+	}
 	o.orgs[w.org.key] = true
+}
+
+func (w *waitingBody) old(now time.Time) bool {
+	return !w.late && bodyBudgetPriorityAfter > 0 && now.Sub(w.since) >= bodyBudgetPriorityAfter
 }
 
 // olderThan returns the older bodies among the first n of the line. b.mu is held.
@@ -522,7 +643,8 @@ func (b *bodyBudgetTracker) wakeWaiters(now time.Time) {
 	var older olderBodies
 	for i := 0; i < len(b.waiting); {
 		w := b.waiting[i]
-		if older.holdBack(w) || !b.tryAdd(w) {
+		w.front = older.front == nil && w.old(now)
+		if b.holdBack(&older, w) || !b.tryAdd(w) {
 			b.note(&older, w, now)
 			i++
 			continue
@@ -533,6 +655,14 @@ func (b *bodyBudgetTracker) wakeWaiters(now time.Time) {
 			older = b.olderThan(i, now)
 		}
 	}
+}
+
+// share is the part of the budget that org may have past totalLimit too.
+func (b *bodyBudgetTracker) share(org bodyTenant) int64 {
+	if org.backend {
+		return max(b.perOrgLimit, b.totalLimit/2)
+	}
+	return b.perOrgLimit
 }
 
 // tryAdd is add without the wait; b.mu is held. Below totalLimit any org may use
@@ -548,6 +678,10 @@ func (b *bodyBudgetTracker) tryAdd(w *waitingBody) bool {
 		return false
 	}
 	b.hold(w.org, w.n)
+	if w.passes {
+		b.passed += w.n
+		w.passed.Add(w.n)
+	}
 	return true
 }
 
@@ -609,15 +743,15 @@ func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
 	if b.total-b.lent-b.batches > own { // a body alone gets in whatever batches keep
 		used += b.partOfResults(b.kept.borrowed())
 	}
-	if b.totalLimit > 0 && n > b.totalLimit-used {
-		if b.perOrgLimit <= 0 || n > b.totalLimit+b.totalLimit/4-used {
+	room, most := b.totalLimit-used, b.totalLimit+b.totalLimit/4-used
+	if w.front { // those that passed it do not make it wait longer
+		room = min(room+b.passed, most)
+	}
+	if b.totalLimit > 0 && n > room {
+		if b.perOrgLimit <= 0 || n > most {
 			return false
 		}
-		share := b.perOrgLimit
-		if org.backend {
-			share = max(share, b.totalLimit/2)
-		}
-		if held := b.byOrg[org.key]; held > own && n > share-held {
+		if held := b.byOrg[org.key]; held > own && n > b.share(org)-held {
 			return false
 		}
 	}
@@ -653,6 +787,7 @@ type inFlightBodyReader struct {
 	*bodyRoom
 	rc       io.ReadCloser
 	ctx      context.Context
+	readIn   func(time.Duration) // see bodyRoom.add
 	read     int64
 	exceeded atomic.Bool
 }
@@ -668,12 +803,15 @@ func (r *inFlightBodyReader) Read(p []byte) (int, error) {
 		if own == 0 {
 			more = r.read
 		}
-		ctx := r.ctx
+		ctx, readIn := r.ctx, r.readIn
+		if err != nil {
+			readIn = nil // it is read: net/http waits for the end of the connection now
+		}
 		if own > 0 {
 			ctx = WithBodyAlreadyRead(ctx) // two half-read bodies would wait for each other
 		}
 		charge := r.tracker.charge(more, own)
-		if _, ok := r.tracker.add(ctx, r.org, charge, own); !ok {
+		if _, ok := r.tracker.addFor(ctx, r.org, charge, own, nil, readIn); !ok {
 			r.exceeded.Store(true)
 			return 0, ErrInFlightBodyBudgetExceeded
 		}

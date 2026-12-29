@@ -3,7 +3,10 @@
 // project and time window that bound the server-suggested values.
 import { OBSERVE_SKILL_COPY as SKILL_COPY } from "src/sections/projects/LLMTracing/skillFilters";
 
-import { parseDashboardInstant as parseInstant } from "./dashboardDateRange";
+import {
+  getDateRange,
+  parseDashboardInstant as parseInstant,
+} from "./dashboardDateRange";
 
 const COPY = SKILL_COPY.widget;
 
@@ -319,11 +322,6 @@ const ROLLING_PRESET_MS = {
   "30D": 30 * DAY_MS,
 };
 
-const startOfUtcDay = (ms) => {
-  const day = new Date(ms);
-  day.setUTCHours(0, 0, 0, 0);
-  return day.getTime();
-};
 const isoString = (ms) => new Date(ms).toISOString();
 
 // A custom range keeps its exact wire bounds; only an end later than the
@@ -350,13 +348,14 @@ export function resolveDashboardSkillWindow(preset, range, now = Date.now()) {
 
   let start = null;
   if (preset === "today" || preset === "yesterday") {
-    const midnight = startOfUtcDay(now);
-    start = preset === "today" ? midnight : midnight - DAY_MS;
-    if (preset === "yesterday" && safeEnd >= midnight) {
-      // Yesterday is complete: end it where the dashboard query builder
-      // does, at 23:59:59.999999 UTC.
-      const from = isoString(start);
-      return { from, to: `${from.slice(0, 10)}T23:59:59.999999Z` };
+    // The viewer's local day, the same window the widget query covers.
+    // TODO: take this window from the backend (see getDateRange).
+    const day = getDateRange(preset, new Date(now));
+    start = Date.parse(day.start);
+    const dayEndMs = parseInstant(day.end).date.getTime();
+    if (preset === "yesterday" && safeEnd > dayEndMs) {
+      // Yesterday is complete: end it where the widget query's window ends.
+      return { from: day.start, to: day.end };
     }
   } else if (Object.hasOwn(ROLLING_PRESET_MS, preset)) {
     start = now - ROLLING_PRESET_MS[preset];
@@ -368,7 +367,7 @@ export function resolveDashboardSkillWindow(preset, range, now = Date.now()) {
 
 /**
  * The lookup window, plus `retryAt` when the window is empty only because its
- * end is held back for clock skew (just after UTC midnight for Today, or a
+ * end is held back for clock skew (just after local midnight for Today, or a
  * custom range that starts about now): the time at which it becomes valid.
  */
 export function getDashboardSkillWindowState(preset, range, now = Date.now()) {
@@ -377,7 +376,7 @@ export function getDashboardSkillWindowState(preset, range, now = Date.now()) {
 
   let startMs = null;
   if (preset === "today") {
-    startMs = startOfUtcDay(now);
+    startMs = Date.parse(getDateRange("today", new Date(now)).start);
   } else if (preset === "custom") {
     startMs = parseInstant(range?.[0])?.date.getTime() ?? null;
   }

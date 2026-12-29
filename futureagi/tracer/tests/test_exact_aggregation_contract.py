@@ -7927,6 +7927,64 @@ def test_exact_eval_graph_supports_combined_structured_filters(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("output_type", "selection", "all_series", "verdict_sql"),
+    [
+        ("bool", {"value": False}, False, "output_bool = 0"),
+        ("Pass/Fail", {"value": "Failed"}, False, "output_bool = 0"),
+        ("bool", {"value": True}, False, "output_bool = 1"),
+        ("bool", {}, False, "output_bool = 1"),
+        ("bool", {"value": False}, True, "output_bool = 1"),
+        ("SCORE", {"value": False}, False, None),
+    ],
+)
+def test_exact_eval_graph_plots_the_selected_pass_fail_verdict(
+    monkeypatch, output_type, selection, all_series, verdict_sql
+):
+    from tracer.services.clickhouse import exact_graph_reads as exact_module
+
+    analytics = _SessionContextAnalytics()
+    start = datetime(2026, 1, 1)
+    end = datetime(2026, 1, 10)
+    config = SimpleNamespace(
+        name="quality",
+        eval_template=SimpleNamespace(config={"output": "SCORE"}, choices=[]),
+    )
+    monkeypatch.setattr(
+        exact_module.CustomEvalConfig.objects,
+        "select_related",
+        lambda *_args: SimpleNamespace(get=lambda **_kwargs: config),
+    )
+    monkeypatch.setattr(
+        exact_module,
+        "eval_logger_source",
+        lambda *_args, **_kwargs: ("tracer_eval_logger_v2", "is_deleted = 0"),
+    )
+
+    result = read_exact_eval_graph(
+        analytics=analytics,
+        project_id="22222222-2222-4222-8222-222222222222",
+        filters=_exact_structured_filters(start, end),
+        interval="day",
+        req_data_config={
+            "id": "33333333-3333-4333-8333-333333333333",
+            "output_type": output_type,
+            **selection,
+        },
+        observe_type="trace",
+        all_series=all_series,
+    )
+
+    query, params, _settings = analytics.main_calls[0]
+    if verdict_sql is None:
+        assert "output_bool =" not in query
+    else:
+        assert verdict_sql in query
+    assert "pass_fail_value" not in params
+    assert isinstance(result, list) is all_series
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("observe_type", ["trace", "span"])
 def test_exact_eval_reader_uses_one_current_state_statement(
     monkeypatch,

@@ -80,6 +80,8 @@ self.addEventListener("fetch", (event) => {
   // Skip chrome extensions, hot module replacement, API calls
   if (url.protocol === "chrome-extension:") return;
   if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname === "/omega/api" || url.pathname.startsWith("/omega/api/"))
+    return;
   if (url.pathname.includes("__vite")) return;
   if (HANDOFF_PARAMS.some((name) => url.searchParams.has(name))) return;
 

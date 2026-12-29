@@ -1707,16 +1707,16 @@ def _get_shared_call_execution(resource_id, organization, workspace):
 
 
 def _serialize_shared_project(project):
+    """The project fields the read-only shared view renders, and no others.
+
+    The project's metadata, eval column config, session config, tags and
+    organization are never sent to a link holder.
+    """
     return {
         "id": str(project.id),
         "name": project.name,
         "trace_type": project.trace_type,
         "model_type": project.model_type,
-        "metadata": project.metadata,
-        "config": project.config,
-        "session_config": project.session_config,
-        "tags": project.tags,
-        "organization": str(project.organization_id),
         "workspace": str(project.workspace_id) if project.workspace_id else None,
         "created_at": str(project.created_at) if project.created_at else None,
         "updated_at": str(project.updated_at) if project.updated_at else None,

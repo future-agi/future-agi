@@ -107,6 +107,7 @@ def _stub_job(
         completed_count=0,
         failed_count=0,
         current_attempt_number=current_attempt_number,
+        credentials_revoked_through=0,
         cancel_requested_at=cancel_requested_at,
         cancel_reason=cancel_reason,
         cancel_confirmed_at=None,
@@ -383,7 +384,9 @@ class TestStopCheckpointOrderAndStage:
         order: list[str] = []
         saved_calls: list[dict] = []
 
-        def fake_request_cancellation(j, reason):
+        def fake_request_cancellation(j, reason, *, unless=None):
+            # A Stop of the job is never outdated by an attempt.
+            assert unless is None
             order.append("request_cancellation")
             j.current_stage = HostedHarnessJob.State.CLEANING_UP
             j.state = HostedHarnessJob.State.CLEANING_UP

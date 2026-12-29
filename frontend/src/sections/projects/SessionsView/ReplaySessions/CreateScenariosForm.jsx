@@ -19,10 +19,7 @@ import { useReplayConfiguration } from "./useReplayConfiguration";
 import { isVoiceReplay } from "./common";
 import CustomTooltip from "src/components/tooltip";
 import { enqueueSnackbar } from "notistack";
-import {
-  useReplaySessionsStoreShallow,
-  useSessionsGridStoreShallow,
-} from "./store";
+import { useReplaySessionsStoreShallow } from "./store";
 import {
   getAgentDefinitionCreationErrorMessage,
   useCreateAgentDefinition,
@@ -410,12 +407,6 @@ const AgentDefinitionDetails = () => {
 
 const ScenarioDetails = () => {
   const [collapsed, setCollapsed] = useState(false);
-  const { selectAll, toggledNodes, totalRowCount } =
-    useSessionsGridStoreShallow((s) => ({
-      selectAll: s.selectAll,
-      toggledNodes: s.toggledNodes,
-      totalRowCount: s.totalRowCount,
-    }));
   const { control } = useFormContext();
   const { createdReplay } = useReplaySessionsStoreShallow((s) => ({
     createdReplay: s.createdReplay,
@@ -501,9 +492,7 @@ const ScenarioDetails = () => {
                     typography={"s1"}
                     color={"text.primary"}
                   >
-                    {selectAll
-                      ? totalRowCount - toggledNodes?.length
-                      : toggledNodes?.length}
+                    {createdReplay?.selected_count}
                   </Typography>
                 </Typography>
               </Box>

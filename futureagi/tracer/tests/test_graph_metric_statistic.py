@@ -133,6 +133,7 @@ class TestStatisticMaps:
             ("session", "session_count", "count"),
             ("session", "avg_duration", "mean"),
             ("session", "total_cost", "sum"),
+            ("session", "total_traces_count", "sum"),
             ("session", "unknown", None),
             # The users reader publishes active_users for unknown ids.
             ("users", "unknown", "count"),
@@ -350,7 +351,14 @@ class TestSessionGraphEnvelopes:
 
     @pytest.mark.parametrize(
         ("metric_id", "expected"),
-        [("latency", "mean"), ("tokens", "sum"), ("session_count", "count")],
+        [
+            ("latency", "mean"),
+            ("tokens", "sum"),
+            ("session_count", "count"),
+            # Sessions catalog names: duration graphs the mean session duration.
+            ("duration", "mean"),
+            ("total_traces_count", "sum"),
+        ],
     )
     def test_exact_snapshot_pending(self, monkeypatch, metric_id, expected):
         monkeypatch.setattr(
