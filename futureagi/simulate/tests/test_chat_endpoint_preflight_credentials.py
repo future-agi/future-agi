@@ -56,10 +56,14 @@ def _row(
     def_provider="",
     def_agent_type="text",
     listed=(),
+    on_agent=None,
     **def_fields,
 ):
     definition = SimpleNamespace(
-        provider=def_provider, agent_type=def_agent_type, **def_fields
+        provider=def_provider,
+        agent_type=def_agent_type,
+        **def_fields,
+        **(on_agent or {}),
     )
     version = SimpleNamespace(
         configuration_snapshot=snapshot if snapshot is not None else {},
@@ -156,9 +160,9 @@ class TestRowValuesAndKeyFields:
         "changed, expected",
         [
             ({}, {"VAPI_API_KEY": "sk-secret"}),
-            ({"api_key": "sk-secret"}, {}),
+            ({"on_agent": {"api_key": "sk-secret"}}, {}),
             ({"websocket_url": CHAT_URL}, {}),
-            ({"assistant_id": "agent-1"}, {}),
+            ({"on_agent": {"assistant_id": "agent-1"}}, {}),
             ({"contact_number": ""}, {}),
             ({"def_agent_type": "text"}, {}),
             ({"def_provider": "eleven_labs"}, {}),
