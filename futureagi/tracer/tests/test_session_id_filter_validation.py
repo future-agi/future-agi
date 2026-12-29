@@ -502,3 +502,57 @@ def test_session_list_view_returns_400_instead_of_500_for_non_uuid_session_id(
 
     assert response.status_code == 400
     assert "filter configuration is invalid" in str(response.data)
+
+
+def test_multi_unit_serializers_preserve_users_unsupported_filter_error_and_reject_bad_session_uuid():
+    from tracer.serializers.observe_filters import ObserveFilterCountRequestSerializer
+    from tracer.views.instant_eval_scale import InstantEvalScopeSerializer
+
+    bad_session_filter = _session_filter(
+        column_id="session_id",
+        filter_op="equals",
+        filter_value=BAD_SESSION_LABEL,
+    )
+    for serializer_cls in (
+        InstantEvalScopeSerializer,
+        ObserveFilterCountRequestSerializer,
+    ):
+        users_serializer = serializer_cls(
+            data={
+                "project_id": PROJECT_ID,
+                "unit": "users",
+                "filters": [_time_filter(), bad_session_filter],
+            }
+        )
+        assert not users_serializer.is_valid()
+        assert (
+            str(users_serializer.errors["non_field_errors"][0])
+            == 'The Users view can\'t filter on "session_id".'
+        )
+
+        sessions_serializer = serializer_cls(
+            data={
+                "project_id": PROJECT_ID,
+                "unit": "sessions",
+                "filters": [_time_filter(), bad_session_filter],
+            }
+        )
+        assert not sessions_serializer.is_valid()
+        assert (
+            str(sessions_serializer.errors["filters"][1][0])
+            == "Session ID filter values must be valid UUIDs."
+        )
+
+    from rest_framework import serializers as drf_serializers
+
+    from tracer.views import insights as insights_view
+
+    scope = {"filters": [_time_filter(), bad_session_filter]}
+    assert insights_view._scope_filters(scope, unit="users")[1]["column_id"] == (
+        "session_id"
+    )
+    with pytest.raises(
+        drf_serializers.ValidationError,
+        match="Session ID filter values must be valid UUIDs.",
+    ):
+        insights_view._scope_filters(scope, unit="sessions")
