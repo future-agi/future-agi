@@ -254,15 +254,24 @@ func TestAKeyGetsAPolicyWhileItsNativeCallRuns(t *testing.T) {
 	})
 }
 
-// madeView is a plugin that runs after the checks on the request, and keeps whether one
-// of them had the view of it made.
-type madeView struct{ made bool }
+// madeView is a plugin that keeps whether the view of a request was there when the
+// request reached it, and whether it was made at all. before runs once, ahead of that.
+type madeView struct {
+	priority    int
+	there, made bool
+	before      func()
+}
 
-func (*madeView) Name() string  { return "made-view" }
-func (*madeView) Priority() int { return 35 }
+func (*madeView) Name() string    { return "made-view" }
+func (p *madeView) Priority() int { return p.priority }
 func (p *madeView) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if p.before != nil {
+		p.before()
+		p.before = nil
+	}
 	p.made = false
 	rc.AfterSelectedGuardrailRequest(func() { p.made = true })
+	p.there = p.made
 	return pipeline.ResultContinue()
 }
 func (*madeView) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
@@ -284,7 +293,8 @@ type requestOnlyCheck struct{ getsView }
 func (*requestOnlyCheck) ChecksRequestOnly() {}
 
 // The view of a Messages request is made for a policy of its key and for a check that may
-// read it, and for nothing else. The provider gets the same bytes either way.
+// read it, and for nothing else. It is there before the first plugin runs. The provider
+// gets the same bytes either way.
 func TestTheViewOfAMessagesRequestIsMadeForItsReader(t *testing.T) {
 	other := nativePolicy("enforce", requestCheck, "block")
 	other[0].KeyIDs = []string{"another key"}
@@ -292,7 +302,7 @@ func TestTheViewOfAMessagesRequestIsMadeForItsReader(t *testing.T) {
 		return map[string]*tenant.GuardrailCheck{name: {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}
 	}
 	reads, marked := &getsView{}, &requestOnlyCheck{}
-	checks := map[string]guardrails.Guardrail{"reads": reads, "marked": marked}
+	checks := map[string]guardrails.Guardrail{"reads": reads, "marked": marked, "secret-detection": secrets.New(nil)}
 	for _, tc := range []struct {
 		name  string
 		setup postBlockSetup
@@ -304,6 +314,7 @@ func TestTheViewOfAMessagesRequestIsMadeForItsReader(t *testing.T) {
 		{"a marked check", postBlockSetup{checks: checks, orgChecks: enabled("marked")}, false},
 		{"a marked rule", postBlockSetup{checks: checks, requestRule: "marked"}, false},
 		{"a check without the mark", postBlockSetup{checks: checks, orgChecks: enabled("reads")}, true},
+		{"secret-detection", postBlockSetup{checks: checks, orgChecks: enabled("secret-detection")}, true},
 		{"a rule without the mark", postBlockSetup{checks: checks, requestRule: "reads"}, true},
 		{"a marked rule and a check without the mark", postBlockSetup{checks: checks, requestRule: "marked", orgChecks: enabled("reads")}, true},
 	} {
@@ -317,12 +328,47 @@ func TestTheViewOfAMessagesRequestIsMadeForItsReader(t *testing.T) {
 				if code, answer := g.do(t, api.plain, body); code != 200 || !slices.Equal(g.bodies(), []string{body}) {
 					t.Fatalf("HTTP %d, the provider got %q: %s", code, g.bodies(), answer)
 				}
-				if view.made != tc.made || marked.got || reads.got != strings.Contains(tc.name, "without the mark") {
-					t.Errorf("made %v, want %v; the marked check got it %v, the other one %v", view.made, tc.made, marked.got, reads.got)
+				if view.there != tc.made || view.made != tc.made || marked.got || reads.got != strings.Contains(tc.name, "without the mark") {
+					t.Errorf("there at the first plugin %v, made %v, want %v; the marked check got it %v, the other one %v", view.there, view.made, tc.made, marked.got, reads.got)
 				}
 			})
 		})
 	}
+}
+
+// A policy that is published after the handler has looked for a reader, and before the
+// request takes its snapshot, decides and is logged as one that was there all the time.
+func TestKeyPolicy_PublishedWhileAMessagesRequestReachesTheChecks(t *testing.T) {
+	bothShapes(t, func(t *testing.T, stream bool) {
+		api := nativeAPIs[0]
+		for name, body := range map[string]string{
+			"passes": fmt.Sprintf(api.text, stream, "hi", ""), "blocks": fmt.Sprintf(api.text, stream, "forbidden", ""),
+			"no complete text": fmt.Sprintf(api.image, stream, "hi", ""),
+		} {
+			t.Run(name, func(t *testing.T) {
+				call := func(late bool) (code int, answer string, results any, read []string, view *madeView) {
+					check := &readsRequests{}
+					view = &madeView{}
+					g := newNativeGateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{check.Name(): check}, plugins: []pipeline.Plugin{view}})
+					give := func() { g.givePolicy(t, "enforce", check.Name()) }
+					if view.before = give; !late {
+						view.before = nil
+						give()
+					}
+					code, answer = g.do(t, api.plain, body)
+					return code, answer, g.entry(t)["guardrail_results"], check.read, view
+				}
+				code, answer, results, read, _ := call(false)
+				lateCode, lateAnswer, lateResults, lateRead, view := call(true)
+				if view.there || !view.made {
+					t.Fatalf("the view was there at the first plugin %v, made %v: the policy did not come in between", view.there, view.made)
+				}
+				if (code == 200) != (name == "passes") || lateCode != code || lateAnswer != answer && code != 200 || !slices.Equal(lateRead, read) || fmt.Sprint(lateResults) != fmt.Sprint(results) {
+					t.Errorf("late: HTTP %d %s, read %q, log %v\nfrom the start: HTTP %d %s, read %q, log %v", lateCode, lateAnswer, lateRead, lateResults, code, answer, read, results)
+				}
+			})
+		}
+	})
 }
 
 // A policy reads the model by the name that the provider gets, not the one with the

@@ -603,7 +603,11 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 	if orgID == "" {
 		return
 	}
-	snap := p.orgSnapshotFor(rc, orgID)
+	p.eachCheckOf(p.orgSnapshotFor(rc, orgID), stage, f)
+}
+
+// eachCheckOf is eachOrgCheck for the checks of snap.
+func (p *GuardrailPlugin) eachCheckOf(snap *orgSnapshot, stage Stage, f func(name string, check *tenant.GuardrailCheck, g Guardrail) bool) {
 	gcfg := snap.guardrailConfig()
 	if gcfg == nil {
 		return
