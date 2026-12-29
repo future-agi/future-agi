@@ -59,7 +59,7 @@ func (c *Client) WithOwnBreaker() *Client {
 	if c == nil {
 		return nil
 	}
-	cb := newCircuitBreaker(int(c.breaker.threshold), c.breaker.cooldown)
+	cb := newCircuitBreaker(int(c.breaker.threshold), c.breaker.baseCooldown)
 	if c.breaker.open() {
 		cb.openNow()
 	}
@@ -68,11 +68,38 @@ func (c *Client) WithOwnBreaker() *Client {
 
 // Config holds Redis connection parameters.
 type Config struct {
-	Address  string
-	Password string
-	DB       int
-	PoolSize int
-	Timeout  time.Duration
+	Address          string
+	Password         string
+	DB               int
+	PoolSize         int
+	Timeout          time.Duration
+	BreakerThreshold int
+	BreakerCooldown  time.Duration
+}
+
+const (
+	defaultBreakerThreshold = 3
+	defaultBreakerCooldown  = 5 * time.Second
+	maxBreakerCooldown      = 30 * time.Second
+)
+
+func configBreakerThreshold(cfg Config) int {
+	if cfg.BreakerThreshold > 0 {
+		return cfg.BreakerThreshold
+	}
+	return defaultBreakerThreshold
+}
+
+func configBreakerCooldown(cfg Config) time.Duration {
+	if cfg.BreakerCooldown > 0 {
+		return cfg.BreakerCooldown
+	}
+	if raw := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_BREAKER_COOLDOWN")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return defaultBreakerCooldown
 }
 
 // NewClient creates a Redis client with circuit breaker.
@@ -110,7 +137,7 @@ func NewClient(cfg Config) (*Client, error) {
 
 	return &Client{
 		rdb:     rdb,
-		breaker: newCircuitBreaker(3, 15*time.Second),
+		breaker: newCircuitBreaker(configBreakerThreshold(cfg), configBreakerCooldown(cfg)),
 		timeout: cfg.Timeout,
 		address: cfg.Address,
 
@@ -147,13 +174,7 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 	})
 	rdb.AddHook(callerHook{timeout: cfg.Timeout})
 
-	cooldown := 15 * time.Second
-	if raw := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_BREAKER_COOLDOWN")); raw != "" {
-		if parsed, parseErr := time.ParseDuration(raw); parseErr == nil && parsed > 0 {
-			cooldown = parsed
-		}
-	}
-	cb := newCircuitBreaker(3, cooldown)
+	cb := newCircuitBreaker(configBreakerThreshold(cfg), configBreakerCooldown(cfg))
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
 	defer cancel()
 	if err := rdb.Ping(ctx).Err(); err != nil {
@@ -184,6 +205,7 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) SetCooldown(d time.Duration) {
 	if c != nil && c.breaker != nil && d > 0 {
 		c.breaker.cooldown = d
+		c.breaker.baseCooldown = d
 	}
 }
 
@@ -398,16 +420,27 @@ var ErrCircuitOpen = fmt.Errorf("redis circuit breaker open")
 // ---------------------------------------------------------------------------
 
 type circuitBreaker struct {
-	failures  atomic.Int64
-	threshold int64
-	cooldown  time.Duration
-	openedAt  atomic.Int64 // unix nano; 0 = closed
+	failures     atomic.Int64
+	threshold    int64
+	cooldown     time.Duration
+	baseCooldown time.Duration
+	openedAt     atomic.Int64 // unix nano; 0 = closed
 }
 
 func newCircuitBreaker(threshold int, cooldown time.Duration) *circuitBreaker {
+	if threshold <= 0 {
+		threshold = defaultBreakerThreshold
+	}
+	if cooldown <= 0 {
+		cooldown = defaultBreakerCooldown
+	}
+	if cooldown > maxBreakerCooldown {
+		cooldown = maxBreakerCooldown
+	}
 	return &circuitBreaker{
-		threshold: int64(threshold),
-		cooldown:  cooldown,
+		threshold:    int64(threshold),
+		cooldown:     cooldown,
+		baseCooldown: cooldown,
 	}
 }
 
@@ -478,6 +511,7 @@ func (cb *circuitBreaker) recordSuccess() {
 	if cb.failures.Load() > 0 {
 		cb.failures.Store(0)
 		cb.openedAt.Store(0)
+		cb.cooldown = cb.baseCooldown
 		slog.Info("redis circuit breaker closed")
 	}
 }
@@ -489,9 +523,22 @@ func (cb *circuitBreaker) openNow() {
 
 func (cb *circuitBreaker) recordFailure() {
 	n := cb.failures.Add(1)
+	now := time.Now().UnixNano()
 	if n == cb.threshold {
-		cb.openedAt.Store(time.Now().UnixNano())
+		cb.cooldown = cb.baseCooldown
+		cb.openedAt.Store(now)
 		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", cb.cooldown)
+		return
+	}
+	// A failed half-open probe keeps the circuit open and backs off up to
+	// the configured cap, preventing a dead Redis from being hammered.
+	if n > cb.threshold && cb.openedAt.Load() != 0 {
+		cb.cooldown *= 2
+		if cb.cooldown > maxBreakerCooldown {
+			cb.cooldown = maxBreakerCooldown
+		}
+		cb.openedAt.Store(now)
+		slog.Warn("redis circuit breaker probe failed", "consecutive_failures", n, "cooldown", cb.cooldown)
 	}
 }
 
