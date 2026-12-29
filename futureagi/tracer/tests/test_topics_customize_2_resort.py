@@ -242,15 +242,29 @@ def test_resort_stops_when_the_credit_check_is_unavailable(
         sort_progress=SORTING,
     )
     world.fact("u3", Y)
+    world.facts[-1].said = {"label": "Price match", "answer": "Asks for a price match"}
+    world.facts[-1].failure_present = False
 
-    from ee.agenthub.topics import billing
+    from ee.agenthub.topics import billing, claim
+
+    cap_checks = []
 
     def unavailable(*args, **kwargs):
+        cap_checks.append((args, kwargs))
         raise billing.CreditCheckUnavailable("billing is unavailable")
 
-    monkeypatch.setattr(billing, "cap_reached", unavailable)
+    def unexpected_call(*args, **kwargs):
+        pytest.fail(
+            "model claims and billing must not run when credit check is unavailable"
+        )
 
-    assert run(observe_project, [price.id]) == {"moved": 0}
+    monkeypatch.setattr(billing, "cap_reached", unavailable)
+    monkeypatch.setattr(claim, "claims", unexpected_call)
+    monkeypatch.setattr(billing, "charge_units", unexpected_call)
+
+    assert run(observe_project, [price.id]) == {"moved": 1}
+    assert cap_checks
+    assert ("u3", str(price.id), "centroid", 2) in world.assigned
     price.refresh_from_db()
     assert price.sort_progress["finished_at"]
 

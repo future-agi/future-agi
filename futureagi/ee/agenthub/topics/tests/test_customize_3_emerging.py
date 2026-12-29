@@ -305,13 +305,21 @@ def test_emerging_suggestions_fall_back_when_the_credit_check_is_unavailable(
     from ee.agenthub.topics import billing
 
     group(project, REFUND, 40)
+    cap_checks = []
 
     def unavailable(*args, **kwargs):
+        cap_checks.append((args, kwargs))
         raise billing.CreditCheckUnavailable("billing is unavailable")
 
-    monkeypatch.setattr(billing, "cap_reached", unavailable)
+    def unexpected_charge(*args, **kwargs):
+        pytest.fail("charge_units must not be called when credit check is unavailable")
 
-    assert emerging.find_emerging(str(project.id), LENS) == []
+    monkeypatch.setattr(billing, "cap_reached", unavailable)
+    monkeypatch.setattr(billing, "charge_units", unexpected_charge)
+
+    (item,) = emerging.find_emerging(str(project.id), LENS)
+    assert cap_checks
+    assert item.proposed_name == "refund · status"
     assert namer == []
 
 

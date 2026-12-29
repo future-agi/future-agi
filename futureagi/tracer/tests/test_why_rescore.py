@@ -250,8 +250,9 @@ def test_rescore_quote_passes_its_organization_to_jev_pricing(
     )
 
     assert seen and seen[0].id == tone.explanation.organization_id
+    assert found["answers"] == 4
     assert found["credits_per_answer"] == pytest.approx(0.1)
-    assert found["credits"] == pytest.approx(0.2)
+    assert found["credits"] == pytest.approx(0.4)
 
 
 @pytest.mark.django_db

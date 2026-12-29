@@ -155,10 +155,12 @@ def with_pause_budgets(
             budget = None
     if budget is None:
         return result
+    if result.allowed:
+        return budget
     left = _left(result)
     if dimension == "ai_feature_usd":
         # That budget's refusal is in credits, billing's own answer in USD.
         left *= 100
-    if result.allowed or _left(budget) < left:
+    if _left(budget) < left:
         return budget
     return result
