@@ -27,6 +27,7 @@ import json
 import math
 import time
 import uuid
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import NamedTuple, TypedDict
 
@@ -67,7 +68,7 @@ from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.models.project import Project
 from tracer.selectors.eval_tasks.scope import public_eval_config_scope
-from tracer.serializers.filters import SessionFilterListField
+from tracer.serializers.filters import FilterListField, SessionFilterListField
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_summary as summary_service
 from tracer.services import instant_eval_users as users_service
@@ -288,6 +289,13 @@ class InstantEvalScopeSerializer(serializers.Serializer):
     # Every unit Topics put in this topic in the view's window, resolved here
     # rather than handed over by id. Only the window applies to it.
     topic = InstantEvalTopicScopeSerializer(required=False, allow_null=True)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        initial = getattr(self, "initial_data", None)
+        if isinstance(initial, Mapping) and initial.get("unit") == "users":
+            fields["filters"] = FilterListField(required=False, default=list)
+        return fields
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

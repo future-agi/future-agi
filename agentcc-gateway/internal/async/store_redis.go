@@ -220,13 +220,18 @@ end
 redis.call('DEL', KEYS[2])
 return 1
 `)
+	// The status and payload are read in the step that removes the job, so
+	// they say whether a worker had claimed it. The queued index is on another
+	// hash slot than {id}; a claim refuses an entry left there without its job.
 	asyncCancelScript = redis.NewScript(`
-if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+if redis.call('EXISTS', KEYS[1]) == 0 then return {0, '', ''} end
 if ARGV[1] == '1' and (redis.call('HGET', KEYS[1], 'principal') or '') ~= ARGV[2] then
-  return 0
+  return {0, '', ''}
 end
+local st = redis.call('HGET', KEYS[1], 'status') or ''
+local payload = redis.call('HGET', KEYS[1], 'payload') or ''
 redis.call('DEL', KEYS[1], KEYS[2])
-return 1
+return {1, st, payload}
 `)
 	asyncUpdateScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
@@ -299,8 +304,7 @@ func (b *redisBackend) put(job *Job) error {
 	now := time.Now()
 	ttlMs := jobTTLMs(job, now)
 	if !job.ExpiresAt.IsZero() && ttlMs == 0 {
-		// Already expired; nothing to persist.
-		return nil
+		return ErrJobExpired
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
@@ -432,7 +436,10 @@ func (b *redisBackend) update(id string, fn func(job *Job)) (bool, error) {
 	return updated, nil
 }
 
-func (b *redisBackend) cancel(id string, principal *string) (bool, error) {
+// cancel removes the job, if principal (nil accepts any) owns it, and returns
+// it with the status it had when it was removed, or nil when none was removed.
+// A removed job whose payload cannot be read has only its ID and status.
+func (b *redisBackend) cancel(id string, principal *string) (*Job, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
@@ -443,35 +450,47 @@ func (b *redisBackend) cancel(id string, principal *string) (bool, error) {
 		principalVal = *principal
 	}
 
-	var deleted bool
+	var deleted int64
+	var status, rawPayload string
 	if err := b.do("cancel", func(rdb redis.UniversalClient) error {
-		n, err := asyncCancelScript.Run(ctx, rdb,
+		res, err := asyncCancelScript.Run(ctx, rdb,
 			[]string{b.jobKey(id), b.leaseKey(id)},
 			checkPrincipal,
 			principalVal,
-		).Int64()
+		).Slice()
 		if err != nil {
 			return err
 		}
-		deleted = n == 1
+		if len(res) >= 3 {
+			deleted, _ = res[0].(int64)
+			status, _ = res[1].(string)
+			rawPayload, _ = res[2].(string)
+		}
 		return nil
 	}); err != nil {
-		return false, err
+		return nil, err
+	}
+	if deleted != 1 {
+		return nil, nil
 	}
 
-	if deleted {
-		_ = b.do("cancel_notify", func(rdb redis.UniversalClient) error {
-			pipe := rdb.Pipeline()
-			pipe.ZRem(ctx, b.queuedKey(), id)
-			pipe.SRem(ctx, b.runningKey(), id)
-			pipe.ZRem(ctx, b.allKey(), id)
-			pipe.Publish(ctx, b.cancelChannel(), id)
-			_, err := pipe.Exec(ctx)
-			return err
-		})
-		b.pruneAllIndex(ctx, time.Now().UnixMilli())
+	_ = b.do("cancel_notify", func(rdb redis.UniversalClient) error {
+		pipe := rdb.Pipeline()
+		pipe.ZRem(ctx, b.queuedKey(), id)
+		pipe.SRem(ctx, b.runningKey(), id)
+		pipe.ZRem(ctx, b.allKey(), id)
+		pipe.Publish(ctx, b.cancelChannel(), id)
+		_, err := pipe.Exec(ctx)
+		return err
+	})
+	b.pruneAllIndex(ctx, time.Now().UnixMilli())
+
+	job, err := decodeStoredJob(rawPayload)
+	if err != nil {
+		job = &Job{ID: id}
 	}
-	return deleted, nil
+	job.Status = JobStatus(status)
+	return job, nil
 }
 
 func (b *redisBackend) listQueued(limit int64) ([]string, error) {

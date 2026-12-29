@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
-import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "src/utils/test-utils";
 import PricingPage from "../PricingPage";
 import { savePurchase } from "../planPurchase";
 
@@ -119,6 +126,10 @@ const bankAsks = {
   },
 };
 // How the shared client rejects: the reply itself with its status.
+const wayToTheBank = () =>
+  within(screen.getByTestId("bank-payment-notice"))
+    .getByRole("link", { name: "Go to the payment", hidden: true })
+    .getAttribute("href");
 const refusal = (statusCode, message) => ({ statusCode, message });
 const messages = () => enqueueSnackbar.mock.calls.map(([text]) => text);
 const successMessages = () =>
@@ -580,6 +591,34 @@ describe("Plans page after the card page", () => {
     expect(successMessages()).toHaveLength(0);
   });
 
+  it("does not take the last known plan for the end of a purchase", async () => {
+    const lastKnown = (plan) => () => {
+      const reply = plansOn(plan);
+      reply.data.result.billing_data_unread = true;
+      return Promise.resolve(reply);
+    };
+    await buy("Team");
+    plans = lastKnown("developer");
+    await comeBackFromTheCardPage();
+    confirmation.resolve({ status: 200, data: { result: { plan: "team" } } });
+    await tick(5_000);
+    // Read again after a reload: the server has said that the plan was changed.
+    savePurchase({
+      plan: "team",
+      before: "developer",
+      since: Date.now(),
+      isDone: true,
+    });
+    cleanup();
+    await openPage("");
+    await tick(5_000);
+    expect(notice()).toBeInTheDocument();
+
+    plans = () => Promise.resolve(plansOn("team"));
+    await tick(5_000);
+    expect(notice()).not.toBeInTheDocument();
+  });
+
   it("says from the first picture on that it takes longer when the page is opened late", async () => {
     const { unmount } = await comeBackFromTheCardPage();
     confirmation.resolve(stillPending("team"));
@@ -631,7 +670,7 @@ describe("Plans page after the card page", () => {
 
         onChoosing(() => Promise.resolve(bankAsks));
         await choose("Team");
-        expect(window.location.hash).toBe("#bank");
+        expect(wayToTheBank()).toBe("#bank");
       },
     );
 
@@ -854,6 +893,47 @@ describe("Plans page after the card page", () => {
 
     expect(notice()).not.toBeInTheDocument();
     expect(upgradeTo("Team")).toBeEnabled();
+  });
+
+  it("does not take the own purchase at the bank for one of a colleague", async () => {
+    // Read while the server was at work on the purchase.
+    plans = () => {
+      const reply = plansOn("developer");
+      reply.data.result.plan_being_set_up = { plan: "team" };
+      return Promise.resolve(reply);
+    };
+    savePurchase({ plan: "team", before: "developer" });
+    await comeBackFromTheCardPage();
+    confirmation.resolve(bankAsks);
+    await tick();
+
+    expect(wayToTheBank()).toBe("#bank");
+    expect(notice()).not.toBeInTheDocument();
+    expect(upgradeTo("Team")).toBeEnabled();
+  });
+
+  it("keeps the way to the bank when the page was left before the answer", async () => {
+    await buy("Team");
+    const { unmount } = await comeBackFromTheCardPage();
+    unmount();
+    confirmation.resolve(bankAsks);
+    await tick();
+
+    await openPage("");
+    expect(wayToTheBank()).toBe("#bank");
+  });
+
+  it("does not claim an upgrade or a charge when the plan was there already", async () => {
+    await buy("Team");
+    await comeBackFromTheCardPage();
+    plans = () => Promise.resolve(plansOn("team"));
+    confirmation.resolve({
+      status: 200,
+      data: { result: { action: "unchanged", plan: "team" } },
+    });
+    await tick();
+
+    expect(messages()).toEqual(["Your company has this plan now."]);
   });
 
   it("counts from the first return when the return address is loaded again", async () => {

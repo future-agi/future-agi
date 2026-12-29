@@ -6,7 +6,7 @@
  *   Enterprise (Custom).
  * - One-time credits only: 10 credits ($10) at signup + 10 ($10) on card verify
  *   (1 credit = $1; zero recurring monthly credit grants).
- * - Active-only Sandbox/Deployment compute ($0.048/vCPU-h + $0.015/GiB-h;
+ * - Active-only Sandbox/Deployment compute ($0.03/vCPU-h + $0.008/GiB-h;
  *   $0 paused/hibernated/approval-wait) + 9 GPU tiers (T4 $0.50 -> B200 $6.49).
  * - AI Gateway 0.0% model markup + optional Log Storage toggle + Managed MCP.
  * - Living Memory: $0.00 Zero-Vector Recalls, $0.15/GB-mo, $1.50/1M ingest.
@@ -18,11 +18,11 @@ import {
 } from "./pricingV2Catalog";
 
 export const HOSTED_SANDBOX_RATES = Object.freeze({
-  cpuUsdPerVcpuHour: 0.048,
-  cpuUsdPerVcpuSecond: 0.00001333,
-  ramUsdPerGibHour: 0.015,
-  ramUsdPerGibSecond: 0.00000417,
-  egressUsdPerGb: 0.12,
+  cpuUsdPerVcpuHour: 0.03,
+  cpuUsdPerVcpuSecond: 0.00000833,
+  ramUsdPerGibHour: 0.008,
+  ramUsdPerGibSecond: 0.00000222,
+  egressUsdPerGb: 0.09,
   egressPremiumUsdPerGb: 0.16,
   egressFreeGbDev: 1,
   egressFreeGbTeam: 10,
@@ -32,9 +32,9 @@ export const HOSTED_SANDBOX_RATES = Object.freeze({
     team: 10,
     business: 100,
   }),
-  storageUsdPerGbMonth: 0.13,
+  storageUsdPerGbMonth: 0.1,
   storageFreeGb: 5,
-  snapshotUsdPerGbMonth: 0.05,
+  snapshotUsdPerGbMonth: 0.03,
   snapshotFreeGb: 5,
   keptFilesUsdPerGbMonth: 0.1,
   keptFilesFreeGb: 1,
@@ -43,7 +43,7 @@ export const HOSTED_SANDBOX_RATES = Object.freeze({
   warmClaimP50Ms: 81.49,
   referenceContainerVcpus: 2,
   referenceContainerRamGib: 4,
-  referenceContainerHourUsd: 0.156,
+  referenceContainerHourUsd: 0.092,
 });
 
 export const UNIFIED_PLANS = Object.freeze({
@@ -531,29 +531,29 @@ export const HOSTED_SANDBOX_DIMENSIONS = Object.freeze([
   Object.freeze({
     key: "cpu",
     label: "Sandbox & Deployment CPU",
-    rateDisplay: "$0.048 / vCPU-hour",
-    perSecondDisplay: "$0.00001333 / vCPU-s",
+    rateDisplay: "$0.03 / vCPU-hour",
+    perSecondDisplay: "$0.00000833 / vCPU-s",
     allowanceDisplay:
       "Active-only ($0 paused / approval-wait) · covered by signup credits or plan minimum",
   }),
   Object.freeze({
     key: "ram",
     label: "Sandbox & Deployment RAM",
-    rateDisplay: "$0.015 / GiB-hour",
-    perSecondDisplay: "$0.00000417 / GiB-s",
-    allowanceDisplay: "Active-only ($0.156/hr for 2 vCPU / 4 GiB) · $0 paused",
+    rateDisplay: "$0.008 / GiB-hour",
+    perSecondDisplay: "$0.00000222 / GiB-s",
+    allowanceDisplay: "Active-only ($0.092/hr for 2 vCPU / 4 GiB) · $0 paused",
   }),
   Object.freeze({
     key: "egress",
     label: "Outbound Egress",
-    rateDisplay: "$0.12 / GB ($0.16 premium)",
+    rateDisplay: "$0.09 / GB ($0.16 premium)",
     perSecondDisplay: null,
     allowanceDisplay: "1 GB Dev · 10 GB Team · 100 GB Business / mo free",
   }),
   Object.freeze({
     key: "storage",
     label: "Persistent Volumes & Kept Files",
-    rateDisplay: "$0.13 / GB-mo Vol · $0.10 / GB-mo Kept Files",
+    rateDisplay: "$0.10 / GB-mo Vol · $0.10 / GB-mo Kept Files",
     perSecondDisplay: null,
     allowanceDisplay:
       "First 5 GB volumes + 1 GB Kept Files (datasets/KB/prompts) free",
@@ -564,7 +564,7 @@ export const HOSTED_SANDBOX_EXTRA_DIMENSIONS = Object.freeze([
   Object.freeze({
     key: "snapshot",
     label: "Cold Snapshots & Checkpoints",
-    rateDisplay: "$0.05 / GB-month",
+    rateDisplay: "$0.03 / GB-month",
     perSecondDisplay: null,
     allowanceDisplay: "First 5 GB free · $0 snapshot creation fee",
   }),
@@ -654,8 +654,8 @@ export const SANDBOX_GPU_TIERS = Object.freeze([
 ]);
 
 export const DEPLOYMENT_AND_STATE_RATES = Object.freeze({
-  deploymentCpuUsdPerVcpuHour: 0.048,
-  deploymentRamUsdPerGibHour: 0.015,
+  deploymentCpuUsdPerVcpuHour: 0.03,
+  deploymentRamUsdPerGibHour: 0.008,
   deploymentRunSurchargeUsd: 0,
   seatPriceUsdMonthly: 0,
   managedMemoryUsdPerGbMonth: 0.15,
@@ -664,13 +664,13 @@ export const DEPLOYMENT_AND_STATE_RATES = Object.freeze({
   managedMemoryTextIngestPer1MTokens: 1.5,
   managedMemoryMultimodalIngestPer1MTokens: 3.0,
   managedMemoryDreamingPer1MTokens: 0.5,
-  managedPostgresComputeUsdPerCuHour: 0.096,
+  managedPostgresComputeUsdPerCuHour: 0.075,
   managedPostgresFreeCuHoursPerMonth: 50,
-  managedPostgresStorageUsdPerGbMonth: 0.25,
+  managedPostgresStorageUsdPerGbMonth: 0.15,
   managedPostgresFreeStorageGb: 1,
-  managedKvUsdPer100kCommands: 0.15,
+  managedKvUsdPer100kCommands: 0.08,
   managedKvFreeCommandsPerMonth: 500_000,
-  managedKvStorageUsdPerGbMonth: 0.2,
+  managedKvStorageUsdPerGbMonth: 0.12,
   managedKvFreeStorageGb: 0.25,
   objectStorageUsdPerGbMonth: 0.02,
   objectStorageFreeGb: 5,
@@ -736,13 +736,13 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
     rateDisplay:
       "Console: model at provider list ($0 BYOK) + active compute · Deploy: $0/run",
     allowanceDisplay:
-      "$0/seat · $0 idle · 100K/1M/10M free edge reqs/mo then $0.40/1M · Warm 0.5c/1G ~$28/mo vs Mastra $100/mo · LangSmith $380/mo",
+      "$0/seat · $0 idle · 100K/1M/10M free edge reqs/mo then $0.25/1M · Warm 0.5c/1G ~$17/mo vs Mastra $100/mo · LangSmith $380/mo",
   }),
   Object.freeze({
     key: "managed_postgres",
     label: "Managed PostgreSQL, Redis/KV & Object Store",
     rateDisplay:
-      "PG $0.096/CU-h + $0.25/GB · KV $0.15/100K + $0.20/GB · Object $0.02/GB",
+      "PG $0.075/CU-h + $0.15/GB · KV $0.08/100K + $0.12/GB · Object $0.02/GB",
     allowanceDisplay:
       "50 CU-h + 1 GB PG, 500K + 256 MB KV, 5 GB Object free · $0 for BYO databases",
   }),
@@ -905,7 +905,7 @@ function cents(value) {
  * Estimate a month of eligible platform usage at Unified V2 list rates and
  * recommend the cheapest plan whose usage minimum covers it.
  *
- * - Compute: active vCPU-hours × $0.048 + (vCPU-hours × 2 GiB) × $0.015.
+ * - Compute: active vCPU-hours × $0.03 + (vCPU-hours × 2 GiB) × $0.008.
  *   Paused / hibernated / approval-wait time is $0 and is not entered here.
  * - GPU: active GPU-hours × tier rate (T4 $0.50 → B200 $6.49).
  * - Gateway logs: GB × $0 (ZDR off) / $0.50 (raw) / $1.00 (indexed).
@@ -1232,7 +1232,7 @@ export const OBSERVE_RATE_ROWS = Object.freeze([
   Object.freeze({
     label: "Simulation (Text & Voice)",
     rate: "Sandbox + model credits",
-    note: "Active sandbox compute ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+    note: "Active sandbox compute ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals",
   }),
   Object.freeze({
     label: "Real-call import scoring",
@@ -1247,11 +1247,11 @@ export const OBSERVE_RATE_ROWS = Object.freeze([
   Object.freeze({
     label: "Cloud Deployments",
     rate: "$0 / run",
-    note: "Active compute only ($0 idle) · 100K/1M/10M free edge reqs/mo, then $0.40/1M · Warm 0.5c/1G ~$28/mo vs Mastra $100/mo · LangSmith $380/mo",
+    note: "Active compute only ($0 idle) · 100K/1M/10M free edge reqs/mo, then $0.25/1M · Warm 0.5c/1G ~$17/mo vs Mastra $100/mo · LangSmith $380/mo",
   }),
   Object.freeze({
     label: "Managed Postgres · KV · Object",
-    rate: "$0.096 / CU-h",
-    note: "KV $0.15 / 100K · Object $0.02 / GB-mo · BYO $0",
+    rate: "$0.075 / CU-h",
+    note: "KV $0.08 / 100K · Object $0.02 / GB-mo · BYO $0",
   }),
 ]);

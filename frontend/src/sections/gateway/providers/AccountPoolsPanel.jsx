@@ -1227,7 +1227,7 @@ export default function AccountPoolsPanel({
         </Stack>
       </Stack>
 
-      <AddPoolAccountDialog allowSharedCodex={policy?.allow_shared_codex_subscriptions !== false}
+      <AddPoolAccountDialog
         open={addOpen}
         onClose={() => {
           setAddOpen(false);

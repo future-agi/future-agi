@@ -269,6 +269,7 @@ _TRACE_ROOT_COLUMNS = {
     "trace_session_id": ("trace_session_id", "text", True),
     "name": ("name", "text", False),
     "trace_name": ("trace_name", "text", True),
+    "status": ("status", "text", True),
     "latency": ("latency_ms", "number", True),
     "latency_ms": ("latency_ms", "number", True),
     "cost": ("cost", "number", True),
@@ -310,7 +311,6 @@ _TRACE_ANY_SPAN_COLUMNS = {
         "service_name",
         "model",
         "provider",
-        "status",
         "observation_type",
         "span_kind",
         "node_type",
@@ -2478,6 +2478,68 @@ _NUMERIC_SYSTEM_COLUMNS = {
 _DATETIME_SYSTEM_COLUMNS = {"start_time", "end_time", "created_at"}
 
 
+def _prompt_system_metric_plan(
+    item: dict[str, Any],
+    *,
+    index: int,
+    column: str,
+    expression: str,
+    trace_mode: bool,
+    group_nulls: bool = False,
+) -> LatestFilterPredicate:
+    _, config = _parts(item)
+    filter_type = str(
+        config.get("filter_type") or config.get("filterType") or ""
+    ).lower()
+    if filter_type not in {"text", "string", "categorical"}:
+        raise UnsupportedFilterShapeError("text expression requires a text filter")
+    alias = f"latest_expression_value_{index}"
+    operation = normalize_filter_op(
+        str(config.get("filter_op") or config.get("filterOp") or "")
+    )
+    predicate, params = _comparison(
+        alias=alias,
+        exists_alias=f"isNotNull({alias})",
+        config=config,
+        coerce=str,
+        value_type="text",
+        index=index,
+        case_insensitive=True,
+    )
+    seed_predicate, seed_params = _comparison(
+        alias=expression,
+        exists_alias=f"isNotNull({expression})",
+        config=config,
+        coerce=str,
+        value_type="text",
+        index=index,
+        case_insensitive=True,
+    )
+    if seed_params != params:
+        raise AssertionError("latest and seed predicates must share bound values")
+    exclude_group_matches = False
+    if (trace_mode or group_nulls) and operation == "is_null":
+        predicate = f"isNotNull({alias})"
+        exclude_group_matches = True
+    return LatestFilterPredicate(
+        aggregates=(f"argMax(tuple({expression}), _peerdb_version).1 AS {alias}",),
+        predicate=predicate,
+        seed_predicate=seed_predicate,
+        params=params,
+        scope="any" if trace_mode else "span",
+        raw_witness_predicate=(
+            seed_predicate if operation in _POSITIVE_RAW_WITNESS_OPS else None
+        ),
+        raw_witness_rank=(
+            {"equals": 0, "in": 0}.get(operation, 10)
+            if operation in _POSITIVE_RAW_WITNESS_OPS
+            else None
+        ),
+        source_metric=column,
+        exclude_group_matches=exclude_group_matches,
+    )
+
+
 def _system_metric_plan(
     item: dict[str, Any],
     *,
@@ -2485,6 +2547,7 @@ def _system_metric_plan(
     trace_mode: bool,
     filter_builder_cls: type[ClickHouseFilterBuilder] = ClickHouseFilterBuilder,
     project_ids: Any = None,
+    group_nulls: bool = False,
 ) -> LatestFilterPredicate:
     """Preserve legacy SYSTEM_METRIC aliases with latest-version semantics.
 
@@ -2588,6 +2651,15 @@ def _system_metric_plan(
             value_type="text",
             nullable=True,
             scope="any" if trace_mode else "span",
+        )
+    if key in filter_builder_cls.PROMPT_SYSTEM_METRIC_EXPRS:
+        return _prompt_system_metric_plan(
+            item,
+            index=index,
+            column=key,
+            expression=filter_builder_cls.PROMPT_SYSTEM_METRIC_EXPRS[key],
+            trace_mode=trace_mode,
+            group_nulls=group_nulls,
         )
 
     column = filter_builder_cls.SYSTEM_METRIC_MAP.get(key)
@@ -2705,6 +2777,7 @@ def compile_trace_filter_plans(
         elif key in {
             *filter_builder_cls.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS,
             *filter_builder_cls.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS,
+            *filter_builder_cls.PROMPT_SYSTEM_METRIC_EXPRS,
         } and col_type in {"", "NORMAL"}:
             plans.append(
                 _system_metric_plan(
@@ -2785,16 +2858,25 @@ def compile_span_filter_plans(
         elif key in {
             *ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS,
             *ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS,
+            *ClickHouseFilterBuilder.PROMPT_SYSTEM_METRIC_EXPRS,
         } and col_type in {"", "NORMAL"}:
             plans.append(
                 _system_metric_plan(
-                    item, index=index, trace_mode=False, project_ids=project_ids
+                    item,
+                    index=index,
+                    trace_mode=False,
+                    project_ids=project_ids,
+                    group_nulls=group_attribute_nulls,
                 )
             )
         elif col_type in {"SYSTEM_METRIC", "TRACE_END_USER"}:
             plans.append(
                 _system_metric_plan(
-                    item, index=index, trace_mode=False, project_ids=project_ids
+                    item,
+                    index=index,
+                    trace_mode=False,
+                    project_ids=project_ids,
+                    group_nulls=group_attribute_nulls,
                 )
             )
         else:
@@ -2961,6 +3043,7 @@ def targets_trace_filter_domain(filters: list[dict[str, Any]]) -> bool:
             in {
                 *ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS,
                 *ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS,
+                *ClickHouseFilterBuilder.PROMPT_SYSTEM_METRIC_EXPRS,
             }
             or key in _TRACE_ROOT_COLUMNS
             or key in _TRACE_ANY_SPAN_COLUMNS
@@ -2995,6 +3078,7 @@ def targets_span_filter_domain(filters: list[dict[str, Any]]) -> bool:
             in {
                 *ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS,
                 *ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS,
+                *ClickHouseFilterBuilder.PROMPT_SYSTEM_METRIC_EXPRS,
             }
             or key in _SPAN_COLUMNS
             or col_type

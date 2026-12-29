@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -80,6 +81,47 @@ func TestAccountPoolQuota_USDCapReservationAndRelease(t *testing.T) {
 	q.Settle(id1, 0, 0.5)
 	if got := q.Snapshot(acct).MonthlyUSDUsed; got < 0.49 || got > 0.51 {
 		t.Fatalf("settle must record the actual spend, got %v", got)
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateIsWhatWasReserved(t *testing.T) {
+	q := NewQuotaTracker()
+	acct := &Account{ID: "acct-estimate", DailyTokenCap: 1000, MonthlyUSDCap: 10}
+	id, ok := q.Reserve(acct, 300, 2.5)
+	if !ok {
+		t.Fatalf("reservation should be admitted")
+	}
+	tokens, usd, ok := q.ReservationEstimate(id)
+	if !ok || tokens != 300 || usd != 2.5 {
+		t.Fatalf("estimate = %d tokens, $%v, known %v, want 300, $2.5, true", tokens, usd, ok)
+	}
+	q.Release(id)
+	for _, gone := range []string{id, "", "no-such-reservation"} {
+		if tokens, usd, ok := q.ReservationEstimate(gone); ok || tokens != 0 || usd != 0 {
+			t.Fatalf("estimate of %q = %d tokens, $%v, known %v, want none", gone, tokens, usd, ok)
+		}
+	}
+}
+
+// An output limit of any size can be asked for: counting it as used leaves the account at its cap.
+func TestAccountPoolQuota_LargestEstimateKeepsTheAccountAtItsCap(t *testing.T) {
+	q := NewQuotaTracker()
+	acct := &Account{ID: "acct-largest", DailyTokenCap: 1000}
+	q.RecordUsage(acct.ID, 10, 0)
+	id, ok := q.Reserve(acct, math.MaxInt64, 0)
+	if !ok {
+		t.Fatalf("reservation should be admitted while the account is below its cap")
+	}
+	if _, ok := q.Reserve(acct, 1, 0); ok {
+		t.Fatalf("the reservation must hold the whole cap")
+	}
+	tokens, _, _ := q.ReservationEstimate(id)
+	q.Settle(id, tokens, 0)
+	if used := q.Snapshot(acct).DailyTokensUsed; used < acct.DailyTokenCap {
+		t.Fatalf("daily_tokens_used = %d, want at least the cap %d", used, acct.DailyTokenCap)
+	}
+	if _, ok := q.Reserve(acct, 1, 0); ok {
+		t.Fatalf("an account at its cap must be refused")
 	}
 }
 

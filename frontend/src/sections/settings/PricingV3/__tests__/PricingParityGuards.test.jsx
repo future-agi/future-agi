@@ -58,7 +58,7 @@ describe("Pricing V2 plan-ladder, Enterprise GPU sentinel, and sandbox rate pari
 
     expect(OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour);
     expect(OMEGA_SANDBOX_RATES.ramUsdPerGibHour).toBe(HOSTED_SANDBOX_RATES.ramUsdPerGibHour);
-    expect(OMEGA_SANDBOX_RATES.egressUsdPerGb).toBe(0.12);
+    expect(OMEGA_SANDBOX_RATES.egressUsdPerGb).toBe(0.09);
     expect(OMEGA_SANDBOX_RATES.egressUsdPerGb).toBe(HOSTED_SANDBOX_RATES.egressUsdPerGb);
     expect(OMEGA_SANDBOX_RATES.egressUsdPerGb).toBe(SANDBOX_SURFACE_RATES.egressUsdPerGb);
     expect(OMEGA_SANDBOX_RATES.egressPremiumUsdPerGb).toBe(0.16);

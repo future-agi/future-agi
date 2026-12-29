@@ -6,23 +6,31 @@ import {
   Button,
   Chip,
   Divider,
-  Link,
   Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
 import Chart from "react-apexcharts";
-import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
 
-import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
+import {
+  GatewayDetailDrawer,
+  GatewayStatusChip,
+  PageLink,
+} from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
-import { useApiKeyDetail, useApiKeyLimits } from "./hooks/useApiKeys";
-import { formatResetCountdown, nextUtcPeriodResetIso } from "../utils/resetWindow";
+import { useApiKeyDetail } from "./hooks/useApiKeys";
+import SecretRotationSection from "./SecretRotationSection";
+import {
+  CONFIG_KEY_ROTATE_REASON,
+  canRotateSecret,
+  isConfigKey,
+} from "./secretRotation";
+import MetricStrip from "src/components/metric-strip";
+import CodeBlock from "src/components/code-block";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useAnalyticsUsage } from "../analytics/hooks/useAnalyticsUsage";
 import { rangeWindow } from "../analytics/analyticsRange";
@@ -30,16 +38,15 @@ import EventTime from "../components/EventTime";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
 import { formatPercent } from "../utils/formatters";
-import {
-  DetailFigure,
-  DetailRow,
-  DetailSection,
-} from "../providers/ui/DetailRows";
+import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
+import { API_KEY_ENV } from "../overview/quickstart";
+import { PLACEHOLDER_BASE_URL, trimBaseUrl } from "../utils/snippetBaseUrl";
 import { RESERVED_KEY_METADATA, canRotate } from "./rotate";
 import {
   KEY_STATUS,
+  effectiveKeyStatus,
   keyDisplayName,
   keyPrefixLabel,
   sentenceCase,
@@ -63,9 +70,21 @@ const METADATA_LABELS = {
   log_content: "Log content",
   rate_limit_rpm: "Rate limit (requests per minute)",
   rate_limit_tpm: "Rate limit (tokens per minute)",
-  allowed_ips: "Allowed IP addresses",
 };
 const LOG_CONTENT_WORDS = { metadata_only: "Metadata only" };
+
+// The limits that the gateway holds the key to are named beside them. A key made
+// before it did has the numbers alone, and nothing limits it.
+const LIMITS = ["rate_limit_rpm", "rate_limit_tpm"];
+const HELD_LIMITS = "rate_limits_enforced";
+const isHeld = (metadata, name) =>
+  String(metadata[HELD_LIMITS] || "")
+    .split(",")
+    .includes(name);
+const limitWords = (metadata, name) => {
+  if (!isHeld(metadata, name)) return `${metadata[name]} (not enforced)`;
+  return String(metadata[name]) === "0" ? "None" : String(metadata[name]);
+};
 
 // Raw ids are never content (A6): a setting named "..._id", or whose value is
 // a uuid, a long hex string or a prefixed id, is not printed.
@@ -80,6 +99,9 @@ function metadataRowsFor(metadata) {
     .filter(
       ([name, value]) =>
         name !== "org_id" &&
+        // Shown as Allowed IP addresses, from the list the gateway applies.
+        name !== "allowed_ips" &&
+        name !== HELD_LIMITS &&
         !RESERVED_KEY_METADATA.has(name) &&
         value !== null &&
         value !== undefined &&
@@ -87,14 +109,17 @@ function metadataRowsFor(metadata) {
         typeof value !== "object" &&
         !isIdLike(name, value),
     )
-    .map(([name, value]) => ({
-      name,
-      label: METADATA_LABELS[name] || sentenceCase(name),
-      value:
-        name === "log_content"
-          ? LOG_CONTENT_WORDS[value] || sentenceCase(value)
-          : String(value),
-    }));
+    .map(([name, value]) => {
+      let words = String(value);
+      if (name === "log_content")
+        words = LOG_CONTENT_WORDS[value] || sentenceCase(value);
+      else if (LIMITS.includes(name)) words = limitWords(metadata, name);
+      return {
+        name,
+        label: METADATA_LABELS[name] || sentenceCase(name),
+        value: words,
+      };
+    });
   // Two settings that read the same keep their own name to tell them apart.
   const count = {};
   rows.forEach((row) => {
@@ -141,8 +166,10 @@ const KeyDetailDrawer = ({
   open,
   onClose,
   gatewayId,
+  requestBaseUrl,
   onEdit,
   onRotate,
+  onRotateSecret,
   onRevoke,
   revokeWarning,
   paperRef,
@@ -159,9 +186,9 @@ const KeyDetailDrawer = ({
   // A cached row does not turn a failed detail refetch into an authoritative
   // record. Keep the same key selected for Retry, with no stale write actions.
   const keyData = readFailed ? null : data;
+
   // Per-key analytics: last 7 days, once the key (and its gateway id) is known.
   const resolvedKeyId = keyData?.gatewayKeyId;
-  const { data: liveLimits } = useApiKeyLimits(gatewayId, resolvedKeyId, { enabled: open && Boolean(resolvedKeyId) });
   // Refresh moves the window's end up to now, so a call made since the drawer
   // opened is counted.
   const [usageWindow, setUsageWindow] = useState(() =>
@@ -221,7 +248,11 @@ const KeyDetailDrawer = ({
   // Unknown and pending reads are not successful zero-traffic measurements.
   const figure = (read) => {
     if (!resolvedKeyId || overviewFailed) return "\u2014";
-    return overviewPending ? "Loading\u2026" : read();
+    return overviewPending ? (
+      <Skeleton width={56} role="status" aria-label="Loading…" />
+    ) : (
+      read()
+    );
   };
 
   const sparklineSeries = useMemo(() => {
@@ -247,15 +278,7 @@ const KeyDetailDrawer = ({
       },
       colors: [theme.palette.primary.main],
       stroke: { curve: "smooth", width: 2 },
-      fill: {
-        type: "gradient",
-        gradient: {
-          shadeIntensity: 1,
-          opacityFrom: 0.3,
-          opacityTo: 0.05,
-          stops: [0, 100],
-        },
-      },
+      fill: { type: "solid", opacity: 0.15 },
       tooltip: {
         theme: theme.palette.mode,
         x: localTimeTooltip(),
@@ -270,15 +293,19 @@ const KeyDetailDrawer = ({
     () => (keyData ? policiesForKey(guardrailPolicies, keyData.id) : []),
     [guardrailPolicies, keyData],
   );
+  const effectiveStatus = keyData ? effectiveKeyStatus(keyData) : null;
   const revokedLocally =
-    keyData?.status === "revoked" || Boolean(revokeWarning);
+    effectiveStatus === "revoked" || Boolean(revokeWarning);
   const status =
-    KEY_STATUS[revokedLocally ? "revoked" : keyData?.status] || null;
-  const live = keyData?.status === "active" && !revokedLocally;
+    KEY_STATUS[revokedLocally ? "revoked" : effectiveStatus] || null;
+  const live = effectiveStatus === "active" && !revokedLocally;
   const revocable =
-    ["active", "pending", "failed"].includes(keyData?.status) &&
+    ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
+  // Secret rotation (TH-14033): who may revoke the key may rotate its secret
+  // and end its grace period.
+  const rotatable = live && canRotateSecret(keyData, canRevoke);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -319,14 +346,25 @@ const KeyDetailDrawer = ({
                   onClick={() => canWrite && onRotate?.(keyData)}
                   disabled={!canWrite}
                 >
-                  Rotate
+                  Rotate key
                 </Button>
               </GatewayAdminOnly>
+            )}
+            {live && canRevoke(keyData) && (
+              <Button
+                variant="outlined"
+                onClick={() => rotatable && onRotateSecret?.(keyData)}
+                disabled={!rotatable}
+                title={
+                  isConfigKey(keyData) ? CONFIG_KEY_ROTATE_REASON : undefined
+                }
+              >
+                Rotate secret
+              </Button>
             )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button
                 variant="outlined"
-                color="error"
                 onClick={() => canRevoke(keyData) && onRevoke?.(keyData)}
                 disabled={!canRevoke(keyData)}
               >
@@ -348,6 +386,7 @@ const KeyDetailDrawer = ({
           severity="error"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => refetch()}
@@ -378,6 +417,7 @@ const KeyDetailDrawer = ({
             action={
               keyData.gatewayKeyId ? (
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="copy" />}
                   onClick={() =>
@@ -421,6 +461,15 @@ const KeyDetailDrawer = ({
             </Box>
           </DetailSection>
 
+          {keyData.secretRotatedAt && (
+            <SecretRotationSection
+              keyData={keyData}
+              live={live}
+              canEndGrace={canRevoke(keyData)}
+              onChanged={refetch}
+            />
+          )}
+
           <Divider />
 
           <DetailSection title="Allowed models">
@@ -432,6 +481,11 @@ const KeyDetailDrawer = ({
               emptyText="All providers"
             />
           </DetailSection>
+          {keyData.allowedIps && (
+            <DetailSection title="Allowed IP addresses">
+              <ChipList items={keyData.allowedIps} emptyText="Any address" />
+            </DetailSection>
+          )}
 
           {metadataRows.length > 0 && (
             <DetailSection title="Settings">
@@ -447,18 +501,12 @@ const KeyDetailDrawer = ({
 
           <Divider />
 
-          <DetailSection title="Live limits and resets" data-testid="key-live-limits-section">
-            {liveLimits?.supported === false ? <Typography variant="body2" color="text.secondary">Static limits configured; live counters available when gateway rate limiting is active</Typography> : <Stack spacing={1}>
-              {Object.entries(liveLimits?.rate_limits || {}).filter(([, row]) => row.limit > 0).map(([name, row]) => <Typography key={name} variant="body2">{name.toUpperCase()}: {row.used} / {row.limit} ({row.remaining} remaining) · {formatResetCountdown(row.resets_at) || "No reset reported"}</Typography>)}
-              {(liveLimits?.budgets || []).map((row) => <Typography key={`${row.scope}-${row.id || row.period}`} variant="body2">{row.scope || "Budget"}: ${Number(row.spent_usd || 0).toFixed(2)} / ${Number(row.limit_usd || 0).toFixed(2)} · {formatResetCountdown(row.resets_at || nextUtcPeriodResetIso(row.period))}</Typography>)}
-            </Stack>}
-          </DetailSection>
-
           <DetailSection
             title="Usage (last 7 days)"
             action={
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="reload" />}
                   disabled={!resolvedKeyId || usageFetching}
@@ -466,80 +514,87 @@ const KeyDetailDrawer = ({
                 >
                   Refresh
                 </Button>
-                <Link
-                  component={RouterLink}
-                  href={logsHref}
-                  underline="hover"
-                  typography="s2"
-                  onClick={onClose}
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 0.5,
-                  }}
-                >
+                <PageLink to={logsHref} typography="s2" onClick={onClose}>
                   View logs
-                  <FaIcon name="open" size={14} />
-                </Link>
+                </PageLink>
               </Box>
             }
           >
             {analyticsFailed && (
-              <Alert severity="warning">
+              <Alert
+                severity="error"
+                action={
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    size="small"
+                    disabled={usageFetching}
+                    onClick={() => {
+                      if (overviewFailed) overviewQuery.refetch?.();
+                      if (usageFailed) usageQuery.refetch?.();
+                    }}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
                 Usage for this key could not be loaded.
               </Alert>
             )}
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: {
-                  xs: "repeat(2, minmax(0, 1fr))",
-                  sm: "repeat(4, minmax(0, 1fr))",
+            <MetricStrip
+              wrap
+              items={[
+                {
+                  key: "requests",
+                  label: "Requests",
+                  value: figure(() =>
+                    Number(
+                      val(overviewData?.total_requests) ?? 0,
+                    ).toLocaleString(),
+                  ),
                 },
-                gap: 2,
-              }}
-            >
-              <DetailFigure
-                label="Requests"
-                value={figure(() =>
-                  Number(
-                    val(overviewData?.total_requests) ?? 0,
-                  ).toLocaleString(),
-                )}
-              />
-              <DetailFigure
-                label="Cost"
-                value={figure(() => (
-                  <CostTotal {...overviewCost(overviewData)} />
-                ))}
-              />
-              <DetailFigure
-                label="Tokens"
-                value={figure(() =>
-                  Number(val(overviewData?.total_tokens) ?? 0).toLocaleString(),
-                )}
-              />
-              <DetailFigure
-                label="Error rate"
-                value={figure(() =>
-                  formatPercent(
-                    perRequest(
-                      overviewData?.total_requests,
-                      val(overviewData?.error_rate),
+                {
+                  key: "cost",
+                  label: "Cost",
+                  value: figure(() => (
+                    <CostTotal {...overviewCost(overviewData)} />
+                  )),
+                },
+                {
+                  key: "tokens",
+                  label: "Tokens",
+                  value: figure(() =>
+                    Number(
+                      val(overviewData?.total_tokens) ?? 0,
+                    ).toLocaleString(),
+                  ),
+                },
+                {
+                  key: "error-rate",
+                  label: "Error rate",
+                  value: figure(() =>
+                    formatPercent(
+                      perRequest(
+                        overviewData?.total_requests,
+                        val(overviewData?.error_rate),
+                      ),
                     ),
                   ),
-                )}
-              />
-            </Box>
+                },
+              ]}
+            />
             {resolvedKeyId && !overviewPending && !overviewFailed && (
               <Typography typography="s2" color="text.secondary">
                 {formatFreshness(overviewQuery.dataUpdatedAt)}
               </Typography>
             )}
             {resolvedKeyId && !usageFailed && usagePending && (
-              <Typography typography="s2" color="text.secondary" role="status">
-                Loading request history…
-              </Typography>
+              <Skeleton
+                variant="rounded"
+                height={100}
+                role="status"
+                aria-label="Loading request history…"
+              />
             )}
             {sparklineSeries.length > 0 && (
               <Chart
@@ -564,16 +619,12 @@ const KeyDetailDrawer = ({
                       spacing={1}
                       flexWrap="wrap"
                     >
-                      <Button
-                        component={RouterLink}
+                      <PageLink
                         to={`${paths.dashboard.gateway.guardrails.policies}?policy=${policy.id}`}
-                        size="small"
-                        variant="text"
                         onClick={onClose}
-                        sx={{ p: 0, minWidth: 0 }}
                       >
                         {policy.name}
-                      </Button>
+                      </PageLink>
                       <Chip
                         size="small"
                         variant="outlined"
@@ -585,6 +636,7 @@ const KeyDetailDrawer = ({
                       {isDormantPolicy(policy) && (
                         <Chip
                           size="small"
+                          variant="outlined"
                           color="warning"
                           label={DORMANT_POLICY_LABEL}
                           data-testid={`key-policy-dormant-${policy.id}`}
@@ -599,51 +651,24 @@ const KeyDetailDrawer = ({
 
           <Divider />
 
-          <DetailSection
-            title="Key self-check (GET /v1/key)"
-            action={
-              <Button
-                size="small"
-                startIcon={<FaIcon name="copy" />}
-                onClick={async () => {
-                  const cmd = `curl -s "$GATEWAY_URL/v1/key" -H "Authorization: Bearer $GATEWAY_API_KEY"`;
-                  try {
-                    await navigator.clipboard.writeText(cmd);
-                    enqueueSnackbar("Self-check command copied", {
-                      variant: "success",
-                    });
-                  } catch {
-                    enqueueSnackbar("Couldn't copy command", {
-                      variant: "error",
-                    });
-                  }
-                }}
-              >
-                Copy curl
-              </Button>
-            }
-          >
+          <DetailSection title="Key self-check (GET /v1/key)">
             <Typography typography="s3" color="text.secondary" sx={{ mb: 1 }}>
               Call GET /v1/key with this virtual key to inspect live spend,
               budget limits, expiry, and allowed models or providers.
             </Typography>
-            <Box
-              component="code"
-              sx={{
-                display: "block",
-                m: 0,
-                p: 1.25,
-                borderRadius: 1,
-                bgcolor: "background.subtle",
-                border: "1px solid",
-                borderColor: "divider",
-                typography: "code_sm",
-                whiteSpace: "pre-wrap",
-                overflowX: "auto",
-              }}
-            >
-              {`curl -s "$GATEWAY_URL/v1/key" \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY"`}
-            </Box>
+            {(() => {
+              const originUrl = (
+                trimBaseUrl(requestBaseUrl) || PLACEHOLDER_BASE_URL
+              ).replace(/\/v1\/?$/, "");
+              const selfCheckUrl = `${originUrl}/v1/key`;
+              return (
+                <CodeBlock
+                  code={`curl -s "${selfCheckUrl}" \\\n  -H "Authorization: Bearer $${API_KEY_ENV}"`}
+                  copyText={`curl -s "${selfCheckUrl}" -H "Authorization: Bearer $${API_KEY_ENV}"`}
+                  ariaLabel="Copy self-check command"
+                />
+              );
+            })()}
           </DetailSection>
         </Stack>
       ) : (
@@ -660,8 +685,10 @@ KeyDetailDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
+  requestBaseUrl: PropTypes.string,
   onEdit: PropTypes.func,
   onRotate: PropTypes.func,
+  onRotateSecret: PropTypes.func,
   onRevoke: PropTypes.func,
   revokeWarning: PropTypes.string,
   paperRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),

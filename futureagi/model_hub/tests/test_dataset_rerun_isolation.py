@@ -1051,3 +1051,32 @@ def test_other_cells_of_one_activity_never_share_a_usage_event_id(rerun, usage_e
     ids = given_ids(usage_events)
     assert None not in ids
     assert len(ids) == len(usage_events) == 4 * len(rerun.rows)
+
+
+@pytest.mark.requires_ee
+def test_a_cell_of_a_first_run_keeps_its_usage_event_id(rerun, usage_events):
+    """The first try makes the column of the results and the second one finds it."""
+    columns = Column.objects.filter(
+        source=SourceChoices.EVALUATION.value, source_id=str(rerun.metric.id)
+    )
+
+    def work():
+        runner = EvaluationRunner(
+            user_eval_metric_id=rerun.metric.id,
+            is_only_eval=True,
+            source="dataset_evaluation",
+            source_id=rerun.metric.template.id,
+        )
+        runner.run_prompt()
+
+    def ids(**how):
+        usage_events.clear()
+        in_activity(work, **how)
+        return given_ids(usage_events)
+
+    columns.update(deleted=True)
+    first_try = ids()
+    assert columns.filter(deleted=False).count() == 1
+    assert None not in first_try and len(first_try) == len(rerun.rows)
+    assert ids(attempt=2) == first_try
+    assert ids(run="run-2").isdisjoint(first_try)

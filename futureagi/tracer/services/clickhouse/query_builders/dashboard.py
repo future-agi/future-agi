@@ -292,6 +292,19 @@ _PRESENCE_FILTER_OP_ALIAS = {
     "is_not_set": "is_null",
 }
 
+_TAGS_FILTER_OP_ALIAS = {
+    "str_contains": "contains",
+    "str_not_contains": "not_contains",
+    "equal_to": "contains",
+    "not_equal_to": "not_contains",
+    "equals": "contains",
+    "not_equals": "not_contains",
+    "in": "contains",
+    "not_in": "not_contains",
+    "is_set": "is_not_null",
+    "is_not_set": "is_null",
+}
+
 METRIC_UNITS: dict[str, str] = {
     "latency": "ms",
     "error_rate": "%",
@@ -650,6 +663,7 @@ def _prefix_spans_columns(clause: str) -> str:
             "trace_session_id",
             "user_id",
             "user_id_type",
+            "tags",
         ):
             # Match bare column names not already qualified or inside a
             # ``%(...)s`` parameter placeholder.
@@ -1412,19 +1426,17 @@ class DashboardQueryBuilder:
             )
 
         branches: list[str] = []
-        empty_label_projects: list[str] = []
         organization_clause = ""
-        if self.organization_id:
-            params["annotation_presence_organization"] = str(self.organization_id)
-            organization_clause = (
-                "AND annotation_presence.organization_id = "
-                "toUUID(%(annotation_presence_organization)s)"
-            )
         for index, project_id in enumerate(project_ids):
             label_ids = label_map[project_id]
             if not label_ids:
-                empty_label_projects.append(project_id)
                 continue
+            if self.organization_id and not organization_clause:
+                params["annotation_presence_organization"] = str(self.organization_id)
+                organization_clause = (
+                    "AND annotation_presence.organization_id = "
+                    "toUUID(%(annotation_presence_organization)s)"
+                )
 
             project_param = f"annotation_presence_project_{index}"
             project_scope_param = f"annotation_presence_project_scope_{index}"
@@ -1490,30 +1502,6 @@ class DashboardQueryBuilder:
                 """
             )
 
-        if empty_label_projects:
-            empty_projects_param = "annotation_presence_empty_projects"
-            params[empty_projects_param] = tuple(empty_label_projects)
-            if self._direct_trace_project_scope_available:
-                live_traces = latest_live_project_traces_sql(
-                    project_ids_param=empty_projects_param
-                )
-                branches.append(
-                    f"""
-                    SELECT tuple(toString(project_id), toString(trace_id))
-                    FROM ({live_traces}) AS annotation_empty_label_traces
-                    """
-                )
-            else:
-                branches.append(
-                    f"""
-                    SELECT DISTINCT tuple(toString(project_id), trace_id)
-                    FROM spans FINAL
-                    PREWHERE project_id IN %({empty_projects_param})s
-                    WHERE _peerdb_is_deleted = 0
-                      AND trace_id != ''
-                    """
-                )
-
         if not branches:
             return "SELECT tuple('', '') WHERE 0"
         return " UNION ALL ".join(branches)
@@ -1552,6 +1540,72 @@ class DashboardQueryBuilder:
                 f"toString({outer_trace_expr})) {membership} ({relation}))"
             )
         return predicates
+
+    def _build_tags_filter_predicate(
+        self,
+        payload: dict,
+        *,
+        param_prefix: str,
+        index: int,
+        params: dict[str, Any],
+        alias: str | None = None,
+    ) -> str:
+        """Compile the cataloged ``tags`` array system filter without row fan-out."""
+
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            _json_array_membership_predicate,
+            _normalize_json_array_values,
+        )
+
+        raw_op = str(payload.get("operator") or "")
+        canonical_op = _TAGS_FILTER_OP_ALIAS.get(raw_op, raw_op)
+        raw_value = payload.get("value")
+        if (
+            canonical_op in {"contains", "not_contains"}
+            and not isinstance(raw_value, list)
+            and raw_value is not None
+            and raw_op in {"equal_to", "not_equal_to", "equals", "not_equals"}
+        ):
+            raw_value = [raw_value]
+        try:
+            operation, values = _normalize_json_array_values(
+                {"filter_op": canonical_op, "filter_value": raw_value}
+            )
+        except ValueError as exc:
+            raise InvalidMetricCombinationError(str(exc)) from exc
+
+        tags_col = f"{alias}.tags" if alias else "tags"
+        exists = f"toString(JSONType({tags_col})) = 'Array'"
+        array_expression = f"JSONExtractArrayRaw({tags_col})"
+        if operation == "is_not_null":
+            return f"(({exists}) AND notEmpty({array_expression}))"
+        if operation == "is_null":
+            return f"(NOT (({exists}) AND notEmpty({array_expression})))"
+
+        contains_sql, values_params = _json_array_membership_predicate(
+            array_expression=array_expression,
+            values=values,
+            operation="contains",
+            index=index,
+        )
+        item_alias = f"latest_json_item_{index}"
+        string_param = f"latest_filter_json_{index}_string"
+        if string_param in values_params:
+            contains_sql = (
+                f"({contains_sql}) OR arrayExists({item_alias} -> "
+                f"toString(JSONType({item_alias})) = 'Object' "
+                f"AND JSONExtractString({item_alias}, 'name') "
+                f"IN %({string_param})s, {array_expression})"
+            )
+        base_prefix = f"latest_filter_json_{index}_"
+        for old_name in sorted(values_params, key=len, reverse=True):
+            suffix = old_name.removeprefix(base_prefix)
+            new_name = f"{param_prefix}_{suffix}"
+            contains_sql = contains_sql.replace(f"%({old_name})s", f"%({new_name})s")
+            params[new_name] = values_params[old_name]
+        if operation == "not_contains":
+            return f"(({tags_col} = '') OR (({exists}) AND NOT ({contains_sql})))"
+        return f"(({exists}) AND ({contains_sql}))"
 
     def _names_reference_id(self, *names: str | None) -> bool:
         return any(
@@ -2780,6 +2834,23 @@ class DashboardQueryBuilder:
                 params.update(bindings)
                 continue
 
+            if (
+                f_type == "system_metric"
+                and f_name.lower() == "tags"
+                and f.get("source", "traces") in ("traces", "", "all", "both")
+            ):
+                filter_on_span = True
+                where_parts.append(
+                    self._build_tags_filter_predicate(
+                        f,
+                        param_prefix=f"_evf_{i}_tags",
+                        index=i,
+                        params=params,
+                        alias="s",
+                    )
+                )
+                continue
+
             is_range = op in ("between", "not_between")
             op = {"is_null": "is_not_set", "is_not_null": "is_set"}.get(op, op)
             is_presence = op in ("is_set", "is_not_set")
@@ -3398,6 +3469,17 @@ class DashboardQueryBuilder:
                 filter_name = (
                     item.get("metric_name") or item.get("name") or item.get("id", "")
                 )
+                if filter_type == "system_metric" and filter_name.lower() == "tags":
+                    span_predicates.append(
+                        self._build_tags_filter_predicate(
+                            item,
+                            param_prefix=f"_ann_span_filter_{filter_index}_tags",
+                            index=filter_index,
+                            params=params,
+                            alias="s",
+                        )
+                    )
+                    continue
                 operation = item.get("operator", "")
                 if filter_type == "system_metric":
                     metric_key = filter_name.lower()
@@ -4750,6 +4832,17 @@ class DashboardQueryBuilder:
                 if f_name in PRESENCE_SYSTEM_METRIC_FILTERS:
                     # Relational pseudo-columns are compiled by the caller
                     # once its concrete outer project/trace aliases are known.
+                    continue
+                if f_name == "tags":
+                    clauses.append(
+                        self._build_tags_filter_predicate(
+                            f,
+                            param_prefix=f"f_{idx}_tags",
+                            index=idx,
+                            params=params,
+                        )
+                    )
+                    idx += 1
                     continue
                 op = f.get("operator", "")
                 val = f.get("value")

@@ -172,7 +172,11 @@ export const TTL_KEYS = [
 // both) is sent back under that spelling, unchanged.
 const CARRIED = [
   "enabled",
+  "timeout_ms",
+  "timeoutMs",
   "era",
+  "forward_headers",
+  "forwardHeaders",
   "labels",
   "propagate_depth",
   "propagateDepth",
