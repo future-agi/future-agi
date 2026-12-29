@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -33,6 +35,30 @@ func TestResponsesPromptCacheCostMatchesChatBridge(t *testing.T) {
 		plugin.ProcessResponse(t.Context(), rc)
 		if rc.Metadata["cost"] != "0.000400" {
 			t.Errorf("cost=%s, want 200 ordinary and 800 cached tokens", rc.Metadata["cost"])
+		}
+	}
+}
+
+// The counts of the answer are the provider's, and a count that it left out is not one.
+func TestResponsesUsageKeepsWhatWasReported(t *testing.T) {
+	for raw, want := range map[string]struct {
+		prompt, completion    bool
+		in, out, total, think int
+	}{
+		`{"input_tokens":1200,"output_tokens":400,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":1600}`: {true, true, 1200, 400, 1600, 398},
+		`{"input_tokens":1200,"output_tokens":400}`:                   {true, true, 1200, 400, 1600, 0},
+		`{"input_tokens":1200,"output_tokens":0,"total_tokens":1200}`: {true, true, 1200, 0, 1200, 0},
+		`{"input_tokens":1200,"total_tokens":1600}`:                   {true, false, 1200, 0, 1600, 0},
+		`{"total_tokens":1600}`:                                       {false, false, 0, 0, 1600, 0},
+	} {
+		var u responsesUsage
+		if err := json.Unmarshal([]byte(raw), &u); err != nil {
+			t.Fatal(err)
+		}
+		got := u.toChat()
+		if got.HasPromptTokens() != want.prompt || got.HasCompletionTokens() != want.completion || got.PromptTokens != want.in ||
+			got.CompletionTokens != want.out || got.TotalTokens != want.total || got.CompletionDetails.ReasoningTokens != want.think {
+			t.Errorf("%s: %+v, reported %v and %v", raw, got, got.HasPromptTokens(), got.HasCompletionTokens())
 		}
 	}
 }
@@ -85,6 +111,12 @@ func TestNeedsResponsesIgnoresTheHost(t *testing.T) {
 	}
 }
 
+func plainRequest(model string) *models.ChatCompletionRequest {
+	req := toolTurnRequest(model)
+	req.Tools = nil
+	return req
+}
+
 func TestChatNeedsResponses(t *testing.T) {
 	withTools := toolTurnRequest("gpt-5.6-terra")
 	noTools := toolTurnRequest("gpt-5.6-terra")
@@ -99,6 +131,8 @@ func TestChatNeedsResponses(t *testing.T) {
 		{"gpt-5.6 with tools on the official API", true, withTools, true},
 		{"the family name alone", true, toolTurnRequest("gpt-5.6"), true},
 		{"gpt-5.6 without tools stays on chat completions", true, noTools, false},
+		{"gpt-5.5-pro without tools is not on chat completions", true, plainRequest("gpt-5.5-pro"), true},
+		{"gpt-5.5-pro at another host stays there", false, plainRequest("gpt-5.5-pro"), false},
 		{"gpt-5.5 takes tools on chat completions", true, toolTurnRequest("gpt-5.5"), false},
 		{"a longer version number is another family", true, toolTurnRequest("gpt-5.60"), false},
 		{"another OpenAI-format upstream may not serve /v1/responses", false, withTools, false},
@@ -269,6 +303,19 @@ const completedResponse = `{"id":"resp_1","object":"response","created_at":17615
  {"id":"fc_1","type":"function_call","status":"completed","call_id":"call_2","name":"get_weather","arguments":"{\"city\":\"Paris\"}"}
 ],
 "usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":64},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":16},"total_tokens":160}}`
+
+// A large answer takes a turn to be counted, and one to be decoded.
+func TestALargeAnswerOverResponsesIsDecodedInTurn(t *testing.T) {
+	ts := fakeOpenAI(t, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, strings.Replace(completedResponse, "Let me check.", strings.Repeat("long ", 20_000), 1))
+	})
+	defer ts.Close()
+	turns := 0
+	ctx := answer.WithTurns(t.Context(), func(int) func() { turns++; return func() {} })
+	if _, err := newTestProvider(t, ts.URL).ChatCompletionViaResponses(ctx, toolTurnRequest("gpt-5.6-terra")); err != nil || turns != 2 {
+		t.Errorf("%d turns, %v, want 2", turns, err)
+	}
+}
 
 func TestChatCompletionViaResponses(t *testing.T) {
 	var sent map[string]any
@@ -637,8 +684,8 @@ func TestToResponsesRequestCarriesAssistantRefusals(t *testing.T) {
 // that says what and how to keep the request on chat completions: never sent
 // in chat shape, never dropped.
 func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
-	custom := models.Tool{}
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql","description":"Run SQL"}}`), &custom); err != nil {
+	hosted := models.Tool{}
+	if err := json.Unmarshal([]byte(`{"type":"web_search"}`), &hosted); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -654,25 +701,25 @@ func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
 		{"file without data or id", `"file" content part`, func(r *models.ChatCompletionRequest) {
 			r.Messages[1].Content = json.RawMessage(`[{"type":"file","file":{"filename":"empty.pdf"}}]`)
 		}},
-		{"custom tool beside a function tool", `a non-function tool`, func(r *models.ChatCompletionRequest) {
-			r.Tools = append(r.Tools, custom)
+		{"another tool beside a function tool", `a tool that is neither`, func(r *models.ChatCompletionRequest) {
+			r.Tools = append(r.Tools, hosted)
 		}},
-		{"custom tool_choice", `this tool_choice`, func(r *models.ChatCompletionRequest) {
-			r.ToolChoice = json.RawMessage(`{"type":"custom","custom":{"name":"run_sql"}}`)
+		{"tool_choice of another kind", `this tool_choice`, func(r *models.ChatCompletionRequest) {
+			r.ToolChoice = json.RawMessage(`{"type":"web_search"}`)
 		}},
-		{"allowed_tools with a custom tool", `a non-function tool in allowed_tools`, func(r *models.ChatCompletionRequest) {
-			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"custom","custom":{"name":"run_sql"}}]}}`)
+		{"allowed_tools with another tool", `a tool in allowed_tools that is neither`, func(r *models.ChatCompletionRequest) {
+			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"web_search"}]}}`)
 		}},
 		// Decision B: n > 1 now drops with a note; covered by
 		// TestChatOnlyParametersOverResponses instead of this refusal table.
 		{"unknown tool_choice mode", `this tool_choice mode`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`"sometimes"`)
 		}},
-		{"custom tool call in history", `a non-function tool call`, func(r *models.ChatCompletionRequest) {
-			r.Messages[2].ToolCalls[0].Type = "custom"
+		{"another tool call in history", `a tool call that is neither`, func(r *models.ChatCompletionRequest) {
+			r.Messages[2].ToolCalls[0].Type = "web_search"
 		}},
-		{"image in a tool result", `"image_url" content part in a tool message`, func(r *models.ChatCompletionRequest) {
-			r.Messages[3].Content = json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]`)
+		{"audio in a tool result", `"input_audio" content part`, func(r *models.ChatCompletionRequest) {
+			r.Messages[3].Content = json.RawMessage(`[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]`)
 		}},
 		{"audio in an assistant turn", `"audio" content part in an assistant message`, func(r *models.ChatCompletionRequest) {
 			r.Messages[2].Content = json.RawMessage(`[{"type":"audio","audio":{"id":"audio_1"}}]`)
@@ -692,25 +739,6 @@ func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// Only function tools need the Responses route. A request whose tools are all
-// of another kind stays on chat completions, as on any other model.
-func TestNeedsResponsesOnlyForFunctionTools(t *testing.T) {
-	custom := models.Tool{}
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql"}}`), &custom); err != nil {
-		t.Fatal(err)
-	}
-	onlyCustom := toolTurnRequest("gpt-5.6-terra")
-	onlyCustom.Tools = []models.Tool{custom}
-	if NeedsResponses(onlyCustom) {
-		t.Error("NeedsResponses(only a custom tool) = true, want false")
-	}
-	both := toolTurnRequest("gpt-5.6-terra")
-	both.Tools = append(both.Tools, custom)
-	if !NeedsResponses(both) {
-		t.Error("NeedsResponses(function and custom tools) = false, want true")
 	}
 }
 
@@ -765,30 +793,30 @@ func TestToResponsesRequestCarriesCacheKeyMetadataAndVerbosity(t *testing.T) {
 // A call item the chat answer cannot carry fails the call; it is never
 // dropped from the answer.
 func TestViaResponsesFailsOnACallItemItCannotCarry(t *testing.T) {
-	const customCall = `{"id":"ctc_1","type":"custom_tool_call","status":"completed","call_id":"call_7","name":"run_sql","input":"SELECT 1"}`
+	const otherCall = `{"id":"cu_1","type":"computer_call","status":"completed","call_id":"call_7"}`
 	ts := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Stream bool `json:"stream"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		final := `{"id":"resp_1","object":"response","created_at":1761580000,"status":"completed","model":"gpt-5.6-terra","output":[` + customCall + `],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+		final := `{"id":"resp_1","object":"response","created_at":1761580000,"status":"completed","model":"gpt-5.6-terra","output":[` + otherCall + `],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
 		if !req.Stream {
 			_, _ = io.WriteString(w, final)
 			return
 		}
 		sse(w,
 			`{"type":"response.created","response":{"id":"resp_1","status":"in_progress","model":"gpt-5.6-terra","output":[]}}`,
-			`{"type":"response.output_item.added","output_index":0,"item":`+customCall+`}`,
+			`{"type":"response.output_item.added","output_index":0,"item":`+otherCall+`}`,
 			`{"type":"response.completed","response":`+final+`}`)
 	})
 	defer ts.Close()
 	p := newTestProvider(t, ts.URL)
 
-	if resp, err := p.ChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")); err == nil || !strings.Contains(err.Error(), "custom_tool_call") {
-		t.Errorf("non-stream: resp %+v, err %v; want an error naming custom_tool_call", resp, err)
+	if resp, err := p.ChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")); err == nil || !strings.Contains(err.Error(), "computer_call") {
+		t.Errorf("non-stream: resp %+v, err %v; want an error naming computer_call", resp, err)
 	}
-	if _, err := collect(p.StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra"))); err == nil || !strings.Contains(err.Error(), "custom_tool_call") {
-		t.Errorf("stream: err %v; want an error naming custom_tool_call", err)
+	if _, err := collect(p.StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra"))); err == nil || !strings.Contains(err.Error(), "computer_call") {
+		t.Errorf("stream: err %v; want an error naming computer_call", err)
 	}
 }
 
@@ -805,6 +833,75 @@ func TestStreamViaResponsesFailsOnACallItemOnlyInTheFinalResponse(t *testing.T) 
 	p := newTestProvider(t, ts.URL)
 	if _, err := collect(p.StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra"))); err == nil || !strings.Contains(err.Error(), "web_search_call") {
 		t.Errorf("stream: err %v; want an error naming web_search_call", err)
+	}
+}
+
+// Such an item before the first part of the answer is an error at once: another provider
+// can still take the call. After a part went out, the stream waits for the usage that the
+// response ends with, and says the same when the provider breaks it off before that.
+func TestStreamViaResponsesSaysWhichItemItCannotCarry(t *testing.T) {
+	added := responsesStreamEvent{Type: "response.output_item.added", Item: &responsesOutputItem{Type: "web_search_call"}}
+	early := responsesStreamConverter{}
+	if _, err := early.convert(&added); err == nil || !early.done {
+		t.Errorf("before the answer: %v, done %t; want an error at once", err, early.done)
+	}
+	ts := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
+		sse(w, `{"type":"response.output_text.delta","delta":"Hi"}`, `{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call"}}`)
+	})
+	defer ts.Close()
+	chunks, err := collect(newTestProvider(t, ts.URL).StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")))
+	if err == nil || !strings.Contains(err.Error(), "web_search_call") || len(chunks) == 0 {
+		t.Errorf("a stream that breaks off: %d chunks, %v; want an error naming web_search_call", len(chunks), err)
+	}
+
+	// An error of the provider after such an item does not hide it.
+	broken := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
+		sse(w, `{"type":"response.output_text.delta","delta":"Hi"}`, `{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call"}}`, `{"type":"error","message":"broken"}`)
+	})
+	defer broken.Close()
+	if _, err := collect(newTestProvider(t, broken.URL).StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra"))); err == nil || !strings.Contains(err.Error(), "web_search_call") {
+		t.Errorf("an error event after the item: %v; want an error naming web_search_call", err)
+	}
+
+	// The usage is worth a short wait only, whether the provider is silent or goes on.
+	defer func(wait time.Duration) { refusedUsageWait = wait }(refusedUsageWait)
+	refusedUsageWait = 50 * time.Millisecond
+	for _, writes := range []bool{false, true} {
+		slow := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
+			sse(w, `{"type":"response.output_text.delta","delta":"Hi"}`, `{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call"}}`)
+			w.(http.Flusher).Flush()
+			for range 200 {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(50 * time.Millisecond):
+				}
+				if writes {
+					sse(w, `{"type":"response.output_text.delta","delta":"more"}`)
+					w.(http.Flusher).Flush()
+				}
+			}
+		})
+		start := time.Now()
+		_, err := collect(newTestProvider(t, slow.URL).StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")))
+		if took := time.Since(start); err == nil || !strings.Contains(err.Error(), "web_search_call") || took > 5*time.Second {
+			t.Errorf("a provider that ends nothing, writes %t: %v after %v; want an error naming web_search_call soon", writes, err, took)
+		}
+		slow.Close()
+	}
+}
+
+// A usage that is no usage does not cost the answer beside it.
+func TestAUsageInAnotherFormKeepsTheAnswer(t *testing.T) {
+	for _, usage := range []string{`[]`, `"none"`, `{"input_tokens":[1]}`, `{"input_tokens_details":[]}`} {
+		var resp responsesResponse
+		if err := json.Unmarshal([]byte(`{"id":"resp_1","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hi"}]}],"usage":`+usage+`}`), &resp); err != nil {
+			t.Errorf("%s: %v", usage, err)
+			continue
+		}
+		if chat, err := resp.toChat(); err != nil || string(chat.Choices[0].Message.Content) != `"Hi"` || !chat.Usage.NeedsTokenEstimate() {
+			t.Errorf("%s: %+v, %v", usage, chat, err)
+		}
 	}
 }
 
@@ -835,19 +932,19 @@ func TestToResponsesRequestCarriesStoreAndOneChoice(t *testing.T) {
 // A refusal's remedy fits the route: a translated request (GenAI, Messages)
 // cannot set reasoning_effort, so it is not told to.
 func TestOverResponsesRemedyFitsTheRoute(t *testing.T) {
-	custom := models.Tool{}
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql"}}`), &custom); err != nil {
+	hosted := models.Tool{}
+	if err := json.Unmarshal([]byte(`{"type":"web_search"}`), &hosted); err != nil {
 		t.Fatal(err)
 	}
 	req := toolTurnRequest("gpt-5.6-terra")
-	req.Tools = append(req.Tools, custom)
+	req.Tools = append(req.Tools, hosted)
 	_, err := toResponsesRequest(req, false)
 	if err == nil || !strings.Contains(err.Message, `reasoning_effort to "none"`) {
 		t.Errorf("direct: %v", err)
 	}
 	req.TranslatedFrom = "google"
 	_, err = toResponsesRequest(req, false)
-	if err == nil || strings.Contains(err.Message, "reasoning_effort") || !strings.Contains(err.Message, "without function tools") {
+	if err == nil || strings.Contains(err.Message, "reasoning_effort") || !strings.Contains(err.Message, "without tools") {
 		t.Errorf("translated: %v", err)
 	}
 	// A translated n > 1 is carried as one choice, not refused.
@@ -901,5 +998,191 @@ func TestStreamViaResponsesCarriesAFunctionCallOnlyInTheFinalResponse(t *testing
 	}
 	if name != "get_weather" || args != `{"city":"Paris"}` || finish != "tool_calls" {
 		t.Errorf("tool call %q %q, finish %q", name, args, finish)
+	}
+}
+
+// A model that reasons has begun its stream, although the caller gets nothing of
+// it. That the answer was accepted says nothing yet.
+func TestReasoningBeginsAStreamViaResponses(t *testing.T) {
+	const reasons = `{"type":"response.reasoning_summary_text.delta","delta":"so"}`
+	for name, events := range map[string][]string{
+		"accepted only": {`{"type":"response.created","response":{"id":"resp_1"}}`, `{"type":"response.in_progress"}`},
+		"reasoning":     {`{"type":"response.created","response":{"id":"resp_1"}}`, reasons},
+	} {
+		ts := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) { sse(w, events...) })
+		defer ts.Close()
+		ctx, cancel := models.WithStreamLimit(t.Context(), time.Minute)
+		defer cancel()
+		_, _ = collect(newTestProvider(t, ts.URL).StreamChatCompletionViaResponses(ctx, toolTurnRequest("gpt-5.6-terra")))
+		if _, waits := models.StreamStartDeadline(ctx); waits != (name == "accepted only") {
+			t.Errorf("%s: the stream still has to begin: %v", name, waits)
+		}
+	}
+}
+
+// What a caller sets for the prompt cache and for moderation goes over, and what
+// moderation found comes back as chat completions name it.
+func TestCacheSettingsAndModerationOverResponses(t *testing.T) {
+	req := toolTurnRequest("gpt-6.2-sol")
+	req.Messages = []models.Message{{Role: "user", Content: json.RawMessage(`[
+		{"type":"text","text":"a","prompt_cache_breakpoint":{"mode":"explicit"}},
+		{"type":"image_url","image_url":{"url":"https://example.test/a.png"},"prompt_cache_breakpoint":{"mode":"explicit"}},
+		{"type":"file","file":{"file_id":"file-1"},"prompt_cache_breakpoint":{"mode":"explicit"}},
+		{"type":"text","text":"b"}]`)}}
+	req.Extra = map[string]json.RawMessage{
+		"prompt_cache_retention": json.RawMessage(`"24h"`),
+		"prompt_cache_options":   json.RawMessage(`{"mode":"explicit"}`),
+		"moderation":             json.RawMessage(`{"model":"omni-moderation-latest"}`),
+	}
+	body, err := json.Marshal(mustResponsesRequest(t, req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Retention  string            `json:"prompt_cache_retention"`
+		Options    map[string]string `json:"prompt_cache_options"`
+		Moderation map[string]string `json:"moderation"`
+		Input      []struct {
+			Content []struct {
+				Breakpoint map[string]string `json:"prompt_cache_breakpoint"`
+			} `json:"content"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Retention != "24h" || sent.Options["mode"] != "explicit" || sent.Moderation["model"] != "omni-moderation-latest" {
+		t.Errorf("sent %s", body)
+	}
+	for i, part := range sent.Input[0].Content {
+		if (part.Breakpoint["mode"] == "explicit") != (i < 3) {
+			t.Errorf("part %d has the breakpoint %v", i, part.Breakpoint)
+		}
+	}
+
+	const found = `{"id":"resp_1","status":"completed","model":"gpt-6.2-sol","output":[],"moderation":{
+		"input":{"type":"moderation_result","model":"omni","flagged":true,"categories":{"hate":true}},
+		"output":{"type":"error","code":"x","message":"y"}}}`
+	const want = `{"input":{"model":"omni","results":[{"type":"moderation_result","model":"omni","flagged":true,"categories":{"hate":true}}],"type":"moderation_results"},"output":{"type":"error","code":"x","message":"y"}}`
+	var resp responsesResponse
+	if err := json.Unmarshal([]byte(found), &resp); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := resp.toChat()
+	if err != nil || string(chat.Extra["moderation"]) != want {
+		t.Errorf("moderation = %s (%v)\nwant         %s", chat.Extra["moderation"], err, want)
+	}
+	conv := responsesStreamConverter{}
+	chunks, apiErr := conv.convert(&responsesStreamEvent{Type: "response.completed", Response: &resp})
+	if apiErr != nil || len(chunks) == 0 || string(chunks[len(chunks)-1].Extra["moderation"]) != want {
+		t.Errorf("the stream's last chunk: %+v (%v)", chunks, apiErr)
+	}
+}
+
+func TestResponsesChatCacheWriteLifetimePricing(t *testing.T) {
+	const model = "gpt-6-sol"
+	db := modeldb.New(modeldb.BundledModels, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+
+	const allShort = "0.020300" // 1,000 at $2, 4,000 read at $0.20 and 7,000 at $2.50 per million
+	cases := []struct {
+		name    string
+		details string
+		want    string
+	}{
+		{"both lifetimes", `,"cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}`, "0.030300"}, // 4,000 of them at $5
+		{"none kept for 12 hours", `,"cache_write_tokens_details":{"ttl_30m_tokens":7000,"ttl_12h_tokens":0}`, allShort},
+		{"not stated", ``, allShort},
+		{"null details", `,"cache_write_tokens_details":null`, allShort},
+		{"null count", `,"cache_write_tokens_details":{"ttl_12h_tokens":null}`, allShort},
+		{"non-numeric count", `,"cache_write_tokens_details":{"ttl_12h_tokens":"4000"}`, allShort},
+		{"non-object details", `,"cache_write_tokens_details":4000`, allShort},
+	}
+
+	for _, tc := range cases {
+		rawResp := `{"id":"resp_1","object":"response","model":"` + model + `","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":12000,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000` + tc.details + `},"output_tokens":0,"total_tokens":12000}}`
+
+		var parsed responsesResponse
+		if err := json.Unmarshal([]byte(rawResp), &parsed); err != nil {
+			t.Fatalf("%s unmarshal: %v", tc.name, err)
+		}
+
+		// Non-stream path: responsesResponse.toChat()
+		chatResp, err := parsed.toChat()
+		if err != nil {
+			t.Fatalf("%s non-stream toChat: %v", tc.name, err)
+		}
+		rc := &models.RequestContext{
+			Model:    model,
+			Response: chatResp,
+			Metadata: map[string]string{},
+		}
+		plugin.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != tc.want {
+			t.Errorf("%s (non-stream): cost=%s, want %s", tc.name, got, tc.want)
+		}
+
+		// Stream path: response.completed via responsesStreamConverter
+		conv := responsesStreamConverter{}
+		chunks, apiErr := conv.convert(&responsesStreamEvent{Type: "response.completed", Response: &parsed})
+		if apiErr != nil {
+			t.Fatalf("%s stream convert: %v", tc.name, apiErr)
+		}
+		var streamUsage *models.Usage
+		for _, ch := range chunks {
+			if ch.Usage != nil {
+				streamUsage = ch.Usage
+			}
+		}
+		if streamUsage == nil {
+			t.Fatalf("%s stream: missing usage chunk", tc.name)
+		}
+		rcStream := &models.RequestContext{
+			Model:    model,
+			Response: &models.ChatCompletionResponse{Usage: streamUsage},
+			Metadata: map[string]string{},
+		}
+		plugin.ProcessResponse(t.Context(), rcStream)
+		if got := rcStream.Metadata["cost"]; got != tc.want {
+			t.Errorf("%s (stream): cost=%s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestResponsesIncompleteWithoutReasonDoesNotReturnStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "missing incomplete_details",
+			raw:  `{"id":"resp_inc_1","status":"incomplete","model":"gpt-5.6-terra","output":[]}`,
+		},
+		{
+			name: "unknown incomplete reason",
+			raw:  `{"id":"resp_inc_2","status":"incomplete","incomplete_details":{"reason":"other"},"model":"gpt-5.6-terra","output":[]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var resp responsesResponse
+			if err := json.Unmarshal([]byte(tc.raw), &resp); err != nil {
+				t.Fatal(err)
+			}
+			chat, err := resp.toChat()
+			if err != nil {
+				t.Fatalf("toChat: %v", err)
+			}
+			if len(chat.Choices) != 1 || chat.Choices[0].FinishReason == "stop" || chat.Choices[0].FinishReason != "length" {
+				t.Fatalf("toChat finish_reason = %+v, want length (not stop)", chat.Choices)
+			}
+			conv := responsesStreamConverter{}
+			chunks, apiErr := conv.convert(&responsesStreamEvent{Type: "response.incomplete", Response: &resp})
+			if apiErr != nil || len(chunks) == 0 || len(chunks[0].Choices) == 0 || chunks[0].Choices[0].FinishReason == nil {
+				t.Fatalf("stream chunks = %+v, err = %v", chunks, apiErr)
+			}
+			if got := *chunks[0].Choices[0].FinishReason; got == "stop" || got != "length" {
+				t.Fatalf("stream finish_reason = %q, want length (not stop)", got)
+			}
+		})
 	}
 }

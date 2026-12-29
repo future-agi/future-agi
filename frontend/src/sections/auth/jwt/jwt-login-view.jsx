@@ -299,9 +299,11 @@ export default function JwtLoginView() {
     if (token) {
       acceptInvitation();
     } else {
-      // The reset and invitation pages hand over with a full page load; the
-      // card shows their notice once.
-      consumePasswordSuccessNotice((text) => setNotice({ kind: "ok", text }));
+      // The reset, invitation and sign-up pages leave a notice; the card shows
+      // it once.
+      consumePasswordSuccessNotice((text, { variant }) =>
+        setNotice({ kind: variant === "success" ? "ok" : variant, text }),
+      );
     }
   }, []);
 

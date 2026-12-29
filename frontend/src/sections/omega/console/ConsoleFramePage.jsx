@@ -7,6 +7,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import {
   CONSOLE_ACCESS,
   forgetViewerRefusal,
+  isConsoleClosed,
   rememberViewerRefusal,
   useConsoleAccess,
 } from "src/sections/omega/shell/omega-access";
@@ -16,10 +17,10 @@ import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { consoleSrc } from "./console-config";
 import { CONSOLE_LABEL } from "./console-copy";
 import { consoleLandingRedirect, landingFlags } from "./console-landing";
-import { createAssertionMinter } from "./session-assertion";
+import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 
 // /dashboard/console/*: the Omega Console (the private EE build) in a frame,
-// or, for a viewer, a calm panel and no frame at all (CP P10).
+// or, for a viewer or an operator, a calm panel and no frame at all (CP P10).
 //
 // Before the frame is built, a Hub handoff (?hub=) or a remix link (/remix/)
 // is checked and the URL corrected (console-landing.js), so the Console only
@@ -45,10 +46,20 @@ export default function ConsoleFramePage({ src, mintAssertion }) {
   const [admitted, setAdmitted] = useState(false);
   const [noWorkspace, setNoWorkspace] = useState(false);
 
-  const onViewerRefused = useCallback(() => {
-    rememberViewerRefusal(workspaceId);
-    setAdmitted(false);
-  }, [workspaceId]);
+  // The frame's or the panel's own refusal: as a viewer, or as an operator.
+  const onViewerRefused = useCallback(
+    (state) => {
+      if (state !== MINT_STATE.VIEWER && state !== MINT_STATE.OPERATOR) return;
+      rememberViewerRefusal(
+        workspaceId,
+        state === MINT_STATE.OPERATOR
+          ? CONSOLE_ACCESS.OPERATOR
+          : CONSOLE_ACCESS.VIEWER,
+      );
+      setAdmitted(false);
+    },
+    [workspaceId],
+  );
 
   const onNoWorkspaceRefused = useCallback(() => {
     setNoWorkspace(true);
@@ -86,17 +97,24 @@ export default function ConsoleFramePage({ src, mintAssertion }) {
     );
   }
 
-  if (access === CONSOLE_ACCESS.VIEWER && !admitted) {
+  if (isConsoleClosed(access) && !admitted) {
     return (
       <Box
         data-testid="omega-tab-console"
-        data-state="viewer"
+        data-state={access}
         sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
       >
         <Helmet>
           <title>{CONSOLE_LABEL}</title>
         </Helmet>
-        <ConsoleViewerPanel checkAccess={checkAccess} onAllowed={onAllowed} />
+        <ConsoleViewerPanel
+          // A role that changed meanwhile starts with its own words.
+          key={access}
+          variant={access}
+          checkAccess={checkAccess}
+          onAllowed={onAllowed}
+          onRefused={onViewerRefused}
+        />
       </Box>
     );
   }

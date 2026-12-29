@@ -2,6 +2,8 @@ package models
 
 import (
 	"encoding/json"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -197,5 +199,23 @@ func TestCompletionRequest_JSON_RoundTrip(t *testing.T) {
 	}
 	if req.Stream {
 		t.Error("Stream should be false")
+	}
+}
+
+// A list of prompts is joined in one pass: what it allocates grows with the
+// length of the list, not with its square.
+func TestCompletionRequest_PromptStringOfALongList(t *testing.T) {
+	const n = 5_000
+	req := CompletionRequest{Prompt: json.RawMessage(`["a"` + strings.Repeat(`,""`, n-2) + `,"b"]`)}
+	want := "a" + strings.Repeat("\n", n-1) + "b"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := req.PromptString()
+	runtime.ReadMemStats(&after)
+	if got != want {
+		t.Error("the prompts are not joined with a new line each")
+	}
+	if used, limit := after.TotalAlloc-before.TotalAlloc, uint64(200*n); used > limit {
+		t.Errorf("%d prompts: %d bytes allocated, want at most %d", n, used, limit)
 	}
 }

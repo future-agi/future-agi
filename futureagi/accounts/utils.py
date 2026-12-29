@@ -32,7 +32,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.waitlist import WaitlistEntry
-from accounts.serializers.user import UserSignupSerializer
+from accounts.serializers.user import SignupValuesSerializer, UserSignupSerializer
 from accounts.services.invite_grants import (
     INVITE_RESEND,
     check_pending_invite_grant,
@@ -441,8 +441,13 @@ def is_blocked_email_domain(domain_or_email: str) -> bool:
     return BlockedEmailDomain.objects.filter(domain__in=suffixes).exists()
 
 
-def is_work_email(email: str) -> bool:
-    """Check the address format, SAML requirement and company domain."""
+def is_work_email(email: str, *, refuse_saml_members: bool = True) -> bool:
+    """Check the address format, SAML requirement and company domain.
+
+    The SAML requirement concerns members who already have an account. Public
+    sign-up answers alike for every existing account, so it passes
+    ``refuse_saml_members=False``.
+    """
     email = email.strip().lower()
 
     local, separator, domain = email.partition("@")
@@ -456,13 +461,62 @@ def is_work_email(email: str) -> bool:
         organization_id__in=saml_org_ids, is_active=True
     ).values_list("user_id", flat=True)
     users = User.objects.filter(id__in=saml_user_ids).values_list("email", flat=True)
-    if email in users:
+    if email in users and refuse_saml_members:
         raise Exception(
             "SAML authentication is required for your organization. Please log in using SAML."
         )
 
     domain = normalize_email_domain(domain)
     return classify_email_domain(domain) is EmailDomainKind.COMPANY
+
+
+def _check_signup_address(
+    email: str, *, refuse_saml_members: bool = True
+) -> bool | None:
+    """Refuse an address that a new account cannot be created for.
+
+    Returns True for a work address, or None where any address is accepted.
+    """
+    # A domain the team blocked in admin is refused on every deployment,
+    # whatever ALLOW_ANY_EMAIL says.
+    if is_blocked_email_domain(email):
+        raise EmailDomainBlocked()
+
+    # Only managed cloud requires a work address. A self-hosted install — EE
+    # licensed or not — is run by people signing up on whatever address they
+    # have, and the operator already controls who can reach the instance.
+    is_cloud = is_cloud_env(settings.CLOUD_DEPLOYMENT)
+    allow_any_email = (
+        os.getenv("ALLOW_ANY_EMAIL", "false" if is_cloud else "true").lower() == "true"
+    )
+    # Public sign-up (refuse_saml_members=False) runs the work address check for
+    # every address. Where any address is accepted, its result refuses nothing.
+    if allow_any_email and refuse_saml_members:
+        return None
+    work_email = is_work_email(email, refuse_saml_members=refuse_saml_members)
+    if allow_any_email:
+        return None
+    if not work_email:
+        raise WorkEmailRequired()
+    return True
+
+
+def check_signup_values(data: dict) -> None:
+    """Refuse the public sign-up values that no new account can be created from.
+
+    A refusal follows from the submitted values alone. The address is looked up
+    as an account only once they pass.
+    """
+    email = data["email"].lower()
+    _check_signup_address(email, refuse_saml_members=False)
+    values = {**data, "email": email, "company_name": ""}
+    if not values.get("password"):
+        values.pop("password", None)
+    serializer = SignupValuesSerializer(data=values)
+    if not serializer.is_valid():
+        raise DRFValidationError(serializer.errors)
+    # create_user refuses some domain spellings, such as one that folds to ASCII.
+    User.objects.normalize_email(email)
 
 
 @transaction.atomic
@@ -496,22 +550,8 @@ def first_signup(
     data.pop("allow_email", False)  # Remove but don't store
     data["company_name"] = default_organization_name(data["email"])
 
-    # Only managed cloud requires a work address. A self-hosted install — EE
-    # licensed or not — is run by people signing up on whatever address they
-    # have, and the operator already controls who can reach the instance.
-    is_cloud = is_cloud_env(settings.CLOUD_DEPLOYMENT)
-    allow_any_email = (
-        os.getenv("ALLOW_ANY_EMAIL", "false" if is_cloud else "true").lower() == "true"
-    )
-    # A domain the team blocked in admin is refused on every deployment,
-    # whatever ALLOW_ANY_EMAIL says.
-    if is_blocked_email_domain(data["email"]):
-        raise EmailDomainBlocked()
-    work_email: bool | None = None  # None: not checked
-    if not allow_any_email:
-        work_email = is_work_email(data.get("email"))
-        if not work_email:
-            raise WorkEmailRequired()
+    # None: any address is accepted here, so none was checked.
+    work_email = _check_signup_address(data["email"])
 
     gated = self_serve and signup_is_gated(data["email"], email_verified=email_verified)
 
@@ -869,6 +909,8 @@ def build_invite_accept_link(user, *, offer=None, mailbox_only=False):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     if offer is None:
         token = invite_token_generator.make_token(user)
+    elif offer.organization_id != user.organization_id:
+        token = invite_token_generator.make_token_from_elsewhere(user, offer)
     else:
         kind = "mail" if mailbox_only else "offer"
         generator = invite_token_generator.for_offer(offer, mailbox_only=mailbox_only)
@@ -882,6 +924,11 @@ def build_existing_user_invite_accept_link(user, offer):
 
     token = make_existing_user_invite_token(user, offer)
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept-existing/{token}"
+
+
+def _is_offer_for(offer, user):
+    """Whether this pending offer is ``user``'s, its address in any letter case."""
+    return OrganizationInvite.pending_for(user).filter(pk=offer.pk).exists()
 
 
 def build_invite_links(invites):
@@ -944,6 +991,9 @@ def build_invite_links(invites):
                 if (invite.organization_id, invite.target_email) not in named
             ]
             offer = unnamed[0] if len(unnamed) == 1 else None
+            # The rule its link is checked by; the page may not show every offer.
+            if offer is not None and not _is_offer_for(offer, user):
+                offer = None
         if (
             offer is not None
             and offer.pk not in links
@@ -1015,18 +1065,25 @@ def send_invite_email(
     if not existing.is_active:
         template = "invite_user.html"
         if (
-            offer is not None
+            is_oss()
+            and offer is not None
+            and offer.organization_id == organization.pk
+            and _is_offer_for(offer, existing)
+        ):
+            context["invite_link"] = build_invite_accept_link(existing, offer=offer)
+            # Only the account's home organization may see its link.
+            if offer.organization_id == existing.organization_id:
+                link = context["invite_link"]
+        elif (
+            not is_oss()
+            and offer is not None
             and offer.status == InviteStatus.PENDING
             and offer.organization_id == existing.organization_id == organization.pk
             and offer.target_email == existing.email
         ):
-            if is_oss():
-                link = build_invite_accept_link(existing, offer=offer)
-                context["invite_link"] = link
-            else:
-                context["invite_link"] = build_invite_accept_link(
-                    existing, offer=offer, mailbox_only=True
-                )
+            context["invite_link"] = build_invite_accept_link(
+                existing, offer=offer, mailbox_only=True
+            )
         else:
             context["invite_link"] = build_invite_accept_link(existing)
     elif (
@@ -1459,10 +1516,9 @@ def _run_post_registration(
         ensure_demo_seed_intent(org_id, user.id, dispatch=True)
 
 
-def existing_member_access_will_change(
-    existing_user, organization, org_level, workspace_access
-):
-    """Check if re-inviting an existing active member would actually grant new access."""
+def existing_member_access_will_change(existing_user, organization, workspace_access):
+    """Check if re-inviting an existing active member would actually grant new
+    access. Only workspace access counts: an invite keeps their org role."""
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
@@ -1472,9 +1528,6 @@ def existing_member_access_will_change(
         is_active=True,
     ).first()
     if not existing_membership:
-        return True
-
-    if org_level > existing_membership.level_or_legacy:
         return True
 
     for ws_entry in workspace_access:

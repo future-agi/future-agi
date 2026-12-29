@@ -164,6 +164,15 @@ function StatusCell({ deployment }) {
           {...listStatusOf(deployment)}
         />
       </Box>
+      {startWaitOf(deployment) && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="starts-again"
+        >
+          Starts again by itself
+        </Typography>
+      )}
       {failure && (
         <Typography
           typography="s3"

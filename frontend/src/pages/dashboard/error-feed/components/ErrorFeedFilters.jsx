@@ -58,12 +58,14 @@ const TIME_RANGE_OPTIONS = [
   { value: "", label: "All time" },
 ];
 
-const FIX_LAYER_OPTIONS = [
+export const FIX_LAYER_OPTIONS = [
   { value: "", label: "All Fix Layers" },
   { value: "Prompt", label: "Prompt" },
   { value: "Tools", label: "Tools" },
   { value: "Orchestration", label: "Orchestration" },
   { value: "Guardrails", label: "Guardrails" },
+  { value: "Data", label: "Data" },
+  { value: "Memory", label: "Memory" },
 ];
 
 // Filter panel fields. Each maps to one store value (a single selection), so

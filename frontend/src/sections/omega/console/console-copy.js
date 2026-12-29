@@ -23,6 +23,10 @@ const MINT_FAILURE_COPY = {
     title: "Viewers can't use Omega Console",
     body: "Ask a workspace owner or admin for member access, or switch to another workspace.",
   },
+  [MINT_STATE.OPERATOR]: {
+    title: "Operators can't use Omega Console",
+    body: "Ask a workspace owner or admin for member access, or switch to another workspace.",
+  },
   [MINT_STATE.NO_WORKSPACE]: {
     title: "No workspace access",
     body: "You don't have access to a workspace in this organization yet. Ask an organization owner or admin to add you to a workspace.",
@@ -120,6 +124,17 @@ export const VIEWER_COPY = Object.freeze({
   check: "Check again",
   checking: "Checking…",
   still: "You're still a viewer in this workspace.",
+  failed:
+    "Future AGI couldn't check your access just now. Try again in a moment.",
+});
+
+// An operator, by the organization or the workspace role.
+export const OPERATOR_COPY = Object.freeze({
+  title: "Operators can't use Omega Console",
+  body: "Your role in this workspace is Operator. Ask a workspace owner or admin for member access, or switch to another workspace.",
+  check: "Check again",
+  checking: "Checking…",
+  still: "Your role in this workspace is still Operator.",
   failed:
     "Future AGI couldn't check your access just now. Try again in a moment.",
 });

@@ -1,12 +1,16 @@
 package cohere
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -472,6 +476,25 @@ func TestTranslateResponse_ToolCalls(t *testing.T) {
 	}
 }
 
+// Cohere answers 200 to a request whose answer it could not finish.
+func TestAnswerThatCohereCouldNotFinishIsAnError(t *testing.T) {
+	for _, reason := range []string{"ERROR", "TIMEOUT"} {
+		vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"id":"m","finish_reason":"`+reason+`","message":{"role":"assistant","content":[{"type":"text","text":"half an"}]}}`)
+		}))
+		p, err := New("cohere", config.ProviderConfig{BaseURL: vendor.URL, APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{Model: "command-a", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}})
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadGateway || !strings.Contains(apiErr.Message, reason) {
+			t.Errorf("%s: err = %v", reason, err)
+		}
+		vendor.Close()
+	}
+}
+
 func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 	tests := []struct {
 		cohere string
@@ -481,7 +504,6 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"MAX_TOKENS", "length"},
 		{"STOP_SEQUENCE", "stop"},
 		{"TOOL_CALL", "tool_calls"},
-		{"ERROR", "stop"},
 		{"UNKNOWN_VALUE", "stop"},
 	}
 	for _, tt := range tests {

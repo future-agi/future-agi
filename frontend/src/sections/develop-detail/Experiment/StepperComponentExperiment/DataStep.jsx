@@ -32,8 +32,13 @@ import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import VariableMappingTable from "../VariableMappingTable";
 import ReadsOnSampleTable from "./ReadsOnSampleTable";
 import SampleSetting from "./SampleSetting";
+import { scopeText } from "src/sections/common/Runs/runLedger";
 import { SAMPLE_FIXED_TEXT } from "../editRunSettings";
-import { referenceHelpOf, remapReference } from "../readsOnSampleModel";
+import {
+  isRunPromptColumn,
+  referenceHelpOf,
+  remapReference,
+} from "../readsOnSampleModel";
 import { rebindEvaluatorMappings } from "../experimentFormValues";
 import { dataIssues } from "../stepIssues";
 import { EXPERIMENT_STEP } from "../constants";
@@ -187,6 +192,7 @@ const EnhancedDataStep = ({
     splits,
     exampleCount,
     rowsInScope,
+    rowsExpected,
     rows,
     sampleRow,
     sampleRowLabel,
@@ -251,6 +257,10 @@ const EnhancedDataStep = ({
       useRunExperimentStore.getState().setCurrentStep(EXPERIMENT_STEP.DATA);
   };
   const { field: refField } = useController({ control, name: "columnId" });
+  // The answers of an earlier Run prompt can be the baseline too: it is
+  // compared with the runs, never read as an expected answer.
+  const runPromptColumns = (mapColumns ?? []).filter(isRunPromptColumn);
+  const baselineColumn = runPromptColumns.find((c) => c.id === refField.value);
   const experimentType = useWatch({ control, name: "experimentType" });
   const promptConfig = useWatch({ control, name: "promptConfig" }) ?? [];
   const latestNumber = Math.max(0, ...(versions ?? []).map((v) => v.number));
@@ -338,9 +348,12 @@ const EnhancedDataStep = ({
     ? `Runs on ${plural(rowIds.length, "selected row")}${versionsAvailable && selectedVersion ? ` · v${selectedVersion.number}` : ""}`
     : exampleCount == null
       ? "Counting examples…"
-      : chosenSplits.length
-        ? `${plural(exampleCount, "example")} (${chosenSplits.map((s) => s.name).join(" ∪ ")})`
-        : `${plural(exampleCount, "example")} (all rows)`;
+      : scopeText({
+          count: exampleCount,
+          inScope: rowsInScope,
+          splits: chosenSplits.map((s) => s.name),
+          expected: chosenSplits.length ? null : rowsExpected,
+        });
 
   const versionItem = (v) => (
     <MenuItem key={v.id} value={v.id} dense sx={{ gap: 1 }}>
@@ -610,8 +623,12 @@ const EnhancedDataStep = ({
           ) : null}
 
           <Section
-            title="Expected answers column"
-            helper={referenceHelpOf(evalsNow ?? [], userColumns ?? [])}
+            title="Baseline or expected answers column"
+            helper={
+              baselineColumn
+                ? "The baseline the runs are compared with. Results show it under Expected. Evaluations don't read it as the expected answer."
+                : referenceHelpOf(evalsNow ?? [], userColumns ?? [])
+            }
           >
             <Select
               size="small"
@@ -625,16 +642,30 @@ const EnhancedDataStep = ({
                 const evals = evalsNow ?? [];
                 // A missing copied reference can occur under any input key,
                 // including paths inside lists, not just reference-role keys.
+                // A Run prompt baseline takes none of them over: they ask for
+                // a column on the Evaluations step.
+                const inputColumn = runPromptColumns.some((c) => c.id === next)
+                  ? null
+                  : next;
                 const rebound = allValues.referenceColumnUnavailable
-                  ? rebindEvaluatorMappings(evals, { [refField.value]: next })
+                  ? rebindEvaluatorMappings(evals, {
+                      [refField.value]: inputColumn,
+                    })
                   : evals;
-                const remapped = remapReference(rebound, refField.value, next);
+                const remapped = remapReference(
+                  rebound,
+                  refField.value,
+                  next,
+                  mapColumns,
+                );
                 if (remapped !== evals)
                   setValue("userEvalMetrics", remapped, { shouldDirty: true });
                 refField.onChange(next);
               }}
               renderValue={(val) => {
-                const col = (userColumns ?? []).find((c) => c.id === val);
+                const col = [...(userColumns ?? []), ...runPromptColumns].find(
+                  (c) => c.id === val,
+                );
                 return col ? (
                   <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
                     <Typography typography="s2" fontWeight="fontWeightMedium">
@@ -669,6 +700,16 @@ const EnhancedDataStep = ({
                       Expected
                     </Typography>
                   ) : null}
+                </MenuItem>
+              ))}
+              {runPromptColumns.length ? (
+                <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
+                  Answers from Run prompt
+                </ListSubheader>
+              ) : null}
+              {runPromptColumns.map((c) => (
+                <MenuItem key={c.id} value={c.id} dense>
+                  <Typography typography="s2">{c.name}</Typography>
                 </MenuItem>
               ))}
             </Select>

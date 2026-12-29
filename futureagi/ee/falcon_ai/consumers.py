@@ -2641,15 +2641,22 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_model_cost,
+                platform_price_instant,
+            )
 
+            # PLATFORM_AI_PRICES_AT may hold our prices: token counts are priced
+            # at that instant, and the gateway's figure, at today's, is scaled.
             cost_result = calculate_total_cost(
                 model_used,
                 {"prompt_tokens": input_tokens, "completion_tokens": output_tokens},
+                at=platform_price_instant(),
             )
             gateway_cost_usd = float(gateway_cost_usd or 0)
             catalog_cost = cost_result.get("total_cost")
             if gateway_cost_usd > 0:
-                actual_cost_usd = gateway_cost_usd
+                actual_cost_usd = platform_model_cost(model_used, gateway_cost_usd)
                 pricing_source = "gateway"
             elif catalog_cost is not None:
                 actual_cost_usd = float(catalog_cost)

@@ -5,13 +5,13 @@ import { causeRowOf } from "./ChangeMarkers";
 import {
   LANE_WORD,
   STATE,
-  STATE_WORD,
   changeDayWindows,
   formatAmount,
   formatLevel,
   formatPart,
   formatPartSize,
   rolloutText,
+  stateWord,
   stripSources,
 } from "./whyApi";
 
@@ -108,7 +108,7 @@ function spansOf(columns) {
 
 const valueText = (column, model) =>
   column.kind === "anchor"
-    ? formatLevel(column.shown, model.unit, model.digits)
+    ? formatLevel(column.shown, model.unit, model.digits, model.fixedLevels)
     : formatPart(column.shown, model.unit, model.partDecimals, true);
 
 /**
@@ -130,6 +130,9 @@ export function leadTip(leads, result) {
 
 function LeadLink({ leads, onOpen, result = null }) {
   const words = leads.lanes.map((lane) => LANE_WORD[lane] ?? lane).join(", ");
+  const named = stripSources(result)
+    .filter((source) => leads.lanes.includes(source.lane))
+    .every((source) => source.eventId !== null);
   return (
     <Tooltip title={leadTip(leads, result)} describeChild arrow>
       <Link
@@ -140,7 +143,7 @@ function LeadLink({ leads, onOpen, result = null }) {
         data-testid="why-waterfall-lead"
         onClick={(event) => onOpen?.(leads.lanes[0], event.currentTarget)}
       >
-        {`${STATE_WORD[leads.state]}: ${words}`}
+        {`${stateWord(leads.state, named)}: ${words}`}
       </Link>
     </Tooltip>
   );

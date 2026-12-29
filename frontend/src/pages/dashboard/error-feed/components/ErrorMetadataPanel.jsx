@@ -9,6 +9,7 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  InputBase,
   Link,
   Menu,
   MenuItem,
@@ -33,7 +34,8 @@ import {
 } from "src/api/errorFeed/error-feed";
 import { useErrorFeedAlerts } from "src/api/errorFeed/alerts";
 import { useIntegrationConnections } from "src/api/integrations";
-import { useOrgMembers } from "src/api/annotation-queues/annotation-queues";
+import { useOrgMembersInfinite } from "src/api/annotation-queues/annotation-queues";
+import { useDebounce } from "src/hooks/use-debounce";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useSharedIssueSidebar } from "src/api/shared-links";
 import openExternal, { safeExternalUrl } from "../openExternal";
@@ -41,6 +43,7 @@ import { useErrorFeedStore } from "../store";
 import { useSharedIssue } from "../sharedIssueContext";
 import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import ErrorStatusChip from "./ErrorStatusChip";
+import ErrorChecksList from "./ErrorChecksList";
 import ErrorSeverityBadge, { severityExplanation } from "./ErrorSeverityBadge";
 import PropTypes from "prop-types";
 import { statusColors } from "src/utils/runStatus";
@@ -158,25 +161,44 @@ MetaRow.propTypes = {
 };
 
 // ── Section ──────────────────────────────────────────────────────────────────
-function Section({ title, children }) {
+function Section({ title, action, children }) {
+  const heading = (
+    <Typography
+      sx={{
+        fontSize: "10px",
+        fontWeight: 600,
+        color: "text.tertiary",
+        textTransform: "none",
+        letterSpacing: "0.01em",
+      }}
+    >
+      {title}
+    </Typography>
+  );
   return (
     <Stack gap={0.85}>
-      <Typography
-        sx={{
-          fontSize: "10px",
-          fontWeight: 600,
-          color: "text.tertiary",
-          textTransform: "none",
-          letterSpacing: "0.01em",
-        }}
-      >
-        {title}
-      </Typography>
+      {action ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ minHeight: 20 }}
+        >
+          {heading}
+          {action}
+        </Stack>
+      ) : (
+        heading
+      )}
       {children}
     </Stack>
   );
 }
-Section.propTypes = { title: PropTypes.string, children: PropTypes.node };
+Section.propTypes = {
+  title: PropTypes.string,
+  action: PropTypes.node,
+  children: PropTypes.node,
+};
 
 // ── Status dropdown ──────────────────────────────────────────────────────────
 const STATUS_OPTIONS = [
@@ -478,9 +500,25 @@ function getInitials(name, email) {
   return (email || "??").slice(0, 2).toUpperCase();
 }
 
-function AssigneeDropdown({ current, onChange, members = [] }) {
+function AssigneeDropdown({
+  current,
+  onChange,
+  members = [],
+  search = "",
+  onSearchChange,
+  hasMore = false,
+  isFetchingMore = false,
+  onLoadMore,
+}) {
   const [anchorEl, setAnchorEl] = useState(null);
   const member = members.find((m) => m.email === current);
+  const displayLabel = member
+    ? member.name || member.email.split("@")[0]
+    : current;
+  const closeMenu = () => {
+    setAnchorEl(null);
+    onSearchChange?.("");
+  };
 
   return (
     <>
@@ -517,7 +555,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           transition: "all 0.15s",
         }}
       >
-        {member ? (
+        {current ? (
           <>
             <Box
               sx={{
@@ -536,7 +574,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
                 fontWeight={600}
                 sx={{ color: "status.discovery.fg" }}
               >
-                {getInitials(member.name, member.email)}
+                {getInitials(member?.name, member?.email || current)}
               </Typography>
             </Box>
             <Typography
@@ -545,7 +583,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               noWrap
               sx={{ maxWidth: 90 }}
             >
-              {member.name || member.email.split("@")[0]}
+              {displayLabel}
             </Typography>
           </>
         ) : (
@@ -573,13 +611,24 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
       <Menu
         anchorEl={anchorEl}
         open={Boolean(anchorEl)}
-        onClose={() => setAnchorEl(null)}
+        onClose={closeMenu}
         PaperProps={{
+          onScroll: (e) => {
+            const el = e.currentTarget;
+            if (
+              hasMore &&
+              !isFetchingMore &&
+              el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+            ) {
+              onLoadMore?.();
+            }
+          },
           sx: {
             borderRadius: "8px",
             border: "1px solid",
             borderColor: "divider",
-            minWidth: 200,
+            minWidth: 220,
+            maxHeight: 320,
             mt: 0.5,
           },
         }}
@@ -596,13 +645,32 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           >
             Assign to
           </Typography>
+          <InputBase
+            value={search}
+            onChange={(e) => onSearchChange?.(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            placeholder="Search members..."
+            inputProps={{ "aria-label": "Search members" }}
+            fullWidth
+            sx={{
+              mt: 0.75,
+              px: 1,
+              py: 0.35,
+              fontSize: "11px",
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+              color: "text.primary",
+            }}
+          />
         </Box>
         <Divider sx={{ borderColor: "divider" }} />
         {current && (
           <MenuItem
             onClick={() => {
               onChange?.(null);
-              setAnchorEl(null);
+              closeMenu();
             }}
             sx={{ gap: 1, py: 0.75 }}
           >
@@ -623,7 +691,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               key={m.email}
               onClick={() => {
                 onChange?.(m.email);
-                setAnchorEl(null);
+                closeMenu();
               }}
               sx={{ gap: 1, py: 0.75 }}
             >
@@ -652,6 +720,11 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               </Typography>
             </MenuItem>
           ))}
+        {isFetchingMore && (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+            <CircularProgress size={14} />
+          </Box>
+        )}
       </Menu>
     </>
   );
@@ -660,6 +733,11 @@ AssigneeDropdown.propTypes = {
   current: PropTypes.string,
   onChange: PropTypes.func,
   members: PropTypes.array,
+  search: PropTypes.string,
+  onSearchChange: PropTypes.func,
+  hasMore: PropTypes.bool,
+  isFetchingMore: PropTypes.bool,
+  onLoadMore: PropTypes.func,
 };
 
 // ── Co-occurring issues ───────────────────────────────────────────────────────
@@ -900,7 +978,12 @@ function ConnectorRow({ icon, color, name, subtitle, action, onAction }) {
       </Box>
 
       <Stack gap={0} flex={1} minWidth={0}>
-        <Typography typography="s1" fontWeight={600} color="text.primary" noWrap>
+        <Typography
+          typography="s1"
+          fontWeight={600}
+          color="text.primary"
+          noWrap
+        >
           {name}
         </Typography>
         <Typography
@@ -1120,14 +1203,7 @@ Integrations.propTypes = {
   canTriage: PropTypes.bool,
 };
 
-// Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
-// `"llm" | "pass" | "deterministic"`. Translate on the way in.
-const EVAL_TYPE_MAP = {
-  llm_judge: "llm",
-  deterministic: "deterministic",
-};
-
-export default function ErrorMetadataPanel({ error }) {
+export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
   const errorSeverity = error?.severity ?? "high";
   const errorAssignee = error?.assignees?.[0] ?? null;
   const [severity, setSeverityLocal] = useState(errorSeverity);
@@ -1156,8 +1232,16 @@ export default function ErrorMetadataPanel({ error }) {
   const canTriage = useCanTriageErrorFeed();
   const readOnlyTriage = Boolean(shared) || !canTriage;
   const { currentOrganizationId } = useOrganization();
-  const { data: orgMembers = [] } = useOrgMembers(
+  const [assigneeSearch, setAssigneeSearch] = useState("");
+  const debouncedAssigneeSearch = useDebounce(assigneeSearch.trim(), 250);
+  const {
+    data: orgMembers = [],
+    hasNextPage: hasMoreMembers = false,
+    fetchNextPage: fetchMoreMembers,
+    isFetchingNextPage: isFetchingMoreMembers = false,
+  } = useOrgMembersInfinite(
     readOnlyTriage ? null : currentOrganizationId,
+    debouncedAssigneeSearch,
   );
   const updateIssue = useUpdateErrorFeedIssue();
 
@@ -1218,7 +1302,6 @@ export default function ErrorMetadataPanel({ error }) {
 
   const qualityScores = (sidebar?.evaluations ?? []).map((ev) => ({
     label: ev.label,
-    type: EVAL_TYPE_MAP[ev.type] ?? ev.type,
     result: ev.result,
     score: ev.score ?? undefined,
     value: ev.value ?? undefined,
@@ -1244,13 +1327,36 @@ export default function ErrorMetadataPanel({ error }) {
         borderLeft: "1px solid",
         borderColor: "divider",
         overflowY: "auto",
+        // Long values truncate inside their rows; the panel never scrolls
+        // sideways (TH-16385).
+        overflowX: "hidden",
         display: "flex",
         flexDirection: "column",
       }}
     >
-      <Stack gap={2.25} sx={{ p: 2, pb: 9 }}>
+      <Stack gap={2.25} sx={{ p: 2, pb: 9, minWidth: 0 }}>
         {/* ── Triage (single source of truth for Status & Severity) ── */}
-        <Section title="Triage">
+        <Section
+          title="Triage"
+          action={
+            onHide && (
+              <Tooltip title="Hide panel" placement="left" arrow>
+                <IconButton
+                  ref={hideButtonRef}
+                  size="small"
+                  aria-label="Hide panel"
+                  onClick={onHide}
+                  sx={{ p: 0.25, mr: -0.5, color: "text.secondary" }}
+                >
+                  <Iconify
+                    icon="solar:double-alt-arrow-right-linear"
+                    width={14}
+                  />
+                </IconButton>
+              </Tooltip>
+            )
+          }
+        >
           <Stack gap={0.9}>
             <FieldRow label="Status">
               {readOnlyTriage ? (
@@ -1325,6 +1431,11 @@ export default function ErrorMetadataPanel({ error }) {
                   current={assignee}
                   onChange={setAssignee}
                   members={orgMembers}
+                  search={assigneeSearch}
+                  onSearchChange={setAssigneeSearch}
+                  hasMore={hasMoreMembers}
+                  isFetchingMore={isFetchingMoreMembers}
+                  onLoadMore={fetchMoreMembers}
                 />
               )}
             </FieldRow>
@@ -1334,7 +1445,9 @@ export default function ErrorMetadataPanel({ error }) {
         {/* ── Issue Details (non-duplicated rail facts; users/traces/project live in header) ── */}
         <Section title="Details">
           <Stack gap={0.7}>
-            {fixLayerLabel && <MetaRow label="Fix layer" value={fixLayerLabel} />}
+            {fixLayerLabel && (
+              <MetaRow label="Fix layer" value={fixLayerLabel} />
+            )}
             {sidebar?.ai_metadata?.trace_id && (
               <MetaRow label="Trace ID" value={sidebar.ai_metadata.trace_id} />
             )}
@@ -1375,7 +1488,9 @@ export default function ErrorMetadataPanel({ error }) {
                     sx={{ p: 0.25, color: "text.secondary" }}
                   >
                     <Iconify
-                      icon={idCopied ? "solar:check-linear" : "solar:copy-linear"}
+                      icon={
+                        idCopied ? "solar:check-linear" : "solar:copy-linear"
+                      }
                       width={13}
                     />
                   </IconButton>
@@ -1385,7 +1500,7 @@ export default function ErrorMetadataPanel({ error }) {
           </Stack>
         </Section>
 
-        {/* ── Verification Checks (calm semantic colours, never red-washed) ── */}
+        {/* ── Verification Checks (coloured by the API's verdict) ── */}
         {sidebarPending ? (
           <Section title="Checks">
             <Stack gap={0.75}>
@@ -1396,39 +1511,8 @@ export default function ErrorMetadataPanel({ error }) {
           </Section>
         ) : (
           qualityScores.length > 0 && (
-            <Section title="Checks">
-              <Stack gap={0.65}>
-                {qualityScores.map((qs) => {
-                  const isConfirmed = qs.result === "CONFIRMED" || qs.value === "Confirmed";
-                  const isPath = qs.result === "INFO" || qs.type === "info";
-                  return (
-                    <FieldRow key={qs.label} label={qs.label}>
-                      <Typography
-                        typography="s3"
-                        fontWeight={500}
-                        color={
-                          isPath
-                            ? "text.primary"
-                            : isConfirmed
-                              ? "status.warning.fg"
-                              : qs.result === "FAIL"
-                                ? "status.danger.fg"
-                                : "status.success.fg"
-                        }
-                        sx={
-                          isPath
-                            ? { fontFamily: "ui-monospace, SFMono-Regular, monospace" }
-                            : undefined
-                        }
-                        noWrap
-                      >
-                        {qs.value || qs.result}
-                      </Typography>
-                    </FieldRow>
-                  );
-                })}
-              </Stack>
-            </Section>
+            <ErrorChecksList key={error.cluster_id} checks={qualityScores} />
+
           )
         )}
 
@@ -1458,7 +1542,11 @@ export default function ErrorMetadataPanel({ error }) {
                 }}
               >
                 <Stack gap={0}>
-                  <Typography typography="s3" fontWeight={600} color="text.secondary">
+                  <Typography
+                    typography="s3"
+                    fontWeight={600}
+                    color="text.secondary"
+                  >
                     Co-occurring issues ({coOccurringIssues.length})
                   </Typography>
                   <Typography typography="s3" color="text.tertiary">
@@ -1515,4 +1603,8 @@ export default function ErrorMetadataPanel({ error }) {
 
 ErrorMetadataPanel.propTypes = {
   error: PropTypes.object,
+  /* Shows a "Hide panel" button beside the Triage heading. */
+  onHide: PropTypes.func,
+  /* Lets the page focus the Hide button after the panel is shown again. */
+  hideButtonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };

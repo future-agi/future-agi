@@ -17,12 +17,12 @@ from agentcc.services.console_models_attestation import (
     AttestationUnavailable,
     issue_attestation,
 )
+from agentcc.services.console_session import signed_in_for_console
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
 UNAVAILABLE_MESSAGE = "The model list is temporarily unavailable. Please retry."
-INTERACTIVE_SESSION = "interactive_session"
 
 
 def _selected(request, header, actual):
@@ -36,10 +36,10 @@ def _selected(request, header, actual):
 
 
 def _attestation(request, organization, workspace, models):
-    if getattr(request, "credential_provenance", None) != INTERACTIVE_SESSION:
+    if workspace is None or not signed_in_for_console(request):
         return None
-    user_id = getattr(getattr(request, "user", None), "pk", None)
-    if workspace is None or user_id is None:
+    # The app asks the same before the permission to run one of them, which is a POST.
+    if not request.user.can_write_to_workspace(workspace):
         return None
     if not (
         _selected(request, "X-Organization-Id", organization.pk)
@@ -49,7 +49,7 @@ def _attestation(request, organization, workspace, models):
     try:
         return issue_attestation(
             models,
-            subject=str(user_id),
+            subject=str(request.user.pk),
             organization_id=str(organization.pk),
             workspace_id=str(workspace.pk),
         )

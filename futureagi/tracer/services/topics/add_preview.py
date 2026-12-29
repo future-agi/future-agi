@@ -1,5 +1,5 @@
-"""How many sessions a topic of a person's own would hold, before it is added
-(E28), and the seed maths the re-sort shares.
+"""How many sessions match a topic of a person's own by their wording, before
+it is added (E28), and the seed maths the re-sort shares.
 
 A topic is described by its name, an optional description and up to three
 example phrases. Those texts are embedded with the model the lens's sessions
@@ -7,8 +7,15 @@ were embedded with (vectors from different models are never compared) and
 blended with the sessions they match best, so the seed reads like the
 sessions do. A session matches when it is at least as close to the seed as a
 session must be to join any topic, and closer to it than to every topic the
-lens already has: the rule the re-sort applies, so the preview shows what the
-re-sort will do.
+lens already has.
+
+That is the rule the re-sort applies only where sessions are read without a
+model. Otherwise it asks the model (``ee.agenthub.topics.claim``) and finds
+far more: on real chats, with each of 77 topics added in turn, this counted
+1,337 of the 9,057 sessions the model (Claude Haiku 5.5) had put in them, and
+none for 31 of the topics; by name alone 746, and none for 44. The preview
+runs while a person types, so it asks no model, and the drawer says that it
+counts wording alone.
 
 The preview reads a sample: up to SAMPLE_PER_DAY sessions a day over the last
 DAYS days, and only their vector for this lens. Each day's count is scaled up
@@ -28,7 +35,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from tracer.services.topics import store
+from tracer.services.topics import night, store
 
 DAYS = 14
 WEEK = 7
@@ -187,9 +194,11 @@ def text_seed(texts: list[str], sample: Sample) -> np.ndarray | None:
 
 def excluded(topic) -> bool:
     """A topic whose sessions go elsewhere, so its centroid is never used:
-    deleted, removed, or split into other topics."""
+    deleted, removed, or split into other topics. One of a nightly run under
+    way is only out of sight (``night``)."""
     ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
-    return bool(topic.deleted or ref.get("removed") or ref.get("split_into"))
+    removed = ref.get("removed") and not night.is_tonights(topic)
+    return bool(topic.deleted or removed or ref.get("split_into"))
 
 
 def unit_vector(vector) -> np.ndarray | None:
@@ -271,9 +280,11 @@ def _scale(sample: Sample, day: date) -> float:
 
 def _current_topics(project, lens: str, unit_ids: list[str]) -> dict[str, tuple]:
     """{unit id: (topic id, name)} for the units' current topics of the lens,
-    following merges; units with no topic are left out (Other)."""
+    following merges; units in no topic or in one that reads as Other are
+    left out."""
     if not unit_ids:
         return {}
+    catch_all = set(store.catch_all_ids(project, lens))
     rows = store.assignments(project, lens, unit_ids=set(unit_ids))
     if hasattr(rows, "select_related"):
         rows = rows.select_related("topic")
@@ -283,6 +294,8 @@ def _current_topics(project, lens: str, unit_ids: list[str]) -> dict[str, tuple]
         if topic is None:
             continue
         topic = store.resolve_topic(topic)
+        if store.reads_as_other(topic, catch_all):
+            continue
         found[str(row.unit_id)] = (str(topic.id), topic.name)
     return found
 

@@ -26,6 +26,7 @@ import {
   useLensPreview,
   useSetupPreview,
 } from "../../api/configApi";
+import { creditsAsUsd, estimateAsUsd } from "../creditUnit";
 import { useLiveRead } from "../liveApi";
 import CustomizeDrawer from "./CustomizeDrawer";
 import { CountBars, InfoTip, StepHeading } from "./customizeParts";
@@ -454,17 +455,17 @@ export default function NewGroupingDrawer({
           {billed && Number.isFinite(startCredits) && (
             <Stack direction="row" alignItems="center" gap={0.5}>
               <Typography variant="s1" color="text.secondary">
-                {`~${formatCount(Math.ceil(startCredits))} credits to start`}
+                {`${estimateAsUsd(startCredits)} to start`}
               </Typography>
               <InfoTip
-                title={`A new Group by option. Sorts the last 30 days, then every new ${units.one}.${Number.isFinite(per1k) ? ` About ${formatCount(per1k)} credits per 1,000 ${units.many}.` : ""}`}
+                title={`A new Group by option. Sorts the last 30 days, then every new ${units.one}.${Number.isFinite(per1k) ? ` About ${creditsAsUsd(per1k)} per 1,000 ${units.many}.` : ""}`}
               />
             </Stack>
           )}
           {pricing.data && !billed && (
             <Stack direction="row" alignItems="center" gap={0.5}>
               <Typography variant="s1" color="text.secondary">
-                No credits on this deployment
+                Not billed on this deployment
               </Typography>
               <InfoTip title="This deployment does not bill credits. Your model provider bills the reads." />
             </Stack>

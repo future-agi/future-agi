@@ -187,40 +187,37 @@ func TestHoldAttemptOfTheSameModelOnADearerProvider(t *testing.T) {
 	})
 }
 
-// Calls to a model with no price hold nothing, so all are admitted; those that
-// fall back to a model with one are held at it, at once.
+// Calls to a model with no price run one at a time, and one that falls back to a
+// model with a price keeps what it holds and is booked at its cost.
 func TestHoldAttemptOfCallsAdmittedWithNoPrice(t *testing.T) {
 	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
 		p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 1}), priceList(map[string]float64{"priced": 0.25}))
 		calls := make([]*models.RequestContext, 50)
 		var wg sync.WaitGroup
+		var admitted atomic.Pointer[models.RequestContext]
+		var n atomic.Int64
 		for i := range calls {
 			calls[i] = holdRulesRC("in-house")
 			wg.Go(func() {
-				if res := p.ProcessRequest(context.Background(), calls[i]); res.Error != nil {
-					t.Errorf("call %d refused: %s", i, res.Error.Message)
+				if res := p.ProcessRequest(context.Background(), calls[i]); res.Error == nil {
+					admitted.Store(calls[i])
+					n.Add(1)
 				}
 			})
 		}
 		wg.Wait()
+		if n.Load() != 1 {
+			t.Fatalf("%d calls with no price were admitted at once, want 1", n.Load())
+		}
+		wantHeld(t, p, 1, nil)
+		rc := admitted.Load()
+		if err := moveTo(p, rc, "priced"); err != nil {
+			t.Fatalf("the move to a model with a price was refused: %s", err.Message)
+		}
+		wantHeld(t, p, 1, nil)
+		settle(p, rc, "0.25")
 		wantHeld(t, p, 0, nil)
-
-		var moved atomic.Int64
-		for _, rc := range calls {
-			wg.Go(func() {
-				if moveTo(p, rc, "priced") == nil {
-					moved.Add(1)
-				}
-			})
-		}
-		wg.Wait()
-		if n := moved.Load(); n != 4 {
-			t.Errorf("%d calls of $0.25 were sent to the fallback on a $1 limit, want 4", n)
-		}
-		for _, rc := range calls {
-			rc.RunFinalizers()
-		}
-		wantHeld(t, p, 0, nil)
+		wantSpend(t, p, 0.25)
 	})
 }
 

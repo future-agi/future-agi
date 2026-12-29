@@ -9,6 +9,7 @@ a period: a run in that list covers its requests in the period.
 from datetime import timedelta
 from typing import Any
 
+from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import (
     Count,
     DateTimeField,
@@ -62,7 +63,7 @@ _SORT_KEYS = {
         "total_tokens",
         "duration",
     )
-} | {"agent_id": Min("agent_id")}
+} | {"agent_id": ArrayAgg("agent_id", filter=Q(agent_id__gt=""), order_by="started_at")}
 ORDERINGS = [sign + key for key in _SORT_KEYS for sign in ("-", "")]
 DEFAULT_ORDERING = "-last_request_at"
 
@@ -95,12 +96,14 @@ def run_ids(
     logs = logs.filter(agent_run_id__gt="")
     if search:
         logs = _search(logs, search)
-    key = F("sort_key")
+    name = ordering.lstrip("-")
+    # Of a run's agents the list shows the first one, so it sorts by that one.
+    key = F("sort_key__0" if name == "agent_id" else "sort_key")
     order = key.desc if ordering.startswith("-") else key.asc
     ids: QuerySet = (
         logs.order_by()
         .values("agent_run_id")
-        .annotate(sort_key=_SORT_KEYS[ordering.lstrip("-")])
+        .annotate(sort_key=_SORT_KEYS[name])
         .order_by(order(nulls_last=True), "agent_run_id")
         .values_list("agent_run_id", flat=True)
     )
@@ -132,6 +135,8 @@ def runs(logs: QuerySet, ids: list[str]) -> list[dict[str, Any]]:
         .order_by("first_used_at", "agent_step", "model")
     )
     for row in named:
+        if row["agent_run_id"] not in found:
+            continue  # its first call was stored after the totals were read
         run = found[row["agent_run_id"]]
         for name, column in _FIRST_OF.items():
             run[name] = run[name] or row[column] or ""

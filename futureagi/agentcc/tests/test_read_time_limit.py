@@ -42,6 +42,8 @@ def _sleep(*args, **kwargs):
 
 # Where each page starts its first query on the log tables.
 PAGES = {
+    "/agentcc/agent-runs/": "agentcc.views.agent_runs.run_ids",
+    "/agentcc/agent-runs/summary/?run_id=run-1": "agentcc.views.agent_runs.run_summary",
     "/agentcc/analytics/overview/": "agentcc.views.analytics.get_overview_kpis",
     "/agentcc/analytics/usage-timeseries/": "agentcc.views.analytics.get_usage_timeseries",
     "/agentcc/analytics/cost-breakdown/": "agentcc.views.analytics.get_cost_breakdown",

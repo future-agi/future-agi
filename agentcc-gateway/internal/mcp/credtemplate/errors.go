@@ -13,12 +13,22 @@ import (
 type Error struct {
 	Field  string
 	Reason string
+	// AppChanged says that nothing is wrong with the credential: the app of a
+	// server added from the catalog has left it since, or is in it at another
+	// major version. That server alone is not served.
+	AppChanged bool
 }
 
 func (e *Error) Error() string { return e.Field + ": " + e.Reason }
 
 func refuse(field, format string, args ...any) *Error {
 	return &Error{Field: field, Reason: fmt.Sprintf(format, args...)}
+}
+
+func appChanged(format string, args ...any) *Error {
+	e := refuse("catalog_ref", format, args...)
+	e.AppChanged = true
+	return e
 }
 
 // scrubbedError is an error of the inner transport whose text carried a

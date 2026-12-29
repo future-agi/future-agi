@@ -1692,7 +1692,13 @@ EvalCard.propTypes = { ev: PropTypes.object, spanLabel: PropTypes.string };
 
 /* ── AnnotationsTabContent — uses ScoresListSection ── */
 
-const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
+const AnnotationsTabContent = ({
+  spanId,
+  traceId,
+  projectId,
+  onAction,
+  canEdit = true,
+}) => (
   <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
     <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
       <ScoresListSection
@@ -1704,7 +1710,7 @@ const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
         title=""
         openQueueItemOnRowClick
         renderActions={
-          onAction ? (
+          onAction && canEdit ? (
             <Button
               size="small"
               variant="outlined"
@@ -1729,6 +1735,7 @@ AnnotationsTabContent.propTypes = {
   traceId: PropTypes.string,
   projectId: PropTypes.string,
   onAction: PropTypes.func,
+  canEdit: PropTypes.bool,
 };
 
 /* ── EventCard — formatted event display ── */
@@ -2232,6 +2239,7 @@ const SpanDetailPane = ({
   initialEvalFocus = false,
   drawerOpen = true,
   readOnly = false,
+  canEdit = true,
   skillCoverage = null,
 }) => {
   const [activeTab, setActiveTab] = useState("preview");
@@ -2273,10 +2281,15 @@ const SpanDetailPane = ({
   );
 
   const span = getSpan(entry);
-  const spanAttributes = span?.span_attributes || span?.eval_attributes || {};
-  const metadata = span?.metadata || {};
-  // Merge span_attributes + metadata for the Attributes table
-  const attributes = { ...metadata, ...spanAttributes };
+  // Merge span_attributes + metadata for the Attributes table. The object stays
+  // the same for a span, so the preview reads its messages once.
+  const attributes = useMemo(
+    () => ({
+      ...(span?.metadata || {}),
+      ...(span?.span_attributes || span?.eval_attributes || {}),
+    }),
+    [span],
+  );
   const input = span?.input;
   const output = span?.output;
   const spanEvents = span?.span_events || [];
@@ -2534,7 +2547,7 @@ const SpanDetailPane = ({
           traceId={span?.trace}
           spanId={span?.id}
           projectId={projectId}
-          readOnly={readOnly}
+          readOnly={readOnly || !canEdit}
         />
       </Box>
 
@@ -2840,6 +2853,7 @@ const SpanDetailPane = ({
             traceId={span?.trace}
             projectId={projectId}
             onAction={onAction}
+            canEdit={canEdit}
           />
         )}
 
@@ -2903,30 +2917,9 @@ const AttrValueCell = ({
 }) => {
   const clips = useSpanClips();
   const matches = clips?.paths.get(JSON.stringify(parts));
-  const carrier = parts.length === 1 && parts[0] === "fi.attachment.refs";
-  // The reference carrier as stored text: show the text, then its decoded
-  // references as a list whose entries can hold their placed clips.
-  if (carrier && clips?.refs && typeof value === "string")
-    return (
-      <>
-        <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>
-          {value}
-        </Typography>
-        <AttrValueCell
-          value={clips.refs}
-          expanded={expanded}
-          onToggle={onToggle}
-          path={path}
-          parts={parts}
-        />
-      </>
-    );
   // A value that names an attachment is plain text, never a media element;
   // clips placed at this path play beside it.
-  if (
-    matches ||
-    (reservedClipValue(parts, value) && !(carrier && Array.isArray(value)))
-  )
+  if (matches || reservedClipValue(parts, value))
     return (
       <Box sx={{ overflowWrap: "anywhere" }}>
         <Typography variant="caption">
@@ -3517,6 +3510,7 @@ SpanDetailPane.propTypes = {
   initialEvalFocus: PropTypes.bool,
   drawerOpen: PropTypes.bool,
   readOnly: PropTypes.bool,
+  canEdit: PropTypes.bool,
   // From the trace's skills read (SKILL-TRACES §6.6 endpoint 7): the ids of
   // spans that started before the first load, and that skill's name.
   skillCoverage: PropTypes.shape({

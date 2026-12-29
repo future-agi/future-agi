@@ -1135,8 +1135,11 @@ export const AccountsOrganizationInviteCancelDeleteResponse = zod.object({
 
 /**
  * POST /accounts/organization/invite/resend/
-Resets expiration and resends the invite email.
+Resets expiration and resends the invite email. With ``send_email`` false
+no email goes out, and an invite link the members list shows is replaced.
  */
+export const accountsOrganizationInviteResendCreateBodySendEmailDefault = true;
+
 export const AccountsOrganizationInviteResendCreateBody = zod.object({
   invite_id: zod.guid(),
   org_level: zod
@@ -1148,12 +1151,44 @@ export const AccountsOrganizationInviteResendCreateBody = zod.object({
       zod.literal(1),
     ])
     .optional(),
+  workspace_access: zod
+    .array(
+      zod
+        .object({
+          workspace_id: zod.guid(),
+          level: zod
+            .union([
+              zod.literal(8),
+              zod.literal(3),
+              zod.literal(2),
+              zod.literal(1),
+            ])
+            .optional(),
+        })
+        .describe('List of {"workspace_id": "<uuid>", "level": <int>}.'),
+    )
+    .optional()
+    .describe(
+      'The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {"workspace_id": "<uuid>", "level": <int>}. Without it they stay as they are.',
+    ),
+  send_email: zod
+    .boolean()
+    .default(accountsOrganizationInviteResendCreateBodySendEmailDefault)
+    .describe(
+      "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
+    ),
 });
 
 export const AccountsOrganizationInviteResendCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     message: zod.string().min(1),
+    can_send_email: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them.",
+      ),
   }),
 });
 
@@ -4754,6 +4789,7 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
     avg_latency_ms: zod.number(),
     unique_users: zod.number(),
     unique_api_keys: zod.number(),
+    active_accounts: zod.number(),
   }),
   by_account: zod.array(
     zod.object({
@@ -4763,8 +4799,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       scope: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       top_model: zod.string(),
     }),
   ),
@@ -4775,8 +4814,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       name: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       account_count: zod.number(),
     }),
   ),
@@ -4787,8 +4829,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       key_prefix: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       account_count: zod.number(),
     }),
   ),
@@ -5692,14 +5737,18 @@ export const AgentccAgentKeysAdoptCreateResponse = zod.object({
 });
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const AgentccAgentKeysGrantsListParams = zod.object({
   parent_id: zod.string(),
 });
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const AgentccAgentKeysGrantsCreateParams = zod.object({
   parent_id: zod.string(),
@@ -5727,19 +5776,34 @@ export const AgentccAgentKeysGrantsDeleteParams = zod.object({
  * Runs with a request in the period, added up over that period.
  */
 
+export const agentccAgentRunsListQueryDaysDefault = 7;
+export const agentccAgentRunsListQueryDaysMax = 3650;
+
 export const agentccAgentRunsListQueryOrderingDefault = `-last_request_at`;
 
 export const AgentccAgentRunsListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional().describe("Runs per page."),
+  as_of: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.",
+    ),
+  days: zod
+    .number()
+    .min(1)
+    .max(agentccAgentRunsListQueryDaysMax)
+    .default(agentccAgentRunsListQueryDaysDefault)
+    .describe("Length of the period up to its end, without a started_after."),
   started_after: zod.iso
     .datetime({ offset: true })
     .optional()
-    .describe("Start of the period; 7 days before its end by default."),
+    .describe("Start of the period."),
   started_before: zod.iso
     .datetime({ offset: true })
     .optional()
-    .describe("End of the period; now by default."),
+    .describe("End of the period; as_of by default."),
   search: zod
     .string()
     .optional()
@@ -5800,6 +5864,9 @@ export const AgentccAgentRunsListResponse = zod.object({
       models: zod.array(zod.string().min(1)),
     }),
   ),
+  as_of: zod.iso
+    .datetime({ offset: true })
+    .describe("When the list was read; send it back with the next pages."),
   total_pages: zod.number().optional(),
   current_page: zod.number().optional(),
 });
@@ -6487,6 +6554,12 @@ export const AgentccAnalyticsOverviewQueryParams = zod.object({
     .max(agentccAnalyticsOverviewQueryApiKeyIdMax)
     .optional()
     .describe("Gateway key id (not the API key's UUID primary key)."),
+  cache_savings: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Answer only what the answers served from the cache had cost, without the other figures.",
+    ),
 });
 
 export const AgentccAnalyticsOverviewResponseItem = zod.object({
@@ -7361,9 +7434,10 @@ export const AgentccConnectLinksConfirmCreateResponse = zod.object({
 });
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const AgentccConnectorsAppsAddCreateParams = zod.object({
   app_id: zod.string(),
@@ -7371,7 +7445,6 @@ export const AgentccConnectorsAppsAddCreateParams = zod.object({
 
 export const agentccConnectorsAppsAddCreateBodyProviderMax = 64;
 
-export const agentccConnectorsAppsAddCreateBodyModeDefault = `agent`;
 export const agentccConnectorsAppsAddCreateBodyUrlVariablesMaxOne = 253;
 
 export const agentccConnectorsAppsAddCreateBodyUrlVariablesDefault = {};
@@ -7389,9 +7462,7 @@ export const AgentccConnectorsAppsAddCreateBody = zod.object({
     .string()
     .max(agentccConnectorsAppsAddCreateBodyProviderMax)
     .optional(),
-  mode: zod
-    .enum(["agent", "user"])
-    .default(agentccConnectorsAppsAddCreateBodyModeDefault),
+  mode: zod.enum(["agent", "user"]).optional(),
   url_variables: zod
     .record(
       zod.string(),
@@ -7439,14 +7510,62 @@ export const AgentccConnectorsAppsAddCreateResponse = zod.object({
     billing_mode: zod.string(),
     version: zod.number(),
     gateway_synced: zod.boolean(),
-    probe: zod.record(zod.string(), zod.string()).optional(),
+    gateway_warning: zod.string().min(1).optional(),
+    app: zod.string().min(1),
+    mode: zod.enum(["agent", "user"]),
+    credential: zod
+      .looseObject({})
+      .describe(
+        "How the provider takes its credential, and whether one is connected; never a key.",
+      ),
+    virtual_server: zod.object({
+      slug: zod.string().min(1),
+      id: zod.string().min(1),
+    }),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        title: zod.string(),
+        description: zod.string(),
+        read_only: zod.boolean(),
+        destructive: zod.boolean(),
+        idempotent: zod.boolean(),
+        open_world: zod.boolean(),
+        gateway_posture: zod.string().min(1),
+        reason: zod.string().min(1),
+      }),
+    ),
+    mcp_enabled: zod.boolean(),
+    mcp_turned_on: zod.boolean(),
+    url_variables: zod.record(zod.string(), zod.string().min(1)),
+    part_values: zod.record(zod.string(), zod.string().min(1)).optional(),
+    baseline: zod
+      .object({
+        tool_count: zod.number(),
+        tools_hash: zod.string().min(1),
+      })
+      .optional()
+      .describe("The tools as first listed; absent for a sign-in."),
+    start_url: zod.string().min(1).optional(),
+    auth_mode: zod.string().min(1).optional(),
+    billing_model: zod.string().min(1).optional(),
+    platform_key_source: zod.string().min(1).optional(),
+    probe: zod
+      .object({
+        tool_count: zod.number(),
+        tools_hash: zod.string().min(1),
+        ok: zod.boolean(),
+      })
+      .optional()
+      .describe("The listing again, for a request with probe."),
   }),
 });
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const AgentccConnectorsAppsAddDeleteParams = zod.object({
   app_id: zod.string(),
@@ -7461,6 +7580,7 @@ export const AgentccConnectorsAppsAddDeleteResponse = zod.object({
     revoked_credentials: zod.array(zod.string().min(1)),
     version: zod.number(),
     gateway_synced: zod.boolean(),
+    gateway_warning: zod.string().min(1).optional(),
   }),
 });
 
@@ -7499,6 +7619,12 @@ export const AgentccConnectorsAppsOauthListResponse = zod.object({
     configured: zod.boolean(),
     mode: zod.enum(["shared", "per_user"]),
     registration: zod.enum(["dcr", "manual"]),
+    app_registration_off: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Whether vendors that would register Future AGI by themselves may not do so on this deployment, so that the app needs the organization's own OAuth app.",
+      ),
     has_secret: zod.boolean(),
     discovery_url: zod.string().min(1),
     redirect_uri: zod.string().min(1),
@@ -7925,8 +8051,18 @@ export const AgentccConnectorsVirtualBundlesCreateBody = zod.object({
   mode: zod
     .enum(["search", "direct", "router"])
     .default(agentccConnectorsVirtualBundlesCreateBodyModeDefault),
-  require_approval_for_write: zod.boolean().optional(),
-  approval_policy: zod.record(zod.string(), zod.string()).optional(),
+  require_approval_for_write: zod
+    .boolean()
+    .optional()
+    .describe(
+      'Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {"mode": "none"}.',
+    ),
+  approval_policy: zod
+    .record(zod.string(), zod.string())
+    .optional()
+    .describe(
+      '{"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.',
+    ),
   allowed_groups: zod
     .array(
       zod
@@ -7951,6 +8087,16 @@ export const AgentccConnectorsVirtualBundlesCreateResponse = zod.object({
     require_approval_for_write: zod.boolean(),
     approval: zod.record(zod.string(), zod.string()).optional(),
     allowed_groups: zod.array(zod.string().min(1)).optional(),
+    closed_tools: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star.",
+      ),
+    waiting_tools: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools.",
+      ),
     version: zod.number(),
     gateway_synced: zod.boolean(),
     gateway_warning: zod.string().min(1).optional(),
@@ -8347,6 +8493,8 @@ export const AgentccEmailAlertsListResponse = zod.object({
       last_error: zod.string().min(1).optional(),
       last_error_at: zod.iso.datetime({ offset: true }).optional(),
       delivery_worker_available: zod.string().optional(),
+      certificate_unverified: zod.string().optional(),
+      delivery_unconfirmed: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -8482,6 +8630,8 @@ export const AgentccEmailAlertsReadResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -8612,6 +8762,8 @@ export const AgentccEmailAlertsUpdateResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -8746,6 +8898,8 @@ export const AgentccEmailAlertsPartialUpdateResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -8892,6 +9046,22 @@ export const AgentccGatewaysListResponse = zod.object({
         .optional()
         .describe(
           "Whether this console can submit a batch job through the gateway.",
+        ),
+      config_delivery: zod
+        .object({
+          skipped: zod
+            .boolean()
+            .describe(
+              "Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it.",
+            ),
+          error: zod
+            .string()
+            .min(1)
+            .describe("Why the config was skipped, or null."),
+        })
+        .optional()
+        .describe(
+          "Whether the gateway skipped the organization's active config.",
         ),
     }),
   ),
@@ -9084,6 +9254,22 @@ export const AgentccGatewaysReadResponse = zod.object({
       .describe(
         "Whether this console can submit a batch job through the gateway.",
       ),
+    config_delivery: zod
+      .object({
+        skipped: zod
+          .boolean()
+          .describe(
+            "Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it.",
+          ),
+        error: zod
+          .string()
+          .min(1)
+          .describe("Why the config was skipped, or null."),
+      })
+      .optional()
+      .describe(
+        "Whether the gateway skipped the organization's active config.",
+      ),
   }),
 });
 
@@ -9159,6 +9345,12 @@ export const AgentccGatewaysConfigResponse = zod.object({
         default_timeout: zod.number(),
         max_concurrent: zod.number(),
         conn_pool_size: zod.number(),
+        pass_unknown_options: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+          ),
         has_api_key: zod.boolean().optional(),
         key_hint: zod
           .object({
@@ -9185,6 +9377,29 @@ export const AgentccGatewaysConfigResponse = zod.object({
         mode: zod.string().min(1).optional(),
       })
       .optional(),
+    log_retention: zod
+      .object({
+        days: zod
+          .number()
+          .describe(
+            "privacy.retention.request_log_days of the settings, or null.",
+          ),
+        deletes: zod
+          .boolean()
+          .describe(
+            "Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again.",
+          ),
+        oldest_log_at: zod.iso
+          .datetime({ offset: true })
+          .describe("When the oldest gateway log is from."),
+      })
+      .optional(),
+    waiting_tag_budgets: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again.",
+      ),
     gateway: zod.object({
       status: zod.string().min(1),
       deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
@@ -9211,6 +9426,13 @@ export const AgentccGatewaysGetBatchResponse = zod.object({
     total: zod.number(),
     max_concurrency: zod.number(),
     created_at: zod.iso.datetime({ offset: true }),
+    counts: zod
+      .object({
+        completed: zod.number(),
+        failed: zod.number(),
+        cancelled: zod.number(),
+      })
+      .optional(),
     completed_at: zod.iso.datetime({ offset: true }).optional(),
     expires_at: zod.iso.datetime({ offset: true }).optional(),
     error_code: zod.string().min(1).optional(),
@@ -9431,7 +9653,7 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     servers: zod
       .array(zod.looseObject({}))
       .describe(
-        "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
+        "Organization server configurations, each with an id and status. A server the gateway has called also has healthy, tool_count, last_error and last_refreshed_at; without healthy it is only saved.",
       ),
     reason: zod.string().min(1).optional(),
     deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
@@ -9441,6 +9663,12 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     features: zod
       .object({
         approvals: zod.boolean().optional(),
+        approval_store: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
+          ),
         virtual_servers: zod
           .boolean()
           .describe(
@@ -9449,6 +9677,36 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
         catalog: zod.boolean().optional(),
         credential_vault: zod.boolean().optional(),
         client_oauth: zod.boolean().optional(),
+        upstream_oauth: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether people can sign in to connector apps and MCP servers with an account at the vendor.",
+          ),
+        k2_apps: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the Google and Microsoft sign-in apps are offered.",
+          ),
+        connector_oauth_callback_v2: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether a finished sign-in leads back to the app it was for.",
+          ),
+        tool_call_explorer: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether this deployment lists MCP tool calls in the Call log.",
+          ),
+        tool_call_download: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the Call log can be exported as a file. Off when the Call log is off.",
+          ),
         siem_export: zod.boolean().optional(),
       })
       .optional(),
@@ -9501,8 +9759,27 @@ export const AgentccGatewaysProvidersResponse = zod.object({
           ),
         models: zod.array(zod.looseObject({})).optional(),
         request_count: zod.number().optional(),
-        avg_latency: zod.number().optional(),
+        avg_latency: zod
+          .union([
+            zod
+              .number()
+              .describe(
+                "In milliseconds; null when none of the requests reached the provider.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
         error_rate: zod.number().optional(),
+        recent_calls: zod
+          .number()
+          .optional()
+          .describe(
+            "Your organization's own requests to the provider in the last 5 minutes.",
+          ),
+        recent_failures: zod
+          .number()
+          .optional()
+          .describe("How many of recent_calls failed at the provider."),
         pushed: zod
           .boolean()
           .optional()
@@ -9541,7 +9818,27 @@ export const AgentccGatewaysReloadResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9569,7 +9866,27 @@ export const AgentccGatewaysRemoveBudgetResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9597,7 +9914,27 @@ export const AgentccGatewaysRemoveMcpServerResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9624,7 +9961,27 @@ export const AgentccGatewaysRemoveProviderResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9656,7 +10013,27 @@ export const AgentccGatewaysSetBudgetResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9891,7 +10268,27 @@ export const AgentccGatewaysToggleGuardrailResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9915,7 +10312,7 @@ export const AgentccGatewaysUpdateAlertChannelBody = zod.object({
   channel: zod
     .object({
       name: zod.string().min(1),
-      type: zod.enum(["webhook", "slack", "log"]),
+      type: zod.enum(["webhook", "slack", "teams", "log"]),
       url: zod.string().optional(),
       headers: zod.record(zod.string(), zod.string()).optional(),
     })
@@ -9934,7 +10331,27 @@ export const AgentccGatewaysUpdateAlertChannelResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10013,7 +10430,27 @@ export const AgentccGatewaysUpdateConfigResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10045,7 +10482,27 @@ export const AgentccGatewaysUpdateGuardrailCreateResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10072,7 +10529,27 @@ export const AgentccGatewaysUpdateGuardrailDeleteResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10105,15 +10582,36 @@ export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
 });
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
+nothing is saved.
+ * @summary Add a server, or replace the one with this ID.
  */
 export const AgentccGatewaysUpdateMcpServerParams = zod.object({
   id: zod.string(),
@@ -10125,6 +10623,12 @@ export const AgentccGatewaysUpdateMcpServerBody = zod.object({
     zod.string(),
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
+  add_only: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
+    ),
 });
 
 export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
@@ -10141,7 +10645,27 @@ export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
     config_saved: zod.boolean(),
@@ -10174,7 +10698,27 @@ export const AgentccGatewaysUpdateProviderResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10966,6 +11510,15 @@ export const AgentccManagedCreditsListResponse = zod.object({
       threshold_usd: zod.number(),
       amount_usd: zod.number(),
       disabled_reason: zod.string(),
+      payment_method_id: zod
+        .string()
+        .describe("The card the saved authorization names."),
+      daily_count_cap: zod
+        .number()
+        .describe("The most automatic reloads in one UTC day."),
+      daily_amount_cap_usd: zod
+        .number()
+        .describe("The most they add together in one UTC day."),
       consent_version: zod.string().min(1).optional(),
       consent_terms: zod.string().min(1).optional(),
     }),
@@ -11060,6 +11613,11 @@ export const AgentccManagedCreditsAdjustCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -11255,6 +11813,11 @@ export const AgentccManagedCreditsEntriesListResponse = zod.object({
           ),
         cost_source: zod.string(),
         stripe_ref: zod.string(),
+        payment_id: zod
+          .string()
+          .describe(
+            "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+          ),
       }),
     ),
     next_cursor: zod.string().min(1),
@@ -11342,6 +11905,11 @@ export const AgentccManagedCreditsGrantCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -11449,6 +12017,11 @@ export const AgentccManagedCreditsRefundCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -11502,6 +12075,15 @@ export const AgentccManagedCreditsSettingsListResponse = zod.object({
       threshold_usd: zod.number(),
       amount_usd: zod.number(),
       disabled_reason: zod.string(),
+      payment_method_id: zod
+        .string()
+        .describe("The card the saved authorization names."),
+      daily_count_cap: zod
+        .number()
+        .describe("The most automatic reloads in one UTC day."),
+      daily_amount_cap_usd: zod
+        .number()
+        .describe("The most they add together in one UTC day."),
       consent_version: zod.string().min(1).optional(),
       consent_terms: zod.string().min(1).optional(),
     }),
@@ -11517,6 +12099,8 @@ export const agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMin = 
 export const agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax = 1000000000;
 
 export const agentccManagedCreditsSettingsUpdateBodyAutoReloadConsentVersionMax = 64;
+
+export const agentccManagedCreditsSettingsUpdateBodyAutoReloadPaymentMethodIdMax = 255;
 
 export const agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMin = 0;
 export const agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMax = 1000000000;
@@ -11546,6 +12130,13 @@ export const AgentccManagedCreditsSettingsUpdateBody = zod.object({
       .optional()
       .describe(
         "Send exactly auto-reload-v1 after acknowledging: I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits. These charges may occur without me being present. I can stop future auto-reloads by disabling auto-reload in my credit settings; a payment already initiated may still complete. Required on EVERY enabled settings save, including changes to amount or threshold; omitted when disabling. Missing consent returns 400 auto_reload_consent_required; a stale version returns 400 auto_reload_consent_outdated. No default is assumed.",
+      ),
+    payment_method_id: zod
+      .string()
+      .max(agentccManagedCreditsSettingsUpdateBodyAutoReloadPaymentMethodIdMax)
+      .optional()
+      .describe(
+        "The saved card shown beside the authorization. The save is refused with 400 payment_method_changed when another card is the default by then. Omitted, a reload that is on keeps its card.",
       ),
     threshold_usd: zod
       .number()
@@ -11581,6 +12172,15 @@ export const AgentccManagedCreditsSettingsUpdateResponse = zod.object({
       threshold_usd: zod.number(),
       amount_usd: zod.number(),
       disabled_reason: zod.string(),
+      payment_method_id: zod
+        .string()
+        .describe("The card the saved authorization names."),
+      daily_count_cap: zod
+        .number()
+        .describe("The most automatic reloads in one UTC day."),
+      daily_amount_cap_usd: zod
+        .number()
+        .describe("The most they add together in one UTC day."),
       consent_version: zod.string().min(1).optional(),
       consent_terms: zod.string().min(1).optional(),
     }),
@@ -12644,6 +13244,7 @@ export const AgentccMcpConnectListResponse = zod.object({
             .enum([
               "org_oauth_app",
               "platform_oauth_app",
+              "registers_by_itself",
               "org_oauth_app_required",
               "oauth_client_unreadable",
               "client_not_confirmed",
@@ -12656,7 +13257,7 @@ export const AgentccMcpConnectListResponse = zod.object({
               "microsoft_coming_soon",
             ])
             .describe(
-              "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+              "Why the state is what it is. registers_by_itself: an Owner or Admin set the app up, and its vendor registers Future AGI as a client. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
             ),
         }),
         start_url: zod
@@ -13326,6 +13927,8 @@ export const AgentccMcpRunsStopCreateResponse = zod.object({
   max_calls: zod.number(),
   on_breach: zod.string(),
   paused: zod.boolean(),
+  stopped_scopes: zod.array(zod.string().min(1)),
+  scopes_left: zod.array(zod.string().min(1)),
 });
 
 /**
@@ -14122,6 +14725,15 @@ export const AgentccOrgConfigsListResponse = zod.object({
       cache: zod.looseObject({}).optional(),
       rate_limiting: zod.looseObject({}).optional(),
       budgets: zod.looseObject({}).optional(),
+      effective_org_budget: zod
+        .object({
+          level: zod.string().min(1),
+          limit: zod.number(),
+          period: zod.string().min(1),
+          action: zod.string().min(1),
+          throttle_rpm: zod.number().optional(),
+        })
+        .optional(),
       cost_tracking: zod.looseObject({}).optional(),
       ip_acl: zod.looseObject({}).optional(),
       alerting: zod.looseObject({}).optional(),
@@ -14140,6 +14752,63 @@ export const AgentccOrgConfigsListResponse = zod.object({
       change_description: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
+      created_by_name: zod
+        .union([
+          zod
+            .string()
+            .min(1)
+            .describe(
+              "Who saved the version, by the same rule as last_activation.by.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      last_activation: zod
+        .union([
+          zod
+            .object({
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.union([
+                zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "The person's name, or the email of an account without one. Null for readers who are no Owner or Admin, and when the account no longer exists.",
+                  ),
+                zod.null(),
+              ]),
+              from_version: zod.union([
+                zod.number().describe("The version that was in use before."),
+                zod.null(),
+              ]),
+            })
+            .describe(
+              "The last time the version was put back into use, null when it never was.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      last_guardrail_change: zod
+        .union([
+          zod
+            .object({
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.union([
+                zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "Who it was, by the same rule as last_activation.by.",
+                  ),
+                zod.null(),
+              ]),
+            })
+            .describe(
+              "The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
   next_before_version: zod
@@ -14153,12 +14822,22 @@ export const AgentccOrgConfigsListResponse = zod.object({
 /**
  * Create a new config version. Auto-increments version and activates it.
  */
+
 export const AgentccOrgConfigsCreateBody = zod.object({
   guardrails: zod.looseObject({}).optional(),
   routing: zod.looseObject({}).optional(),
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14203,6 +14882,15 @@ export const AgentccOrgConfigsActiveResponse = zod.object({
       cache: zod.looseObject({}).optional(),
       rate_limiting: zod.looseObject({}).optional(),
       budgets: zod.looseObject({}).optional(),
+      effective_org_budget: zod
+        .object({
+          level: zod.string().min(1),
+          limit: zod.number(),
+          period: zod.string().min(1),
+          action: zod.string().min(1),
+          throttle_rpm: zod.number().optional(),
+        })
+        .optional(),
       cost_tracking: zod.looseObject({}).optional(),
       ip_acl: zod.looseObject({}).optional(),
       alerting: zod.looseObject({}).optional(),
@@ -14310,6 +14998,15 @@ export const AgentccOrgConfigsReadResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14343,6 +15040,15 @@ export const AgentccOrgConfigsUpdateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14368,6 +15074,15 @@ export const AgentccOrgConfigsUpdateResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14401,6 +15116,15 @@ export const AgentccOrgConfigsPartialUpdateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14426,6 +15150,15 @@ export const AgentccOrgConfigsPartialUpdateResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14466,6 +15199,15 @@ export const AgentccOrgConfigsActivateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14498,6 +15240,15 @@ export const AgentccOrgConfigsDiffResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -17345,6 +18096,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryListQueryPageSizeMax = 1000;
 
@@ -17355,6 +18112,18 @@ export const AgentccSpendSummaryListQueryParams = zod.object({
     .optional()
     .describe(
       "Answer for this organization only. orgs is empty when it has no spend.",
+    ),
+  since: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started at this time or later.",
+    ),
+  until: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started before this time.",
     ),
   page_size: zod
     .number()
@@ -17375,6 +18144,14 @@ export const AgentccSpendSummaryListResponse = zod.object({
   result: zod.object({
     period: zod.enum(["daily", "weekly", "monthly", "total"]),
     period_start: zod.iso.datetime({ offset: true }),
+    since: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
+    until: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
     orgs: zod.record(
       zod.string(),
       zod.object({
@@ -17384,6 +18161,24 @@ export const AgentccSpendSummaryListResponse = zod.object({
         per_model: zod.record(zod.string(), zod.number()),
       }),
     ),
+    organization_spend: zod
+      .number()
+      .optional()
+      .describe(
+        "What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only.",
+      ),
+    tag_spend: zod
+      .record(zod.string(), zod.number())
+      .optional()
+      .describe(
+        "What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.",
+      ),
+    tag_spend_since: zod
+      .record(zod.string(), zod.iso.datetime({ offset: true }))
+      .optional()
+      .describe(
+        "For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.",
+      ),
     next_cursor: zod
       .string()
       .optional()
@@ -24263,6 +25058,12 @@ export const ModelHubAnnotationQueuesExportToDatasetResponse = zod.object({
     dataset_name: zod.string().min(1),
     rows_created: zod.number(),
     columns: zod.array(zod.string().min(1)),
+    rows_refused: zod
+      .number()
+      .describe(
+        "Items not written because their full input or output is unavailable (only a preview is stored).",
+      ),
+    refused_item_ids: zod.array(zod.guid()),
   }),
 });
 
@@ -24851,7 +25652,7 @@ export const ModelHubAnnotationQueuesAutomationRulesListResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -25038,7 +25839,7 @@ export const ModelHubAnnotationQueuesAutomationRulesCreateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -25207,7 +26008,7 @@ export const ModelHubAnnotationQueuesAutomationRulesReadResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -25383,7 +26184,7 @@ export const ModelHubAnnotationQueuesAutomationRulesUpdateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -25548,7 +26349,7 @@ export const ModelHubAnnotationQueuesAutomationRulesUpdateResponse = zod.object(
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -25731,7 +26532,7 @@ export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateBody =
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -25906,7 +26707,7 @@ export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateResponse =
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -26051,6 +26852,10 @@ export const ModelHubAnnotationQueuesAutomationRulesEvaluateResponse =
       duplicates: zod.number(),
       truncated: zod.boolean().optional(),
       error: zod.string().optional(),
+      sampled: zod.number().optional(),
+      failed: zod.number().optional(),
+      deferred: zod.number().optional(),
+      outcome: zod.enum(["complete", "partial"]).optional(),
     }),
   });
 
@@ -26078,6 +26883,10 @@ export const ModelHubAnnotationQueuesAutomationRulesPreviewResponse =
       duplicates: zod.number(),
       truncated: zod.boolean().optional(),
       error: zod.string().optional(),
+      sampled: zod.number().optional(),
+      failed: zod.number().optional(),
+      deferred: zod.number().optional(),
+      outcome: zod.enum(["complete", "partial"]).optional(),
     }),
   });
 
@@ -26497,7 +27306,7 @@ export const ModelHubAnnotationQueuesItemsAddItemsBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -26739,8 +27548,16 @@ export const ModelHubAnnotationQueuesItemsBulkRemoveParams = zod.object({
   queue_id: zod.string(),
 });
 
+export const modelHubAnnotationQueuesItemsBulkRemoveBodyDryRunDefault = false;
+
 export const ModelHubAnnotationQueuesItemsBulkRemoveBody = zod.object({
   item_ids: zod.array(zod.guid()).min(1),
+  dry_run: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesItemsBulkRemoveBodyDryRunDefault)
+    .describe(
+      "Only count the items and answers a removal takes; remove nothing.",
+    ),
 });
 
 export const modelHubAnnotationQueuesItemsBulkRemoveResponseStatusDefault =
@@ -26752,6 +27569,12 @@ export const ModelHubAnnotationQueuesItemsBulkRemoveResponse = zod.object({
     .default(modelHubAnnotationQueuesItemsBulkRemoveResponseStatusDefault),
   result: zod.object({
     removed: zod.number(),
+    answers_removed: zod
+      .number()
+      .describe("Answers given in this queue, which go with their items."),
+    answers_kept: zod
+      .number()
+      .describe("Answers that stay on their trace, session or row."),
   }),
 });
 
@@ -29559,6 +30382,14 @@ export const ModelHubCustomModelsReadParams = zod.object({
 
 export const modelHubCustomModelsReadResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsReadResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsReadResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsReadResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsReadResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsReadResponseProviderMax = 50;
 
 export const ModelHubCustomModelsReadResponse = zod.object({
@@ -29568,6 +30399,16 @@ export const ModelHubCustomModelsReadResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsReadResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsReadResponseMatchPatternMax)
+    .regex(modelHubCustomModelsReadResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsReadResponseMatchPriorityMin)
+    .max(modelHubCustomModelsReadResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -29595,6 +30436,14 @@ export const ModelHubCustomModelsCreateBody = zod.object({
 
 export const modelHubCustomModelsCreateResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsCreateResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsCreateResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsCreateResponseProviderMax = 50;
 
 export const ModelHubCustomModelsCreateResponse = zod.object({
@@ -29604,6 +30453,16 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsCreateResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateResponseMatchPatternMax)
+    .regex(modelHubCustomModelsCreateResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateResponseMatchPriorityMin)
+    .max(modelHubCustomModelsCreateResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -29617,6 +30476,12 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
 });
 
 export const modelHubCustomModelsCreateCreateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsCreateCreateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateCreateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsCreateCreateBody = zod.object({
   model_provider: zod.string().min(1),
@@ -29627,6 +30492,16 @@ export const ModelHubCustomModelsCreateCreateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsCreateCreateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateCreateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsCreateCreateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateCreateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsCreateCreateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsCreateCreateResponse = zod.object({
@@ -29659,10 +30534,19 @@ export const ModelHubCustomModelsEditListResponse = zod.object({
     model_provider: zod.string().min(1),
     key: zod.looseObject({}).optional(),
     config_json: zod.looseObject({}).optional(),
+    match_pattern: zod.string(),
+    match_priority: zod.number(),
   }),
 });
 
 export const modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin =
+  -2147483648;
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
   id: zod.guid(),
@@ -29673,6 +30557,16 @@ export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsEditPartialUpdateResponse = zod.object({
@@ -30594,6 +31488,7 @@ export const ModelHubDatasetColumnsReadResponse = zod.object({
         name: zod.string().min(1),
         data_type: zod.string().optional(),
         source: zod.string().optional(),
+        role: zod.string().min(1).optional(),
       }),
     ),
   }),
@@ -39761,6 +40656,12 @@ export const ModelHubDevelopsGetDatasetTableListResponse = zod.object({
         experiment_id: zod.guid().optional(),
         experiment_name: zod.string().min(1).optional(),
         total_rows: zod.number().optional(),
+        expected_rows: zod
+          .number()
+          .optional()
+          .describe(
+            "How many rows there will be, only while more are on their way.",
+          ),
         total_pages: zod.number().optional(),
         page_size: zod
           .number()
@@ -39878,7 +40779,7 @@ export const ModelHubDevelopsGetRowDataCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -40290,6 +41191,12 @@ export const ModelHubDevelopsGetExperimentDatasetTableListResponse = zod.object(
           experiment_id: zod.guid().optional(),
           experiment_name: zod.string().min(1).optional(),
           total_rows: zod.number().optional(),
+          expected_rows: zod
+            .number()
+            .optional()
+            .describe(
+              "How many rows there will be, only while more are on their way.",
+            ),
           total_pages: zod.number().optional(),
           page_size: zod
             .number()
@@ -40751,7 +41658,14 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
         .default(
           modelHubEvalPlaygroundCreateBodyExperimentPreviewOutputTypeDefault,
         ),
-      messages: zod.array(zod.record(zod.string(), zod.string())).optional(),
+      messages: zod
+        .array(
+          zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        )
+        .optional(),
     })
     .optional(),
   template_id: zod.guid().optional(),
@@ -40782,6 +41696,7 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
   session_id: zod.guid().optional(),
   call_id: zod.guid().optional(),
   run_test_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   use_working_copy: zod
     .boolean()
     .default(modelHubEvalPlaygroundCreateBodyUseWorkingCopyDefault),
@@ -51283,7 +52198,7 @@ export const ModelHubGetEvalMetricsCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -54030,7 +54945,7 @@ export const ModelHubProjectsAutomationRulesListResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -54218,7 +55133,7 @@ export const ModelHubProjectsAutomationRulesCreateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -54387,7 +55302,7 @@ export const ModelHubProjectsAutomationRulesReadResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -54564,7 +55479,7 @@ export const ModelHubProjectsAutomationRulesUpdateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -54728,7 +55643,7 @@ export const ModelHubProjectsAutomationRulesUpdateResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -54905,7 +55820,7 @@ export const ModelHubProjectsAutomationRulesPartialUpdateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -55069,7 +55984,7 @@ export const ModelHubProjectsAutomationRulesPartialUpdateResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -55251,7 +56166,7 @@ export const ModelHubProjectsAutomationRulesEvaluateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -58973,9 +59888,16 @@ DELETE /model-hub/scores/<id>/
 
 export const modelHubScoresListQueryLimitMax = 1000;
 
+export const modelHubScoresListQueryPageSizeMax = 1000;
+
 export const ModelHubScoresListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).max(modelHubScoresListQueryLimitMax).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubScoresListQueryPageSizeMax)
+    .optional(),
   source_type: zod
     .enum([
       "dataset_row",
@@ -59055,6 +59977,12 @@ export const ModelHubScoresCreateBody = zod.object({
     .enum(["human", "api", "auto", "imported", "end_user"])
     .default(modelHubScoresCreateBodyScoreSourceDefault),
   queue_item_id: zod.guid().optional(),
+  project_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Tracer project the trace / span was opened from. The same id can exist in several projects; when supplied, the score is written to that project's copy.",
+    ),
 });
 
 export const modelHubScoresCreateResponseStatusDefault = true;
@@ -84509,6 +85437,18 @@ export const OmegaHubV1ReviewEntriesRestoreCreateParams = zod.object({
 
 export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
   note: zod.string(),
+  removedAt: zod
+    .string()
+    .optional()
+    .describe(
+      "The time in the tombstone the maintainer read; 409 when the entry has changed since",
+    ),
+  blockedVersions: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+    ),
 });
 
 export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({
@@ -84784,9 +85724,14 @@ export const OmegaHubV1SubmissionsWithdrawCreateParams = zod.object({
   submission_id: zod.string(),
 });
 
-export const OmegaHubV1SubmissionsWithdrawCreateBody = zod
-  .looseObject({})
-  .describe("No body: send nothing, or {}.");
+export const OmegaHubV1SubmissionsWithdrawCreateBody = zod.object({
+  seenStatus: zod
+    .string()
+    .optional()
+    .describe(
+      "The state the person saw; 409 when checks failed or changes were asked for since then",
+    ),
+});
 
 export const OmegaRolloutAdminAuditListQueryParams = zod.object({
   product: zod
@@ -86127,6 +87072,8 @@ export const simulateAgentDefinitionsCreateCreateBodySystemPromptMax = 65536;
 
 export const simulateAgentDefinitionsCreateCreateBodyObservabilityEnabledDefault =
   false;
+export const simulateAgentDefinitionsCreateCreateBodyCheckConnectionDefault =
+  false;
 export const simulateAgentDefinitionsCreateCreateBodyLivekitUrlMax = 500;
 
 export const simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax = 25;
@@ -86185,6 +87132,18 @@ export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
   model_details: zod.looseObject({}).optional(),
   websocket_url: zod.url().optional(),
   websocket_headers: zod.looseObject({}).optional(),
+  chat_transport: zod
+    .looseObject({})
+    .optional()
+    .describe(
+      "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+    ),
+  check_connection: zod
+    .boolean()
+    .default(simulateAgentDefinitionsCreateCreateBodyCheckConnectionDefault)
+    .describe(
+      "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+    ),
   replay_session_id: zod.guid().optional(),
   livekit_url: zod
     .string()
@@ -86433,6 +87392,12 @@ export const SimulateAgentDefinitionsCreateCreateResponse = zod.object({
     })
     .optional(),
   exists: zod.boolean().optional(),
+  connection_check: zod
+    .looseObject({})
+    .optional()
+    .describe(
+      "Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved.",
+    ),
 });
 
 /**
@@ -100602,7 +101567,7 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax = 64;
 
-export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 20;
+export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 100;
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
   tags: zod
@@ -100612,7 +101577,9 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
         .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax),
     )
     .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax)
-    .describe("The scenario's tags; an empty list clears them."),
+    .describe(
+      "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
+    ),
 });
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetResponse = zod.object(
@@ -116985,7 +117952,7 @@ export const SimulateApiHarnessEnvironmentsEditEvaluationBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -117079,7 +118046,7 @@ export const SimulateApiHarnessEnvironmentsEditEvaluationResponse = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -118331,6 +119298,11 @@ export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionRemoveSim
   false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionIsVoiceCallDefault =
   false;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersDefault = ``;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersMax = 300;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicSourceIdsMax = 2000;
+
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectedAllRowsDefault =
   false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyColumnsLabelsDefault =
@@ -118444,7 +119416,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -118504,6 +119476,30 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     .optional()
     .describe(
       "Session, call and trace imports, instead of ids: every source the filter matches, minus exclude_ids.",
+    ),
+  topic: zod
+    .object({
+      topic_id: zod.guid().describe("The topic, of the same project."),
+      filters: zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersMax)
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersDefault,
+        )
+        .describe(
+          "What the topic page was narrowed to, in words; blank for the whole topic.",
+        ),
+      source_ids: zod
+        .array(zod.guid())
+        .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicSourceIdsMax)
+        .optional()
+        .describe(
+          "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+        ),
+    })
+    .optional()
+    .describe(
+      "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
     ),
   dataset_id: zod.guid().optional().describe("Dataset imports: the dataset."),
   selected_all_rows: zod
@@ -140144,6 +141140,22 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       "Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this.",
     ),
   reason: zod.union([zod.string().min(1), zod.null()]),
+  unavailable_reason: zod.union([
+    zod
+      .enum([
+        "voice",
+        "live_site",
+        "cua_uncertified",
+        "not_locked",
+        "not_built",
+        "compose_unsupported",
+        "other",
+      ])
+      .describe(
+        "The code of ``reason``; null when rl_available is true. ``other`` is a refusal with no code of its own: show ``reason``.",
+      ),
+    zod.null(),
+  ]),
   sessions: zod.array(
     zod.object({
       kind: zod.string().min(1).optional(),
@@ -140388,6 +141400,12 @@ export const SimulateApiRlUiReadyCompareListQueryParams = zod.object({
   runs: zod.string().optional(),
   checkpoints: zod.string().optional(),
   run: zod.string().optional(),
+  lock: zod
+    .guid()
+    .optional()
+    .describe(
+      "Compare on this lock, active or not: its attempts, held-out scores and scenarios only.",
+    ),
 });
 
 export const SimulateApiRlUiReadyCompareListResponse = zod.object({
@@ -140404,18 +141422,44 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
         zod.null(),
       ]),
       training_pass_rate: zod.union([zod.number(), zod.null()]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+        ),
     }),
   ),
+  reward_versions_differ: zod
+    .boolean()
+    .describe(
+      "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+    ),
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.union([zod.number(), zod.null()]),
-    verdict: zod
-      .string()
-      .min(1)
-      .describe(
-        'The call on ``delta``: "no_held_out" when the basis is training.',
-      ),
+    verdict: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          'The call on ``delta``: "no_held_out" when the basis is training; null when reward_versions_differ.',
+        ),
+      zod.null(),
+    ]),
+    verdict_reason: zod.union([
+      zod
+        .enum([
+          "too_few_scored",
+          "change_too_small",
+          "no_held_out",
+          "reward_versions_differ",
+        ])
+        .describe(
+          "Why no call was made; null when verdict is improved or worse.",
+        ),
+      zod.null(),
+    ]),
     training: zod
       .object({
         delta: zod.union([
@@ -140426,11 +141470,26 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
             ),
           zod.null(),
         ]),
-        verdict: zod
-          .enum(["improved", "worse", "not enough to tell"])
-          .describe(
-            "A change of 10 points or more with 3 or more scored on each side is a call.",
-          ),
+        verdict: zod.union([
+          zod
+            .enum(["improved", "worse", "not enough to tell"])
+            .describe(
+              "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
+            ),
+          zod.null(),
+        ]),
+        verdict_reason: zod.union([
+          zod
+            .enum([
+              "too_few_scored",
+              "change_too_small",
+              "reward_versions_differ",
+            ])
+            .describe(
+              "Why no call was made; null when verdict is improved or worse.",
+            ),
+          zod.null(),
+        ]),
       })
       .describe(
         "The training change and its own call, whichever basis the headline takes.",
@@ -140780,6 +141839,28 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
+      compare_with: zod
+        .object({
+          run_ref: zod.string().min(1),
+          name: zod.string().min(1),
+          basis: zod.enum(["previous"]),
+          lock_id: zod.union([
+            zod
+              .guid()
+              .describe(
+                "The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+              ),
+            zod.null(),
+          ]),
+        })
+        .describe(
+          "The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -140860,6 +141941,11 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
         .optional(),
     }),
   ),
+});
+
+export const SimulateApiRlUiReadyRunsDeleteParams = zod.object({
+  suite_release_id: zod.string(),
+  run_ref: zod.string(),
 });
 
 /**
@@ -141003,22 +142089,98 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
 /**
  * Runs of every environment of the workspace, for the RL training page.
  */
+export const simulateApiRlUiWorkspaceRunsListQuerySearchMax = 255;
 
 export const simulateApiRlUiWorkspaceRunsListQueryPageSizeMax = 200;
 
 export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
+  search: zod
+    .string()
+    .max(simulateApiRlUiWorkspaceRunsListQuerySearchMax)
+    .optional()
+    .describe("Part of the run's name or the environment's name, any case."),
+  environment_id: zod.guid().optional().describe("One built environment."),
+  suite_release_id: zod
+    .guid()
+    .optional()
+    .describe("One ready-made environment; not together with environment_id."),
+  status: zod
+    .enum(["running", "finished", "cancelled"])
+    .optional()
+    .describe("The run's state."),
+  trains: zod.enum(["model", "agent"]).optional(),
+  started_after: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started at or after this time."),
+  started_before: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started before this time."),
   page: zod.number().min(1).optional(),
   page_size: zod
     .number()
     .min(1)
     .max(simulateApiRlUiWorkspaceRunsListQueryPageSizeMax)
     .optional(),
+  ordering: zod
+    .enum([
+      "name",
+      "-name",
+      "started_at",
+      "-started_at",
+      "attempts",
+      "-attempts",
+      "training_pass_rate",
+      "-training_pass_rate",
+      "held_out",
+      "-held_out",
+      "status",
+      "-status",
+    ])
+    .optional()
+    .describe(
+      "Runs with no value come last either way, then environments with no run. held_out is the score the row shows. Without it, newest first.",
+    ),
 });
 
 export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
   count: zod.number(),
   page: zod.number(),
   page_size: zod.number(),
+  environments: zod
+    .array(
+      zod
+        .object({
+          environment_id: zod.union([zod.guid(), zod.null()]),
+          suite_release_id: zod.union([zod.guid(), zod.null()]),
+          name: zod.string().min(1),
+          run_count: zod
+            .number()
+            .describe("All its named runs, whatever the filters."),
+        })
+        .describe(
+          "Every environment of the unfiltered list, whatever the page or filters.",
+        ),
+    )
+    .describe(
+      "Every environment of the unfiltered list, whatever the page or filters.",
+    ),
+  status_counts: zod
+    .object({
+      running: zod.number(),
+      finished: zod.number(),
+      cancelled: zod.number(),
+    })
+    .describe(
+      "Every named run of the workspace by state, whatever the filters.",
+    ),
+  named_count: zod
+    .number()
+    .describe("Named runs that match the filters, on every page."),
+  deletable_count: zod
+    .number()
+    .describe("Runs that match the filters and can be deleted, on every page."),
   results: zod.array(
     zod.object({
       environment_id: zod.union([zod.guid(), zod.null()]),
@@ -141103,13 +142265,107 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
             }),
             zod.null(),
           ]),
+          reward_versions: zod
+            .array(zod.string().min(1))
+            .describe(
+              "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+            ),
+          compare_with: zod
+            .object({
+              run_ref: zod.string().min(1),
+              name: zod.string().min(1),
+              basis: zod.enum(["previous"]),
+              lock_id: zod.union([
+                zod
+                  .guid()
+                  .describe(
+                    "The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+                  ),
+                zod.null(),
+              ]),
+            })
+            .describe(
+              "The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
+            ),
           started_at: zod.iso.datetime({ offset: true }),
           ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
         }),
         zod.null(),
       ]),
+      environment_run_count: zod
+        .number()
+        .describe(
+          "Named runs of this environment that match the filters, on every page.",
+        ),
     }),
   ),
+});
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodySearchMax = 255;
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsItemMax = 64;
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsDefault = [];
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsMax = 1000;
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodySelectAllDefault =
+  false;
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyExpectedCountMin = 0;
+
+export const SimulateApiRlUiWorkspaceRunsDeleteCreateBody = zod.object({
+  search: zod
+    .string()
+    .max(simulateApiRlUiWorkspaceRunsDeleteCreateBodySearchMax)
+    .optional()
+    .describe("Part of the run's name or the environment's name, any case."),
+  environment_id: zod.guid().optional().describe("One built environment."),
+  suite_release_id: zod
+    .guid()
+    .optional()
+    .describe("One ready-made environment; not together with environment_id."),
+  status: zod
+    .enum(["running", "finished", "cancelled"])
+    .optional()
+    .describe("The run's state."),
+  trains: zod.enum(["model", "agent"]).optional(),
+  started_after: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started at or after this time."),
+  started_before: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started before this time."),
+  run_refs: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsItemMax),
+    )
+    .max(simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsMax)
+    .default(simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsDefault)
+    .describe("The runs to delete; with select_all, the runs to keep."),
+  select_all: zod
+    .boolean()
+    .default(simulateApiRlUiWorkspaceRunsDeleteCreateBodySelectAllDefault)
+    .describe("Delete every run that matches the filters, except run_refs."),
+  expected_count: zod
+    .number()
+    .min(simulateApiRlUiWorkspaceRunsDeleteCreateBodyExpectedCountMin)
+    .optional()
+    .describe(
+      "Required with select_all: how many runs the caller agreed to delete. Any other number now matching is refused with runs_changed, deleting none.",
+    ),
+});
+
+export const SimulateApiRlUiWorkspaceRunsDeleteCreateResponse = zod.object({
+  deleted: zod.number(),
+  skipped: zod
+    .number()
+    .describe(
+      "Asked for and kept: running, hosted, untagged or no longer listed.",
+    ),
 });
 
 /**
@@ -141327,6 +142583,12 @@ export const SimulateApiRlUiCompareListQueryParams = zod.object({
   runs: zod.string().optional(),
   checkpoints: zod.string().optional(),
   run: zod.string().optional(),
+  lock: zod
+    .guid()
+    .optional()
+    .describe(
+      "Compare on this lock, active or not: its attempts, held-out scores and scenarios only.",
+    ),
 });
 
 export const SimulateApiRlUiCompareListResponse = zod.object({
@@ -141343,18 +142605,44 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
         zod.null(),
       ]),
       training_pass_rate: zod.union([zod.number(), zod.null()]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+        ),
     }),
   ),
+  reward_versions_differ: zod
+    .boolean()
+    .describe(
+      "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+    ),
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.union([zod.number(), zod.null()]),
-    verdict: zod
-      .string()
-      .min(1)
-      .describe(
-        'The call on ``delta``: "no_held_out" when the basis is training.',
-      ),
+    verdict: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          'The call on ``delta``: "no_held_out" when the basis is training; null when reward_versions_differ.',
+        ),
+      zod.null(),
+    ]),
+    verdict_reason: zod.union([
+      zod
+        .enum([
+          "too_few_scored",
+          "change_too_small",
+          "no_held_out",
+          "reward_versions_differ",
+        ])
+        .describe(
+          "Why no call was made; null when verdict is improved or worse.",
+        ),
+      zod.null(),
+    ]),
     training: zod
       .object({
         delta: zod.union([
@@ -141365,11 +142653,26 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
             ),
           zod.null(),
         ]),
-        verdict: zod
-          .enum(["improved", "worse", "not enough to tell"])
-          .describe(
-            "A change of 10 points or more with 3 or more scored on each side is a call.",
-          ),
+        verdict: zod.union([
+          zod
+            .enum(["improved", "worse", "not enough to tell"])
+            .describe(
+              "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
+            ),
+          zod.null(),
+        ]),
+        verdict_reason: zod.union([
+          zod
+            .enum([
+              "too_few_scored",
+              "change_too_small",
+              "reward_versions_differ",
+            ])
+            .describe(
+              "Why no call was made; null when verdict is improved or worse.",
+            ),
+          zod.null(),
+        ]),
       })
       .describe(
         "The training change and its own call, whichever basis the headline takes.",
@@ -141748,6 +143051,28 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
+      compare_with: zod
+        .object({
+          run_ref: zod.string().min(1),
+          name: zod.string().min(1),
+          basis: zod.enum(["previous"]),
+          lock_id: zod.union([
+            zod
+              .guid()
+              .describe(
+                "The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+              ),
+            zod.null(),
+          ]),
+        })
+        .describe(
+          "The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -141828,6 +143153,11 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
         .optional(),
     }),
   ),
+});
+
+export const SimulateApiRlUiRunsDeleteParams = zod.object({
+  environment_id: zod.string(),
+  run_ref: zod.string(),
 });
 
 /**
@@ -141993,6 +143323,8 @@ export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault = 1
 export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMin = 8192;
 export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMax = 1048576;
 
+export const simulateApiRlV1EvaluationsCreateBodyTrainingRunMax = 128;
+
 export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
   env_name: zod.string().optional(),
   checkpoint_id: zod
@@ -142045,6 +143377,11 @@ export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
           simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault,
         ),
     })
+    .optional(),
+  training_run: zod
+    .string()
+    .min(1)
+    .max(simulateApiRlV1EvaluationsCreateBodyTrainingRunMax)
     .optional(),
 });
 
@@ -142790,6 +144127,11 @@ export const SimulateApiRunPolicyListResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**
@@ -142822,6 +144164,11 @@ export const SimulateApiRunPolicyUpdateResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**
@@ -142997,7 +144344,7 @@ export const SimulateApiRunTestsListResponseItem = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -143092,7 +144439,7 @@ export const SimulateApiRunTestsListResponseItem = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -144573,7 +145920,7 @@ export const SimulatePromptTemplatesSimulationsListResponse = zod.object({
                         filter_type: zod
                           .string()
                           .describe(
-                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                           ),
                         filter_op: zod
                           .string()
@@ -144670,7 +146017,7 @@ export const SimulatePromptTemplatesSimulationsListResponse = zod.object({
                         filter_type: zod
                           .string()
                           .describe(
-                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                           ),
                         filter_op: zod
                           .string()
@@ -144866,7 +146213,7 @@ export const SimulatePromptTemplatesSimulationsCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -145067,7 +146414,7 @@ export const SimulatePromptTemplatesSimulationsReadResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -145162,7 +146509,7 @@ export const SimulatePromptTemplatesSimulationsReadResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -145378,7 +146725,7 @@ export const SimulatePromptTemplatesSimulationsPartialUpdateResponse =
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -145473,7 +146820,7 @@ export const SimulatePromptTemplatesSimulationsPartialUpdateResponse =
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -145771,7 +147118,7 @@ export const SimulateRunTestsListResponse = zod.object({
                       filter_type: zod
                         .string()
                         .describe(
-                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                         ),
                       filter_op: zod
                         .string()
@@ -145866,7 +147213,7 @@ export const SimulateRunTestsListResponse = zod.object({
                       filter_type: zod
                         .string()
                         .describe(
-                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                         ),
                       filter_op: zod
                         .string()
@@ -146047,7 +147394,7 @@ export const SimulateRunTestsCreateCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -146258,7 +147605,7 @@ export const SimulateRunTestsReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -146353,7 +147700,7 @@ export const SimulateRunTestsReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -146553,7 +147900,7 @@ export const SimulateRunTestsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -146648,7 +147995,7 @@ export const SimulateRunTestsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -146918,7 +148265,7 @@ export const SimulateRunTestsComponentsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147013,7 +148360,7 @@ export const SimulateRunTestsComponentsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147198,7 +148545,7 @@ export const SimulateRunTestsEvalConfigsCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147400,7 +148747,7 @@ export const SimulateRunTestsEvalConfigsUpdateCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -156272,6 +157619,7 @@ export const SimulateV3TestExecutionsInsightsConfigsListResponse = zod.object({
             }),
           )
           .optional(),
+        run_count: zod.number().optional(),
       }),
     ),
   }),
@@ -156407,6 +157755,7 @@ export const SimulateV3TestExecutionsInsightsConfigsCreateResponse = zod.object(
           }),
         )
         .optional(),
+      run_count: zod.number().optional(),
     }),
   },
 );
@@ -156477,6 +157826,7 @@ export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -156552,6 +157902,7 @@ export const SimulateV3TestExecutionsInsightsConfigsDeleteResponse = zod.object(
           }),
         )
         .optional(),
+      run_count: zod.number().optional(),
     }),
   },
 );
@@ -156827,6 +158178,8 @@ export const SimulateV3TestExecutionsInsightsRunsReadResponse = zod.object({
     finished_at: zod.iso.datetime({ offset: true }),
     previous_run_id: zod.guid(),
     next_run_id: zod.guid(),
+    run_number: zod.number(),
+    run_count: zod.number(),
     unread_count: zod.number(),
   }),
 });
@@ -160209,6 +161562,7 @@ export const tracerDashboardMetricsQuerySearchMax = 256;
 
 export const tracerDashboardMetricsQueryCategoryDefault = ``;
 export const tracerDashboardMetricsQueryRoleDefault = ``;
+export const tracerDashboardMetricsQueryDashboardQueryDefault = false;
 export const tracerDashboardMetricsQuerySourceDefault = ``;
 export const tracerDashboardMetricsQueryPageSizeMax = 200;
 
@@ -160268,6 +161622,9 @@ export const TracerDashboardMetricsQueryParams = zod.object({
   role: zod
     .enum(["", "metric", "dimension"])
     .default(tracerDashboardMetricsQueryRoleDefault),
+  dashboard_query: zod
+    .boolean()
+    .default(tracerDashboardMetricsQueryDashboardQueryDefault),
   source: zod
     .enum([
       "",
@@ -160456,6 +161813,7 @@ export const tracerDashboardMetricsCreateBodySearchMax = 256;
 
 export const tracerDashboardMetricsCreateBodyCategoryDefault = ``;
 export const tracerDashboardMetricsCreateBodyRoleDefault = ``;
+export const tracerDashboardMetricsCreateBodyDashboardQueryDefault = false;
 export const tracerDashboardMetricsCreateBodySourceDefault = ``;
 export const tracerDashboardMetricsCreateBodyPageSizeMax = 200;
 
@@ -160515,6 +161873,9 @@ export const TracerDashboardMetricsCreateBody = zod.object({
   role: zod
     .enum(["", "metric", "dimension"])
     .default(tracerDashboardMetricsCreateBodyRoleDefault),
+  dashboard_query: zod
+    .boolean()
+    .default(tracerDashboardMetricsCreateBodyDashboardQueryDefault),
   source: zod
     .enum([
       "",
@@ -160742,7 +162103,7 @@ export const TracerDashboardQueryBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -160813,7 +162174,7 @@ export const TracerDashboardQueryBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -160956,6 +162317,8 @@ export const tracerDashboardQueryResponseResultMetricsItemDerivedContextResultMi
 export const tracerDashboardQueryResponseResultMetricsItemDerivedContextResultInvalidProbabilityCountMin = 0;
 
 export const tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin = 0;
+
+export const tracerDashboardQueryResponseResultMetricsItemSeriesShownMin = 0;
 
 export const tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
@@ -161274,6 +162637,10 @@ export const TracerDashboardQueryResponse = zod.object({
           .min(tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin)
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(tracerDashboardQueryResponseResultMetricsItemSeriesShownMin)
+          .optional(),
         unscored_count: zod
           .number()
           .min(tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin)
@@ -161462,7 +162829,7 @@ export const TracerDashboardWidgetsListResponse = zod.object({
         .looseObject({})
         .optional()
         .describe(
-          "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+          "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
         ),
       created_by: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -161518,7 +162885,7 @@ export const TracerDashboardWidgetsCreateBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -161739,7 +163106,7 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -161816,7 +163183,7 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
             filter_type: zod
               .string()
               .describe(
-                "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
               ),
             filter_op: zod
               .string()
@@ -161980,6 +163347,8 @@ export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemDerivedC
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemDerivedContextResultInvalidProbabilityCountMin = 0;
 
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesTotalMin = 0;
+
+export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesShownMin = 0;
 
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
@@ -162302,6 +163671,12 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesShownMin,
+          )
+          .optional(),
         unscored_count: zod
           .number()
           .min(
@@ -162447,7 +163822,7 @@ export const TracerDashboardWidgetsReorderBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -162500,7 +163875,7 @@ export const TracerDashboardWidgetsReadResponse = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
   created_by: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -162555,7 +163930,7 @@ export const TracerDashboardWidgetsUpdateBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -162603,7 +163978,7 @@ export const TracerDashboardWidgetsUpdateResponse = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
   created_by: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -162658,7 +164033,7 @@ export const TracerDashboardWidgetsPartialUpdateBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -162707,7 +164082,7 @@ export const TracerDashboardWidgetsPartialUpdateResponse = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
   created_by: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -162770,7 +164145,7 @@ export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -162837,6 +164212,8 @@ export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemDerivedC
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemDerivedContextResultInvalidProbabilityCountMin = 0;
 
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesTotalMin = 0;
+
+export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesShownMin = 0;
 
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
@@ -163159,6 +164536,12 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesShownMin,
+          )
+          .optional(),
         unscored_count: zod
           .number()
           .min(
@@ -163510,105 +164893,18 @@ export const tracerDatasetCreateBodyNameMax = 2000;
 
 export const TracerDatasetCreateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetCreateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetAddToExistingDatasetBodyNameMax = 2000;
 
 export const TracerDatasetAddToExistingDatasetBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetAddToExistingDatasetBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetAddToNewDatasetBodyNameMax = 2000;
 
 export const TracerDatasetAddToNewDatasetBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetAddToNewDatasetBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetPreviewSourcesBodyFailuresOnlyDefault = true;
@@ -163675,7 +164971,7 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -163806,35 +165102,6 @@ export const tracerDatasetUpdateBodyNameMax = 2000;
 
 export const TracerDatasetUpdateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetUpdateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetUpdateResponseNameMax = 2000;
@@ -163883,35 +165150,6 @@ export const tracerDatasetPartialUpdateBodyNameMax = 2000;
 
 export const TracerDatasetPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetPartialUpdateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetPartialUpdateResponseNameMax = 2000;
@@ -172407,6 +173645,7 @@ export const tracerEvalTaskListResponseResultsItemSamplingPolicyPrnStartMax = 10
 export const tracerEvalTaskListResponseResultsItemSpansLimitMax = 1000000;
 
 export const tracerEvalTaskListResponseResultsItemRowTypeDefault = `spans`;
+export const tracerEvalTaskListResponseResultsItemWebhookUrlMax = 2048;
 
 export const TracerEvalTaskListResponse = zod.object({
   count: zod.number(),
@@ -172524,7 +173763,7 @@ export const TracerEvalTaskListResponse = zod.object({
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -172601,7 +173840,7 @@ export const TracerEvalTaskListResponse = zod.object({
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -172987,6 +174226,26 @@ export const TracerEvalTaskListResponse = zod.object({
       failed_spans: zod.looseObject({}).optional(),
       progress: zod.string().optional(),
       reuse_existing: zod.boolean().optional(),
+      run_condition: zod
+        .object({
+          eval_config_id: zod.guid(),
+          operator: zod.enum(["gt", "lt", "eq", "fail"]),
+          value: zod.looseObject({}).optional(),
+          task_id: zod.guid(),
+        })
+        .optional(),
+      webhook_url: zod
+        .url()
+        .max(tracerEvalTaskListResponseResultsItemWebhookUrlMax)
+        .optional(),
+      webhook_condition: zod
+        .object({
+          eval_config_id: zod.guid(),
+          operator: zod.enum(["gt", "lt", "eq", "fail"]),
+          value: zod.looseObject({}).optional(),
+        })
+        .optional(),
+      webhook_configured: zod.boolean().optional(),
     }),
   ),
 });
@@ -173073,6 +174332,7 @@ export const tracerEvalTaskCreateBodySamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskCreateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskCreateBodyRowTypeDefault = `spans`;
+export const tracerEvalTaskCreateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskCreateBody = zod.object({
   project: zod.guid(),
@@ -173175,7 +174435,7 @@ export const TracerEvalTaskCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -173250,7 +174510,7 @@ export const TracerEvalTaskCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -173563,6 +174823,22 @@ export const TracerEvalTaskCreateBody = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   reuse_existing: zod.boolean().optional(),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+      task_id: zod.guid(),
+    })
+    .optional(),
+  webhook_url: zod.url().max(tracerEvalTaskCreateBodyWebhookUrlMax).optional(),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+    })
+    .optional(),
 });
 
 export const tracerEvalTaskCreateResponseStatusDefault = true;
@@ -173816,7 +175092,7 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -173891,7 +175167,7 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -174262,6 +175538,10 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
     last_run: zod.iso.datetime({ offset: true }).nullable(),
     run_type: zod.enum(["continuous", "historical", ""]).nullable(),
     row_type: zod.enum(["spans", "traces", "sessions", "voiceCalls"]),
+    weekly_spend_limit_usd: zod.string().nullable(),
+    run_condition: zod.union([zod.looseObject({}), zod.null()]),
+    webhook_configured: zod.boolean(),
+    webhook_condition: zod.union([zod.looseObject({}), zod.null()]),
   }),
 });
 
@@ -175779,7 +177059,7 @@ export const TracerEvalTaskSamplingPreviewBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -175854,7 +177134,7 @@ export const TracerEvalTaskSamplingPreviewBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -176230,8 +177510,16 @@ export const TracerEvalTaskSamplingPreviewResponse = zod.object({
   }),
 });
 
+export const tracerEvalTaskUnpauseEvalTaskQueryFromNowDefault = false;
+
 export const TracerEvalTaskUnpauseEvalTaskQueryParams = zod.object({
   eval_task_id: zod.guid(),
+  from_now: zod
+    .boolean()
+    .default(tracerEvalTaskUnpauseEvalTaskQueryFromNowDefault)
+    .describe(
+      "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.",
+    ),
 });
 
 export const TracerEvalTaskUnpauseEvalTaskBody = zod.object({});
@@ -176331,6 +177619,8 @@ export const tracerEvalTaskUpdateEvalTaskBodyFiltersOneSpanAttributesFiltersItem
 export const tracerEvalTaskUpdateEvalTaskBodySamplingRateMax = 100;
 
 export const tracerEvalTaskUpdateEvalTaskBodySpansLimitMax = 1000000;
+
+export const tracerEvalTaskUpdateEvalTaskBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
   sampling_policy: zod
@@ -176737,7 +178027,7 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -176812,7 +178102,7 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -176861,6 +178151,38 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
     .enum(["pending", "running", "completed", "failed", "paused", "deleted"])
     .optional(),
   evals: zod.array(zod.guid()).optional(),
+  eval_config_updates: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        eval_template: zod.guid().optional(),
+        name: zod.string().min(1).optional(),
+        model: zod.string().optional(),
+        mapping: zod.record(zod.string(), zod.string()).optional(),
+        config: zod.record(zod.string(), zod.string()).optional(),
+        error_localizer: zod.boolean().optional(),
+      }),
+    )
+    .optional(),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+      task_id: zod.guid(),
+    })
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskUpdateEvalTaskBodyWebhookUrlMax)
+    .optional(),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+    })
+    .optional(),
   edit_type: zod.enum(["edit_rerun", "fresh_run"]),
   eval_task_id: zod.guid(),
 });
@@ -176967,6 +178289,7 @@ export const tracerEvalTaskReadResponseSamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskReadResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskReadResponseRowTypeDefault = `spans`;
+export const tracerEvalTaskReadResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskReadResponse = zod.object({
   id: zod.guid().optional(),
@@ -177070,7 +178393,7 @@ export const TracerEvalTaskReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -177145,7 +178468,7 @@ export const TracerEvalTaskReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -177468,6 +178791,26 @@ export const TracerEvalTaskReadResponse = zod.object({
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
   reuse_existing: zod.boolean().optional(),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+      task_id: zod.guid(),
+    })
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskReadResponseWebhookUrlMax)
+    .optional(),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+    })
+    .optional(),
+  webhook_configured: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskUpdateParams = zod.object({
@@ -177556,6 +178899,7 @@ export const tracerEvalTaskUpdateBodySamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskUpdateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskUpdateBodyRowTypeDefault = `spans`;
+export const tracerEvalTaskUpdateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateBody = zod.object({
   project: zod.guid(),
@@ -177658,7 +179002,7 @@ export const TracerEvalTaskUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -177733,7 +179077,7 @@ export const TracerEvalTaskUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178046,6 +179390,22 @@ export const TracerEvalTaskUpdateBody = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   reuse_existing: zod.boolean().optional(),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+      task_id: zod.guid(),
+    })
+    .optional(),
+  webhook_url: zod.url().max(tracerEvalTaskUpdateBodyWebhookUrlMax).optional(),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+    })
+    .optional(),
 });
 
 export const tracerEvalTaskUpdateResponseNameMax = 255;
@@ -178130,6 +179490,7 @@ export const tracerEvalTaskUpdateResponseSamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskUpdateResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskUpdateResponseRowTypeDefault = `spans`;
+export const tracerEvalTaskUpdateResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -178233,7 +179594,7 @@ export const TracerEvalTaskUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178308,7 +179669,7 @@ export const TracerEvalTaskUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178635,6 +179996,26 @@ export const TracerEvalTaskUpdateResponse = zod.object({
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
   reuse_existing: zod.boolean().optional(),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+      task_id: zod.guid(),
+    })
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskUpdateResponseWebhookUrlMax)
+    .optional(),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+    })
+    .optional(),
+  webhook_configured: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskPartialUpdateParams = zod.object({
@@ -178723,6 +180104,7 @@ export const tracerEvalTaskPartialUpdateBodySamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskPartialUpdateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskPartialUpdateBodyRowTypeDefault = `spans`;
+export const tracerEvalTaskPartialUpdateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskPartialUpdateBody = zod.object({
   project: zod.guid(),
@@ -178829,7 +180211,7 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178904,7 +180286,7 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -179247,6 +180629,25 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   reuse_existing: zod.boolean().optional(),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+      task_id: zod.guid(),
+    })
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskPartialUpdateBodyWebhookUrlMax)
+    .optional(),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+    })
+    .optional(),
 });
 
 export const tracerEvalTaskPartialUpdateResponseNameMax = 255;
@@ -179331,6 +180732,7 @@ export const tracerEvalTaskPartialUpdateResponseSamplingPolicyPrnStartMax = 100;
 export const tracerEvalTaskPartialUpdateResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskPartialUpdateResponseRowTypeDefault = `spans`;
+export const tracerEvalTaskPartialUpdateResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -179438,7 +180840,7 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -179513,7 +180915,7 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -179886,6 +181288,26 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
   reuse_existing: zod.boolean().optional(),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+      task_id: zod.guid(),
+    })
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskPartialUpdateResponseWebhookUrlMax)
+    .optional(),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional(),
+    })
+    .optional(),
+  webhook_configured: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskDeleteParams = zod.object({
@@ -180732,6 +182154,8 @@ export const TracerFeedIssuesListQueryParams = zod.object({
 
 export const tracerFeedIssuesListResponseStatusDefault = true;
 
+export const tracerFeedIssuesListResponseResultDataItemEvents7dMin = 0;
+
 export const TracerFeedIssuesListResponse = zod.object({
   status: zod.boolean().default(tracerFeedIssuesListResponseStatusDefault),
   result: zod.object({
@@ -180803,6 +182227,9 @@ export const TracerFeedIssuesListResponse = zod.object({
         trace_id: zod.string().min(1),
         external_issue_url: zod.string().min(1),
         external_issue_id: zod.string().min(1),
+        events_7d: zod
+          .number()
+          .min(tracerFeedIssuesListResponseResultDataItemEvents7dMin),
       }),
     ),
     total: zod.number(),
@@ -180836,7 +182263,6 @@ export const TracerFeedIssuesStatsListResponse = zod.object({
     reopened: zod.number(),
     acknowledged: zod.number(),
     resolved: zod.number(),
-    affected_users: zod.number(),
   }),
 });
 
@@ -180957,6 +182383,7 @@ export const TracerFeedIssuesReadResponse = zod.object({
               synthesis: zod.string().optional(),
               fix: zod.string().optional(),
               confidence: zod.string().min(1).optional(),
+              suggested_questions: zod.array(zod.string().min(1)).optional(),
             }),
           )
           .optional(),
@@ -181089,6 +182516,7 @@ export const TracerFeedIssuesPartialUpdateResponse = zod.object({
               synthesis: zod.string().optional(),
               fix: zod.string().optional(),
               confidence: zod.string().min(1).optional(),
+              suggested_questions: zod.array(zod.string().min(1)).optional(),
             }),
           )
           .optional(),
@@ -181297,6 +182725,7 @@ export const TracerFeedIssuesRcaTraceListResponse = zod.object({
         synthesis: zod.string().optional(),
         fix: zod.string().optional(),
         confidence: zod.string().min(1).optional(),
+        suggested_questions: zod.array(zod.string().min(1)).optional(),
       }),
     ),
   }),
@@ -181495,12 +182924,15 @@ export const TracerFeedIssuesTrendsListParams = zod.object({
 export const tracerFeedIssuesTrendsListQueryDaysDefault = 14;
 export const tracerFeedIssuesTrendsListQueryDaysMax = 90;
 
+export const tracerFeedIssuesTrendsListQueryTzMax = 64;
+
 export const TracerFeedIssuesTrendsListQueryParams = zod.object({
   days: zod
     .number()
     .min(1)
     .max(tracerFeedIssuesTrendsListQueryDaysMax)
     .default(tracerFeedIssuesTrendsListQueryDaysDefault),
+  tz: zod.string().min(1).max(tracerFeedIssuesTrendsListQueryTzMax).optional(),
 });
 
 export const tracerFeedIssuesTrendsListResponseStatusDefault = true;
@@ -181543,6 +182975,7 @@ export const TracerFeedIssuesTrendsListResponse = zod.object({
         }),
       ),
     ),
+    time_zone: zod.string().min(1),
   }),
 });
 
@@ -181607,6 +183040,8 @@ export const tracerImagineAnalysisCreateBodyWidgetsItemWidgetIdMax = 100;
 
 export const tracerImagineAnalysisCreateBodyWidgetsItemPromptMax = 8000;
 
+export const tracerImagineAnalysisCreateBodyRerunDefault = false;
+
 export const TracerImagineAnalysisCreateBody = zod.object({
   saved_view_id: zod.guid(),
   trace_id: zod.string().min(1).max(tracerImagineAnalysisCreateBodyTraceIdMax),
@@ -181623,6 +183058,7 @@ export const TracerImagineAnalysisCreateBody = zod.object({
         .max(tracerImagineAnalysisCreateBodyWidgetsItemPromptMax),
     }),
   ),
+  rerun: zod.boolean().default(tracerImagineAnalysisCreateBodyRerunDefault),
 });
 
 export const tracerImagineAnalysisCreateResponseStatusDefault = true;
@@ -181717,6 +183153,7 @@ export const TracerInsightsConfigsListResponse = zod.object({
             }),
           )
           .optional(),
+        run_count: zod.number().optional(),
       }),
     ),
   }),
@@ -181787,6 +183224,7 @@ export const TracerInsightsConfigsReadResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -182055,6 +183493,7 @@ export const TracerInsightsConfigsPartialUpdateResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -182125,6 +183564,7 @@ export const TracerInsightsConfigsDeleteResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -182697,6 +184137,8 @@ export const TracerInsightsRunsReadResponse = zod.object({
     finished_at: zod.iso.datetime({ offset: true }),
     previous_run_id: zod.guid(),
     next_run_id: zod.guid(),
+    run_number: zod.number(),
+    run_count: zod.number(),
   }),
 });
 
@@ -183075,7 +184517,7 @@ export const TracerInstantEvalEstimateCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -183799,6 +185241,8 @@ export const tracerInstantEvalStartCreateBodyOriginTrackItemMax = 60;
 export const tracerInstantEvalStartCreateBodyOriginTrackMin = 2;
 export const tracerInstantEvalStartCreateBodyOriginTrackMax = 2;
 
+export const tracerInstantEvalStartCreateBodyReuseExistingDefault = false;
+
 export const TracerInstantEvalStartCreateBody = zod.object({
   project_id: zod.guid(),
   unit: zod.enum(["traces", "spans", "sessions", "users"]),
@@ -183842,7 +185286,7 @@ export const TracerInstantEvalStartCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -183949,6 +185393,9 @@ export const TracerInstantEvalStartCreateBody = zod.object({
         .optional(),
     })
     .optional(),
+  reuse_existing: zod
+    .boolean()
+    .default(tracerInstantEvalStartCreateBodyReuseExistingDefault),
 });
 
 export const tracerInstantEvalStartCreateResponseStatusDefault = true;
@@ -183959,6 +185406,8 @@ export const TracerInstantEvalStartCreateResponse = zod.object({
     .default(tracerInstantEvalStartCreateResponseStatusDefault),
   result: zod.object({
     task_id: zod.string().min(1),
+    reused: zod.boolean(),
+    config_ids: zod.array(zod.string().min(1)),
     unit: zod.string().min(1),
     population: zod.number(),
     rows_requested: zod.number(),
@@ -186483,6 +187932,7 @@ export const TracerObservationSpanCreateBody = zod.object({
 export const TracerObservationSpanAddAnnotationsBody = zod.object({
   observation_span_id: zod.string().optional(),
   trace_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   annotation_values: zod.record(zod.string(), zod.looseObject({})),
   notes: zod.string().optional(),
 });
@@ -187014,7 +188464,7 @@ export const TracerObservationSpanGetGraphMethodsBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -189364,7 +190814,7 @@ export const TracerObserveFilterCountCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -191009,7 +192459,7 @@ export const TracerProjectGetUserGraphDataBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -191171,7 +192621,7 @@ export const TracerProjectGetUserMetricsBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -191280,7 +192730,7 @@ export const TracerProjectGetUsersAggregateGraphDataBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -191569,15 +193019,18 @@ export const TracerProjectGetUsersAggregateGraphDataResponse = zod.object({
 /**
  * List project ids for a given project.
  */
+export const tracerProjectListProjectIdsQueryLimitMax = 100;
+
 export const TracerProjectListProjectIdsQueryParams = zod.object({
-  page: zod
-    .number()
-    .optional()
-    .describe("A page number within the paginated result set."),
+  name: zod.string().optional(),
+  project_type: zod.string().optional(),
+  sort_by: zod.string().optional(),
+  sort_direction: zod.string().optional(),
   limit: zod
     .number()
-    .optional()
-    .describe("Number of results to return per page."),
+    .min(1)
+    .max(tracerProjectListProjectIdsQueryLimitMax)
+    .optional(),
 });
 
 export const tracerProjectListProjectIdsResponseStatusDefault = true;
@@ -191594,6 +193047,7 @@ export const TracerProjectListProjectIdsResponse = zod.object({
         trace_type: zod.string().min(1),
       }),
     ),
+    has_more: zod.boolean().optional(),
   }),
 });
 
@@ -195266,23 +196720,104 @@ export const TracerReplaySessionListResponse = zod.array(
  * Request body:
     project_id: uuid (required)
     replay_type: "session" or "trace" (default: "session")
-    ids: list of uuids (required if select_all=false)
+    ids: list of uuids (required if select_all=false; with
+        select_all, the rows left out)
     select_all: bool (default: false)
+    filters: the grid's filter list (required with a session select_all)
  * @summary Create a new replay session in INIT state.
  */
 export const tracerReplaySessionCreateBodyReplayTypeDefault = `session`;
 export const tracerReplaySessionCreateBodyIdsDefault = [];
 export const tracerReplaySessionCreateBodySelectAllDefault = false;
+export const tracerReplaySessionCreateBodyFiltersItemGroupMin = 0;
+export const tracerReplaySessionCreateBodyFiltersItemGroupMax = 2147483647;
 
 export const TracerReplaySessionCreateBody = zod.object({
   project_id: zod.guid(),
   replay_type: zod
     .enum(["session", "trace"])
     .default(tracerReplaySessionCreateBodyReplayTypeDefault),
-  ids: zod.array(zod.guid()).default(tracerReplaySessionCreateBodyIdsDefault),
+  ids: zod
+    .array(zod.guid())
+    .default(tracerReplaySessionCreateBodyIdsDefault)
+    .describe(
+      "The picked ids; with select_all, the rows left out of the selection.",
+    ),
   select_all: zod
     .boolean()
     .default(tracerReplaySessionCreateBodySelectAllDefault),
+  filters: zod
+    .array(
+      zod.object({
+        column_id: zod
+          .string()
+          .describe(
+            "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+          ),
+        property_id: zod
+          .string()
+          .optional()
+          .describe("Optional stable namespaced Property Registry identity."),
+        display_name: zod
+          .string()
+          .optional()
+          .describe("Optional UI label for chips and saved views."),
+        source: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+          ),
+        output_type: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional metric output type metadata used by eval and annotation filters.",
+          ),
+        group: zod
+          .number()
+          .min(tracerReplaySessionCreateBodyFiltersItemGroupMin)
+          .max(tracerReplaySessionCreateBodyFiltersItemGroupMax)
+          .optional()
+          .describe(
+            "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+          ),
+        filter_config: zod.object({
+          filter_type: zod
+            .string()
+            .describe(
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
+            ),
+          filter_op: zod
+            .string()
+            .describe(
+              "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+            ),
+          filter_value: zod
+            .unknown()
+            .optional()
+            .describe(
+              "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+            ),
+          col_type: zod
+            .string()
+            .optional()
+            .describe(
+              "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+            ),
+          attribute_value_types: zod
+            .array(zod.enum(["string", "number", "boolean"]))
+            .optional()
+            .describe(
+              "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+            ),
+        }),
+      }),
+    )
+    .optional()
+    .describe(
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+    ),
 });
 
 /**
@@ -195498,7 +197033,7 @@ export const tracerReplaySessionGenerateScenarioBodyScenarioNameMax = 255;
 
 export const tracerReplaySessionGenerateScenarioBodyAgentTypeDefault = `text`;
 export const tracerReplaySessionGenerateScenarioBodyNoOfRowsDefault = 20;
-export const tracerReplaySessionGenerateScenarioBodyNoOfRowsMax = 1000;
+export const tracerReplaySessionGenerateScenarioBodyNoOfRowsMax = 20000;
 
 export const tracerReplaySessionGenerateScenarioBodyPersonasDefault = [];
 export const tracerReplaySessionGenerateScenarioBodyCustomColumnsDefault = [];
@@ -195536,6 +197071,20 @@ export const TracerReplaySessionGenerateScenarioBody = zod.object({
     .default(tracerReplaySessionGenerateScenarioBodyGenerateGraphDefault),
 });
 
+export const TracerReplaySessionGenerateScenarioResponse = zod.object({
+  id: zod.guid().optional(),
+  project: zod.guid(),
+  replay_type: zod.enum(["session", "trace"]),
+  ids: zod.looseObject({}).optional(),
+  select_all: zod.boolean().optional(),
+  current_step: zod.enum(["init", "generating", "completed"]).optional(),
+  agent_definition_id: zod.guid().optional(),
+  agent_definition_latest_version_id: zod.string().optional(),
+  scenario_id: zod.guid().optional(),
+  run_test_id: zod.guid().optional(),
+  selected_count: zod.number().optional(),
+});
+
 export const tracerSavedSqlQueryListQueryOffsetDefault = 0;
 export const tracerSavedSqlQueryListQueryOffsetMin = 0;
 export const tracerSavedSqlQueryListQueryOffsetMax = 10000;
@@ -195561,6 +197110,8 @@ export const TracerSavedSqlQueryListResponse = zod.object({
       window_hours: zod.number().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       created_by_id: zod.string().optional(),
+      is_owner: zod.boolean().optional(),
+      can_manage: zod.boolean().optional(),
     }),
   ),
   has_more: zod.boolean(),
@@ -195631,6 +197182,8 @@ export const TracerSavedSqlQueryReadResponse = zod.object({
   window_hours: zod.number().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   created_by_id: zod.string().optional(),
+  is_owner: zod.boolean().optional(),
+  can_manage: zod.boolean().optional(),
 });
 
 export const TracerSavedSqlQueryPartialUpdateParams = zod.object({
@@ -195694,6 +197247,8 @@ export const TracerSavedSqlQueryPartialUpdateResponse = zod.object({
   window_hours: zod.number().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   created_by_id: zod.string().optional(),
+  is_owner: zod.boolean().optional(),
+  can_manage: zod.boolean().optional(),
 });
 
 export const TracerSavedSqlQueryDeleteParams = zod.object({
@@ -196212,8 +197767,12 @@ export const TracerSavedViewsDuplicateResponse = zod.object({
   }),
 });
 
+export const scoreAnalyticsRetrieveQueryCategoryMax = 1000;
+
 export const scoreAnalyticsRetrieveQueryBinsDefault = 10;
 export const scoreAnalyticsRetrieveQueryBinsMax = 50;
+
+export const scoreAnalyticsRetrieveQueryTimezoneMax = 64;
 
 export const ScoreAnalyticsRetrieveQueryParams = zod.object({
   project_id: zod.guid(),
@@ -196228,11 +197787,27 @@ export const ScoreAnalyticsRetrieveQueryParams = zod.object({
     .enum(["trace", "observation_span", "trace_session"])
     .optional(),
   annotator_id: zod.guid().optional(),
+  category: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsRetrieveQueryCategoryMax)
+    .optional()
+    .describe(
+      "Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.",
+    ),
   bins: zod
     .number()
     .min(1)
     .max(scoreAnalyticsRetrieveQueryBinsMax)
     .default(scoreAnalyticsRetrieveQueryBinsDefault),
+  timezone: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsRetrieveQueryTimezoneMax)
+    .optional()
+    .describe(
+      "IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.",
+    ),
 });
 
 export const ScoreAnalyticsRetrieveResponse = zod.object({
@@ -196248,71 +197823,853 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
     start: zod.iso.datetime({ offset: true }),
     end: zod.iso.datetime({ offset: true }),
   }),
-  distribution: zod.object({
-    label: zod.object({
-      id: zod.guid(),
-      name: zod.string().min(1),
-      type: zod.string().min(1),
+  distribution: zod.union([
+    zod.object({
+      label: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+      }),
+      kind: zod.enum(["numeric", "categorical", "text"]),
+      n: zod.number(),
+      mean: zod.union([zod.number(), zod.null()]),
+      min: zod.union([zod.number(), zod.null()]),
+      max: zod.union([zod.number(), zod.null()]),
+      buckets: zod.array(
+        zod.object({
+          lower: zod.number(),
+          upper: zod.number(),
+          count: zod.number(),
+        }),
+      ),
+      categories: zod.array(
+        zod.object({
+          value: zod.string().min(1),
+          count: zod.number(),
+        }),
+      ),
+      categories_truncated: zod.boolean(),
+      bucket_items: zod
+        .array(
+          zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+        )
+        .describe("One entry per bucket, in the same order."),
+      category_items: zod
+        .array(
+          zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+        )
+        .describe("One entry per category, in the same order."),
     }),
-    kind: zod.enum(["numeric", "categorical", "text"]),
-    n: zod.number(),
-    mean: zod.number(),
-    min: zod.number(),
-    max: zod.number(),
-    buckets: zod.array(
-      zod.object({
-        lower: zod.number(),
-        upper: zod.number(),
-        count: zod.number(),
-      }),
-    ),
-    categories: zod.array(
-      zod.object({
-        value: zod.string().min(1),
-        count: zod.number(),
-      }),
-    ),
-    categories_truncated: zod.boolean(),
-  }),
+    zod.null(),
+  ]),
   trend: zod.array(
     zod.object({
       date: zod.iso.date(),
       n: zod.number(),
-      mean: zod.number(),
+      mean: zod.union([zod.number(), zod.null()]),
       ratios: zod.array(
         zod.object({
           value: zod.string().min(1),
           ratio: zod.number(),
         }),
       ),
+      start: zod.iso.datetime({ offset: true }),
+      end: zod.iso.datetime({ offset: true }),
+      items: zod
+        .object({
+          traces: zod.number(),
+          spans: zod.number(),
+          sessions: zod.number(),
+        })
+        .describe("One entry per bucket, in the same order."),
+      unusual: zod
+        .boolean()
+        .describe(
+          "Whether the average, or the share of the headline's category, is further from the other points than chance would explain.",
+        ),
     }),
   ),
-  agreement: zod.object({
-    label: zod.object({
+  trend_step: zod.enum(["day", "week"]),
+  counted_from: zod.union([
+    zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "Set when the range holds more answers than are read: the report covers those given from then on, and ``window`` starts there.",
+      ),
+    zod.null(),
+  ]),
+  agreement: zod.union([
+    zod.object({
+      label: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+      }),
+      scale: zod.object({
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
+      }),
+      kind: zod.enum(["numeric", "categorical", "incompatible"]),
+      status: zod.enum(["ok", "insufficient_overlap", "incompatible"]),
+      n: zod.number(),
+      min_overlap: zod.number(),
+      pearson: zod.union([zod.number(), zod.null()]),
+      spearman: zod.union([zod.number(), zod.null()]),
+      kappa: zod.union([zod.number(), zod.null()]),
+      accuracy: zod.union([zod.number(), zod.null()]),
+      labels: zod.array(zod.string().min(1)),
+      matrix: zod.array(zod.array(zod.number())),
+      points: zod.array(
+        zod.object({
+          x: zod.number(),
+          y: zod.number(),
+          trace_id: zod.union([zod.string().min(1), zod.null()]),
+          span_id: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      points_truncated: zod.boolean(),
+      pairs: zod
+        .array(
+          zod
+            .object({
+              a: zod.string().min(1),
+              b: zod.string().min(1),
+              trace_id: zod.union([zod.string().min(1), zod.null()]),
+              span_id: zod.union([zod.string().min(1), zod.null()]),
+            })
+            .describe(
+              "Of two categorical scores: the items that have both, those on which they differ first.",
+            ),
+        )
+        .describe(
+          "Of two categorical scores: the items that have both, those on which they differ first.",
+        ),
+    }),
+    zod.null(),
+  ]),
+  details: zod.union([
+    zod.object({
+      headline: zod.object({
+        value: zod.union([zod.number(), zod.null()]),
+        category: zod.union([zod.string().min(1), zod.null()]),
+        second: zod
+          .object({
+            value: zod.number(),
+            category: zod.string().min(1),
+          })
+          .describe(
+            "The category given next most often, where chance alone could have put it first: neither stands out then.",
+          ),
+      }),
+      scale: zod.object({
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
+      }),
+      form: zod.object({
+        choices: zod
+          .array(zod.string().min(1))
+          .describe("The options of a categorical score."),
+        multi_choice: zod.boolean(),
+        step: zod.number(),
+        allow_notes: zod.boolean(),
+      }),
+      items: zod
+        .object({
+          traces: zod.number(),
+          spans: zod.number(),
+          sessions: zod.number(),
+        })
+        .describe("One entry per bucket, in the same order."),
+      before: zod.union([
+        zod.object({
+          n: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
+        }),
+        zod.null(),
+      ]),
+      before_window: zod.object({
+        start: zod.iso.datetime({ offset: true }),
+        end: zod.iso.datetime({ offset: true }),
+      }),
+      before_too_many: zod.boolean(),
+      before_shares: zod
+        .array(zod.number())
+        .describe(
+          "The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score.",
+        ),
+      change: zod.union([
+        zod.object({
+          delta: zod.number(),
+          clear: zod
+            .boolean()
+            .describe(
+              "Whether the change is larger than chance would explain.",
+            ),
+          better: zod.union([
+            zod
+              .boolean()
+              .describe(
+                "Null where no direction is known to be good, or none is clear.",
+              ),
+            zod.null(),
+          ]),
+        }),
+        zod.null(),
+      ]),
+      moved_answer: zod
+        .object({
+          answer: zod
+            .string()
+            .min(1)
+            .describe("The category, or the number of stars: 1, 2 and so on."),
+          now: zod.number(),
+          before: zod.number(),
+          better: zod
+            .boolean()
+            .describe("Set for the lowest and the highest star alone."),
+        })
+        .describe(
+          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+        ),
+      people: zod.array(
+        zod.object({
+          score_source: zod.string().min(1),
+          annotator_id: zod.union([zod.string().min(1), zod.null()]),
+          name: zod.union([zod.string().min(1), zod.null()]),
+          n: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
+          apart: zod
+            .object({
+              n: zod
+                .number()
+                .describe("How many items this person and others have scored."),
+              delta: zod
+                .number()
+                .describe(
+                  "How far this person's answers are from the others' on these.",
+                ),
+            })
+            .describe(
+              "Set for a person whose answers are further from the others' on the same items than chance would explain.",
+            ),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+          last_at: zod.iso.datetime({ offset: true }),
+        }),
+      ),
+      people_total: zod.number(),
+      given_by: zod
+        .array(
+          zod
+            .object({
+              score_source: zod.string().min(1),
+              annotator_id: zod.union([zod.string().min(1), zod.null()]),
+              name: zod.union([zod.string().min(1), zod.null()]),
+              n: zod.number(),
+            })
+            .describe("Everyone who gave this score in the range, unfiltered."),
+        )
+        .describe("Everyone who gave this score in the range, unfiltered."),
+      reviewers: zod.union([
+        zod.object({
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+          min_overlap: zod.number(),
+          agreed: zod.number(),
+          expected: zod.union([
+            zod
+              .number()
+              .describe(
+                "How many would be the same if the answers were dealt at random.",
+              ),
+            zod.null(),
+          ]),
+          alpha: zod.union([
+            zod.number().describe("Krippendorff's alpha."),
+            zod.null(),
+          ]),
+          beyond_chance: zod
+            .boolean()
+            .describe("Whether they agree more than chance would explain."),
+          typical_gap: zod.union([zod.number(), zod.null()]),
+          random_gap: zod.union([zod.number(), zod.null()]),
+          differ: zod.number(),
+          tied: zod
+            .number()
+            .describe(
+              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+            ),
+          differences: zod
+            .array(
+              zod
+                .object({
+                  item: zod.object({
+                    source_type: zod.enum([
+                      "trace",
+                      "observation_span",
+                      "trace_session",
+                    ]),
+                    trace_id: zod.union([zod.string().min(1), zod.null()]),
+                    span_id: zod.union([zod.string().min(1), zod.null()]),
+                    session_id: zod.union([zod.string().min(1), zod.null()]),
+                    title: zod.union([zod.string().min(1), zod.null()]),
+                  }),
+                  at: zod.iso.datetime({ offset: true }),
+                  gap: zod.union([zod.number(), zod.null()]),
+                  majority: zod.object({
+                    value: zod.number(),
+                    values: zod.array(zod.string().min(1)),
+                    n: zod.number(),
+                  }),
+                  answers: zod.array(
+                    zod.object({
+                      id: zod.guid(),
+                      score_source: zod.string().min(1),
+                      annotator_id: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      name: zod.union([zod.string().min(1), zod.null()]),
+                      value: zod.union([zod.number(), zod.null()]),
+                      values: zod.array(zod.string().min(1)),
+                      comment: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                  ),
+                })
+                .describe(
+                  "Those without a majority first, then the furthest apart.",
+                ),
+            )
+            .describe(
+              "Those without a majority first, then the furthest apart.",
+            ),
+        }),
+        zod.null(),
+      ]),
+      end_users: zod.union([
+        zod.object({
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+          same: zod
+            .number()
+            .describe(
+              "On how many the reviewers and the end user all said the same.",
+            ),
+          differ: zod.number(),
+          tied: zod
+            .number()
+            .describe(
+              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+            ),
+          reviewers_mean: zod.union([zod.number(), zod.null()]),
+          end_users_mean: zod.union([zod.number(), zod.null()]),
+          opposed: zod
+            .array(
+              zod
+                .object({
+                  reviewers: zod.array(zod.string().min(1)),
+                  end_user: zod.array(zod.string().min(1)),
+                  n: zod.number(),
+                })
+                .describe(
+                  "Where every reviewer gave one answer and the end user another.",
+                ),
+            )
+            .describe(
+              "Where every reviewer gave one answer and the end user another.",
+            ),
+          differences: zod
+            .array(
+              zod
+                .object({
+                  item: zod.object({
+                    source_type: zod.enum([
+                      "trace",
+                      "observation_span",
+                      "trace_session",
+                    ]),
+                    trace_id: zod.union([zod.string().min(1), zod.null()]),
+                    span_id: zod.union([zod.string().min(1), zod.null()]),
+                    session_id: zod.union([zod.string().min(1), zod.null()]),
+                    title: zod.union([zod.string().min(1), zod.null()]),
+                  }),
+                  at: zod.iso.datetime({ offset: true }),
+                  gap: zod.union([zod.number(), zod.null()]),
+                  majority: zod.object({
+                    value: zod.number(),
+                    values: zod.array(zod.string().min(1)),
+                    n: zod.number(),
+                  }),
+                  answers: zod.array(
+                    zod.object({
+                      id: zod.guid(),
+                      score_source: zod.string().min(1),
+                      annotator_id: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      name: zod.union([zod.string().min(1), zod.null()]),
+                      value: zod.union([zod.number(), zod.null()]),
+                      values: zod.array(zod.string().min(1)),
+                      comment: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                  ),
+                })
+                .describe(
+                  "Those without a majority first, then the furthest apart.",
+                ),
+            )
+            .describe(
+              "Those without a majority first, then the furthest apart.",
+            ),
+        }),
+        zod.null(),
+      ]),
+      said_most: zod.array(
+        zod.object({
+          text: zod.string().min(1),
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+        }),
+      ),
+      written: zod.array(
+        zod.object({
+          text: zod.string().min(1),
+          value: zod.union([zod.number(), zod.null()]),
+          values: zod.array(zod.string().min(1)),
+          score_source: zod.string().min(1),
+          name: zod.union([zod.string().min(1), zod.null()]),
+          at: zod.iso.datetime({ offset: true }),
+          item: zod.object({
+            source_type: zod.enum([
+              "trace",
+              "observation_span",
+              "trace_session",
+            ]),
+            trace_id: zod.union([zod.string().min(1), zod.null()]),
+            span_id: zod.union([zod.string().min(1), zod.null()]),
+            session_id: zod.union([zod.string().min(1), zod.null()]),
+            title: zod.union([zod.string().min(1), zod.null()]),
+          }),
+        }),
+      ),
+      written_total: zod.number(),
+      compare_with: zod.array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+          type: zod.string().min(1),
+          n: zod.union([
+            zod
+              .number()
+              .describe(
+                "How many traces and spans have both; null where the range holds too many scores to count them.",
+              ),
+            zod.null(),
+          ]),
+        }),
+      ),
+      items_from: zod.union([
+        zod.iso
+          .datetime({ offset: true })
+          .describe(
+            "When the first of the scored traces, spans and sessions began: from when on a list has to look to hold them. Null when it is unknown.",
+          ),
+        zod.null(),
+      ]),
+      last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    }),
+    zod.null(),
+  ]),
+});
+
+/**
+ * Every score of the project in one answer: what was said, how it
+spreads, the change against the period before and who gave it.
+ */
+export const ScoreAnalyticsOverviewQueryParams = zod.object({
+  project_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+});
+
+export const ScoreAnalyticsOverviewResponse = zod.object({
+  window: zod.object({
+    start: zod.iso.datetime({ offset: true }),
+    end: zod.iso.datetime({ offset: true }),
+  }),
+  before_window: zod.object({
+    start: zod.iso.datetime({ offset: true }),
+    end: zod.iso.datetime({ offset: true }),
+  }),
+  labels_truncated: zod.boolean(),
+  n: zod.number(),
+  items: zod
+    .object({
+      traces: zod.number(),
+      spans: zod.number(),
+      sessions: zod.number(),
+    })
+    .describe("One entry per bucket, in the same order."),
+  people: zod.number(),
+  sources: zod.array(
+    zod.object({
+      score_source: zod.string().min(1),
+      n: zod.number(),
+    }),
+  ),
+  given_by: zod
+    .array(
+      zod
+        .object({
+          score_source: zod.string().min(1),
+          annotator_id: zod.union([zod.string().min(1), zod.null()]),
+          name: zod.union([zod.string().min(1), zod.null()]),
+          n: zod.number(),
+        })
+        .describe("Everyone who gave this score in the range, unfiltered."),
+    )
+    .describe("Everyone who gave a score in the range, unfiltered."),
+  counted_from: zod.union([
+    zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "Set when the range holds more scores than are read: the numbers cover those given from then on.",
+      ),
+    zod.null(),
+  ]),
+  before_counted: zod.boolean(),
+  scores: zod.array(
+    zod.object({
+      label: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+      }),
+      kind: zod.enum(["numeric", "categorical", "text"]),
+      n: zod.number(),
+      headline: zod.object({
+        value: zod.union([zod.number(), zod.null()]),
+        category: zod.union([zod.string().min(1), zod.null()]),
+        second: zod
+          .object({
+            value: zod.number(),
+            category: zod.string().min(1),
+          })
+          .describe(
+            "The category given next most often, where chance alone could have put it first: neither stands out then.",
+          ),
+      }),
+      said_most: zod
+        .object({
+          text: zod.string().min(1),
+          n: zod.number(),
+        })
+        .describe(
+          "Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).",
+        ),
+      scale: zod.object({
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
+      }),
+      spread: zod.array(
+        zod.object({
+          value: zod.union([zod.string().min(1), zod.null()]),
+          lower: zod.union([zod.number(), zod.null()]),
+          upper: zod.union([zod.number(), zod.null()]),
+          count: zod.number(),
+        }),
+      ),
+      before: zod.union([
+        zod.object({
+          n: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
+        }),
+        zod.null(),
+      ]),
+      change: zod.union([
+        zod.object({
+          delta: zod.number(),
+          clear: zod
+            .boolean()
+            .describe(
+              "Whether the change is larger than chance would explain.",
+            ),
+          better: zod.union([
+            zod
+              .boolean()
+              .describe(
+                "Null where no direction is known to be good, or none is clear.",
+              ),
+            zod.null(),
+          ]),
+        }),
+        zod.null(),
+      ]),
+      moved_answer: zod
+        .object({
+          answer: zod
+            .string()
+            .min(1)
+            .describe("The category, or the number of stars: 1, 2 and so on."),
+          now: zod.number(),
+          before: zod.number(),
+          better: zod
+            .boolean()
+            .describe("Set for the lowest and the highest star alone."),
+        })
+        .describe(
+          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+        ),
+      people: zod.number(),
+      differ: zod
+        .number()
+        .describe(
+          "On how many traces, spans and sessions the people who scored them gave different answers.",
+        ),
+      tied: zod
+        .number()
+        .describe(
+          "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+        ),
+      sources: zod.array(
+        zod.object({
+          score_source: zod.string().min(1),
+          n: zod.number(),
+        }),
+      ),
+      last_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+  unscored: zod.array(
+    zod.object({
       id: zod.guid(),
       name: zod.string().min(1),
       type: zod.string().min(1),
     }),
-    kind: zod.enum(["numeric", "categorical", "incompatible"]),
-    status: zod.enum(["ok", "insufficient_overlap", "incompatible"]),
-    n: zod.number(),
-    min_overlap: zod.number(),
-    pearson: zod.number(),
-    spearman: zod.number(),
-    kappa: zod.number(),
-    accuracy: zod.number(),
-    labels: zod.array(zod.string().min(1)),
-    matrix: zod.array(zod.array(zod.number())),
-    points: zod.array(
-      zod.object({
-        x: zod.number(),
-        y: zod.number(),
-        trace_id: zod.string().min(1),
-        span_id: zod.string().min(1),
-      }),
+  ),
+  last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * The result of one score by the attributes of the scored traces (a
+topic, a model): each value against the rest, now and before.
+ */
+export const scoreAnalyticsWhereQueryCategoryMax = 1000;
+
+export const ScoreAnalyticsWhereQueryParams = zod.object({
+  project_id: zod.guid(),
+  label_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+  category: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsWhereQueryCategoryMax)
+    .optional()
+    .describe("Of a categorical score: the category the results are about."),
+});
+
+export const ScoreAnalyticsWhereResponse = zod.object({
+  status: zod
+    .enum(["ok", "no_result", "too_few", "too_many", "unavailable"])
+    .describe(
+      "Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.",
     ),
-    points_truncated: zod.boolean(),
-  }),
+  tried: zod
+    .number()
+    .describe(
+      "How many comparisons were made: a finding has to be unlikely among all of them.",
+    ),
+  keys: zod
+    .array(
+      zod
+        .object({
+          key: zod.string().min(1),
+          values: zod.array(
+            zod.object({
+              value: zod.string().min(1),
+              now: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              before: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              rest: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              rest_before: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              differs: zod
+                .boolean()
+                .describe(
+                  "Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in.",
+                ),
+              moved: zod
+                .boolean()
+                .describe(
+                  "Whether it moved otherwise than the rest since the period before, in the same sense.",
+                ),
+              items: zod.object({
+                traces: zod
+                  .number()
+                  .describe("Traces that were scored themselves."),
+                of_spans: zod
+                  .number()
+                  .describe("Traces of which a span was scored."),
+              }),
+            }),
+          ),
+        })
+        .describe("The attribute with what stands out most first."),
+    )
+    .describe("The attribute with what stands out most first."),
+  top: zod
+    .object({
+      key: zod.string().min(1),
+      value: zod.string().min(1),
+    })
+    .describe("What stands out most, where anything does."),
+  traces: zod
+    .number()
+    .optional()
+    .describe("How many scored traces were sorted."),
+  scored_traces: zod
+    .number()
+    .optional()
+    .describe(
+      "How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then.",
+    ),
+  counted_from: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Since when the sorted ones were scored, where those are not all.",
+    ),
+  before_left_out: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Whether the period before is not compared because both together are too many to read.",
+    ),
+});
+
+/**
+ * The written answers of a text score, or the comments left beside
+the answers of any other: the latest first, a page at a time.
+ */
+export const scoreAnalyticsWrittenQuerySearchDefault = ``;
+export const scoreAnalyticsWrittenQuerySearchMax = 200;
+
+export const scoreAnalyticsWrittenQueryOffsetDefault = 0;
+export const scoreAnalyticsWrittenQueryOffsetMin = 0;
+export const scoreAnalyticsWrittenQueryOffsetMax = 10000;
+
+export const scoreAnalyticsWrittenQueryLimitDefault = 20;
+export const scoreAnalyticsWrittenQueryLimitMax = 50;
+
+export const ScoreAnalyticsWrittenQueryParams = zod.object({
+  project_id: zod.guid(),
+  label_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+  search: zod
+    .string()
+    .max(scoreAnalyticsWrittenQuerySearchMax)
+    .default(scoreAnalyticsWrittenQuerySearchDefault)
+    .describe("Only answers or comments that contain this text."),
+  offset: zod
+    .number()
+    .min(scoreAnalyticsWrittenQueryOffsetMin)
+    .max(scoreAnalyticsWrittenQueryOffsetMax)
+    .default(scoreAnalyticsWrittenQueryOffsetDefault),
+  limit: zod
+    .number()
+    .min(1)
+    .max(scoreAnalyticsWrittenQueryLimitMax)
+    .default(scoreAnalyticsWrittenQueryLimitDefault),
+});
+
+export const ScoreAnalyticsWrittenResponse = zod.object({
+  total: zod.number(),
+  written: zod.array(
+    zod.object({
+      text: zod.string().min(1),
+      value: zod.union([zod.number(), zod.null()]),
+      values: zod.array(zod.string().min(1)),
+      score_source: zod.string().min(1),
+      name: zod.union([zod.string().min(1), zod.null()]),
+      at: zod.iso.datetime({ offset: true }),
+      item: zod.object({
+        source_type: zod.enum(["trace", "observation_span", "trace_session"]),
+        trace_id: zod.union([zod.string().min(1), zod.null()]),
+        span_id: zod.union([zod.string().min(1), zod.null()]),
+        session_id: zod.union([zod.string().min(1), zod.null()]),
+        title: zod.union([zod.string().min(1), zod.null()]),
+      }),
+    }),
+  ),
 });
 
 /**
@@ -196558,11 +198915,6 @@ export const TracerSharedReadResponse = zod.object({
     name: zod.string().min(1).optional(),
     trace_type: zod.string().min(1).optional(),
     model_type: zod.string().min(1).optional(),
-    metadata: zod.looseObject({}).optional(),
-    config: zod.looseObject({}).optional(),
-    session_config: zod.looseObject({}).optional(),
-    tags: zod.looseObject({}).optional(),
-    organization: zod.string().min(1).optional(),
     url_path: zod.string().min(1).optional(),
     description: zod.string().optional(),
     workspace: zod.string().min(1).optional(),
@@ -196675,6 +199027,9 @@ export const TracerSharedReadResponse = zod.object({
                   synthesis: zod.string().optional(),
                   fix: zod.string().optional(),
                   confidence: zod.string().min(1).optional(),
+                  suggested_questions: zod
+                    .array(zod.string().min(1))
+                    .optional(),
                 }),
               )
               .optional(),
@@ -196829,6 +199184,7 @@ export const TracerSharedReadResponse = zod.object({
             }),
           ),
         ),
+        time_zone: zod.string().min(1),
       })
       .optional(),
     sidebar: zod
@@ -197455,9 +199811,24 @@ export const TracerTopicsAlertsListResponse = zod.object({
         send_to: zod.object({
           slack: zod.boolean(),
           emails: zod.array(zod.string().min(1)),
+          other: zod.boolean(),
         }),
         last_value: zod.number(),
         fires_now: zod.boolean(),
+        level: zod.object({
+          judged: zod.boolean(),
+          units: zod.number(),
+          needed: zod.number(),
+          days: zod.number(),
+          judged_from: zod.string().min(1),
+          line: zod.number(),
+          margin_over: zod.number(),
+          margin_under: zod.number(),
+        }),
+        made_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
         created_at: zod.string().min(1),
       }),
     ),
@@ -197467,7 +199838,7 @@ export const TracerTopicsAlertsListResponse = zod.object({
 /**
  * Add an alert on a topic (or on the whole project for a drop,
 growth or new-topic alert). A second one for the same topic,
-grouping and condition updates the first.
+grouping, condition and measure updates the first.
  */
 export const tracerTopicsAlertsCreateBodyLensDefault = `want`;
 export const tracerTopicsAlertsCreateBodyLensMax = 64;
@@ -197539,11 +199910,75 @@ export const TracerTopicsAlertsCreateResponse = zod.object({
       send_to: zod.object({
         slack: zod.boolean(),
         emails: zod.array(zod.string().min(1)),
+        other: zod.boolean(),
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
+      level: zod.object({
+        judged: zod.boolean(),
+        units: zod.number(),
+        needed: zod.number(),
+        days: zod.number(),
+        judged_from: zod.string().min(1),
+        line: zod.number(),
+        margin_over: zod.number(),
+        margin_under: zod.number(),
+      }),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
       created_at: zod.string().min(1),
     }),
+  }),
+});
+
+/**
+ * What an alert on the topic would judge if it was saved now: the
+measure as the hourly check reads it, on how many days and how far from
+its line it must be, or that the topic holds too few sessions to judge.
+For a count, and for a rate without a line, also the goal to start one
+from.
+ */
+export const tracerTopicsAlertsLevelListQueryMeasureDefault = `resolution_rate`;
+export const tracerTopicsAlertsLevelListQueryMeasureMax = 128;
+
+export const tracerTopicsAlertsLevelListQueryThresholdDefault = 0;
+
+export const TracerTopicsAlertsLevelListQueryParams = zod.object({
+  project_id: zod.guid(),
+  topic_id: zod.guid(),
+  kind: zod.enum(["measure_below", "measure_above", "volume_below"]),
+  measure: zod
+    .string()
+    .min(1)
+    .max(tracerTopicsAlertsLevelListQueryMeasureMax)
+    .default(tracerTopicsAlertsLevelListQueryMeasureDefault),
+  threshold: zod
+    .number()
+    .default(tracerTopicsAlertsLevelListQueryThresholdDefault),
+});
+
+export const tracerTopicsAlertsLevelListResponseStatusDefault = true;
+
+export const TracerTopicsAlertsLevelListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerTopicsAlertsLevelListResponseStatusDefault),
+  result: zod.object({
+    value: zod.number(),
+    level: zod.object({
+      judged: zod.boolean(),
+      units: zod.number(),
+      needed: zod.number(),
+      days: zod.number(),
+      judged_from: zod.string().min(1),
+      line: zod.number(),
+      margin_over: zod.number(),
+      margin_under: zod.number(),
+    }),
+    goal: zod.number(),
+    behind: zod.boolean(),
   }),
 });
 
@@ -197604,9 +200039,24 @@ export const TracerTopicsAlertsPartialUpdateResponse = zod.object({
       send_to: zod.object({
         slack: zod.boolean(),
         emails: zod.array(zod.string().min(1)),
+        other: zod.boolean(),
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
+      level: zod.object({
+        judged: zod.boolean(),
+        units: zod.number(),
+        needed: zod.number(),
+        days: zod.number(),
+        judged_from: zod.string().min(1),
+        line: zod.number(),
+        margin_over: zod.number(),
+        margin_under: zod.number(),
+      }),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
       created_at: zod.string().min(1),
     }),
   }),
@@ -197792,10 +200242,13 @@ export const TracerTopicsChangesListResponse = zod.object({
           confidence: zod.string().min(1),
           clickable: zod.boolean(),
           create: zod.record(zod.string(), zod.unknown()).optional(),
+          unchecked: zod.array(zod.string().min(1)).optional(),
+          unread: zod.array(zod.string().min(1)).optional(),
         }),
         filtered_note: zod.string(),
       }),
     ),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -197885,7 +200338,7 @@ export const TracerTopicsConfigListResponse = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -197944,9 +200397,11 @@ export const TracerTopicsConfigListResponse = zod.object({
     environment: zod.string(),
     reading_model: zod.enum(["fast", "balanced", "thorough"]),
     reading_mode: zod.enum(["model", "basic"]),
+    agent_description: zod.string(),
     backfill: zod.object({
       done: zod.number(),
       total: zod.number(),
+      capped: zod.boolean(),
       started_at: zod.string(),
     }),
     topics_per_lens: zod.record(zod.string(), zod.number()),
@@ -197987,6 +200442,8 @@ export const tracerTopicsConfigUpdateBodyScopeFiltersItemGroupMax = 2147483647;
 export const tracerTopicsConfigUpdateBodyNamingLanguageMax = 32;
 
 export const tracerTopicsConfigUpdateBodyEnvironmentMax = 32;
+
+export const tracerTopicsConfigUpdateBodyAgentDescriptionMax = 500;
 
 export const tracerTopicsConfigUpdateBodyCreditCapMin = 0;
 
@@ -198078,7 +200535,7 @@ export const TracerTopicsConfigUpdateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -198119,6 +200576,10 @@ export const TracerTopicsConfigUpdateBody = zod.object({
     .optional(),
   reading_model: zod.enum(["fast", "balanced", "thorough"]).optional(),
   reading_mode: zod.enum(["model", "basic"]).optional(),
+  agent_description: zod
+    .string()
+    .max(tracerTopicsConfigUpdateBodyAgentDescriptionMax)
+    .optional(),
   credit_cap: zod
     .number()
     .min(tracerTopicsConfigUpdateBodyCreditCapMin)
@@ -198202,7 +200663,7 @@ export const TracerTopicsConfigUpdateResponse = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -198261,9 +200722,11 @@ export const TracerTopicsConfigUpdateResponse = zod.object({
     environment: zod.string(),
     reading_model: zod.enum(["fast", "balanced", "thorough"]),
     reading_mode: zod.enum(["model", "basic"]),
+    agent_description: zod.string(),
     backfill: zod.object({
       done: zod.number(),
       total: zod.number(),
+      capped: zod.boolean(),
       started_at: zod.string(),
     }),
     topics_per_lens: zod.record(zod.string(), zod.number()),
@@ -198333,7 +200796,7 @@ export const TracerTopicsCrossCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -198467,7 +200930,7 @@ export const TracerTopicsCrossCellCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -198777,7 +201240,9 @@ export const TracerTopicsEditsCreateResponse = zod.object({
 });
 
 /**
- * One Explore view of a lens's topics over the window, in the common
+ * One Explore view of a lens's topics over the window, in the envelope
+every view has (title, scope tag, a numbers-first answer, the state,
+a note, the per-view items and extras).
  */
 export const TracerTopicsExploreReadParams = zod.object({
   view: zod.string(),
@@ -198951,7 +201416,7 @@ export const TracerTopicsGridCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -199056,6 +201521,7 @@ export const TracerTopicsGridCreateResponse = zod.object({
         x: zod.string().min(1),
         y: zod.string().min(1),
         sessions: zod.number(),
+        measured: zod.number().optional(),
         value: zod.number(),
         worse: zod.boolean(),
         too_few: zod.boolean(),
@@ -199217,7 +201683,12 @@ export const TracerTopicsLensesPreviewGroupsCreateResponse = zod.object({
 });
 
 /**
- * Read a few of the project's sessions through a lens before adding
+ * Read a few of the project's sessions through a lens before it is
+added, for each session's opening words and the label it gets.
+Nothing is stored. With ``preview_id`` they are units that grouping
+preview put in its groups, read with no model (``page`` moves on to
+the next ones); without one they are read with the model, and a
+project that can't reach one is answered 409 ``no_model``.
  */
 export const tracerTopicsLensesPreviewCreateBodyQuestionMax = 500;
 
@@ -199337,7 +201808,9 @@ export const TracerTopicsMapListResponse = zod.object({
       min_dots: zod.number(),
       total: zod.number(),
       total_all: zod.number(),
+      all_change: zod.string().min(1).optional(),
       days: zod.array(zod.string().min(1)),
+      starts_at: zod.string().min(1).optional(),
       window: zod.object({
         this: zod.array(zod.number()),
         last: zod.array(zod.number()),
@@ -199375,6 +201848,7 @@ export const TracerTopicsMapListResponse = zod.object({
       state: zod.enum(["ok", "sorting", "no_layout"]),
       sorting_pct: zod.number(),
       layout_queued: zod.boolean(),
+      refreshing: zod.boolean().optional(),
     }),
     points: zod.array(
       zod.object({
@@ -199485,6 +201959,7 @@ export const TracerTopicsMapListResponse = zod.object({
             }),
           )
           .optional(),
+        quiet: zod.number().optional(),
       }),
     ),
   }),
@@ -199819,9 +202294,14 @@ export const TracerTopicsMeasuresListResponse = zod.object({
  * The System fields the caller's Observe projects share in the
 window, each with its values across those projects.
  */
+export const tracerTopicsOrgFilterFieldsListQueryRetryDefault = false;
+
 export const TracerTopicsOrgFilterFieldsListQueryParams = zod.object({
   start: zod.iso.datetime({ offset: true }).optional(),
   end: zod.iso.datetime({ offset: true }).optional(),
+  retry: zod
+    .boolean()
+    .default(tracerTopicsOrgFilterFieldsListQueryRetryDefault),
 });
 
 export const tracerTopicsOrgFilterFieldsListResponseStatusDefault = true;
@@ -199841,10 +202321,13 @@ export const TracerTopicsOrgFilterFieldsListResponse = zod.object({
           zod.object({
             v: zod.string(),
             count: zod.number(),
+            approximate: zod.boolean().optional(),
           }),
         ),
       }),
     ),
+    stale: zod.boolean().optional(),
+    as_of: zod.iso.datetime({ offset: true }).optional(),
   }),
 });
 
@@ -199904,6 +202387,7 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
         sessions: zod.number(),
         sessions_all: zod.number(),
         previous_sessions: zod.number(),
+        coverage_rate: zod.number(),
         daily: zod.array(zod.number()),
         outcomes: zod.object({
           resolved: zod.number(),
@@ -199982,10 +202466,12 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
         to: zod.number(),
         delta: zod.number(),
         improved: zod.boolean(),
+        significant: zod.boolean().optional(),
         sparkline: zod.array(zod.number()),
         from: zod.number(),
       }),
     ),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -199993,7 +202479,9 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
  * A lens's topics over the window: each topic's units, outcomes and
 measure with its change against the compare, plus Other, totals and
 the filters in words. ``source=insights_report`` reads a finished
-report run's kept units instead (no compare).
+report run's kept units instead (no compare). While the project's
+first sort runs, the counts are the ones so far, with no change
+against the compare, as the days before are sorted last.
  */
 export const tracerTopicsOverviewListQueryLensDefault = `want`;
 export const tracerTopicsOverviewListQueryLensMax = 64;
@@ -200143,6 +202631,8 @@ export const TracerTopicsOverviewListResponse = zod.object({
           confidence: zod.string().min(1),
           clickable: zod.boolean(),
           create: zod.record(zod.string(), zod.unknown()).optional(),
+          unchecked: zod.array(zod.string().min(1)).optional(),
+          unread: zod.array(zod.string().min(1)).optional(),
         }),
         description: zod.string().optional(),
         first_seen_at: zod.string().min(1).optional(),
@@ -200151,6 +202641,7 @@ export const TracerTopicsOverviewListResponse = zod.object({
             zod.object({
               date: zod.string().min(1),
               value: zod.number(),
+              readings: zod.number().optional(),
             }),
           )
           .optional(),
@@ -200166,11 +202657,43 @@ export const TracerTopicsOverviewListResponse = zod.object({
     other: zod.object({
       sessions: zod.number(),
       label: zod.string().min(1),
+      share: zod.number(),
+      users: zod.number(),
+      outcomes: zod.object({
+        resolved: zod.number(),
+        partial: zod.number(),
+        escalated: zod.number(),
+        unresolved: zod.number(),
+        unclear: zod.number().optional(),
+      }),
+      feelings: zod.object({
+        satisfied: zod.number(),
+        neutral: zod.number(),
+        confused: zod.number(),
+        frustrated: zod.number(),
+      }),
+      measure: zod.object({
+        value: zod.number(),
+        previous: zod.number(),
+        delta: zod.number(),
+        q: zod.number(),
+        significant: zod.boolean(),
+      }),
+      cost: zod.object({
+        total_usd: zod.number(),
+        per_session_usd: zod.number(),
+      }),
     }),
     no_problem: zod.object({
       sessions: zod.number(),
       share: zod.number(),
     }),
+    no_feeling: zod
+      .object({
+        sessions: zod.number(),
+        share: zod.number(),
+      })
+      .optional(),
     feelings: zod.object({
       satisfied: zod.number(),
       neutral: zod.number(),
@@ -200193,6 +202716,7 @@ export const TracerTopicsOverviewListResponse = zod.object({
       pct: zod.number(),
     }),
     updated_at: zod.iso.datetime({ offset: true }),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -200282,7 +202806,8 @@ export const TracerTopicsRateListResponse = zod.object({
 });
 
 /**
- * The possible new topics still waiting for a decision, largest
+ * The possible new topics still waiting for a decision, the largest
+first, of one lens, or of every lens when none is named.
  */
 export const tracerTopicsReviewListQueryLensMax = 64;
 
@@ -200465,7 +202990,7 @@ export const TracerTopicsSetupPreviewCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -200554,6 +203079,7 @@ export const TracerTopicsSetupPreviewReadResponse = zod.object({
         sessions: zod.number(),
       }),
     ),
+    judged: zod.boolean(),
     first_finding: zod.object({
       lens: zod.string().min(1),
       name: zod.string().min(1),
@@ -200606,6 +203132,9 @@ export const TracerTopicsSimulationsListResponse = zod.object({
           .min(tracerTopicsSimulationsListResponseResultResultsItemWasMin)
           .max(tracerTopicsSimulationsListResponseResultResultsItemWasMax),
         cases: zod.number(),
+        tried: zod.number(),
+        held: zod.number(),
+        through: zod.string().min(1),
         finished_at: zod.iso.datetime({ offset: true }),
         fix_run_id: zod.guid(),
         environment_id: zod.guid(),
@@ -200616,11 +203145,14 @@ export const TracerTopicsSimulationsListResponse = zod.object({
 
 /**
  * The properties whose values explain the biggest gaps on the
-measure, best first (at most 3). Cached for 10 minutes.
+measure, best first (at most 3). Cached for 10 minutes, or briefly
+when the attribute keys could not be read.
  */
 export const tracerTopicsSplitSuggestCreateBodyLensDefault = `want`;
-export const tracerTopicsSplitSuggestCreateBodyLensMax = 64;
 
+export const tracerTopicsSplitSuggestCreateBodyLensRegExp = new RegExp(
+  "^[a-z0-9][a-z0-9_-]{0,63}$",
+);
 export const tracerTopicsSplitSuggestCreateBodyMeasureDefault = ``;
 export const tracerTopicsSplitSuggestCreateBodyMeasureMax = 128;
 
@@ -200636,7 +203168,7 @@ export const TracerTopicsSplitSuggestCreateBody = zod.object({
   lens: zod
     .string()
     .min(1)
-    .max(tracerTopicsSplitSuggestCreateBodyLensMax)
+    .regex(tracerTopicsSplitSuggestCreateBodyLensRegExp)
     .default(tracerTopicsSplitSuggestCreateBodyLensDefault),
   measure: zod
     .string()
@@ -200684,7 +203216,7 @@ export const TracerTopicsSplitSuggestCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -200776,8 +203308,10 @@ export const TracerTopicsSplitSuggestCreateResponse = zod.object({
 set against the rest of the same topic.
  */
 export const tracerTopicsSplitCreateBodyLensDefault = `want`;
-export const tracerTopicsSplitCreateBodyLensMax = 64;
 
+export const tracerTopicsSplitCreateBodyLensRegExp = new RegExp(
+  "^[a-z0-9][a-z0-9_-]{0,63}$",
+);
 export const tracerTopicsSplitCreateBodyMeasureDefault = ``;
 export const tracerTopicsSplitCreateBodyMeasureMax = 128;
 
@@ -200801,7 +203335,7 @@ export const TracerTopicsSplitCreateBody = zod.object({
   lens: zod
     .string()
     .min(1)
-    .max(tracerTopicsSplitCreateBodyLensMax)
+    .regex(tracerTopicsSplitCreateBodyLensRegExp)
     .default(tracerTopicsSplitCreateBodyLensDefault),
   measure: zod
     .string()
@@ -200849,7 +203383,7 @@ export const TracerTopicsSplitCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -200939,6 +203473,7 @@ export const TracerTopicsSplitCreateResponse = zod.object({
           zod.object({
             v: zod.string().min(1),
             sessions: zod.number(),
+            measured: zod.number(),
             value: zod.number(),
             worse: zod.boolean(),
             better: zod.boolean(),
@@ -200947,6 +203482,25 @@ export const TracerTopicsSplitCreateResponse = zod.object({
         ),
       }),
     ),
+    other: zod.object({
+      topic_id: zod.string().min(1),
+      sessions: zod.number(),
+      value: zod.number(),
+      gap: zod.number(),
+      gap_label: zod.string(),
+      quiet: zod.boolean(),
+      cells: zod.array(
+        zod.object({
+          v: zod.string().min(1),
+          sessions: zod.number(),
+          measured: zod.number(),
+          value: zod.number(),
+          worse: zod.boolean(),
+          better: zod.boolean(),
+          too_few: zod.boolean(),
+        }),
+      ),
+    }),
     quiet_count: zod.number(),
     sessions_total: zod.number(),
     floor: zod.number(),
@@ -201083,12 +203637,16 @@ export const TracerTopicsTrackCreateResponse = zod.object({
 
 /**
  * One unit's conversation: its messages, a timeline marking where it
-broke, its topic in the lens, and where it opens in Observe.
+broke, its topic in the lens, and where it opens in Observe. Without
+``words`` only its reading, with the traces of the turns that names.
  */
 export const tracerTopicsTranscriptListQueryUnitIdMax = 128;
 
 export const tracerTopicsTranscriptListQueryLensDefault = `want`;
 export const tracerTopicsTranscriptListQueryLensMax = 64;
+
+export const tracerTopicsTranscriptListQueryWordsDefault = true;
+export const tracerTopicsTranscriptListQueryAllTracesDefault = false;
 
 export const TracerTopicsTranscriptListQueryParams = zod.object({
   project_id: zod.guid(),
@@ -201098,6 +203656,10 @@ export const TracerTopicsTranscriptListQueryParams = zod.object({
     .min(1)
     .max(tracerTopicsTranscriptListQueryLensMax)
     .default(tracerTopicsTranscriptListQueryLensDefault),
+  words: zod.boolean().default(tracerTopicsTranscriptListQueryWordsDefault),
+  all_traces: zod
+    .boolean()
+    .default(tracerTopicsTranscriptListQueryAllTracesDefault),
 });
 
 export const tracerTopicsTranscriptListResponseStatusDefault = true;
@@ -201113,7 +203675,7 @@ export const TracerTopicsTranscriptListResponse = zod.object({
       one: zod.string().min(1),
       many: zod.string().min(1),
     }),
-    started_at: zod.string().min(1),
+    started_at: zod.union([zod.string().min(1), zod.null()]),
     outcome: zod.enum([
       "resolved",
       "partial",
@@ -201121,11 +203683,14 @@ export const TracerTopicsTranscriptListResponse = zod.object({
       "unresolved",
       "unclear",
     ]),
-    topic: zod.object({
-      id: zod.string().min(1),
-      name: zod.string().min(1),
-      lens: zod.string().min(1),
-    }),
+    topic: zod.union([
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        lens: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
     summary: zod.string(),
     chips: zod.array(
       zod.object({
@@ -201137,37 +203702,241 @@ export const TracerTopicsTranscriptListResponse = zod.object({
     timeline: zod.array(
       zod.object({
         turn: zod.number(),
-        role: zod.enum(["user", "agent", "tool"]),
+        role: zod.enum(["user", "agent", "tool", "other"]),
         status: zod.enum(["ok", "error", "broke"]),
       }),
     ),
     turns: zod.array(
       zod.object({
         index: zod.number(),
-        role: zod.enum(["user", "agent", "tool"]),
+        role: zod.enum(["user", "agent", "tool", "other"]),
         text: zod.string(),
-        tool: zod.object({
-          name: zod.string().min(1),
-          status: zod.enum(["ok", "error"]),
-        }),
+        tool: zod.union([
+          zod.object({
+            name: zod.string().min(1),
+            status: zod.enum(["ok", "error"]),
+            kind: zod.enum(["tool", "step"]).optional(),
+            step_kind: zod.string().optional(),
+            input: zod.string().optional(),
+            result: zod.string().optional(),
+            error: zod.string().optional(),
+          }),
+          zod.null(),
+        ]),
         broke: zod.boolean(),
         turn: zod.number().optional(),
         omitted_before: zod.number().optional(),
+        steps_unlisted: zod.boolean().optional(),
+        read: zod.enum(["whole", "part", "none"]).optional(),
+        cut: zod.union([zod.number(), zod.null()]).optional(),
       }),
     ),
     links: zod.object({
-      session_url: zod.string().min(1),
-      trace_url: zod.string().min(1),
+      session_url: zod.union([zod.string().min(1), zod.null()]),
+      trace_url: zod.union([zod.string().min(1), zod.null()]),
     }),
     text_missing: zod.boolean().optional(),
     content_unavailable: zod.boolean().optional(),
     reading: zod
-      .object({
-        asked: zod.string(),
-        did: zod.string(),
-        quotes: zod.array(zod.string().min(1)),
-      })
+      .union([
+        zod.object({
+          asked: zod.string(),
+          did: zod.string(),
+          quotes: zod.array(zod.string().min(1)),
+        }),
+        zod.null(),
+      ])
       .optional(),
+    diagnosis: zod
+      .union([
+        zod.object({
+          by_model: zod.boolean(),
+          failure_present: zod.boolean(),
+          title: zod.string(),
+          sentence: zod.string(),
+          mode: zod.string(),
+          wanted: zod.string(),
+          wanted_label: zod.string(),
+          did: zod.string(),
+          feeling: zod.string(),
+          feeling_words: zod.string(),
+          signals: zod.array(
+            zod.enum(["reasked", "corrected", "asked_human", "left_mid"]),
+          ),
+          quotes: zod.array(
+            zod.object({
+              text: zod.string().min(1),
+              turn: zod.union([zod.number(), zod.null()]),
+              broke: zod.union([zod.boolean(), zod.null()]).optional(),
+            }),
+          ),
+          broke_turn: zod.union([zod.number(), zod.null()]),
+          read_at: zod.union([zod.string().min(1), zod.null()]),
+          metrics: zod.object({
+            turns: zod.union([zod.number(), zod.null()]),
+            duration_ms: zod.union([zod.number(), zod.null()]),
+            tokens: zod.union([zod.number(), zod.null()]),
+            cost_usd: zod.union([zod.number(), zod.null()]),
+            error_count: zod.union([zod.number(), zod.null()]),
+          }),
+          evals: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              passed: zod.union([zod.boolean(), zod.null()]),
+              score: zod.union([zod.number(), zod.null()]),
+              label: zod.string(),
+            }),
+          ),
+          verdict: zod
+            .union([
+              zod.object({
+                verdict: zod.enum(["right", "wrong"]),
+                nothing_broke: zod.boolean(),
+                turn: zod.union([zod.number(), zod.null()]),
+                by: zod.union([
+                  zod.object({
+                    id: zod.string().min(1),
+                    name: zod.string(),
+                  }),
+                  zod.null(),
+                ]),
+                mine: zod.boolean(),
+                at: zod.string().min(1),
+              }),
+              zod.null(),
+            ])
+            .optional(),
+        }),
+        zod.null(),
+      ])
+      .optional(),
+    verdicts: zod
+      .array(
+        zod.object({
+          verdict: zod.enum(["right", "wrong"]),
+          nothing_broke: zod.boolean(),
+          turn: zod.union([zod.number(), zod.null()]),
+          by: zod.union([
+            zod.object({
+              id: zod.string().min(1),
+              name: zod.string(),
+            }),
+            zod.null(),
+          ]),
+          mine: zod.boolean(),
+          at: zod.string().min(1),
+        }),
+      )
+      .optional(),
+    exchanges: zod
+      .array(
+        zod.object({
+          turn: zod.number(),
+          started_at: zod.union([zod.string().min(1), zod.null()]),
+          latency_ms: zod.union([zod.number(), zod.null()]),
+          trace_id: zod.string(),
+          trace_url: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      )
+      .optional(),
+  }),
+});
+
+/**
+ * What people say of one unit's reading, the newest word first.
+ */
+export const tracerTopicsVerdictsListQueryUnitIdMax = 128;
+
+export const tracerTopicsVerdictsListQueryLensMax = 64;
+
+export const TracerTopicsVerdictsListQueryParams = zod.object({
+  project_id: zod.guid(),
+  unit_id: zod.string().min(1).max(tracerTopicsVerdictsListQueryUnitIdMax),
+  lens: zod.string().min(1).max(tracerTopicsVerdictsListQueryLensMax),
+});
+
+export const tracerTopicsVerdictsListResponseStatusDefault = true;
+
+export const TracerTopicsVerdictsListResponse = zod.object({
+  status: zod.boolean().default(tracerTopicsVerdictsListResponseStatusDefault),
+  result: zod.object({
+    unit_id: zod.string().min(1),
+    lens: zod.string().min(1),
+    read_at: zod.string().min(1),
+    verdicts: zod.array(
+      zod.object({
+        verdict: zod.enum(["right", "wrong"]),
+        nothing_broke: zod.boolean(),
+        turn: zod.union([zod.number(), zod.null()]),
+        by: zod.union([
+          zod.object({
+            id: zod.string().min(1),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        mine: zod.boolean(),
+        at: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Say that a unit's reading is right or wrong, and with wrong that
+nothing broke or in which turn it really broke. It takes the place of
+what the same person said before; a null verdict takes that back.
+ */
+export const tracerTopicsVerdictsCreateBodyUnitIdMax = 128;
+
+export const tracerTopicsVerdictsCreateBodyLensMax = 64;
+
+export const tracerTopicsVerdictsCreateBodyNothingBrokeDefault = false;
+export const tracerTopicsVerdictsCreateBodyTurnOneMax = 100000;
+
+export const TracerTopicsVerdictsCreateBody = zod.object({
+  project_id: zod.guid(),
+  unit_id: zod.string().min(1).max(tracerTopicsVerdictsCreateBodyUnitIdMax),
+  lens: zod.string().min(1).max(tracerTopicsVerdictsCreateBodyLensMax),
+  read_at: zod.iso.datetime({ offset: true }),
+  verdict: zod.union([zod.enum(["right", "wrong"]), zod.null()]),
+  nothing_broke: zod
+    .boolean()
+    .default(tracerTopicsVerdictsCreateBodyNothingBrokeDefault),
+  turn: zod
+    .union([
+      zod.number().min(1).max(tracerTopicsVerdictsCreateBodyTurnOneMax),
+      zod.null(),
+    ])
+    .optional(),
+});
+
+export const tracerTopicsVerdictsCreateResponseStatusDefault = true;
+
+export const TracerTopicsVerdictsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerTopicsVerdictsCreateResponseStatusDefault),
+  result: zod.object({
+    unit_id: zod.string().min(1),
+    lens: zod.string().min(1),
+    read_at: zod.string().min(1),
+    verdicts: zod.array(
+      zod.object({
+        verdict: zod.enum(["right", "wrong"]),
+        nothing_broke: zod.boolean(),
+        turn: zod.union([zod.number(), zod.null()]),
+        by: zod.union([
+          zod.object({
+            id: zod.string().min(1),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        mine: zod.boolean(),
+        at: zod.string().min(1),
+      }),
+    ),
   }),
 });
 
@@ -201299,6 +204068,7 @@ export const TracerTopicsReadResponse = zod.object({
         date: zod.string().min(1),
         sessions: zod.number(),
         measure: zod.number(),
+        readings: zod.number().optional(),
         ended_badly: zod.number().optional(),
       }),
     ),
@@ -201396,6 +204166,7 @@ export const TracerTopicsReadResponse = zod.object({
     story: zod.enum(["silent", "concentrated", "falls_short", "default"]),
     goal: zod.number().optional(),
     goal_why: zod.string().min(1).optional(),
+    goal_behind: zod.boolean().optional(),
     count_goal: zod
       .object({
         now: zod.number(),
@@ -201418,6 +204189,7 @@ export const TracerTopicsReadResponse = zod.object({
       })
       .optional(),
     partial: zod.boolean().optional(),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -201536,6 +204308,89 @@ export const TracerTopicsErrorsListResponse = zod.object({
 });
 
 /**
+ * What Close the loop made for the topic: its live eval, its dataset
+and its tests in Simulate environments.
+ */
+export const TracerTopicsLoopListParams = zod.object({
+  topic_id: zod.string(),
+});
+
+export const TracerTopicsLoopListQueryParams = zod.object({
+  project_id: zod.guid(),
+});
+
+export const tracerTopicsLoopListResponseStatusDefault = true;
+
+export const TracerTopicsLoopListResponse = zod.object({
+  status: zod.boolean().default(tracerTopicsLoopListResponseStatusDefault),
+  result: zod.object({
+    eval: zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+      status: zod.string().min(1),
+      question: zod.string(),
+      sampling_rate: zod.number(),
+      run_id: zod.guid(),
+      answers_id: zod.guid(),
+      shared: zod.boolean(),
+      answers: zod.number(),
+      issues: zod.array(zod.string().min(1)),
+      issue_count: zod.number(),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+    dataset: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+      rows: zod.number(),
+      expected_rows: zod.number(),
+      filling: zod.boolean(),
+      filters: zod.string(),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+    tests: zod.array(
+      zod.object({
+        environment_id: zod.guid(),
+        environment_name: zod.string().min(1),
+        import_id: zod.guid(),
+        sent: zod.number(),
+        waiting: zod.number(),
+        drafting: zod.number(),
+        to_review: zod.number(),
+        to_save: zod.number(),
+        added: zod.number(),
+        archived: zod.number(),
+        held_ids: zod.array(zod.string().min(1)),
+        left_ids: zod.array(zod.string().min(1)),
+        epoch: zod.object({
+          state: zod.enum(["running", "won", "no_fix", "ended"]),
+          fix_run_id: zod.guid(),
+          import_id: zod.guid(),
+        }),
+        created_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    shared: zod.array(
+      zod.object({
+        environment_id: zod.guid(),
+        environment_name: zod.string().min(1),
+        session_ids: zod.array(zod.string().min(1)),
+        archived_ids: zod.array(zod.string().min(1)),
+        tests: zod.number(),
+        covers: zod.boolean(),
+      }),
+    ),
+  }),
+});
+
+/**
  * Read why the topic's units end badly: one sentence, up to two
 quotes as evidence, and a suggested fix. A cause under a day old is
 returned as it is unless `refresh` is set.
@@ -201580,7 +204435,9 @@ export const TracerTopicsRootCauseCreateResponse = zod.object({
 /**
  * A topic's units in the window: three examples that cover how they
 end, every unit newest first, the units that ended badly with 14 days
-of counts, or just their ids.
+of counts, or just their ids. A unit that was deleted is no row, also
+while its reading is not removed yet; the page and the ids keep its
+place.
  */
 export const TracerTopicsSessionsListParams = zod.object({
   topic_id: zod.string(),
@@ -201595,6 +204452,13 @@ export const tracerTopicsSessionsListQueryPageSizeMax = 50;
 
 export const tracerTopicsSessionsListQueryLimitDefault = 1000;
 export const tracerTopicsSessionsListQueryLimitMax = 5000;
+
+export const tracerTopicsSessionsListQueryEndedBadlyDefault = false;
+export const tracerTopicsSessionsListQueryOutcomesDefault = false;
+export const tracerTopicsSessionsListQueryOffsetMin = 0;
+export const tracerTopicsSessionsListQueryOffsetMax = 5000;
+
+export const tracerTopicsSessionsListQueryWordsDefault = false;
 
 export const TracerTopicsSessionsListQueryParams = zod.object({
   project_id: zod.guid(),
@@ -201619,6 +204483,16 @@ export const TracerTopicsSessionsListQueryParams = zod.object({
     .min(1)
     .max(tracerTopicsSessionsListQueryLimitMax)
     .default(tracerTopicsSessionsListQueryLimitDefault),
+  ended_badly: zod
+    .boolean()
+    .default(tracerTopicsSessionsListQueryEndedBadlyDefault),
+  outcomes: zod.boolean().default(tracerTopicsSessionsListQueryOutcomesDefault),
+  offset: zod
+    .number()
+    .min(tracerTopicsSessionsListQueryOffsetMin)
+    .max(tracerTopicsSessionsListQueryOffsetMax)
+    .optional(),
+  words: zod.boolean().default(tracerTopicsSessionsListQueryWordsDefault),
 });
 
 export const tracerTopicsSessionsListResponseStatusDefault = true;
@@ -201630,7 +204504,7 @@ export const TracerTopicsSessionsListResponse = zod.object({
     rows: zod.array(
       zod.object({
         unit_id: zod.string().min(1),
-        started_at: zod.string().min(1),
+        started_at: zod.union([zod.string().min(1), zod.null()]),
         outcome: zod.enum([
           "resolved",
           "partial",
@@ -201648,21 +204522,105 @@ export const TracerTopicsSessionsListResponse = zod.object({
         ),
         ask: zod.string(),
         broke_reply: zod.string(),
-        broke_turn: zod.number(),
+        broke_turn: zod.union([zod.number(), zod.null()]),
         summary: zod.string(),
         moved_out: zod.boolean(),
         tool_failed: zod.boolean().optional(),
+        diagnosis: zod
+          .union([
+            zod.object({
+              by_model: zod.boolean(),
+              failure_present: zod.boolean(),
+              title: zod.string(),
+              sentence: zod.string(),
+              mode: zod.string(),
+              wanted: zod.string(),
+              wanted_label: zod.string(),
+              did: zod.string(),
+              feeling: zod.string(),
+              feeling_words: zod.string(),
+              signals: zod.array(
+                zod.enum(["reasked", "corrected", "asked_human", "left_mid"]),
+              ),
+              quotes: zod.array(
+                zod.object({
+                  text: zod.string().min(1),
+                  turn: zod.union([zod.number(), zod.null()]),
+                  broke: zod.union([zod.boolean(), zod.null()]).optional(),
+                }),
+              ),
+              broke_turn: zod.union([zod.number(), zod.null()]),
+              read_at: zod.union([zod.string().min(1), zod.null()]),
+              metrics: zod.object({
+                turns: zod.union([zod.number(), zod.null()]),
+                duration_ms: zod.union([zod.number(), zod.null()]),
+                tokens: zod.union([zod.number(), zod.null()]),
+                cost_usd: zod.union([zod.number(), zod.null()]),
+                error_count: zod.union([zod.number(), zod.null()]),
+              }),
+              evals: zod.array(
+                zod.object({
+                  name: zod.string().min(1),
+                  passed: zod.union([zod.boolean(), zod.null()]),
+                  score: zod.union([zod.number(), zod.null()]),
+                  label: zod.string(),
+                }),
+              ),
+              verdict: zod
+                .union([
+                  zod.object({
+                    verdict: zod.enum(["right", "wrong"]),
+                    nothing_broke: zod.boolean(),
+                    turn: zod.union([zod.number(), zod.null()]),
+                    by: zod.union([
+                      zod.object({
+                        id: zod.string().min(1),
+                        name: zod.string(),
+                      }),
+                      zod.null(),
+                    ]),
+                    mine: zod.boolean(),
+                    at: zod.string().min(1),
+                  }),
+                  zod.null(),
+                ])
+                .optional(),
+            }),
+            zod.null(),
+          ])
+          .optional(),
       }),
     ),
-    next_cursor: zod.string().min(1),
-    daily: zod.array(
-      zod.object({
-        date: zod.iso.date(),
-        sessions: zod.number(),
-        this_week: zod.boolean(),
-      }),
-    ),
+    next_cursor: zod.union([zod.string().min(1), zod.null()]),
+    daily: zod.union([
+      zod.array(
+        zod.object({
+          date: zod.iso.date(),
+          sessions: zod.number(),
+          this_week: zod.boolean(),
+        }),
+      ),
+      zod.null(),
+    ]),
     ids: zod.array(zod.string().min(1)).optional(),
+    checked: zod
+      .union([
+        zod.object({
+          total: zod.number(),
+          right: zod.number(),
+        }),
+        zod.null(),
+      ])
+      .optional(),
+    outcomes: zod
+      .object({
+        resolved: zod.number(),
+        partial: zod.number(),
+        escalated: zod.number(),
+        unresolved: zod.number(),
+        unclear: zod.number(),
+      })
+      .optional(),
   }),
 });
 
@@ -201960,7 +204918,8 @@ export const TracerTraceSessionGetSessionFilterValuesResponse = zod.array(
 /**
  * Supports the same metric types as the trace graph endpoint:
 - SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,
-  avg_duration, avg_traces_per_session — all aggregated at session level
+  avg_duration (also as duration), avg_traces_per_session,
+  total_cost, total_traces_count — all aggregated at session level
 - EVAL: eval scores averaged across sessions
 - ANNOTATION: annotation scores averaged across sessions
 
@@ -201992,6 +204951,7 @@ export const tracerTraceSessionGetSessionGraphDataBodyFiltersItemGroupMax = 2147
 export const tracerTraceSessionGetSessionGraphDataBodyFiltersDefault = [];
 export const tracerTraceSessionGetSessionGraphDataBodyIntervalDefault = `day`;
 export const tracerTraceSessionGetSessionGraphDataBodyPropertyDefault = `average`;
+export const tracerTraceSessionGetSessionGraphDataBodyTopicMax = 128;
 
 export const TracerTraceSessionGetSessionGraphDataBody = zod.object({
   project_id: zod.guid(),
@@ -202035,7 +204995,7 @@ export const TracerTraceSessionGetSessionGraphDataBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -202091,6 +205051,13 @@ export const TracerTraceSessionGetSessionGraphDataBody = zod.object({
       .describe("Stable Property Registry identity."),
     source: zod.enum(["traces", "sessions"]).optional(),
   }),
+  topic: zod
+    .string()
+    .max(tracerTraceSessionGetSessionGraphDataBodyTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the chart is of the sessions the session list shows for that topic.",
+    ),
 });
 
 export const tracerTraceSessionGetSessionGraphDataResponseStatusDefault = true;
@@ -202338,6 +205305,7 @@ export const tracerTraceSessionGetTraceSessionExportDataQueryCursorMax = 4096;
 
 export const tracerTraceSessionGetTraceSessionExportDataQueryCursorModeDefault =
   false;
+export const tracerTraceSessionGetTraceSessionExportDataQueryTopicMax = 128;
 
 export const TracerTraceSessionGetTraceSessionExportDataQueryParams =
   zod.object({
@@ -202395,6 +205363,19 @@ export const TracerTraceSessionGetTraceSessionExportDataQueryParams =
       .optional()
       .describe(
         "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+      ),
+    attribute_keys: zod
+      .string()
+      .optional()
+      .describe(
+        "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+      ),
+    topic: zod
+      .string()
+      .max(tracerTraceSessionGetTraceSessionExportDataQueryTopicMax)
+      .optional()
+      .describe(
+        "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
       ),
   });
 
@@ -202459,6 +205440,12 @@ export const TracerTraceSessionListSessionsQueryParams = zod.object({
     .optional()
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+    ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
     ),
   topic: zod
     .string()
@@ -202675,6 +205662,7 @@ export const TracerTraceSessionListSessionsResponse = zod.object({
         property_id: zod.string().min(1).optional(),
         property_kind: zod.string().min(1).optional(),
         property_source: zod.string().min(1).optional(),
+        sortable: zod.boolean().optional(),
       }),
     ),
   }),
@@ -202743,6 +205731,12 @@ export const TracerTraceSessionListSessionsCreateBody = zod.object({
     .optional()
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+    ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
     ),
   topic: zod
     .string()
@@ -202875,6 +205869,7 @@ export const TracerTraceSessionQueryParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceSessionQueryQueryNavigationDefault = `list`;
 export const tracerTraceSessionQueryQueryFiltersDefault = `[]`;
 
 export const tracerTraceSessionQueryQuerySortParamsDefault = `[]`;
@@ -202887,6 +205882,12 @@ export const tracerTraceSessionQueryQueryPageSizeMax = 500;
 
 export const TracerTraceSessionQueryQueryParams = zod.object({
   navigation_context: zod.string().optional(),
+  navigation: zod
+    .enum(["list", "none", "only"])
+    .default(tracerTraceSessionQueryQueryNavigationDefault)
+    .describe(
+      "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+    ),
   user_id: zod.string().optional(),
   filters: zod
     .string()
@@ -202918,7 +205919,11 @@ export const tracerTraceSessionQueryResponseResultCaptureCoverageRequestCountMin
 export const TracerTraceSessionQueryResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    session_metadata: zod.record(zod.string(), zod.unknown()),
+    session_metadata: zod
+      .record(zod.string(), zod.unknown())
+      .describe(
+        "The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted.",
+      ),
     cost_coverage: zod
       .object({
         status: zod.enum(["complete", "partial", "unknown"]),
@@ -202979,6 +205984,7 @@ export const TracerTraceSessionQueryCreateParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceSessionQueryCreateBodyNavigationDefault = `list`;
 export const tracerTraceSessionQueryCreateBodyFiltersDefault = `[]`;
 
 export const tracerTraceSessionQueryCreateBodySortParamsDefault = `[]`;
@@ -202991,6 +205997,12 @@ export const tracerTraceSessionQueryCreateBodyPageSizeMax = 500;
 
 export const TracerTraceSessionQueryCreateBody = zod.object({
   navigation_context: zod.string().optional().describe("JSON-encoded object."),
+  navigation: zod
+    .enum(["list", "none", "only"])
+    .default(tracerTraceSessionQueryCreateBodyNavigationDefault)
+    .describe(
+      "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+    ),
   user_id: zod.string().optional(),
   filters: zod
     .string()
@@ -203094,6 +206106,9 @@ metrics.
 export const tracerTraceAgentGraphQueryFiltersDefault = `[]`;
 
 export const tracerTraceAgentGraphQueryRefreshDefault = false;
+export const tracerTraceAgentGraphQueryTopicMax = 128;
+
+export const tracerTraceAgentGraphQueryObserveTypeDefault = `trace`;
 
 export const TracerTraceAgentGraphQueryParams = zod.object({
   page: zod
@@ -203114,6 +206129,19 @@ export const TracerTraceAgentGraphQueryParams = zod.object({
     .default(tracerTraceAgentGraphQueryRefreshDefault)
     .describe(
       "Recompute and atomically replace the last exact graph snapshot.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceAgentGraphQueryTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+    ),
+  observe_type: zod
+    .enum(["trace", "span"])
+    .default(tracerTraceAgentGraphQueryObserveTypeDefault)
+    .describe(
+      "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
     ),
 });
 
@@ -203350,6 +206378,9 @@ metrics.
 export const tracerTraceAgentGraphCreateBodyFiltersDefault = `[]`;
 
 export const tracerTraceAgentGraphCreateBodyRefreshDefault = false;
+export const tracerTraceAgentGraphCreateBodyTopicMax = 128;
+
+export const tracerTraceAgentGraphCreateBodyObserveTypeDefault = `trace`;
 
 export const TracerTraceAgentGraphCreateBody = zod.object({
   project_id: zod.guid(),
@@ -203363,6 +206394,19 @@ export const TracerTraceAgentGraphCreateBody = zod.object({
     .default(tracerTraceAgentGraphCreateBodyRefreshDefault)
     .describe(
       "Recompute and atomically replace the last exact graph snapshot.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceAgentGraphCreateBodyTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+    ),
+  observe_type: zod
+    .enum(["trace", "span"])
+    .default(tracerTraceAgentGraphCreateBodyObserveTypeDefault)
+    .describe(
+      "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
     ),
 });
 
@@ -203468,6 +206512,10 @@ export const TracerTraceCompareTracesBody = zod.object({
 export const TracerTraceGetEvalNamesQueryParams = zod.object({
   project_id: zod.guid(),
   eval_id: zod.guid().optional(),
+  eval_ref: zod
+    .guid()
+    .optional()
+    .describe("A CustomEvalConfig id or an EvalTemplate id."),
   name: zod.string().optional(),
 });
 
@@ -203512,6 +206560,7 @@ export const tracerTraceGetGraphMethodsBodyIntervalDefault = `day`;
 export const tracerTraceGetGraphMethodsBodyPropertyDefault = `average`;
 export const tracerTraceGetGraphMethodsBodyObserveTypeDefault = `trace`;
 export const tracerTraceGetGraphMethodsBodyRemoveSimulationCallsDefault = false;
+export const tracerTraceGetGraphMethodsBodyTopicMax = 128;
 
 export const TracerTraceGetGraphMethodsBody = zod.object({
   project_id: zod.guid(),
@@ -203555,7 +206604,7 @@ export const TracerTraceGetGraphMethodsBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -203629,6 +206678,13 @@ export const TracerTraceGetGraphMethodsBody = zod.object({
     .optional()
     .describe(
       "Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceGetGraphMethodsBodyTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the chart is of every trace of that topic in the window, however many the list shows.",
     ),
 });
 
@@ -203863,6 +206919,8 @@ export const TracerTraceGetPropertiesResponse = zod.object({
  */
 export const tracerTraceGetTraceExportDataQueryFiltersDefault = `[]`;
 
+export const tracerTraceGetTraceExportDataQueryTopicMax = 128;
+
 export const TracerTraceGetTraceExportDataQueryParams = zod.object({
   page: zod
     .number()
@@ -203882,6 +206940,19 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .optional()
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
+    ),
+  bookmarked: zod
+    .boolean()
+    .optional()
+    .describe(
+      "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceGetTraceExportDataQueryTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
     ),
 });
 
@@ -204079,6 +207150,7 @@ export const TracerTraceListTracesResponse = zod.object({
         property_id: zod.string().min(1).optional(),
         property_kind: zod.string().min(1).optional(),
         property_source: zod.string().min(1).optional(),
+        sortable: zod.boolean().optional(),
       }),
     ),
     metadata: zod.object({
@@ -204428,6 +207500,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
             model: zod.string().nullish(),
             provider: zod.string().nullish(),
             user_id: zod.string().nullish(),
+            trace_session_id: zod.string().nullish(),
             cost: zod.number().nullish(),
             total_tokens: zod.number().nullish(),
             prompt_tokens: zod.number().nullish(),
@@ -204468,6 +207541,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
         property_id: zod.string().min(1).optional(),
         property_kind: zod.string().min(1).optional(),
         property_source: zod.string().min(1).optional(),
+        sortable: zod.boolean().optional(),
       }),
     ),
   }),
@@ -204717,6 +207791,7 @@ export const TracerTraceListVoiceCallsResponse = zod.object({
       property_id: zod.string().min(1).optional(),
       property_kind: zod.string().min(1).optional(),
       property_source: zod.string().min(1).optional(),
+      sortable: zod.boolean().optional(),
     }),
   ),
   has_more: zod.boolean(),
@@ -204925,7 +208000,7 @@ export const TracerTraceSkillProjectionCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -205528,24 +208603,16 @@ export const TracerTraceUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerTraceUpdateTagsBodyTagsMax = 50;
-
 export const TracerTraceUpdateTagsBody = zod.object({
-  tags: zod
-    .array(
-      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
-    )
-    .max(tracerTraceUpdateTagsBodyTagsMax),
+  tags: zod.array(
+    zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+  ),
 });
 
-export const tracerTraceUpdateTagsResponseTagsMax = 50;
-
 export const TracerTraceUpdateTagsResponse = zod.object({
-  tags: zod
-    .array(
-      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
-    )
-    .max(tracerTraceUpdateTagsResponseTagsMax),
+  tags: zod.array(
+    zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+  ),
 });
 
 export const TracerUserAlertLogsListQueryParams = zod.object({
@@ -206711,6 +209778,9 @@ export const tracerUserAlertsDuplicateBodyNameMax = 255;
 export const TracerUserAlertsDuplicateBody = zod.object({
   id: zod.guid(),
   name: zod.string().min(1).max(tracerUserAlertsDuplicateBodyNameMax),
+  definition: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const tracerUserAlertsDuplicateResponseStatusDefault = true;
@@ -206744,6 +209814,10 @@ export const TracerUserAlertsListMonitorsQueryParams = zod.object({
   project_id: zod.array(zod.guid()).optional(),
   status: zod.array(zod.enum(["triggered", "healthy"])).optional(),
   metric_type: zod.array(zod.string().min(1)).optional(),
+  eval_template_id: zod
+    .guid()
+    .optional()
+    .describe("Only evaluation monitors on a config of this eval template."),
   sort_by: zod.string().min(1).optional(),
   sort_direction: zod.enum(["asc", "desc"]).optional(),
 });
@@ -206782,6 +209856,12 @@ export const TracerUserAlertsListMonitorsResponse = zod.object({
           ),
         last_triggered: zod.iso.datetime({ offset: true }),
         is_mute: zod.boolean(),
+        threshold_type: zod.enum([
+          "static",
+          "percentage_change",
+          "anomaly_detection",
+        ]),
+        threshold_rule: zod.enum(["earlier", "current"]),
         trends: zod.array(
           zod.object({
             timestamp: zod.iso.datetime({ offset: true }),
@@ -210779,6 +213859,8 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
           confidence: zod.string().min(1),
           clickable: zod.boolean(),
           create: zod.record(zod.string(), zod.unknown()).optional(),
+          unchecked: zod.array(zod.string().min(1)).optional(),
+          unread: zod.array(zod.string().min(1)).optional(),
         }),
         description: zod.string().optional(),
         first_seen_at: zod.string().min(1).optional(),
@@ -210787,6 +213869,7 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
             zod.object({
               date: zod.string().min(1),
               value: zod.number(),
+              readings: zod.number().optional(),
             }),
           )
           .optional(),
@@ -210802,11 +213885,43 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
     other: zod.object({
       sessions: zod.number(),
       label: zod.string().min(1),
+      share: zod.number(),
+      users: zod.number(),
+      outcomes: zod.object({
+        resolved: zod.number(),
+        partial: zod.number(),
+        escalated: zod.number(),
+        unresolved: zod.number(),
+        unclear: zod.number().optional(),
+      }),
+      feelings: zod.object({
+        satisfied: zod.number(),
+        neutral: zod.number(),
+        confused: zod.number(),
+        frustrated: zod.number(),
+      }),
+      measure: zod.object({
+        value: zod.number(),
+        previous: zod.number(),
+        delta: zod.number(),
+        q: zod.number(),
+        significant: zod.boolean(),
+      }),
+      cost: zod.object({
+        total_usd: zod.number(),
+        per_session_usd: zod.number(),
+      }),
     }),
     no_problem: zod.object({
       sessions: zod.number(),
       share: zod.number(),
     }),
+    no_feeling: zod
+      .object({
+        sessions: zod.number(),
+        share: zod.number(),
+      })
+      .optional(),
     feelings: zod.object({
       satisfied: zod.number(),
       neutral: zod.number(),
@@ -210829,6 +213944,7 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
       pct: zod.number(),
     }),
     updated_at: zod.iso.datetime({ offset: true }),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -211171,6 +214287,7 @@ export const TracerWhyChangesSummaryListResponse = zod.object({
       .min(tracerWhyChangesSummaryListResponseResultNewSinceLastVisitMin),
     text: zod.string().min(1),
     tooltip: zod.string().min(1),
+    unchecked: zod.array(zod.enum(["speech"])),
     events: zod
       .array(
         zod.object({
@@ -211188,8 +214305,9 @@ export const TracerWhyChangesSummaryListResponse = zod.object({
           label: zod.string(),
           at: zod.iso.datetime({ offset: true }),
           origin: zod.string(),
-          moved: zod.boolean(),
-          explanation_id: zod.guid(),
+          replaces: zod.string().optional(),
+          moved: zod.boolean().optional(),
+          explanation_id: zod.guid().optional(),
         }),
       )
       .optional(),
@@ -211311,6 +214429,7 @@ export const TracerWhyCompareCreateResponse = zod.object({
     effect: zod.union([zod.number(), zod.null()]),
     p: zod.union([zod.number(), zod.null()]),
     share: zod.union([zod.number(), zod.null()]),
+    later_share: zod.union([zod.number(), zod.null()]),
     balance: zod.object({
       dimension: zod.array(
         zod.object({
@@ -211610,6 +214729,7 @@ export const TracerWhyEventsListResponse = zod.object({
         diff: zod.looseObject({}),
       }),
     ),
+    unchecked: zod.array(zod.enum(["speech"])),
   }),
 });
 
@@ -211647,6 +214767,7 @@ export const TracerWhyExplanationsListResponse = zod.object({
         snapshot_at: zod.iso.datetime({ offset: true }),
         saved_at: zod.iso.datetime({ offset: true }),
         created_at: zod.iso.datetime({ offset: true }),
+        topic_gone: zod.boolean(),
       }),
     ),
   }),
@@ -211781,7 +214902,7 @@ export const TracerWhyExplanationsCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -211812,6 +214933,7 @@ export const TracerWhyExplanationsCreateBody = zod.object({
     .optional(),
   filters_from: zod.guid().optional(),
   split_at: zod.iso.datetime({ offset: true }).optional(),
+  before_end: zod.iso.datetime({ offset: true }).optional(),
 });
 
 export const tracerWhyExplanationsCreateResponseStatusDefault = true;
@@ -211857,6 +214979,7 @@ export const TracerWhyExplanationsReadResponse = zod.object({
     snapshot_at: zod.iso.datetime({ offset: true }),
     saved_at: zod.iso.datetime({ offset: true }),
     created_at: zod.iso.datetime({ offset: true }),
+    topic_gone: zod.boolean(),
     progress: zod.looseObject({}),
     request: zod.looseObject({}),
     result: zod.looseObject({}),
@@ -211882,6 +215005,7 @@ export const TracerWhyExplanationsReadResponse = zod.object({
       })
       .optional(),
     rescore: zod.looseObject({}).optional(),
+    rescore_allowed: zod.boolean().optional(),
   }),
 });
 
@@ -212028,6 +215152,19 @@ export const TracerWhyLookupCreateResponse = zod.object({
         fits: zod
           .number()
           .min(tracerWhyLookupCreateResponseResultResultsFitsMin),
+        unchecked: zod.array(zod.enum(["speech"])),
+        unread: zod.array(
+          zod.enum([
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ]),
+        ),
       }),
     ),
   }),
@@ -213659,7 +216796,7 @@ export const UsageLedgerV1EventsCreateResponse = zod.object({
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesListQueryLimitDefault = 25;
 export const usageLedgerV1InvoicesListQueryLimitMax = 100;
@@ -213709,6 +216846,9 @@ export const usageLedgerV1InvoicesListResponseInvoicesMax = 100;
 export const usageLedgerV1InvoicesListResponseNextCursorRegExp = new RegExp(
   "^[A-Za-z0-9_-]{1,1024}$",
 );
+export const usageLedgerV1InvoicesListResponseNotIncludedItemReadRegExp =
+  new RegExp("^/usage/v2/[a-z-]+/$");
+export const usageLedgerV1InvoicesListResponseNotIncludedMax = 2;
 
 export const UsageLedgerV1InvoicesListResponse = zod.object({
   invoices: zod
@@ -213766,10 +216906,27 @@ export const UsageLedgerV1InvoicesListResponse = zod.object({
     .describe(
       "Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.",
     ),
+  not_included: zod
+    .array(
+      zod.object({
+        what: zod.enum(["platform_usage", "invoices"]),
+        read: zod
+          .string()
+          .regex(usageLedgerV1InvoicesListResponseNotIncludedItemReadRegExp)
+          .describe(
+            "The address that has it; null where this server has none.",
+          ),
+      }),
+    )
+    .max(usageLedgerV1InvoicesListResponseNotIncludedMax)
+    .optional()
+    .describe(
+      "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+    ),
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1UsageListQueryPeriodRegExp = new RegExp(
   "^[0-9]{4}-(0[1-9]|1[0-2])$",
@@ -213838,6 +216995,10 @@ export const usageLedgerV1UsageListResponseRowsItemQuantityRegExp = new RegExp(
   "^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$",
 );
 export const usageLedgerV1UsageListResponseRowsMax = 5000;
+
+export const usageLedgerV1UsageListResponseNotIncludedItemReadRegExp =
+  new RegExp("^/usage/v2/[a-z-]+/$");
+export const usageLedgerV1UsageListResponseNotIncludedMax = 2;
 
 export const UsageLedgerV1UsageListResponse = zod.object({
   org_id: zod.guid().regex(usageLedgerV1UsageListResponseOrgIdRegExp),
@@ -213952,6 +217113,23 @@ export const UsageLedgerV1UsageListResponse = zod.object({
         "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
       ),
   }),
+  not_included: zod
+    .array(
+      zod.object({
+        what: zod.enum(["platform_usage", "invoices"]),
+        read: zod
+          .string()
+          .regex(usageLedgerV1UsageListResponseNotIncludedItemReadRegExp)
+          .describe(
+            "The address that has it; null where this server has none.",
+          ),
+      }),
+    )
+    .max(usageLedgerV1UsageListResponseNotIncludedMax)
+    .optional()
+    .describe(
+      "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+    ),
 });
 
 /**
@@ -214247,7 +217425,7 @@ export const UsageLedgerV1WorkspacesEntriesListResponse = zod.object({
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const UsageLedgerV1WorkspacesUsageListParams = zod.object({
   workspace_id: zod
@@ -214319,6 +217497,10 @@ export const usageLedgerV1WorkspacesUsageListResponseRowsItemLateOfPeriodRegExp 
 export const usageLedgerV1WorkspacesUsageListResponseRowsItemQuantityRegExp =
   new RegExp("^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$");
 export const usageLedgerV1WorkspacesUsageListResponseRowsMax = 5000;
+
+export const usageLedgerV1WorkspacesUsageListResponseNotIncludedItemReadRegExp =
+  new RegExp("^/usage/v2/[a-z-]+/$");
+export const usageLedgerV1WorkspacesUsageListResponseNotIncludedMax = 2;
 
 export const UsageLedgerV1WorkspacesUsageListResponse = zod.object({
   org_id: zod.guid().regex(usageLedgerV1WorkspacesUsageListResponseOrgIdRegExp),
@@ -214443,6 +217625,25 @@ export const UsageLedgerV1WorkspacesUsageListResponse = zod.object({
         "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
       ),
   }),
+  not_included: zod
+    .array(
+      zod.object({
+        what: zod.enum(["platform_usage", "invoices"]),
+        read: zod
+          .string()
+          .regex(
+            usageLedgerV1WorkspacesUsageListResponseNotIncludedItemReadRegExp,
+          )
+          .describe(
+            "The address that has it; null where this server has none.",
+          ),
+      }),
+    )
+    .max(usageLedgerV1WorkspacesUsageListResponseNotIncludedMax)
+    .optional()
+    .describe(
+      "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+    ),
 });
 
 export const UsagePricingCardDetailsCreateBody = zod.looseObject({});
@@ -214966,8 +218167,30 @@ export const UsageV2BudgetsListResponse = zod.object({
         last_triggered_period: zod.string().min(1).optional(),
         last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
+        counted: zod
+          .boolean()
+          .optional()
+          .describe(
+            "False when the organization's usage is never counted under this scope, so the budget cannot be reached.",
+          ),
       }),
     ),
+    scopes: zod
+      .array(
+        zod
+          .object({
+            value: zod.string().min(1),
+            label: zod.string().min(1),
+            unit: zod
+              .string()
+              .min(1)
+              .describe('Unit of the limit; "USD" is money.'),
+            actions: zod.array(zod.enum(["notify", "warn", "pause"])),
+          })
+          .describe("What a new budget of this organization can watch."),
+      )
+      .optional()
+      .describe("What a new budget of this organization can watch."),
   }),
 });
 

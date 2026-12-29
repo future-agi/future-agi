@@ -113,6 +113,7 @@ type Plugin struct {
 	// priceTables names, for an org and a provider ID, the name the price
 	// table keys that provider's models under (SetPriceTables).
 	priceTables func(orgID, providerID string) string
+	vendors     func(orgID, providerID string) string // SetVendors
 
 	// reportedVendors names, for a request, the vendor whose own statement of
 	// its cost may be recorded (SetReportedCostVendors).
@@ -125,6 +126,9 @@ type Plugin struct {
 
 	unpricedWarned      sync.Map     // price hint + model → struct{}: already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
+
+	unpricedTierWarned      sync.Map     // service tier + model → struct{}
+	unpricedTierWarnedCount atomic.Int32 // size of unpricedTierWarned, for the cap
 
 	reportedZeroWarned      sync.Map     // provider + model + streamed → struct{}
 	reportedZeroWarnedCount atomic.Int32 // size of reportedZeroWarned, for the cap
@@ -191,6 +195,12 @@ func (p *Plugin) SetPriceTables(f func(orgID, providerID string) string) {
 func (p *Plugin) SetReportedCostVendors(f func(rc *models.RequestContext) string) {
 	p.reportedVendors = f
 }
+
+// SetVendors gives the plugin the vendor whose own address a provider calls,
+// or "" when it is none that is known (providers.Vendor). A price that the
+// config gives for one vendor is used for a BYOK attempt at that vendor only
+// (listFor).
+func (p *Plugin) SetVendors(f func(orgID, providerID string) string) { p.vendors = f }
 
 // Priced reports whether model can be priced on endpoint (see Pricer.Priced).
 func (p *Plugin) Priced(endpoint, model string) bool { return p.pricer().Priced(endpoint, model) }
@@ -278,6 +288,33 @@ func (p *Plugin) priceTableName(rc *models.RequestContext, providerID string) st
 	return p.priceTables(rc.Metadata[tenant.MetadataKeyOrgID], providerID)
 }
 
+// listFor is db as attempt a reads it: for one on the org's own key without the
+// prices that the config gives for another vendor than the one a calls
+// (modeldb.ServedBy), and for any one as its price table reads it
+// (modeldb.OnTable).
+func (p *Plugin) listFor(rc *models.RequestContext, a *models.Attempt, db *modeldb.ModelDB) *modeldb.ModelDB {
+	table := p.priceTableName(rc, a.Provider)
+	if !db.NamesVendors() || a.CredentialType == models.CredentialManaged {
+		return db.OnTable(table)
+	}
+	address := ""
+	if p.vendors != nil && a.Provider != "" {
+		address = p.vendors(rc.Metadata[tenant.MetadataKeyOrgID], a.Provider)
+	}
+	return db.ServedBy(address, table, a.Provider).OnTable(table)
+}
+
+// pricerFor is the pricer reading listFor.
+func (p *Plugin) pricerFor(rc *models.RequestContext, a *models.Attempt) *Pricer {
+	pr := p.pricer()
+	db := pr.modelDB()
+	list := p.listFor(rc, a, db)
+	if list == db {
+		return pr
+	}
+	return &Pricer{modelDB: func() *modeldb.ModelDB { return list }, lookup: pr.lookup}
+}
+
 // tableCard is the model database's card for model under the name the price
 // table keys a's provider under (priceTableName), when that name is not the
 // provider's ID: the table lists new Gemini models only as
@@ -291,7 +328,7 @@ func (p *Plugin) tableCard(rc *models.RequestContext, a *models.Attempt, model s
 	if table == "" || table == a.Provider || model == "" || strings.HasPrefix(model, table+"/") {
 		return models.PriceCard{}, false
 	}
-	prices, ok := p.pricer().modelDB().PricesAt(table, model, billingTime(rc))
+	prices, ok := p.pricerFor(rc, a).modelDB().PricesAt(table, model, billingTime(rc))
 	if !ok {
 		return models.PriceCard{}, false
 	}

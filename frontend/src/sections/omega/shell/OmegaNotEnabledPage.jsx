@@ -4,11 +4,18 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import { Helmet } from "react-helmet-async";
+import { Navigate } from "react-router-dom";
 
 import { useAuthContext } from "src/auth/hooks";
 
 import FeatureOffState from "src/components/feature-off-state";
 import { LoadingScreen } from "src/components/loading-screen";
+
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared/signInProbe";
 
 import OmegaEmptyState from "./OmegaEmptyState";
 import {
@@ -16,6 +23,9 @@ import {
   askGatewayNow,
   useGatewayProbeState,
 } from "./gatewayProbe";
+import ProductNotEnabledYetView from "./ProductNotEnabledYet";
+import { OMEGA_PRODUCTS, REQUEST_ACCESS_HREF } from "./rollout";
+import { useOmegaProducts } from "./useOmegaProducts";
 
 // Shown at every console path when the console switch is off (flags.js). The
 // paths stay registered with this page (routes/sections/omega.jsx), so a deep
@@ -25,6 +35,9 @@ import {
 // the self-host guide and a link to send to an admin. The switch's name and
 // the restart sit in the collapsed "For admins" section only.
 // The heading is the sidebar label that stays lit on these pages.
+// All of that is for a self-hosted install. On hosted nobody who reads the page
+// can turn anything on, so it answers as ProductGate does there: request access
+// for a product that the public website lists, the standard 404 for the rest.
 export const OMEGA_NOT_ENABLED_HEADER = "Sandboxes";
 export const OMEGA_NOT_ENABLED_SUMMARY =
   "Run AI agents and give them isolated sandboxes for running code.";
@@ -120,11 +133,51 @@ function OmegaNoAnswer() {
   );
 }
 
-export default function OmegaNotEnabledPage({ standalone = false }) {
+function OmegaSignInExpired() {
+  return (
+    <OmegaEmptyState
+      icon="sandboxes"
+      title={SIGN_IN_EXPIRED_TITLE}
+      description={SIGN_IN_EXPIRED_DESCRIPTION}
+      action={
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => window.location.reload()}
+        >
+          {SIGN_IN_EXPIRED_ACTION}
+        </Button>
+      }
+    />
+  );
+}
+
+export default function OmegaNotEnabledPage({ standalone = false, product }) {
   const { user } = useAuthContext() || {};
-  const isAdmin = ADMIN_ROLES.includes(user?.organization_role);
-  const silent = useGatewayProbeState() === GATEWAY_STATE.SILENT;
-  const state = silent ? (
+  const { isLoading, isHosted, isSelfHosted } = useOmegaProducts();
+  // The operator's steps wait until the server has said that this is an
+  // install of its own.
+  const isAdmin = isSelfHosted && ADMIN_ROLES.includes(user?.organization_role);
+  const probeState = useGatewayProbeState();
+  const silent = probeState === GATEWAY_STATE.SILENT;
+  const signInExpired = probeState === GATEWAY_STATE.SIGN_IN_EXPIRED;
+  if (!silent && !signInExpired && isLoading)
+    return <LoadingScreen sx={undefined} />;
+  if (!silent && !signInExpired && isHosted) {
+    return REQUEST_ACCESS_HREF[product] ? (
+      <ProductNotEnabledYetView product={product} />
+    ) : (
+      <Navigate to="/404" replace />
+    );
+  }
+  const state = signInExpired ? (
+    <>
+      <Helmet>
+        <title>{OMEGA_NOT_ENABLED_HEADER}</title>
+      </Helmet>
+      <OmegaSignInExpired />
+    </>
+  ) : silent ? (
     <>
       <Helmet>
         <title>{OMEGA_NOT_ENABLED_HEADER}</title>
@@ -165,4 +218,6 @@ export default function OmegaNotEnabledPage({ standalone = false }) {
 
 OmegaNotEnabledPage.propTypes = {
   standalone: PropTypes.bool,
+  /** The product whose address was opened; none for an address of no product. */
+  product: PropTypes.oneOf(OMEGA_PRODUCTS),
 };

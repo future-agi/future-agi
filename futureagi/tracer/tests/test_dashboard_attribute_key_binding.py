@@ -320,9 +320,13 @@ def test_latest_fallback_multiple_keys_and_candidate_namespaces_remain_distinct(
     assert params["f_1_val"] == "00123"
     assert "dashboard_replay_source" in sql
     assert "HAVING max(dashboard_replay_source._version)" in sql
-    # Only the existing first custom-metric breakdown is selected; all presence
-    # predicates and candidate key witnesses still participate, unchanged.
-    assert "attrs_string[%(_custom_bd_key_0)s] AS breakdown_value" in sql
+    # All custom-metric breakdowns are joined in breakdown_value, and all
+    # presence predicates and candidate key witnesses participate.
+    expected_breakdown = (
+        "concat(toString(attrs_string[%(_custom_bd_key_0)s]), ' / ', "
+        "toString(attrs_bool[%(_custom_bd_key_1)s])) AS breakdown_value"
+    )
+    assert expected_breakdown in sql
     assert "mapContains(attrs_bool, %(_custom_bd_key_1)s)" in sql
     assert (
         "mapContains(dashboard_candidate_source.attrs_bool, %(dashboard_candidate_breakdown_key_1)s)"

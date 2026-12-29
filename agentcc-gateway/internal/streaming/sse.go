@@ -9,13 +9,14 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // SSEWriter writes Server-Sent Events to an HTTP response.
 type SSEWriter struct {
 	w       http.ResponseWriter
-	flusher http.Flusher
+	flusher *Flusher
 }
 
 // NewSSEWriter creates a new SSE writer. Returns nil if the ResponseWriter doesn't support flushing.
@@ -24,7 +25,7 @@ func NewSSEWriter(w http.ResponseWriter) *SSEWriter {
 	if !ok {
 		return nil
 	}
-	return &SSEWriter{w: w, flusher: flusher}
+	return &SSEWriter{w: w, flusher: NewFlusher(flusher)}
 }
 
 // WriteHeaders sets the SSE response headers. Must be called before any chunks.
@@ -38,6 +39,15 @@ func (s *SSEWriter) WriteHeaders() {
 
 // WriteChunk writes a single SSE chunk and flushes.
 func (s *SSEWriter) WriteChunk(chunk models.StreamChunk) error {
+	if err := s.RelayChunk(chunk); err != nil {
+		return err
+	}
+	s.Rest()
+	return nil
+}
+
+// RelayChunk writes a chunk that leaves at the latest with the next Rest (Flusher).
+func (s *SSEWriter) RelayChunk(chunk models.StreamChunk) error {
 	data, err := json.Marshal(chunk)
 	if err != nil {
 		return fmt.Errorf("marshaling chunk: %w", err)
@@ -47,9 +57,12 @@ func (s *SSEWriter) WriteChunk(chunk models.StreamChunk) error {
 		return fmt.Errorf("writing chunk: %w", err)
 	}
 
-	s.flusher.Flush()
+	s.flusher.Sent()
 	return nil
 }
+
+// Rest sends the client what is written and not flushed (Flusher.Rest).
+func (s *SSEWriter) Rest() { s.flusher.Rest() }
 
 // WriteKeepAlive writes an SSE comment frame (: keep-alive) and flushes to keep
 // idle long-running streams (e.g. reasoning or slow tool turns) alive across
@@ -73,10 +86,19 @@ func (s *SSEWriter) WriteDone() error {
 
 // WriteRaw writes pre-serialized JSON as an SSE data event and flushes.
 func (s *SSEWriter) WriteRaw(data []byte) error {
+	if err := s.RelayRaw(data); err != nil {
+		return err
+	}
+	s.Rest()
+	return nil
+}
+
+// RelayRaw is WriteRaw for an event that leaves at the latest with the next Rest.
+func (s *SSEWriter) RelayRaw(data []byte) error {
 	if _, err := fmt.Fprintf(s.w, "data: %s\n\n", data); err != nil {
 		return fmt.Errorf("writing raw data: %w", err)
 	}
-	s.flusher.Flush()
+	s.flusher.Sent()
 	return nil
 }
 
@@ -116,6 +138,11 @@ func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 type Event struct {
 	Raw  []byte
 	Name string // the event: field, empty when the event has none
+
+	// TextDelta marks a text delta of a Messages stream in exactly its usual form (textDelta),
+	// and TextSize is the size of its text when it is decoded. Only EventReader sets them.
+	TextDelta bool
+	TextSize  int
 }
 
 // Data is the event's data: lines, joined by newlines. It is read from Raw on
@@ -123,7 +150,7 @@ type Event struct {
 func (e Event) Data() []byte {
 	var data []byte
 	hasData := false
-	for _, line := range bytes.SplitAfter(e.Raw, []byte("\n")) {
+	for line := range bytes.Lines(e.Raw) {
 		field := bytes.TrimRight(line, "\r\n")
 		if !bytes.HasPrefix(field, []byte("data:")) {
 			continue
@@ -164,11 +191,16 @@ func NewEventReader(r io.Reader) *EventReader {
 // the error comes is incomplete, and a client parser would drop it.
 func (er *EventReader) Next() (Event, error) {
 	var ev Event
+	var line longLine
 	hasField := false
 	lineStart := 0
 	for {
 		fragment, err := er.r.ReadSlice('\n')
-		ev.Raw = append(ev.Raw, fragment...)
+		if size := len(ev.Raw) + line.size + len(fragment); err == bufio.ErrBufferFull && size > answer.SmallText && size <= MaxEventBytes {
+			line.add(fragment)
+			continue
+		}
+		ev.Raw = line.join(ev.Raw, fragment)
 		if len(ev.Raw) > MaxEventBytes {
 			return ev, ErrEventTooLarge
 		}
@@ -181,7 +213,10 @@ func (er *EventReader) Next() (Event, error) {
 		case len(field) == 0:
 			// A blank line ends an event; blank lines before one stay in its Raw.
 			if hasField && err == nil {
-				return ev, nil
+				if ev.TextSize, ev.TextDelta = textDelta(ev.Raw); ev.TextDelta {
+					return ev, nil // it has a handful of entries
+				}
+				return ev, checkEntries(ev)
 			}
 		case bytes.HasPrefix(field, []byte("event:")):
 			ev.Name = string(fieldValue(field, "event:"))
@@ -190,9 +225,56 @@ func (er *EventReader) Next() (Event, error) {
 			hasField = true
 		}
 		if err != nil {
+			if tooMany := checkEntries(ev); tooMany != nil {
+				return ev, tooMany
+			}
 			return ev, err
 		}
 	}
+}
+
+// longLine is what has arrived of a line that makes its event a large one. It is kept in
+// pieces, so that it is copied once more when it has ended, and not each time that it grows.
+type longLine struct {
+	pieces [][]byte
+	size   int
+}
+
+func (l *longLine) add(fragment []byte) {
+	last := len(l.pieces) - 1
+	if last < 0 || len(l.pieces[last])+len(fragment) > cap(l.pieces[last]) {
+		l.pieces = append(l.pieces, make([]byte, 0, max(len(fragment), min(l.size, answer.SmallText))))
+		last++
+	}
+	l.pieces[last] = append(l.pieces[last], fragment...)
+	l.size += len(fragment)
+}
+
+// join returns raw with the line and its end after it, and empties the line. The result has
+// memory for just that and the empty line that ends an event, unless the line is short beside
+// raw: an event of many lines grows as append grows it, by a quarter or more each time.
+func (l *longLine) join(raw, end []byte) []byte {
+	if l.size > len(raw)/4 {
+		raw = append(make([]byte, 0, len(raw)+l.size+len(end)+len("\r\n")), raw...)
+	}
+	for _, piece := range l.pieces {
+		raw = append(raw, piece...)
+	}
+	*l = longLine{}
+	return append(raw, end...)
+}
+
+// checkEntries is answer.ErrTooManyEntries for an event whose data would need
+// too much memory. Data copies, so an event that is small enough is not looked
+// into. One without data can be a whole answer, such as an error.
+func checkEntries(ev Event) error {
+	if answer.Small(len(ev.Raw)) {
+		return nil
+	}
+	if data := ev.Data(); len(data) > 0 {
+		return answer.Check(data)
+	}
+	return answer.Check(ev.Raw)
 }
 
 // fieldValue is a field's value with the one optional space after the colon removed.

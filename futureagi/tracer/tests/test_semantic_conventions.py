@@ -154,6 +154,14 @@ class TestSpanKindNormalization:
         assert AttributeRegistry.normalize_span_kind("execute_tool") == "tool"
         assert AttributeRegistry.normalize_span_kind("invoke") == "chain"
 
+    def test_normalize_openllmetry_kinds(self):
+        assert AttributeRegistry.normalize_span_kind("completion") == "llm"
+        assert AttributeRegistry.normalize_span_kind("rerank") == "reranker"
+        assert AttributeRegistry.normalize_span_kind("workflow") == "chain"
+        assert AttributeRegistry.normalize_span_kind("task") == "chain"
+        attrs = {"traceloop.span.kind": "workflow"}
+        assert AttributeRegistry.get_value(attrs, "span_kind") == "workflow"
+
     def test_normalize_openinference_kinds(self):
         """Test that OpenInference span kinds pass through correctly."""
         assert AttributeRegistry.normalize_span_kind("LLM") == "llm"

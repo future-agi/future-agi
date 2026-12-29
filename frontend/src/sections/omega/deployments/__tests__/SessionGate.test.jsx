@@ -128,4 +128,34 @@ describe("SessionGate on a refused session exchange", () => {
     expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
     expect(screen.queryByText(/your role/)).toBeNull();
   });
+
+  it("shows the expired sign-in words and Reload page when opened with sign-in already gone", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, init) => {
+        if (url === "/omega/api/healthz" && init?.redirect === "manual") {
+          return { type: "opaqueredirect", status: 0, ok: false };
+        }
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    try {
+      probe.mockResolvedValue({
+        state: "unavailable",
+        code: "session_exchange_unavailable",
+        title: "Omega isn't available here",
+        message: "Omega isn't responding right now.",
+      });
+      renderGate();
+      await advance(0);
+      expect(
+        screen.getByText("Your sign-in to this site has expired"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Reload page" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

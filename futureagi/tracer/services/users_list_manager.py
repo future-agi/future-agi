@@ -23,12 +23,16 @@ from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
     canonical_filter_leaf,
 )
-from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+from tracer.services.clickhouse.query_builders.base import (
+    _unix_microseconds,
+    filter_value_microseconds,
+)
 from tracer.services.clickhouse.query_builders.filters import (
     EvalFilterMetadata,
     resolve_eval_filter_metadata,
 )
 from tracer.services.clickhouse.query_builders.user_list import (
+    _DATETIME_OUTPUT_COLUMNS,
     SEEDED_REMAP_PAIR_CAP,
     MatchingActivityWitness,
     UnsupportedBoundedUserListQuery,
@@ -1465,11 +1469,11 @@ class UsersListManager:
             end_user_id = str(entry.get("end_user_id", ""))
             eval_row = eval_map.get(end_user_id, {})
             for field in ("bool_eval_pass_rate", "avg_output_float"):
-                raw = eval_row.get(field, 0)
+                raw = eval_row.get(field)
                 self._native_filter_values_by_user.setdefault(end_user_id, {})[
                     field
                 ] = raw
-                entry[field] = round(raw or 0, 2)
+                entry[field] = round(raw, 2) if raw is not None else None
 
     def _enrich_rows(
         self,
@@ -2275,14 +2279,7 @@ class UsersListManager:
 
     @staticmethod
     def _datetime_filter_value(value: Any) -> Any:
-        if value is None:
-            return None
-        if isinstance(value, (list, tuple)):
-            return [UsersListManager._datetime_filter_value(item) for item in value]
-        instant = (
-            value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-        )
-        return _unix_microseconds(instant)
+        return filter_value_microseconds(value)
 
     def _attribute_filters_match(self, row: dict[str, Any]) -> bool:
         """Only the raw span-attribute predicates, from the enrichment cache.
@@ -2361,7 +2358,7 @@ class UsersListManager:
                 value = None
             expected = config.get("filter_value", config.get("filterValue"))
             operation = config.get("filter_op") or config.get("filterOp")
-            if key in {"activated_at", "last_active"} and operation not in {
+            if key in _DATETIME_OUTPUT_COLUMNS and operation not in {
                 "is_null",
                 "is_not_null",
             }:

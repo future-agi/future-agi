@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from simulate.models import (
     HarnessSourceReview,
     HarnessSourceScenarioGeneration,
+    HostedHarnessJob,
     HostedHarnessReceipt,
 )
 from simulate.services import harness_usage
@@ -1082,6 +1083,47 @@ def test_sandbox_runtime_metadata_keys_do_not_break_consumption_or_invent_start(
     assert attempt.sandbox_runtime["started_at"] == started.isoformat()
     assert attempt.sandbox_runtime["diagnostics_content_sha256"] == "abc123"
     assert attempt.sandbox_runtime["entrypoint_command_id"] == "cmd-1"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ended", [False, True])
+def test_sandbox_tick_stops_a_run_whose_spend_cannot_be_priced(
+    hosted_attempt, monkeypatch, django_capture_on_commit_callbacks, ended
+):
+    def unpriced(_job):
+        raise RuntimeError("billing database unavailable")
+
+    attempt, canceled = hosted_attempt.attempt, []
+    HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
+        max_credits=100
+    )
+    moment = [datetime.now(UTC)]
+    monkeypatch.setattr(harness_usage.timezone, "now", lambda: moment[0])
+    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+    monkeypatch.setattr(harness_usage, "provisional_sim_usd", unpriced)
+    monkeypatch.setattr(
+        harness_usage, "flush_pending_sandbox_runtime_events", lambda _attempt_id: 0
+    )
+    monkeypatch.setattr(
+        harness_usage, "_cancel_sandbox_workflow_after_credit_cap", canceled.append
+    )
+    harness_usage.record_sandbox_runtime(attempt, started=True)
+    type(attempt).no_workspace_objects.filter(id=attempt.id).update(
+        terminal_event_received=ended
+    )
+
+    moment[0] += timedelta(seconds=30)
+    with django_capture_on_commit_callbacks(execute=True):
+        harness_usage.record_sandbox_runtime(attempt)
+
+    job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+    refusal = job.payload["metadata"].get("usage_limit") or {}
+    # A run that has ended by itself has nothing left to stop.
+    assert canceled == ([] if ended else [str(job.id)])
+    assert (job.cancel_requested_at is None) is ended
+    assert refusal.get("error_code") == (None if ended else "usage_check_failed")
+    # The customer's limit was not reached, and the run does not say that it was.
+    assert job.limit_reached_at is None
 
 
 @pytest.mark.django_db

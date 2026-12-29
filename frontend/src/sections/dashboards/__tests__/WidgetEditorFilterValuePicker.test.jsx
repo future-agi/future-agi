@@ -2751,4 +2751,26 @@ describe("WidgetEditor filter-value picker", () => {
       }),
     ).toEqual(expect.objectContaining({ role: "" }));
   });
+
+  it("scopes only the metric picker to sources the dashboard query accepts", () => {
+    for (const pickerCategory of ["all", "trace", "eval_metric"]) {
+      expect(
+        getWidgetMetricCatalogRequest({
+          pickerCategory,
+          search: "",
+          pickerOpen: true,
+        }).dashboardQuery,
+      ).toBe(true);
+    }
+    for (const pickerMode of ["filter", "breakdown"]) {
+      expect(
+        getWidgetMetricCatalogRequest({
+          pickerCategory: "all",
+          search: "",
+          pickerOpen: true,
+          pickerMode,
+        }).dashboardQuery,
+      ).toBe(false);
+    }
+  });
 });

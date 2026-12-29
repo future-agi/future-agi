@@ -52,7 +52,10 @@ from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
 )
 from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
 from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
-from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    ENTITY_TRACE,
+)
 from tracer.utils.input_output_search import INPUT_OUTPUT_SEARCH_COLUMN
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
@@ -673,6 +676,32 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                     ) AS sv
                       ON ing.project_id = sv.project_id
                      AND toString(ing.id) = sv.entity_id"""
+
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
+        """Match span tags, honoring live saved_tags overrides when enabled."""
+        if not saved_tags_joinable():
+            return super()._span_own_tags_condition(values)
+        saved_scope = self._project_scope_predicate() if self.project_ids else "0 = 1"
+        saved_sql = saved_tags_select_sql(
+            project_predicate=saved_scope,
+            entity_type_sql=f"'{ENTITY_SPAN}'",
+        )
+        identity = "(project_id, toString(id))" if self._org_scoped else "toString(id)"
+        saved_identity = "project_id, entity_id" if self._org_scoped else "entity_id"
+        saved_match = self._tags_contains_predicate("latest_tags", values, "span_tags")
+        ingested_match = super()._span_own_tags_condition(values)
+        return f"""(
+            {identity} IN (
+                SELECT {saved_identity}
+                FROM ({saved_sql})
+                WHERE toString(JSONType(latest_tags)) = 'Array'
+                  AND ({saved_match})
+            )
+            OR (
+                {identity} NOT IN (SELECT {saved_identity} FROM ({saved_sql}))
+                AND {ingested_match}
+            )
+        )"""
 
     def _score_resolved_span_columns_sql(self) -> str:
         return "project_id, id, trace_id, start_time, observation_type, service_name"

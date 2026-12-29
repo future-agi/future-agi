@@ -120,32 +120,34 @@ func (f *fakeTTLKeyRedis) ReserveKeyHold(keyID, holdID string, amount int64, ttl
 	return f.balances[keyID], true
 }
 
-func (f *fakeTTLKeyRedis) ReleaseKeyHold(keyID, holdID string) (int64, bool) {
+func (f *fakeTTLKeyRedis) SeedBalance(string, int64) (seeded, answered bool) { return false, true }
+
+func (f *fakeTTLKeyRedis) ReleaseKeyHold(keyID, holdID string) (int64, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.available || f.failWrites {
-		return -1, false
+		return -1, false, false
 	}
 	f.sweepLocked(keyID)
 	if h, ok := f.holds[keyID][holdID]; ok {
 		f.balances[keyID] += h.amount
 		delete(f.holds[keyID], holdID)
 	}
-	return f.balances[keyID], true
+	return f.balances[keyID], true, true
 }
 
-func (f *fakeTTLKeyRedis) SettleKeyHold(keyID, holdID string, actual int64) (int64, bool) {
+func (f *fakeTTLKeyRedis) SettleKeyHold(keyID, holdID string, actual int64) (int64, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.available || f.failWrites {
-		return -1, false
+		return -1, false, false
 	}
 	f.sweepLocked(keyID)
 	if f.settled[keyID] == nil {
 		f.settled[keyID] = map[string]bool{}
 	}
 	if f.settled[keyID][holdID] {
-		return f.balances[keyID], true
+		return f.balances[keyID], true, true
 	}
 	f.settled[keyID][holdID] = true
 	var held int64
@@ -154,7 +156,7 @@ func (f *fakeTTLKeyRedis) SettleKeyHold(keyID, holdID string, actual int64) (int
 		delete(f.holds[keyID], holdID)
 	}
 	f.balances[keyID] -= (actual - held)
-	return f.balances[keyID], true
+	return f.balances[keyID], true, true
 }
 
 // legacyNonTTLKeyRedis implements only RedisCreditBackend + RedisKeyHoldBackend

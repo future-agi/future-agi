@@ -55,6 +55,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
     ClickHouseFilterBuilder,
     boolean_meta_presence_condition,
+    build_null_test_predicate,
     resolve_annotation_label_output_type,
     resolve_boolean_meta_value,
     resolve_eval_filter_metadata,
@@ -64,6 +65,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
 )
+from tracer.services.clickhouse.query_builders.ttft import TTFT_FILTER_EXPRESSION
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
 )
@@ -205,6 +207,9 @@ _AGENT_TALK_PERCENTAGE_ROOT_EXPR = (
     ]
 )
 
+# Derived numeric metrics that use NULL, not the empty string, for "no value".
+_NULL_ABSENT_METRICS = frozenset({"agent_talk_percentage", "time_to_first_token"})
+
 SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "project": ("spans", "project_id"),
     "latency": ("spans", "latency_ms"),
@@ -222,10 +227,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
         f"if(isFinite({_AGENT_TALK_PERCENTAGE_ROOT_EXPR}), "
         f"{_AGENT_TALK_PERCENTAGE_ROOT_EXPR}, null)",
     ),
-    "time_to_first_token": (
-        "spans",
-        "span_attr_num['gen_ai.server.time_to_first_token']",
-    ),
+    # NULL when the span carries no TTFT; seconds-unit spans read in ms.
+    "time_to_first_token": ("spans", TTFT_FILTER_EXPRESSION),
     "cost": ("spans", "cost"),
     "session_count": (
         "spans",
@@ -1953,6 +1956,31 @@ class DashboardQueryBuilder:
             return self._qualify_span_expression(expression, alias)
         return expression
 
+    def _system_metric_presence_predicate(
+        self,
+        metric_name: str,
+        expression: str,
+        op: str,
+        *,
+        is_string: bool,
+    ) -> str:
+        """is_set / is_not_set on a system metric already resolved to SQL.
+
+        Numeric metrics get a null test. On CH25 ``spans`` the latency, token
+        and cost columns are non-Nullable ``DEFAULT 0``, so there the test is
+        constant: every span is set and none is not set.
+        """
+        if metric_name == "environment":
+            if op == "is_set":
+                return f"({expression} != '' AND {expression} != 'default')"
+            return f"({expression} = '' OR {expression} = 'default')"
+        if is_string:
+            return f"{expression} {FILTER_OPERATORS[op]}"
+        return (
+            build_null_test_predicate(expression, _PRESENCE_FILTER_OP_ALIAS[op])
+            or "0 = 1"
+        )
+
     def _breakdown_column_expression(self, breakdown_name: str) -> str | None:
         if (
             self._direct_end_users_available
@@ -2096,9 +2124,9 @@ class DashboardQueryBuilder:
         )
         if metric_name == "latency":
             where_clauses.append("(parent_span_id IS NULL OR parent_span_id = '')")
-        elif metric_name == "agent_talk_percentage":
-            # count() ignores its operand: restrict this metric's population
-            # to finite canonical conversation-root values, including zero.
+        elif metric_name in _NULL_ABSENT_METRICS:
+            # count() ignores its operand: restrict the population to spans
+            # that carry a value, including zero.
             where_clauses.append(f"isNotNull({col_expr})")
 
         spans_flat = self._spans_source(
@@ -2740,7 +2768,10 @@ class DashboardQueryBuilder:
                 raise InvalidMetricCombinationError(
                     f"Unsupported eval dashboard filter operation: {op}"
                 )
-            if is_presence and f_type != "eval_metric":
+            if is_presence and not (
+                f_type == "eval_metric"
+                or (f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS)
+            ):
                 # Legacy no-value span filters have no scalar operand. The
                 # canonical attribute and presence adapters ran above.
                 continue
@@ -2755,7 +2786,17 @@ class DashboardQueryBuilder:
                     if string_expression is not None
                     else self._system_metric_expression(metric_key, alias="s")
                 )
-                if is_range:
+                if is_presence:
+                    filter_on_span = True
+                    where_parts.append(
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            span_expr,
+                            op,
+                            is_string=string_expression is not None,
+                        )
+                    )
+                elif is_range:
                     filter_on_span = True
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
@@ -3363,16 +3404,27 @@ class DashboardQueryBuilder:
                     expression = f"s.{attribute_map}[%({key_param})s]"
                     is_string_filter = attribute_type not in ("number", "boolean")
 
-                if (
-                    filter_type == "system_metric"
-                    and filter_name.lower() == "environment"
-                    and operation in ("is_set", "is_not_set")
+                if filter_type == "system_metric" and operation in (
+                    "is_set",
+                    "is_not_set",
                 ):
                     span_predicates.append(
-                        f"({expression} != '' AND {expression} != 'default')"
-                        if operation == "is_set"
-                        else f"({expression} = '' OR {expression} = 'default')"
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            expression,
+                            operation,
+                            is_string=is_string_filter,
+                        )
                     )
+                    continue
+
+                if (
+                    filter_type == "system_metric"
+                    and filter_name.lower() in _NULL_ABSENT_METRICS
+                    and operation in ("is_set", "is_not_set")
+                ):
+                    null_test = "IS NOT NULL" if operation == "is_set" else "IS NULL"
+                    span_predicates.append(f"{expression} {null_test}")
                     continue
 
                 if operation in (
@@ -3524,13 +3576,13 @@ class DashboardQueryBuilder:
                 "dashboard metrics."
             )
         breakdown_expr = None
-        if breakdown_infos:
-            first_breakdown = breakdown_infos[0]
-            breakdown_expr = (
-                "__ANNOTATION_BREAKDOWN__"
-                if first_breakdown["type"] == "annotation"
-                else first_breakdown["expr"]
+        if len(breakdown_infos) == 1:
+            breakdown_expr = breakdown_infos[0]["expr"]
+        elif breakdown_infos:
+            parts = ", ' / ', ".join(
+                f"toString({breakdown['expr']})" for breakdown in breakdown_infos
             )
+            breakdown_expr = f"concat({parts})"
         if breakdown_expr:
             select_parts.append(f"{breakdown_expr} AS breakdown_value")
             group_parts.append("breakdown_value")
@@ -3725,8 +3777,6 @@ class DashboardQueryBuilder:
                     slots.append(("other", bd_name))
             else:
                 slots.append(("other", bd_name))
-        if metric_type == "custom_attribute" and slots:
-            return slots[:1]
         return slots
 
     def gate_breakdown_results(
@@ -4640,23 +4690,16 @@ class DashboardQueryBuilder:
                     logger.warning("Skipping unknown filter metric: %s", f_name)
                     continue
 
-                # This derived numeric value represents absence with NULL,
-                # not the empty string used by legacy system dimensions.
-                if f_name == "agent_talk_percentage" and op in ("is_set", "is_not_set"):
-                    null_test = "IS NOT NULL" if op == "is_set" else "IS NULL"
-                    clauses.append(f"{col} {null_test}")
-                    continue
-
-                if f_name == "environment" and op in ("is_set", "is_not_set"):
+                if op in ("is_set", "is_not_set"):
                     clauses.append(
-                        f"({col} != '' AND {col} != 'default')"
-                        if op == "is_set"
-                        else f"({col} = '' OR {col} = 'default')"
+                        self._system_metric_presence_predicate(
+                            f_name, col, op, is_string=is_string_filter
+                        )
                     )
                     continue
 
                 # No-value operators
-                if op in ("is_set", "is_not_set", "is_numeric", "is_not_numeric"):
+                if op in ("is_numeric", "is_not_numeric"):
                     op_tpl = FILTER_OPERATORS.get(op)
                     if op_tpl:
                         clauses.append(f"{col} {op_tpl}")
@@ -5232,12 +5275,18 @@ _NEGATED_TO_POSITIVE_OPERATORS: dict[str, str] = {
 
 
 def _generate_time_buckets(
-    start: datetime, end: datetime, granularity: str
+    start: datetime,
+    end: datetime,
+    granularity: str,
+    *,
+    limit: int | None = None,
 ) -> list[str]:
-    """Generate all time bucket ISO strings between *start* and *end*.
+    """Generate the time bucket ISO strings covering ``[start, end)``.
 
-    Mirrors the ClickHouse ``toStartOf*`` bucketing so that the response
-    includes every expected bucket — even those with no data (filled with null).
+    Mirrors the ClickHouse ``toStartOf*`` bucketing and the SQL's exclusive end
+    so that the response includes every expected bucket — even those with no
+    data (filled with null). A partial last bucket before a non-aligned end is
+    kept.
     """
     buckets: list[str] = []
     if granularity == "minute":
@@ -5262,21 +5311,28 @@ def _generate_time_buckets(
         cur = start.replace(hour=0, minute=0, second=0, microsecond=0)
         delta = timedelta(days=1)
 
+    stop_at = limit + 1 if limit is not None else None
     if granularity == "month":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
+            if stop_at is not None and len(buckets) >= stop_at:
+                break
             # Advance to next month
             if cur.month == 12:
                 cur = cur.replace(year=cur.year + 1, month=1)
             else:
                 cur = cur.replace(month=cur.month + 1)
     elif granularity == "year":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
+            if stop_at is not None and len(buckets) >= stop_at:
+                break
             cur = cur.replace(year=cur.year + 1)
     else:
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
+            if stop_at is not None and len(buckets) >= stop_at:
+                break
             cur += delta
 
     return buckets
