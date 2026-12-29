@@ -111,4 +111,31 @@ func TestCanonicalPerModelAndBookingWithProviders(t *testing.T) {
 	if got := BookingModelWithProviders(map[string]float64{"alias": 50, "my-connection/deploy": 5}, "alias", "my-connection/deploy", match); got != "deploy" {
 		t.Fatalf("BookingModelWithProviders both capped = %q, want deploy", got)
 	}
+
+	nilLimits := CanonicalPerModelWithProviders(map[string]float64{
+		"openai/m1":               10.0,
+		"m1":                      5.0,
+		"openrouter/meta-llama/m": 7.0,
+	}, nil)
+	baseLimits := CanonicalPerModel(map[string]float64{
+		"openai/m1":               10.0,
+		"m1":                      5.0,
+		"openrouter/meta-llama/m": 7.0,
+	})
+	if len(nilLimits) != len(baseLimits) || nilLimits["m1"] != 5.0 || nilLimits["meta-llama/m"] != 7.0 {
+		t.Fatalf("CanonicalPerModelWithProviders(nil) = %v, want %v", nilLimits, baseLimits)
+	}
+}
+
+func TestIsKnownModelProvider(t *testing.T) {
+	for _, known := range []string{"openai", "OpenAI", "anthropic", "openrouter", "BEDROCK"} {
+		if !IsKnownModelProvider(known) {
+			t.Errorf("IsKnownModelProvider(%q) = false, want true", known)
+		}
+	}
+	for _, custom := range []string{"", "my-connection", "meta-llama", "openai-2", "my/nested"} {
+		if IsKnownModelProvider(custom) {
+			t.Errorf("IsKnownModelProvider(%q) = true, want false", custom)
+		}
+	}
 }

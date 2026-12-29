@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
@@ -55,6 +56,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
     ClickHouseFilterBuilder,
     boolean_meta_presence_condition,
+    build_null_test_predicate,
     resolve_annotation_label_output_type,
     resolve_boolean_meta_value,
     resolve_eval_filter_metadata,
@@ -567,6 +569,40 @@ PRESET_RANGES: dict[str, timedelta | None] = {
     "12M": timedelta(days=365),
 }
 
+# Presets that cover a calendar day rather than a rolling span.
+CALENDAR_PRESETS: tuple[str, ...] = ("today", "yesterday")
+
+
+def calendar_preset_day(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of the whole local day ``today``/``yesterday`` names.
+
+    ``tz_name`` is an IANA zone; ``None`` keeps UTC days. The day ends 1 µs
+    before the next local midnight, so a DST day spans 23 h or 25 h.
+    """
+    local_now = now.astimezone(ZoneInfo(tz_name or "UTC"))
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+    if preset != "today":
+        day_start -= timedelta(days=1)
+    next_start = day_start + timedelta(days=1)
+    return (
+        day_start.astimezone(UTC),
+        next_start.astimezone(UTC) - timedelta(microseconds=1),
+    )
+
+
+def resolve_calendar_preset(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of ``today``/``yesterday`` as a local day in ``tz_name``.
+
+    Today ends at ``now``; yesterday is the whole local day before it.
+    """
+    start, end = calendar_preset_day(preset, tz_name, now)
+    return (start, now) if preset == "today" else (start, end)
+
+
 GRANULARITY_TO_CH: dict[str, str] = {
     "minute": "toStartOfMinute",
     "hour": "toStartOfHour",
@@ -1010,14 +1046,8 @@ class DashboardQueryBuilder:
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:
@@ -1955,6 +1985,31 @@ class DashboardQueryBuilder:
             return self._qualify_span_expression(expression, alias)
         return expression
 
+    def _system_metric_presence_predicate(
+        self,
+        metric_name: str,
+        expression: str,
+        op: str,
+        *,
+        is_string: bool,
+    ) -> str:
+        """is_set / is_not_set on a system metric already resolved to SQL.
+
+        Numeric metrics get a null test. On CH25 ``spans`` the latency, token
+        and cost columns are non-Nullable ``DEFAULT 0``, so there the test is
+        constant: every span is set and none is not set.
+        """
+        if metric_name == "environment":
+            if op == "is_set":
+                return f"({expression} != '' AND {expression} != 'default')"
+            return f"({expression} = '' OR {expression} = 'default')"
+        if is_string:
+            return f"{expression} {FILTER_OPERATORS[op]}"
+        return (
+            build_null_test_predicate(expression, _PRESENCE_FILTER_OP_ALIAS[op])
+            or "0 = 1"
+        )
+
     def _breakdown_column_expression(self, breakdown_name: str) -> str | None:
         if (
             self._direct_end_users_available
@@ -2742,7 +2797,10 @@ class DashboardQueryBuilder:
                 raise InvalidMetricCombinationError(
                     f"Unsupported eval dashboard filter operation: {op}"
                 )
-            if is_presence and f_type != "eval_metric":
+            if is_presence and not (
+                f_type == "eval_metric"
+                or (f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS)
+            ):
                 # Legacy no-value span filters have no scalar operand. The
                 # canonical attribute and presence adapters ran above.
                 continue
@@ -2757,7 +2815,17 @@ class DashboardQueryBuilder:
                     if string_expression is not None
                     else self._system_metric_expression(metric_key, alias="s")
                 )
-                if is_range:
+                if is_presence:
+                    filter_on_span = True
+                    where_parts.append(
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            span_expr,
+                            op,
+                            is_string=string_expression is not None,
+                        )
+                    )
+                elif is_range:
                     filter_on_span = True
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
@@ -3365,15 +3433,17 @@ class DashboardQueryBuilder:
                     expression = f"s.{attribute_map}[%({key_param})s]"
                     is_string_filter = attribute_type not in ("number", "boolean")
 
-                if (
-                    filter_type == "system_metric"
-                    and filter_name.lower() == "environment"
-                    and operation in ("is_set", "is_not_set")
+                if filter_type == "system_metric" and operation in (
+                    "is_set",
+                    "is_not_set",
                 ):
                     span_predicates.append(
-                        f"({expression} != '' AND {expression} != 'default')"
-                        if operation == "is_set"
-                        else f"({expression} = '' OR {expression} = 'default')"
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            expression,
+                            operation,
+                            is_string=is_string_filter,
+                        )
                     )
                     continue
 
@@ -4649,23 +4719,16 @@ class DashboardQueryBuilder:
                     logger.warning("Skipping unknown filter metric: %s", f_name)
                     continue
 
-                # These derived numeric values represent absence with NULL,
-                # not the empty string used by legacy system dimensions.
-                if f_name in _NULL_ABSENT_METRICS and op in ("is_set", "is_not_set"):
-                    null_test = "IS NOT NULL" if op == "is_set" else "IS NULL"
-                    clauses.append(f"{col} {null_test}")
-                    continue
-
-                if f_name == "environment" and op in ("is_set", "is_not_set"):
+                if op in ("is_set", "is_not_set"):
                     clauses.append(
-                        f"({col} != '' AND {col} != 'default')"
-                        if op == "is_set"
-                        else f"({col} = '' OR {col} = 'default')"
+                        self._system_metric_presence_predicate(
+                            f_name, col, op, is_string=is_string_filter
+                        )
                     )
                     continue
 
                 # No-value operators
-                if op in ("is_set", "is_not_set", "is_numeric", "is_not_numeric"):
+                if op in ("is_numeric", "is_not_numeric"):
                     op_tpl = FILTER_OPERATORS.get(op)
                     if op_tpl:
                         clauses.append(f"{col} {op_tpl}")

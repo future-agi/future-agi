@@ -286,7 +286,7 @@ func (h *Handlers) baseModelInfo(providerID, model string) *modeldb.ModelInfo {
 		return m.ModelInfo(providerID+"/"+model, providerID)
 	}
 	if db := h.ModelDB(); db != nil {
-		if info, ok := db.ForProvider(providerID, model); ok {
+		if info, ok := db.OnTable(h.ConfigPriceTable(providerID)).ForProvider(providerID, model); ok {
 			return info
 		}
 	}

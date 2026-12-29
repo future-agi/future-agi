@@ -324,6 +324,34 @@ def test_list_planner_plans_environment_and_release_with_the_read_expression(
     assert "prod" in plan.params.values()
 
 
+@pytest.mark.parametrize("trace_mode", [False, True])
+def test_list_planner_sends_user_id_hash_to_the_end_user_residual(trace_mode):
+    leaf = _trace_filter("user_id_hash", "equals", "hash-abc")
+    if trace_mode:
+        plans, residual = partition_trace_filter_plans(
+            leaf, filter_builder_cls=ClickHouseFilterBuilderV2
+        )
+    else:
+        plans, residual = partition_span_filter_plans(leaf)
+    assert plans == []
+    assert residual == leaf
+
+
+@pytest.mark.parametrize("trace_mode", [False, True])
+def test_list_planner_keeps_raw_user_id_hash_attribute_planned(trace_mode):
+    leaf = _trace_filter(
+        "user_id_hash", "equals", "hash-abc", col_type="SPAN_ATTRIBUTE"
+    )
+    if trace_mode:
+        plans, residual = partition_trace_filter_plans(
+            leaf, filter_builder_cls=ClickHouseFilterBuilderV2
+        )
+    else:
+        plans, residual = partition_span_filter_plans(leaf)
+    assert residual == []
+    assert len(plans) == 1
+
+
 @pytest.mark.parametrize("col_id", ["environment", "release"])
 def test_legacy_trace_reader_keeps_the_legacy_plan_without_v2_columns(col_id):
     # A v1 trace reader runs against the legacy spans table, which has no

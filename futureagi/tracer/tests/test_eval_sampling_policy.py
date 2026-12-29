@@ -598,21 +598,39 @@ def test_live_policy_rejects_untracked_non_span_change_domains(kind, key):
     validate_live_filter_sources(validate_policy(policy(), now=NOW), filters)
 
 
+def test_live_policy_rejects_user_id_hash_profile_filter():
+    from tracer.services.eval_tasks.sampling.policy import validate_live_filter_sources
+
+    value = validate_policy(policy(mode="live", default={"rate": 50}), now=NOW)
+    filters = {
+        "filters": [
+            {
+                "column_id": "user_id_hash",
+                "filter_config": {"col_type": "SYSTEM_METRIC"},
+            }
+        ]
+    }
+    with pytest.raises(InvalidSamplingPolicy, match="closed window"):
+        validate_live_filter_sources(value, filters)
+    validate_live_filter_sources(validate_policy(policy(), now=NOW), filters)
+
+
 def test_live_raw_attribute_named_user_id_is_not_a_profile_filter():
     from tracer.services.eval_tasks.sampling.policy import validate_live_filter_sources
 
     value = validate_policy(policy(mode="live", default={"rate": 50}), now=NOW)
-    validate_live_filter_sources(
-        value,
-        {
-            "filters": [
-                {
-                    "column_id": "user_id",
-                    "filter_config": {"col_type": "SPAN_ATTRIBUTE"},
-                }
-            ]
-        },
-    )
+    for column_id in ("user_id", "user_id_hash"):
+        validate_live_filter_sources(
+            value,
+            {
+                "filters": [
+                    {
+                        "column_id": column_id,
+                        "filter_config": {"col_type": "SPAN_ATTRIBUTE"},
+                    }
+                ]
+            },
+        )
     validate_live_filter_sources(value, {"filters": None})
 
 
