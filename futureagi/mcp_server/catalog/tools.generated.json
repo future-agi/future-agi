@@ -6968,6 +6968,10 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "additionalProperties": false,
@@ -6990,7 +6994,8 @@
           ],
           "query": [
             "limit",
-            "offset"
+            "offset",
+            "search"
           ],
           "body": []
         }
@@ -23763,8 +23768,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",
@@ -23852,8 +23857,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",

@@ -52,6 +52,29 @@ logger = structlog.get_logger(__name__)
 SPANS_TABLE = "spans"
 SESSION_REMAP_TABLE = "trace_session_id_remap"
 
+# Metrics whose value query (``build_metric_value_query``) is ``count()`` and so
+# reports 0 for a window with no spans; the time-series query has no row there.
+ZERO_ON_EMPTY_VALUE_METRICS = frozenset(
+    {MonitorMetricTypeChoices.COUNT_OF_ERRORS.value}
+)
+# Metrics whose value query reports a window with no spend as NULL
+# (``_TOKENS_OR_NULL`` / ``_COST_OR_NULL``).
+NULL_ON_NO_SPEND_METRICS = frozenset(
+    {
+        MonitorMetricTypeChoices.TOKEN_USAGE.value,
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value,
+        MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value,
+        MonitorMetricTypeChoices.DAILY_COST.value,
+    }
+)
+# Spend that is NULL for a window or bucket with no spend (v2 total_tokens and
+# cost are non-Nullable, so no spend reads as 0). The value, historical-stats
+# and (when asked) time-series queries all use these.
+_TOKENS_OR_NULL = "nullIf(sum(total_tokens), 0)"
+_COST_OR_NULL = (
+    "CASE WHEN countIf(cost != 0) = 0 THEN NULL ELSE sum(toFloat64(cost)) END"
+)
+
 # Time-series buckets: to epoch seconds, integer-divide by the frequency to
 # floor to the bucket boundary, back to DateTime (300s: 12:07:43 -> 12:05:00).
 # Both bucket on span ``start_time`` (event time — when it happened in the
@@ -437,20 +460,14 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             # in the evaluator), not the SQL.
             spans = live(("total_tokens",))
             query = f"""
-                SELECT
-                    CASE WHEN countIf(total_tokens != 0) = 0 THEN NULL
-                         ELSE sum(total_tokens)
-                    END AS value
+                SELECT {_TOKENS_OR_NULL} AS value
                 FROM {spans}
             """
 
         elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
             spans = live(("cost",))
             query = f"""
-                SELECT
-                    CASE WHEN countIf(cost != 0) = 0 THEN NULL
-                         ELSE sum(toFloat64(cost))
-                    END AS value
+                SELECT {_COST_OR_NULL} AS value
                 FROM {spans}
             """
 
@@ -681,13 +698,10 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                 agg = "countIf(status = 'ERROR')"
                 spans = live(("status",))
             elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
-                agg = (
-                    "CASE WHEN countIf(cost != 0) = 0 THEN NULL "
-                    "ELSE sum(toFloat64(cost)) END"
-                )
+                agg = _COST_OR_NULL
                 spans = live(("cost",))
             else:
-                agg = "nullIf(sum(total_tokens), 0)"
+                agg = _TOKENS_OR_NULL
                 spans = live(("total_tokens",))
             query = f"""
                 SELECT
@@ -768,8 +782,13 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         start_time: datetime,
         end_time: datetime,
         frequency_seconds: int,
+        *,
+        null_on_no_spend: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Build a time-bucketed query for graph data.
+
+        ``null_on_no_spend``: a token or cost bucket with no spend is NULL, as
+        in the value query, instead of 0.
 
         Returns:
             A ``(query_string, params_dict)`` tuple. The query returns rows with
@@ -795,10 +814,11 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
         ):
             spans = live(("total_tokens",))
+            tokens = _TOKENS_OR_NULL if null_on_no_spend else "sum(total_tokens)"
             query = f"""
                 SELECT
                     {bucket_expr} AS timestamp,
-                    sum(total_tokens) AS value
+                    {tokens} AS value
                 FROM {spans}
                 GROUP BY timestamp
                 ORDER BY timestamp
@@ -910,10 +930,11 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
 
         elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
             spans = live(("cost",))
+            cost = _COST_OR_NULL if null_on_no_spend else "sum(toFloat64(cost))"
             query = f"""
                 SELECT
                     {bucket_expr} AS timestamp,
-                    sum(toFloat64(cost)) AS value
+                    {cost} AS value
                 FROM {spans}
                 GROUP BY timestamp
                 ORDER BY timestamp

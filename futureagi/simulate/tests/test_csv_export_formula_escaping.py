@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rest_framework.test import APIRequestFactory
 
+from simulate.models import CallExecution, HostedHarnessScenario, Scenarios
 from simulate.utils.csv_export import escape_csv_cell, prepare_csv_cell
 from simulate.views import run_results_v3, run_test
 from simulate.views.run_test import CSVExportView, _escape_csv_cell
@@ -22,6 +23,7 @@ def _run_csv_export(
     eval_cfg_ids: list[str],
     *,
     keeps_recordings: bool = True,
+    harness_scenarios: dict[str, HostedHarnessScenario] | None = None,
 ) -> list[list[str]]:
     qs = MagicMock()
     qs.select_related.return_value = qs
@@ -58,6 +60,10 @@ def _run_csv_export(
         patch(
             "simulate.views.run_test.SimulateEvalConfig.objects.filter",
             return_value=eval_cfg_qs,
+        ),
+        patch(
+            "simulate.services.run_results_v3._harness_scenarios",
+            return_value=harness_scenarios or {},
         ),
     ):
         response = view.get(request, item_id="run-1")
@@ -157,6 +163,29 @@ def test_csv_export_view_escapes_formula_headers_and_cells():
     assert row_by_col["'=EvalHeader_reason"] == "'-bad reason"
     assert row_by_col["'+ToolHeader"] == "'\ttool_value"
     assert row_by_col["'+ToolHeader_reason"] == "'\rtool_reason"
+
+
+def test_csv_export_view_escapes_a_formula_in_a_hosted_scenario_name():
+    call_exec = CallExecution(
+        scenario=Scenarios(
+            name="Starter environment",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+        ),
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={"harness_scenario_key": "refund"},
+    )
+
+    header, data_row = _run_csv_export(
+        [call_exec],
+        [],
+        harness_scenarios={
+            str(call_exec.id): HostedHarnessScenario(
+                scenario_key="refund", name="=SUM(A1:A2)"
+            )
+        },
+    )
+
+    assert data_row[header.index("Scenario")] == "'=SUM(A1:A2)"
 
 
 def test_csv_export_view_preserves_negative_numeric_eval_and_tool_values():

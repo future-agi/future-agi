@@ -63,7 +63,7 @@ func kpWireContext(text string, wire *kpWire) *models.RequestContext {
 	rc.Metadata["org_id"] = "org"
 	rc.Metadata["auth_key_id"] = "key-a"
 	content := json.RawMessage(`"` + text + `"`)
-	rc.SelectedGuardrailRequest = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: content}}}
+	rc.SetSelectedGuardrailRequest(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: content}}})
 	wire.chat = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: content}}}
 	wire.sent = string(content)
 	rc.PassThrough = wire
@@ -93,7 +93,7 @@ func TestKeyPolicyRewriteReachesPassThroughBody(t *testing.T) {
 			}
 			// The policy's projection is never rewritten: it may hold text
 			// the body's chat view does not.
-			if got := string(rc.SelectedGuardrailRequest.Messages[0].Content); got != `"my secret"` {
+			if got := string(rc.SelectedGuardrailRequest().Messages[0].Content); got != `"my secret"` {
 				t.Fatalf("projection rewritten: %s", got)
 			}
 			if len(rc.GuardrailResults) != 1 || rc.GuardrailResults[0].Outcome != outcome || strings.Contains(rc.GuardrailResults[0].Message, "forwarded unchanged") {
@@ -215,7 +215,8 @@ func TestKeyPoliciesShareTheArgumentsTheyRead(t *testing.T) {
 		keyTestPolicy("one", "enforce", "log", true), keyTestPolicy("two", "enforce", "log", true)}}, map[string]Guardrail{"pii": kpCacheReader{caches: &caches}})
 	rc := kpWireContext("hi", &kpWire{})
 	defer rc.Release()
-	rc.PassThrough, rc.SelectedGuardrailRequest = nil, nil
+	rc.PassThrough = nil
+	rc.SetSelectedGuardrailRequest(nil)
 	rc.Request = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "c", Type: "function", Function: models.FunctionCall{Name: "f", Arguments: `{"a":"b"}`}}}}}}
 	completeKeyTestContext(rc)
 	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {

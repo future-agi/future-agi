@@ -164,6 +164,8 @@ describe("property catalog rollout fallback", () => {
 const parseQueryMock = vi.fn();
 // The schema the panel last passed to useAIFilter.
 const aiFilterSchemaRef = vi.hoisted(() => ({ current: undefined }));
+// The error state the mocked useAIFilter reports.
+const aiFilterStateRef = vi.hoisted(() => ({ current: {} }));
 const dashboardFilterValuesMock = vi.hoisted(() => vi.fn());
 const exactAttributePropertiesMock = vi.hoisted(() => vi.fn());
 const propertyCatalogMock = vi.hoisted(() => vi.fn());
@@ -447,6 +449,7 @@ vi.mock("src/hooks/use-ai-filter", () => ({
       parseQuery: parseQueryMock,
       loading: false,
       error: null,
+      ...aiFilterStateRef.current,
     };
   },
 }));
@@ -1921,6 +1924,28 @@ describe("TraceFilterPanel AI apply: additive, empty, single-call", () => {
     ).not.toBeInTheDocument();
 
     document.body.removeChild(anchorEl);
+  });
+
+  it("shows the server's limit sentence instead of 'AI unavailable' on a throttled 429", () => {
+    const sentence =
+      "Your workspace used its smart filter limit. Try again in 30 seconds.";
+    aiFilterStateRef.current = {
+      error: sentence,
+      limitMessage: sentence,
+      refusal: null,
+    };
+    try {
+      const { anchorEl } = renderPanel({ properties });
+
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(
+        screen.queryByText("AI unavailable, use filters below"),
+      ).not.toBeInTheDocument();
+
+      document.body.removeChild(anchorEl);
+    } finally {
+      aiFilterStateRef.current = {};
+    }
   });
 
   it("clears the empty-result caption when the user edits the query", async () => {

@@ -149,6 +149,7 @@ class FeedTracesView(ErrorFeedLicenseRequired, APIView):
                 limit=params.get("limit", 50),
                 offset=params.get("offset", 0),
                 organization=request_organization(request),
+                search=params.get("search", ""),
             )
         except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
             return _recordings_unavailable_response(self._gm, "traces", cluster_id, exc)

@@ -304,6 +304,7 @@ def test_each_non_latin_key_shows_its_own_document(first, second, keyed_by):
             id=uuid4(),
             scenario_id=uuid4(),
             scenario_key=key,
+            name="",
             scenario=None,
             dataset_row_id=None,
             call_execution_id=None,

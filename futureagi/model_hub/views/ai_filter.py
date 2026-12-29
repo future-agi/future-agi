@@ -36,6 +36,7 @@ from model_hub.serializers.ai_filter import (
     AIFilterRequestSerializer,
     AIFilterResponseSerializer,
 )
+from model_hub.throttles import PlatformFeatureLimited, SmartFilterThrottle
 from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -45,6 +46,7 @@ logger = structlog.get_logger(__name__)
 ERROR_RESPONSES = {
     400: ApiTextErrorResponseSerializer,
     422: ApiTextErrorResponseSerializer,
+    429: ApiTextErrorResponseSerializer,
     503: ApiTextErrorResponseSerializer,
     500: ApiTextErrorResponseSerializer,
 }
@@ -2122,7 +2124,7 @@ def _authorize_smart_property_schema(
     return normalized
 
 
-class AIFilterView(APIView):
+class AIFilterView(PlatformFeatureLimited, APIView):
     """
     POST /model-hub/ai-filter/
 
@@ -2155,6 +2157,7 @@ class AIFilterView(APIView):
 
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
+    platform_throttle = SmartFilterThrottle
 
     def dispatch(self, request, *args, **kwargs):
         """Own one wall from APIView dispatch through the finalized response."""

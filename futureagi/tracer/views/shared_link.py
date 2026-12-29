@@ -3,7 +3,7 @@ import uuid
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, models
+from django.db import DatabaseError, models, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -113,9 +113,9 @@ def _can_manage_link(user, link):
     return _user_is_link_admin(user, link)
 
 
-# Reissue stays out of the public schema until the dataset link shapes are
-# contracted; the frontend calls it directly.
-@hide_swagger_schema_for_actions("reissue")
+# Reissue and rotate stay out of the public schema until the link shapes are
+# contracted; the frontend calls them directly.
+@hide_swagger_schema_for_actions("reissue", "rotate")
 class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     """CRUD for shared links. Requires authentication."""
 
@@ -332,6 +332,33 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         if link.resource_type != ResourceType.DATASET.value:
             return self._gm.bad_request("Only dataset links can be reissued")
         return dataset_public_links.reissue(request, link)
+
+    @action(detail=True, methods=["post"], url_path="rotate")
+    def rotate(self, request, pk=None):
+        """Replace a link's token; the new token is returned once."""
+        link = self.get_object()
+        if link.resource_type not in HASHED_RESOURCE_TYPES:
+            return self._gm.bad_request("Only trace and session links can be rotated")
+        denied = self._deny_acl_change(request, link)
+        if denied is not None:
+            return denied
+        with transaction.atomic():
+            # Lock the link row only: SharedLink.objects can add a nullable
+            # outer join on workspace, which FOR UPDATE refuses. get_object()
+            # above already applied the caller's scope.
+            link = (
+                SharedLink.no_workspace_objects.select_for_update(of=("self",))
+                .filter(pk=link.pk)
+                .first()
+            )
+            if link is None:
+                return self._gm.not_found("Shared link not found")
+            if not link.is_accessible:
+                return self._gm.bad_request("This link is revoked or expired.")
+            link.rotate_token()
+        return self._gm.success_response(
+            SharedLinkDetailSerializer(link, context={"request": request}).data
+        )
 
     @action(detail=True, methods=["post"], url_path="access")
     @dataset_share.respond_to_refusal
@@ -1170,7 +1197,7 @@ def _resolve_shared_error_issue(link):
                 "traces",
                 TracesTabResponseSerializer,
                 feed_service.get_traces_tab,
-                # Same page size the issue page's Traces tab asks for.
+                # The shared snapshot: its first 200 linked traces, no search.
                 limit=200,
                 offset=0,
                 organization=link.organization,
