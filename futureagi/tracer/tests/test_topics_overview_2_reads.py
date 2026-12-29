@@ -358,12 +358,12 @@ def test_hidden_users_count_once_under_the_lenss_other_topic(world):
 
     groups = aggregates(world)
     strip = analytics.topic_users(
-        project, "want", str(other.id), window=WINDOW, stamp="stamp"
+        project, "want", other, other.id, window=WINDOW, stamp="stamp"
     )
 
     # u6 and u7 on the row; the page's strip counts Other's own units alone.
     assert groups[str(other.id)]["users"] == 2
-    assert strip[other.id] == 1
+    assert strip == 1
 
 
 def test_a_sub_topic_read_alone_counts_its_users_once(world):
@@ -902,42 +902,60 @@ def test_a_narrowed_prefetch_warms_the_narrowed_lists_copy(world, monkeypatch):
     assert groups[ids[0]]["users"] == every[ids[0]] == 3
 
 
-@pytest.mark.parametrize("name", ["refunds", "partial"])
-def test_a_topic_pages_row_and_strip_read_its_users_once(world, monkeypatch, name):
+@pytest.mark.parametrize(
+    ("name", "row_users", "strip_users"),
+    [
+        # u1, u2 and u3.
+        ("refunds", 3, 3),
+        # u2.
+        ("partial", 1, 1),
+        # The row: u9, u6 (hidden) and u7 (unsorted); the strip: Other's own.
+        ("other", 3, 1),
+    ],
+)
+def test_a_topic_pages_row_and_strip_read_its_users_once(
+    world, monkeypatch, name, row_users, strip_users
+):
     """The number strip counts the users off the copy the page's row reads,
-    cold and warm."""
+    cold and warm, the lens's Other topic too."""
     from tracer.services.topics import hour_counts
 
+    project = world["project"]
+    if name == "other":
+        world["other"] = topic(project, "Other", first_seen_at=at(days=30))
+        fact(project, world["other"], at(hours=6), user="u9")
     # Counted hours, so the strip reads the users from the counts' side.
-    assert hour_counts.roll_up(world["project"].id)["left"] is None
+    assert hour_counts.roll_up(project.id)["left"] is None
     cache.clear()
-    asked, read = [], []
-    real_shared, real_read = analytics.shared_users, analytics._users_by_topic
+    stripped, read = [], []
+    real_strip, real_read = analytics.topic_users, analytics._users_by_topic
 
-    def shared(*args, window, **kwargs):
-        asked.append(tuple(window))
-        return real_shared(*args, window=window, **kwargs)
+    def strip(*args, window, **kwargs):
+        stripped.append(tuple(window))
+        return real_strip(*args, window=window, **kwargs)
 
     def users(qs, project, window, *args, **kwargs):
         read.append(tuple(window))
         return real_read(qs, project, window, *args, **kwargs)
 
-    monkeypatch.setattr(analytics, "shared_users", shared)
+    monkeypatch.setattr(analytics, "topic_users", strip)
     monkeypatch.setattr(analytics, "_users_by_topic", users)
     week = tuple(WINDOW)
     page = detail(world, name)
     cold = list(read)
 
-    # The row and the strip both ask for this week's users; they are read once.
-    assert asked.count(week) == 2
+    # The strip asked for this week's users, and the row's read served it.
+    assert week in stripped
     assert cold.count(week) == 1
-    assert page["topic"]["users"] == cell(page, "users")["value"]
+    assert page["topic"]["users"] == row_users
+    assert cell(page, "users")["value"] == strip_users
 
     again = detail(world, name)
 
     # Warm: nothing is read again.
     assert read == cold
-    assert again["topic"]["users"] == page["topic"]["users"]
+    assert again["topic"]["users"] == row_users
+    assert cell(again, "users")["value"] == strip_users
 
 
 def topic_reads(queries) -> int:

@@ -29,7 +29,19 @@ from typing import Any, TypeVar, cast
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Case, CharField, Count, F, Max, Min, Q, Sum, Value, When
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    F,
+    IntegerField,
+    Max,
+    Min,
+    Q,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, TruncDate
 
 from tracer.services.topics import (
@@ -1479,21 +1491,38 @@ def group_value(measure_id: str, row: dict) -> tuple[bool, float | None, int]:
 
 
 def topic_users(
-    project, lens: str, topic_id: str, *, window, stamp: str | None
-) -> dict:
-    """The distinct users of one topic's assignments by raw topic id, as a
-    topic page's number strip looks its own up (the Other topic's own units
-    only)."""
-    ids = [str(topic_id)]
+    project, lens: str, topic, raw_id, *, window, stamp: str | None
+) -> int:
+    """The distinct users of a topic page's number strip, whose units are all
+    of the raw topic ``raw_id``. An open topic's are read off the copy its
+    row's users are (``topic_aggregates``): the lens's Other topic's own
+    units are counted there beside its row's, which also take the hidden and
+    unsorted ones. A topic with no row (a hidden one) reads its own."""
+    tid = str(topic.id)
+    if topic.status in _ROW_STATUSES:
+        other, read_ids = _read_scope(project, lens, [tid])
+        found = shared_users(
+            project,
+            lens,
+            window=window,
+            unit_ids=None,
+            stamp=stamp,
+            topic_ids=read_ids,
+            under=_read_under([topic]),
+        )
+        return int(found.get(_own_key(other) if other else tid) or 0)
+    ids = [tid]
     qs = _store().assignments(project, lens, window=window, topic_ids=ids)
 
     def users() -> dict:
         return _users_by_topic(qs, project, window)
 
     if stamp is None:
-        return users()
-    request = _aggregate_request(window, None, ids)
-    return shared_read("users", project, lens, request, users, stamp=stamp)
+        own = users()
+    else:
+        request = _aggregate_request(window, None, ids)
+        own = shared_read("users", project, lens, request, users, stamp=stamp)
+    return int(own.get(raw_id) or 0)
 
 
 def daily_rows(
@@ -1638,6 +1667,24 @@ def _read_scope(project, lens: str, topic_ids) -> tuple[str | None, list | None]
     return other, (None if other else topic_ids)
 
 
+# The topics that have a row (the Topics list's and a topic page's).
+_ROW_STATUSES = ("active", "candidate")
+
+
+def _read_under(topics) -> str | None:
+    """The topic a read of ``topics`` (open, as read) counts every unit
+    under: a sub-topic read by itself (its own page), whose units are its
+    topic's too; else None."""
+    if len(topics) == 1 and topics[0].parent_id:
+        return str(topics[0].id)
+    return None
+
+
+def _own_key(topic_id) -> str:
+    """The users read's key for the Other topic's own units alone."""
+    return f"own:{topic_id}"
+
+
 def _fold_keys(
     project, lens: str, other: str | None, *, fold_hidden: bool = True
 ) -> dict[str | None, str | None]:
@@ -1666,7 +1713,9 @@ def _fold_keys(
     return fold
 
 
-def _users_by_topic(qs, project, window, key: Any = None) -> dict:
+def _users_by_topic(
+    qs, project, window, key: Any = None, own: Any = None
+) -> dict:
     """{raw topic id | None: distinct users} over the assignments ``qs`` (of
     ``window``), a topic without a user left out. Read on its own: a
     distinct count inside the grouped read makes the database sort every
@@ -1676,26 +1725,42 @@ def _users_by_topic(qs, project, window, key: Any = None) -> dict:
     (topic, user) pairs are hashed once, then counted. Assignments that can
     match nothing (hub filters that keep no unit) have no users. With ``key``
     (an expression of the assignment) each person counts once per key
-    instead of per raw topic id."""
+    instead of per raw topic id. With ``own`` (an expression of the
+    assignment, 1 for the units counted on their own as well) the same read
+    also counts, under ``_own_key(key)``, the people with such a unit."""
     from django.db import connections
 
     store = _store()
+    columns: dict[str, Any] = {
+        "u_topic": F("topic_id") if key is None else key,
+        "u_user": F("fact__user_id"),
+    }
+    if own is not None:
+        columns["u_own"] = own
     pairs = (
         store.with_fact_scope(qs, project, window)
         .exclude(fact__user_id="")
         .order_by()
-        .values(
-            u_topic=F("topic_id") if key is None else key,
-            u_user=F("fact__user_id"),
-        )
+        .values(**columns)
         .distinct()
     )
     sql, params = store.sql_of(pairs)
-    with pg_memory.roomy(pairs.db), connections[pairs.db].cursor() as cursor:
-        cursor.execute(
-            f'SELECT s."u_topic", COUNT(*) FROM ({sql}) AS s GROUP BY 1', params
+    if own is None:
+        query = f'SELECT s."u_topic", COUNT(*) FROM ({sql}) AS s GROUP BY 1'
+    else:
+        # Each person once per key, marked when one of their units is own.
+        query = (
+            'SELECT t."u_topic", COUNT(*), SUM(t."u_own") FROM ('
+            'SELECT s."u_topic", s."u_user", MAX(s."u_own") AS "u_own" '
+            f"FROM ({sql}) AS s GROUP BY 1, 2) AS t GROUP BY 1"
         )
-        return {topic_id: int(users) for topic_id, users in cursor.fetchall()}
+    with pg_memory.roomy(pairs.db), connections[pairs.db].cursor() as cursor:
+        cursor.execute(query, params)
+        rows = cursor.fetchall()
+    found: dict = {row[0]: int(row[1]) for row in rows}
+    if own is not None:
+        found.update({_own_key(row[0]): int(row[2]) for row in rows if row[2]})
+    return found
 
 
 def _open_topics(project, lens: str):
@@ -1764,15 +1829,19 @@ def shared_users(
     """{key: distinct users} of the lens's assignments in the window, each
     person once under the key their topic folds to (``_fold_keys``, into the
     Other topic ``_read_scope`` gives, as ``topic_aggregates`` folds its
-    rows); ``under``, a sub-topic read alone, takes them all. Kept as
-    ``topic_aggregates`` reads them, so the overview's prefetch warms the
-    list's copy."""
+    rows); ``under``, a sub-topic read alone, takes them all. A read folded
+    into the Other topic also counts its own units' people (and those of the
+    topics merged into it) under ``_own_key(other)``, as its page's number
+    strip shows them. Kept as ``topic_aggregates`` reads them, so the
+    overview's prefetch warms the list's copy and a topic page's row and
+    strip read it once (``topic_users``)."""
 
     def users() -> dict:
         other, read_ids = _read_scope(project, lens, topic_ids)
         qs = _store().assignments(
             project, lens, window=window, unit_ids=unit_ids, topic_ids=read_ids
         )
+        own: Any = None
         if under:
             key: Any = Value(str(under), output_field=CharField())
         else:
@@ -1792,7 +1861,16 @@ def shared_users(
                 default=Cast("topic_id", CharField()),
                 output_field=CharField(),
             )
-        found = _users_by_topic(qs, project, window, key=key)
+            if other:
+                own = Case(
+                    When(
+                        topic_id__in=_store()._expand_merged(project, lens, [other]),
+                        then=Value(1),
+                    ),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                )
+        found = _users_by_topic(qs, project, window, key=key, own=own)
         return {None if k is None else str(k): n for k, n in found.items()}
 
     if stamp is None:
@@ -2351,7 +2429,7 @@ def topic_rows(
         query = Topic.objects.filter(
             project=project,
             lens=lens,
-            status__in=("active", "candidate"),
+            status__in=_ROW_STATUSES,
             id__in=[str(t) for t in topic_ids],
         )
     else:
@@ -2398,7 +2476,7 @@ def topic_rows(
         )
     with_measure = bool((_context or {}).get("daily_measure"))
     # A sub-topic read by itself (its own page) counts its units.
-    under = ids[0] if topic_ids and len(ids) == 1 and topics[0].parent_id else None
+    under = _read_under(topics) if topic_ids else None
 
     def read_now() -> dict:
         return topic_aggregates(

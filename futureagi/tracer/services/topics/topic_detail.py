@@ -906,29 +906,16 @@ class _Context:
         alone = len(mine) == len(groups)
         raw = {row["topic_id"] for row in mine}
         if alone and len(raw) == 1 and len(self.member_ids) == 1:
-            analytics = _optional("analytics")
-            if (
-                self.topic.status in OPEN_TOPICS
-                and analytics.catch_all(self.project, self.lens) != self.tid
-            ):
-                # The topic's row counts the same users (its one raw topic
-                # folded under it): one read for both.
-                folded = analytics.shared_users(
-                    self.project,
-                    self.lens,
-                    window=window,
-                    unit_ids=None,
-                    stamp=self.stamp,
-                    topic_ids=[self.tid],
-                    under=self.tid if self.topic.parent_id else None,
-                )
-                return int(folded.get(self.tid) or 0)
-            # The Other topic's own units (its row also takes the hidden and
-            # unsorted ones), and a topic with no row.
-            found = analytics.topic_users(
-                self.project, self.lens, self.tid, window=window, stamp=self.stamp
+            # Off the copy the topic's row reads its users from: one read.
+            found: int = _optional("analytics").topic_users(
+                self.project,
+                self.lens,
+                self.topic,
+                raw.pop(),
+                window=window,
+                stamp=self.stamp,
             )
-            return int(found.get(raw.pop()) or 0)
+            return found
         units = self.store.with_fact_scope(assignments, self.project, window)
         if not alone:
             units = units.filter(fact__unit=self.unit)
