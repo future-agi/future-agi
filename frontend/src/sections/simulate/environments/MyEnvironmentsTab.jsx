@@ -137,7 +137,10 @@ export default function MyEnvironmentsTab({
       const results = await Promise.allSettled(
         targets.map((env) => deleteHarnessEnvironment(env.id)),
       );
-      const deletedCount = results.filter((r) => r.status === "fulfilled").length;
+      const deletedIds = targets
+        .filter((_, idx) => results[idx].status === "fulfilled")
+        .map((env) => env.id);
+      const deletedCount = deletedIds.length;
       const failed = results
         .map((r, idx) =>
           r.status === "rejected" ? { env: targets[idx], error: r.reason } : null,
@@ -145,7 +148,7 @@ export default function MyEnvironmentsTab({
         .filter(Boolean);
 
       if (deletedCount > 0) {
-        refreshAfterEnvironmentDelete(queryClient);
+        refreshAfterEnvironmentDelete(queryClient, deletedIds);
       }
 
       if (failed.length === 0) {

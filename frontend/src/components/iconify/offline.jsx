@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { forwardRef, useEffect, useRef } from "react";
+import React, { forwardRef, memo, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { Icon as OfflineIcon } from "@iconify/react/offline";
 
@@ -42,6 +42,8 @@ const missingIcon = {
   body: '<rect x="2" y="2" width="20" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 8a3 3 0 1 1 4 2.83c-.8.3-1 1-1 2.17m0 3v1" fill="none" stroke="currentColor" stroke-width="2"/>',
 };
 
+const MemoOfflineIcon = memo(OfflineIcon);
+
 export const Icon = forwardRef(({ icon, className, onLoad, ...props }, ref) => {
   // Iconify accepts the legacy "gg-check-o" spelling as well as "gg:check-o".
   const name =
@@ -50,6 +52,13 @@ export const Icon = forwardRef(({ icon, className, onLoad, ...props }, ref) => {
       : icon;
   const isName = typeof name === "string";
   const missing = isName && !hasRegisteredIcon(name);
+  const resolvedIcon = missing ? missingIcon : name;
+  const hasResolvedIcon =
+    isName ||
+    (resolvedIcon !== null &&
+      typeof resolvedIcon === "object" &&
+      typeof resolvedIcon.body === "string");
+  const { children, ...iconProps } = props;
   const loaded = useRef(null);
   useEffect(() => {
     if (!isName || missing) {
@@ -62,8 +71,8 @@ export const Icon = forwardRef(({ icon, className, onLoad, ...props }, ref) => {
     }
   }, [icon, isName, missing, onLoad]);
   return (
-    <OfflineIcon
-      {...props}
+    <MemoOfflineIcon
+      {...iconProps}
       ref={ref}
       className={
         [
@@ -80,7 +89,7 @@ export const Icon = forwardRef(({ icon, className, onLoad, ...props }, ref) => {
           .filter(Boolean)
           .join(" ") || undefined
       }
-      icon={missing ? missingIcon : name}
+      icon={resolvedIcon}
       {...(missing
         ? {
             "data-missing-icon": icon,
@@ -93,7 +102,9 @@ export const Icon = forwardRef(({ icon, className, onLoad, ...props }, ref) => {
               : {}),
           }
         : {})}
-    />
+    >
+      {hasResolvedIcon ? undefined : children}
+    </MemoOfflineIcon>
   );
 });
 Icon.displayName = "OfflineIcon";
@@ -101,4 +112,5 @@ Icon.propTypes = {
   icon: PropTypes.oneOfType([PropTypes.string, PropTypes.object]).isRequired,
   className: PropTypes.string,
   onLoad: PropTypes.func,
+  children: PropTypes.node,
 };
