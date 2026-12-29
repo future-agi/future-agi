@@ -86165,6 +86165,51 @@ export interface TopicAlertResponseApi {
   result: TopicAlertApi;
 }
 
+export type UserAlertMonitorEntitlementResponseApiType =
+  (typeof UserAlertMonitorEntitlementResponseApiType)[keyof typeof UserAlertMonitorEntitlementResponseApiType];
+
+export const UserAlertMonitorEntitlementResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type UserAlertMonitorEntitlementResponseApiDetails = {
+  [key: string]: string[];
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
+  [key: string]: unknown;
+};
+
+export interface UserAlertMonitorEntitlementResponseApi {
+  status?: boolean;
+  type?: UserAlertMonitorEntitlementResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error: ApiErrorObjectApi;
+  attr?: string;
+  details?: UserAlertMonitorEntitlementResponseApiDetails;
+  upgrade_required: boolean;
+  /** Any valid JSON value. */
+  upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
+}
+
 export interface TopicAlertNowApi {
   value: number;
   level: TopicAlertLevelApi;
@@ -92235,51 +92280,6 @@ export interface UserAlertMonitorCreateResponseApi {
   status: true;
   /** @minLength 1 */
   result: string;
-}
-
-export type UserAlertMonitorEntitlementResponseApiType =
-  (typeof UserAlertMonitorEntitlementResponseApiType)[keyof typeof UserAlertMonitorEntitlementResponseApiType];
-
-export const UserAlertMonitorEntitlementResponseApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
-} as const;
-
-export type UserAlertMonitorEntitlementResponseApiDetails = {
-  [key: string]: string[];
-};
-
-/**
- * Any valid JSON value.
- */
-export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
-  [key: string]: unknown;
-};
-
-export interface UserAlertMonitorEntitlementResponseApi {
-  status?: boolean;
-  type?: UserAlertMonitorEntitlementResponseApiType;
-  code?: string;
-  detail?: string;
-  result?: string;
-  message?: string;
-  error: ApiErrorObjectApi;
-  attr?: string;
-  details?: UserAlertMonitorEntitlementResponseApiDetails;
-  upgrade_required: boolean;
-  /** Any valid JSON value. */
-  upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
 }
 
 export type UserAlertMonitorBulkMuteRequestApiStatusItem =
