@@ -902,6 +902,44 @@ def test_a_narrowed_prefetch_warms_the_narrowed_lists_copy(world, monkeypatch):
     assert groups[ids[0]]["users"] == every[ids[0]] == 3
 
 
+@pytest.mark.parametrize("name", ["refunds", "partial"])
+def test_a_topic_pages_row_and_strip_read_its_users_once(world, monkeypatch, name):
+    """The number strip counts the users off the copy the page's row reads,
+    cold and warm."""
+    from tracer.services.topics import hour_counts
+
+    # Counted hours, so the strip reads the users from the counts' side.
+    assert hour_counts.roll_up(world["project"].id)["left"] is None
+    cache.clear()
+    asked, read = [], []
+    real_shared, real_read = analytics.shared_users, analytics._users_by_topic
+
+    def shared(*args, window, **kwargs):
+        asked.append(tuple(window))
+        return real_shared(*args, window=window, **kwargs)
+
+    def users(qs, project, window, *args, **kwargs):
+        read.append(tuple(window))
+        return real_read(qs, project, window, *args, **kwargs)
+
+    monkeypatch.setattr(analytics, "shared_users", shared)
+    monkeypatch.setattr(analytics, "_users_by_topic", users)
+    week = tuple(WINDOW)
+    page = detail(world, name)
+    cold = list(read)
+
+    # The row and the strip both ask for this week's users; they are read once.
+    assert asked.count(week) == 2
+    assert cold.count(week) == 1
+    assert page["topic"]["users"] == cell(page, "users")["value"]
+
+    again = detail(world, name)
+
+    # Warm: nothing is read again.
+    assert read == cold
+    assert again["topic"]["users"] == page["topic"]["users"]
+
+
 def topic_reads(queries) -> int:
     """Reads of the topics table itself (not its assignments or facts)."""
     table = 'FROM "tracer_topic"'
