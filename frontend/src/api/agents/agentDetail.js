@@ -647,8 +647,10 @@ export function useUpdateAgentConstraints(agentId) {
 export function useEditAgentConnection(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body) =>
-      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    meta: { errorHandled: true },
+    mutationFn: (
+      /** @type {import("src/generated/api-contracts/api.schemas").AgentDefinitionEditRequestApi} */ body,
+    ) => axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () =>
       Promise.all([
         invalidateVersions(queryClient, agentId),

@@ -1,3 +1,4 @@
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 
 export type ConnectionAgentCategory =
@@ -253,6 +254,59 @@ export function currentHostedMaskedKey(
   }
   const key = version?.apiKey || agent.apiKey || null;
   return key && key.trim() ? key.trim() : null;
+}
+
+export function currentEndpointMaskedKey(
+  agent: ConnectionAgent,
+  version?: ConnectionVersion | null,
+): string | null {
+  const key = version?.apiKey || agent.apiKey || null;
+  return key && key.trim() ? key.trim() : null;
+}
+
+const DEFAULT_ENDPOINT_PORTS: Record<string, string> = {
+  "http:": "80",
+  "https:": "443",
+  "ws:": "80",
+  "wss:": "443",
+};
+
+const authorityOf = (raw: string): string => {
+  const withoutScheme = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  return withoutScheme.split(/[/?#]/, 1)[0] ?? "";
+};
+
+const effectiveEndpointPort = (parsed: URL): string =>
+  parsed.port || DEFAULT_ENDPOINT_PORTS[parsed.protocol] || "";
+
+export function isSameEndpointOrigin(
+  currentUrl?: string | null,
+  nextUrl?: string | null,
+): boolean {
+  const first = String(currentUrl || "").trim();
+  const second = String(nextUrl || "").trim();
+  if (!first || !second) return false;
+  if (first === second) return true;
+  if (first.includes("\\") || second.includes("\\")) return false;
+  if (authorityOf(first).includes("@") || authorityOf(second).includes("@")) {
+    return false;
+  }
+  try {
+    const a = new URL(first);
+    const b = new URL(second);
+    if (!a.hostname || !b.hostname) return false;
+    return (
+      a.protocol === b.protocol &&
+      a.hostname === b.hostname &&
+      effectiveEndpointPort(a) === effectiveEndpointPort(b)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isEndpointKeyReentryError(error: unknown): boolean {
+  return /enter the api key again/i.test(errorMessage(error, ""));
 }
 
 export function isValidEndpointUrl(raw: string): boolean {
