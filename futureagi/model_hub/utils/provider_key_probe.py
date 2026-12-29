@@ -290,10 +290,7 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
     ):
         # Deepgram returns 403 when the key is valid but lacks project:read scope.
         return KEY_VERIFICATION_VERIFIED
-    if (
-        status_code == HTTPStatus.UNAUTHORIZED
-        or key_rejected_as_bad_request(response)
-    ):
+    if status_code == HTTPStatus.UNAUTHORIZED or key_rejected_as_bad_request(response):
         logger.info(
             "provider_key_probe_rejected",
             provider=canonical,
