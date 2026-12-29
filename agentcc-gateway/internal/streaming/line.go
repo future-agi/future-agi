@@ -1,6 +1,7 @@
 package streaming
 
 import (
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -22,8 +23,8 @@ type Stream struct {
 // is ready. That is how a small piece of work never waits for more than one stream, however
 // many there are. A stream that is alone goes on at once.
 //
-// The order is that of rank. One turn of openInARow+1 belongs to a stream that is held,
-// while one waits.
+// The order is that of rank. But while both held and open streams wait, neither gets more
+// than inARow turns in a row.
 type line struct {
 	start sync.Once
 	wake  chan struct{}
@@ -32,18 +33,19 @@ type line struct {
 	busy   bool    // the usher lets other work go on, or a stream waits
 	all    []place // in no order
 	held   int     // of all, those that are held
-	open   int     // turns in a row that no held stream got
+	row    int     // turns in a row of held streams, or of open ones
+	ofHeld bool    // which
 	looked int64   // when the usher last looked for streams that have ended
 
 	turns [len(turnNames)]atomic.Int64
 }
 
 const (
-	openInARow = 3                // turns, while a held stream waits
-	overdue    = 20 * time.Second // that a held stream waits in all before it is overdue
-	enough     = 16 << 10         // bytes relayed, after which that time begins again
-	smallHeld  = 64 << 10         // bytes of a held stream that is still small
-	lookEvery  = 10 * time.Millisecond
+	inARow    = 3                // turns of held streams, or of open ones, while the other wait
+	overdue   = 20 * time.Second // that a held stream waits in all before it is overdue
+	enough    = 16 << 10         // bytes relayed, after which that time begins again
+	smallHeld = 64 << 10         // bytes of a held stream that is still small
+	lookEvery = 10 * time.Millisecond
 )
 
 // kind is what a stream is in the line.
@@ -90,7 +92,9 @@ var (
 	began   = time.Now()
 )
 
-func newLine() *line { return &line{wake: make(chan struct{}, 1), looked: -int64(lookEvery)} }
+func newLine() *line {
+	return &line{wake: make(chan struct{}, 1), looked: math.MinInt64 / 2}
+}
 
 func placeOf(t *turn) place {
 	p := place{kind: t.kind, from: int64(t.from.Sub(began)), key: int64(t.came.Sub(began)), turn: t}
@@ -143,10 +147,10 @@ func (l *line) wait(t *turn) {
 }
 
 func (l *line) join(p place) {
-	l.all = append(l.all, p)
 	if p.kind != openStream {
 		l.held++
 	}
+	l.all = append(l.all, p)
 }
 
 func (l *line) usher() {
@@ -177,11 +181,11 @@ func (l *line) take(at time.Time) *turn {
 			l.all[i].look()
 		}
 	}
-	onlyHeld := l.held > 0 && l.open >= openInARow
+	others := l.row >= inARow && 0 < l.held && l.held < len(l.all)
 	first, rank, key := -1, 0, int64(0)
 	for i := range l.all {
 		p := &l.all[i]
-		if onlyHeld && p.kind == openStream {
+		if others && (p.kind != openStream) == l.ofHeld {
 			continue
 		}
 		if r, k := p.rank(now); first < 0 || r < rank || r == rank && k < key {
@@ -191,10 +195,14 @@ func (l *line) take(at time.Time) *turn {
 	p, last := l.all[first], len(l.all)-1
 	l.all[first], l.all[last] = l.all[last], place{}
 	l.all = l.all[:last]
-	if l.open++; p.kind != openStream {
-		l.open = 0
+	held := p.kind != openStream
+	if held {
 		l.held--
 	}
+	if held != l.ofHeld {
+		l.row, l.ofHeld = 0, held
+	}
+	l.row++
 	l.count(rank)
 	return p.turn
 }

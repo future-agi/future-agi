@@ -622,7 +622,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// before any output is no started one on chat: it is billed on what the
 	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
-		sseWriter.Rest()
+		sseWriter.End()
 		lastUsage = streamed.atTier(lastUsage)
 		reported := lastUsage
 		if reported == nil {
@@ -872,7 +872,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				if wantsFinalStreamChunk(rc) {
 					final := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, streamID, streamCreated, metered))
 					if data, err := json.Marshal(final); err == nil {
-						if err := sseWriter.WriteRaw(data); err != nil {
+						if err := sseWriter.RelayRaw(data); err != nil {
 							slog.Warn("error writing final completion usage chunk",
 								"request_id", rc.RequestID,
 								"error", err,

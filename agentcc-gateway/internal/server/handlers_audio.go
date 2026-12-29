@@ -931,7 +931,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	done, _ := json.Marshal(models.AudioStreamChunk{Index: index, Done: true})
-	sse.WriteRaw(done)
+	sse.RelayRaw(done)
 	sse.WriteDone()
 	finalize(false)
 }

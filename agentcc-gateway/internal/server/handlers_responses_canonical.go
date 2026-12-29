@@ -274,7 +274,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	// Exact settlement ordering matching handleAnthropicStreamViaCanonical.
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		settle()
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)

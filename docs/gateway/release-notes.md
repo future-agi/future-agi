@@ -353,8 +353,8 @@ Proof: `TestEventsThatArriveTogetherLeaveTogether`,
 - A stream that has sent what was there lets the others go on, one at a time, and the other
   work of the gateway between them. The Responses stream of a model of another provider does
   this now too.
-- A stream that its client reads goes first. One that waits for a check of the whole answer
-  gets at least every fourth turn, and goes first when it has waited long.
+- A stream that its client reads goes before one that waits for a check of the whole answer,
+  until that one has waited long. While both kinds wait, each gets at least every fourth turn.
 - A stream whose client has left ends before the others go on.
 - `/metrics` shows how many streams wait for their turn (`agentcc_streams_waiting`), and how
   many turns there were and why (`agentcc_stream_turns_total`).
@@ -363,7 +363,7 @@ Proof: `TestEventsThatArriveTogetherLeaveTogether`,
 events, their order and their content are the same.
 **What to do:** nothing.
 
-Proof: `TestLineOrder`, `TestHeldStreamsGetEveryFourthTurn`,
+Proof: `TestLineOrder`, `TestHeldStreamsGetEveryFourthTurn`, `TestOverdueStreamsLetOthersGoOn`,
 `TestWorkWaitsForOneStreamHoweverManyThereAre`, `TestStreamsWhoseClientsLeftEndOneByOne`,
 `TestTheStreamOfASlowProviderIsNotOverdue`, `TestTheLineKnowsHeldStreamsOnEveryRoute`.
 

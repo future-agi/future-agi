@@ -56,6 +56,28 @@ func TestLineOrder(t *testing.T) {
 	}
 }
 
+// Held streams that are overdue always wait here. One that a client reads still gets every
+// fourth turn.
+func TestOverdueStreamsLetOthersGoOn(t *testing.T) {
+	l, now := lineWithoutUsher(), time.Now()
+	join := func(k kind) {
+		l.join(placeOf(&turn{kind: k, came: now, from: now.Add(-time.Hour), of: Stream{Since: now}}))
+	}
+	join(openStream)
+	for range 20 {
+		join(largeStream)
+	}
+	var got strings.Builder
+	for range 16 {
+		x := l.take(now)
+		fmt.Fprint(&got, map[kind]string{openStream: "o", largeStream: "h"}[x.kind])
+		join(x.kind)
+	}
+	if got.String() != strings.Repeat("hhho", 4) {
+		t.Errorf("got %s", got.String())
+	}
+}
+
 // Streams that nobody holds always wait here. A held one still gets every fourth turn.
 func TestHeldStreamsGetEveryFourthTurn(t *testing.T) {
 	l, now := lineWithoutUsher(), time.Now()
@@ -95,6 +117,9 @@ func TestStreamsWhoseClientsLeftEndOneByOne(t *testing.T) {
 			}
 			l.take(time.Now()).next <- struct{}{}
 			synctest.Wait()
+		}
+		if ended := l.turns[endedRank].Load(); ended != 10 {
+			t.Errorf("the line knew of %d streams that they had ended", ended)
 		}
 	})
 }

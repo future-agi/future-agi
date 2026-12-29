@@ -885,7 +885,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	var errs *passedOnErrors       // the client's writer, once the stream has started
 	var flushes *streaming.Flusher // its flusher, from then on
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		closeStream()
 		if errs != nil {
 			holdTail(held, errs.ended())
@@ -1553,7 +1553,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	settled := false
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	settle := func() {
-		flushes.Rest()
+		flushes.End()
 		if settled {
 			return
 		}

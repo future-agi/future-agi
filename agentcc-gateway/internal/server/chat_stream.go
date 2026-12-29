@@ -186,7 +186,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// estimate of what was received, unless its cost could be asked for
 	// (credits waitForCost).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
-		sseWriter.Rest()
+		sseWriter.End()
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
 			effectiveUsage = provisionalUsage
@@ -250,7 +250,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 	writeHeld := func(usage *models.Usage) {
 		for _, c := range hold.drain(usage) {
-			if err := sseWriter.WriteChunk(c); err != nil {
+			if err := sseWriter.RelayChunk(c); err != nil {
 				slog.Warn("error writing held stream finish chunk",
 					"request_id", rc.RequestID,
 					"error", err,
@@ -502,7 +502,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 								{Delta: models.Delta{Content: &disclaimer}},
 							},
 						}
-						sseWriter.WriteChunk(disclaimerChunk)
+						sseWriter.RelayChunk(disclaimerChunk)
 						answered = true
 					} else {
 						streamChecker.StoreMatches(rc)
@@ -517,7 +517,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					if refusal := heldRefusal(blockErr); refusal != nil {
 						refuseHeld(refusal)
 						if metadataChunk != nil {
-							if err := sseWriter.WriteChunk(*metadataChunk); err != nil {
+							if err := sseWriter.RelayChunk(*metadataChunk); err != nil {
 								slog.Warn("error writing final stream metadata chunk",
 									"request_id", rc.RequestID,
 									"error", err,
@@ -544,7 +544,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					}
 				}
 				if metadataChunk != nil {
-					if err := sseWriter.WriteChunk(*metadataChunk); err != nil {
+					if err := sseWriter.RelayChunk(*metadataChunk); err != nil {
 						slog.Warn("error writing final stream metadata chunk",
 							"request_id", rc.RequestID,
 							"error", err,

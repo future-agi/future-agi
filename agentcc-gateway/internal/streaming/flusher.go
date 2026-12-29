@@ -59,6 +59,14 @@ func (f *Flusher) Rest() {
 	}
 }
 
+// End sends what is written and not flushed, when the relay is over. It waits for no turn: the
+// client may leave during that. Safe on nil.
+func (f *Flusher) End() {
+	if f != nil && f.waits {
+		f.Flush()
+	}
+}
+
 // giveWay waits for the next turn of the stream. A held stream that waits long without
 // getting on becomes overdue. The time that it waits for its provider makes up for that, or
 // the stream of a slow provider would always go first.

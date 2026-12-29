@@ -65,6 +65,9 @@ func (s *SSEWriter) RelayChunk(chunk models.StreamChunk) error {
 // Rest sends the client what is written and not flushed (Flusher.Rest).
 func (s *SSEWriter) Rest() { s.flusher.Rest() }
 
+// End is Rest when the relay is over (Flusher.End).
+func (s *SSEWriter) End() { s.flusher.End() }
+
 // WriteKeepAlive writes an SSE comment frame (: keep-alive) and flushes to keep
 // idle long-running streams (e.g. reasoning or slow tool turns) alive across
 // intermediate proxies and load balancers.

@@ -341,7 +341,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	}
 	flusher.Flush()
 	flushes := streaming.NewFlusher(flusher, inLine(ctx, rc, nil))
-	defer flushes.Rest()
+	defer flushes.End()
 
 	// Event-by-event relay, each event whole, bounded at
 	// streaming.MaxEventBytes. A run stream that fails ends with an error

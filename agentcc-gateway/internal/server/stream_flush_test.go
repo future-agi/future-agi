@@ -438,9 +438,13 @@ func (*endlessStream) StreamChatCompletion(ctx context.Context, _ *models.ChatCo
 
 // A time limit that ends a stream in full flow does not leave the last text behind.
 func TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd(t *testing.T) {
-	for _, rt := range flushRoutes()[:4] {
+	for i, rt := range flushRoutes() {
+		if i >= 4 && rt.name != "responses over messages" {
+			continue // the provider's own form
+		}
 		t.Run(rt.name, func(t *testing.T) {
-			rt.path, rt.body = strings.Replace(rt.path, "gpt-5.5", "endless", 1), strings.Replace(rt.body, "gpt-5.5", "endless", 1)
+			model := strings.NewReplacer("gpt-5.5", "endless", "claude-sonnet-5-5", "endless")
+			rt.path, rt.body = model.Replace(rt.path), model.Replace(rt.body)
 			client := &flushClient{}
 			plugin := &endWaits{client: client}
 			flushGateway(t, rt, map[string]string{"x-agentcc-timeout": "500ms"}, client, nil, []pipeline.Plugin{plugin}, nil, func(srv *Server) {
@@ -474,7 +478,10 @@ func (p *endCharge) ProcessResponse(_ context.Context, rc *models.RequestContext
 // A client that leaves ends its stream at once, and pays for the text up to there: in a
 // pause of the provider's, and in the middle of events that came together.
 func TestAStreamEndsWithItsClient(t *testing.T) {
-	for _, rt := range flushRoutes()[:7] { // a run of an assistant is charged from its own report
+	for _, rt := range flushRoutes() {
+		if rt.name == "a run of an assistant" {
+			continue // it is charged from its own report
+		}
 		for _, burst := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/burst=%v", rt.name, burst), func(t *testing.T) {
 				client := &flushClient{ended: make(chan struct{})}

@@ -1193,7 +1193,7 @@ relay:
 			break relay
 		}
 	}
-	flushes.Rest()
+	flushes.End()
 	if !ended {
 		cancelUpstream()
 	}
