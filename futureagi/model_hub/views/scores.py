@@ -263,6 +263,32 @@ def _score_project_conflict(
     return None
 
 
+def _labels_of_other_projects(labels, tracer_project_id, queue_item):
+    """The ids of those *labels* that cannot be used on a source of
+    *tracer_project_id*, because they belong to another project.
+
+    A label with no project is for all of them. A queue may hold labels of any
+    project of its workspace: the label pickers offer them all, and the answers
+    to them are saved here. So one that *queue_item*'s queue holds is fine. A
+    source with no tracer project (a dataset row, a call) takes any label.
+    """
+    from model_hub.models.annotation_queues import AnnotationQueueLabel
+
+    if not tracer_project_id:
+        return set()
+    others = {
+        label.pk
+        for label in labels
+        if label.project_id and str(label.project_id) != str(tracer_project_id)
+    }
+    if not others:
+        return others
+    held = AnnotationQueueLabel.no_workspace_objects.filter(
+        queue_id=queue_item.queue_id, label_id__in=others
+    ).values_list("label_id", flat=True)
+    return others.difference(held)
+
+
 def _safe_auto_create_queue_items_for_default_queues(*args, **kwargs):
     """Wrap ``_auto_create_queue_items_for_default_queues`` so a failure
     inside an ``on_commit`` hook can't bubble (hooks have no error path)."""
@@ -909,7 +935,9 @@ class ScoreViewSet(viewsets.ModelViewSet):
             return self._gm.not_found(f"Source not found: {source_type}={source_id}")
 
         try:
-            label = AnnotationsLabels.objects.get(pk=label_id, deleted=False)
+            label = AnnotationsLabels.objects.get(
+                pk=label_id, organization=request.organization, deleted=False
+            )
         except AnnotationsLabels.DoesNotExist:
             return self._gm.not_found(f"Label not found: {label_id}")
 
@@ -938,6 +966,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     "Cannot resolve a default annotation queue for this source. "
                     "Pass an explicit queue_item_id or score from a queue flow."
                 )
+            if _labels_of_other_projects([label], tracer_project_id, queue_item):
+                # Leave no item behind that was made for this score.
+                transaction.set_rollback(True)
+                return self._gm.not_found(f"Label not found: {label_id}")
             conflict = _score_project_conflict(
                 queue_item,
                 tracer_project_id,
@@ -1127,6 +1159,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     "Cannot resolve a default annotation queue for this source. "
                     "Pass an explicit queue_item_id or score from a queue flow."
                 )
+            # Answered like a label that is not there, as in create().
+            for other_id in _labels_of_other_projects(
+                labels.values(), tracer_project_id, queue_item
+            ):
+                del labels[other_id]
+            active_label_ids = [
+                label.pk for label in labels.values() if not label.deleted
+            ]
             conflict = _score_project_conflict(
                 queue_item,
                 tracer_project_id,
@@ -1268,6 +1308,18 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         deleted=False,
                     ).update(deleted=True, deleted_at=timezone.now())
 
+            # No label could be saved: leave no item behind that was made for
+            # this request, unless a note was kept on it.
+            if (
+                not created_scores
+                and queue_item.metadata == MADE_BY_ANSWER
+                and queue_item.status == QueueItemStatus.PENDING.value
+                and not Score.no_workspace_objects.filter(
+                    queue_item=queue_item
+                ).exists()
+            ):
+                _settle_default_queue_item(queue_item.pk)
+
             # Same rationale as in ``create()``: run side-effects after commit
             # so a failure can't poison the transaction that just wrote the
             # Score rows. Single hooks per side-effect (not N) since both
@@ -1302,9 +1354,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
         ) in (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
         return score.annotator_id == request.user.pk or is_owner_or_admin
 
-    def _get_scoped_score(self, request, pk):
+    def _get_scoped_score(self, request, pk, *, lock=False):
+        scores = self.get_queryset()
+        if lock:
+            # Only the score, not the label, annotator and item joined to it.
+            scores = scores.select_for_update(of=("self",), no_key=True)
         try:
-            score = self.get_queryset().get(pk=pk)
+            score = scores.get(pk=pk)
         except Score.DoesNotExist:
             return None
         if not self._can_mutate_score(request, score):
@@ -1315,20 +1371,35 @@ class ScoreViewSet(viewsets.ModelViewSet):
         if not partial and "value" not in request.validated_data:
             return self._gm.bad_request({"value": ["This field is required."]})
 
-        score = self._get_scoped_score(request, pk)
-        if score is None:
-            return self._gm.not_found("Score not found.")
-        if score == "forbidden":
-            return self._gm.bad_request(
-                "You do not have permission to update this score."
-            )
+        with cooperative_pg_response_writer(), transaction.atomic():
+            score = self._get_scoped_score(request, pk)
+            if isinstance(score, Score):
+                # The item before its answer, as in destroy(). Then the score is
+                # read again: it can have been changed or deleted meanwhile.
+                item_id = score.queue_item_id
+                is_item_gone = item_id is not None and not hold_queue_item(item_id)
+                score = self._get_scoped_score(request, pk, lock=True)
+                # An answer goes with its item. Those of a default queue's item
+                # stay without one, and can still be edited.
+                if (
+                    is_item_gone
+                    and isinstance(score, Score)
+                    and score.queue_item_id == item_id
+                ):
+                    score = None
+            if score is None:
+                return self._gm.not_found("Score not found.")
+            if score == "forbidden":
+                return self._gm.bad_request(
+                    "You do not have permission to update this score."
+                )
 
-        update_fields = []
-        for field_name in ("value", "notes", "score_source"):
-            if field_name in request.validated_data:
-                setattr(score, field_name, request.validated_data[field_name])
-                update_fields.append(field_name)
-        score.save(update_fields=[*update_fields, "updated_at"])
+            update_fields = []
+            for field_name in ("value", "notes", "score_source"):
+                if field_name in request.validated_data:
+                    setattr(score, field_name, request.validated_data[field_name])
+                    update_fields.append(field_name)
+            score.save(update_fields=[*update_fields, "updated_at"])
         gate = ScoreRecordingGate.for_request(request)
         return Response(gate.serve_score(score, ScoreSerializer(score).data))
 
