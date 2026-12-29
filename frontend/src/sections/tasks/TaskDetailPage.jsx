@@ -570,13 +570,14 @@ const TaskDetailPage = () => {
   }
 
   const status = (taskDetails.status || "").toLowerCase();
-  const canPause = status === "running";
-  const canResume = isResumableTaskStatus(status);
-  const linkedTraceSource = getLinkedTraceSource(taskDetails);
   // Dataset-source tasks keep their scope in filters_applied. They have no
-  // trace project, row type or time window, and the trace save/re-run path
-  // would drop the dataset scope, so they run from the dataset panel instead.
+  // trace project, row type or time window. Saving or re-running through the
+  // trace path would drop the dataset scope, and resuming would start a trace
+  // run, so they run from the dataset panel instead.
   const datasetSource = extractTaskDatasetSource(taskDetails);
+  const canPause = !datasetSource && status === "running";
+  const canResume = !datasetSource && isResumableTaskStatus(status);
+  const linkedTraceSource = getLinkedTraceSource(taskDetails);
 
   // A re-run mid-flight would race the live run.
   const rerunBlockedReason = !canEditTask

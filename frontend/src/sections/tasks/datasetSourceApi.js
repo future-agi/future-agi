@@ -27,8 +27,7 @@ export function buildDatasetTaskCreateUrl({
   params.set("source", "dataset");
   if (datasetId) params.set("datasetId", String(datasetId));
   if (datasetName) params.set("datasetName", String(datasetName));
-  if (datasetVersionId)
-    params.set("datasetVersionId", String(datasetVersionId));
+  if (datasetVersionId) params.set("datasetVersionId", String(datasetVersionId));
   if (Array.isArray(rowIds) && rowIds.length > 0) {
     params.set("rowIds", rowIds.map((id) => String(id)).join(","));
   }

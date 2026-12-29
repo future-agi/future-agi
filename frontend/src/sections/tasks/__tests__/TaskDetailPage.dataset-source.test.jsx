@@ -241,6 +241,29 @@ describe("TaskDetailPage source mode", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["running", /Pause/],
+    ["paused", /Resume/],
+    ["failed", /Resume/],
+  ])(
+    "offers trace run controls on a %s trace task but not a dataset task",
+    async (status, name) => {
+      mockTask({ ...traceTask, status });
+      const { unmount } = renderTaskDetail("task-trace");
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+      unmount();
+
+      // Resume starts the trace workflow; the dataset panel re-runs instead.
+      mockTask({ ...datasetTask, status });
+      renderTaskDetail("task-dataset");
+      expect(await screen.findByText(/1 \/ 2 rows scored/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Run on dataset/ }),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("keeps a trace task exactly as before", () => {
     mockTask(traceTask);
     renderTaskDetail("task-trace");
